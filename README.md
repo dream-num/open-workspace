@@ -13,7 +13,7 @@ pnpm dev
 
 Open the URL printed by Vite. The first visit creates example files in browser storage. The workspace provides folder navigation, search, starred and recent files, grid and list views, uploads, and Trash. Each editor has its own home and starter templates.
 
-For licensed Slides features, copy `.env.example` to `.env.local` and set `VITE_UNIVER_LICENSE` to a browser license valid for the origin. The variable is embedded in the client build. Keep server credentials out of it.
+For local development, `pnpm license:sync` writes the development license that [univer-workspace](https://github.com/dream-num/univer-workspace) ships for `localhost` and `127.0.0.1` into `.env.local`. For any other origin, copy `.env.example` to `.env.local` and set `VITE_UNIVER_LICENSE` to a browser license valid for that origin. The variable is embedded in the client build. Keep server credentials out of it.
 
 ```sh
 pnpm build

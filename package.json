@@ -12,7 +12,8 @@
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
     "preview": "vite preview",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "license:sync": "node scripts/sync-license.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.2.8",

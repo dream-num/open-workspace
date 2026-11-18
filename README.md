@@ -24,4 +24,4 @@ The end-to-end tests use installed Google Chrome and start a single preview of t
 
 Files are scoped to the browser profile and origin. Use **Download snapshot** in the editor to export Univer JSON for use with the SDK. Uploaded files can be downloaded in their original format. Clearing site data removes this copy of the workspace.
 
-[技术方案](docs/architecture.md)
+[产品需求与技术方案](docs/architecture.md)

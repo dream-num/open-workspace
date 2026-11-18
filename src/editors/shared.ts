@@ -105,5 +105,24 @@ export function zoomTool<S extends EditorSession>(): ToolEntry<Context<S>> {
   };
 }
 
+/** Opens the system file picker and resolves with the chosen image as a data URL, or nothing when cancelled. */
+export function pickImage(): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.oncancel = () => resolve(undefined);
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return resolve(undefined);
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  });
+}
+
 export const fontOptions = fonts.map((font) => ({ value: font, label: font }));
 export const sizeOptions = fontSizes.map((size) => ({ value: String(size), label: String(size) }));

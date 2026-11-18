@@ -34,10 +34,21 @@ const localePacks = {
   ]),
 };
 
+export const shapeKinds = ["Rect", "RoundRect", "Ellipse", "Triangle", "Diamond", "RightArrow", "Star5"] as const;
+export type ShapeKind = (typeof shapeKinds)[number];
+export { SlidePageLayoutTypeEnum };
+
 export interface SlideSession extends EditorSession {
-  addSlide: () => unknown;
+  /** Appends a slide, optionally built from one of the SDK's preset layouts, and makes it active. */
+  addSlide: (layout?: SlidePageLayoutTypeEnum) => unknown;
+  /** Removes the active slide. The last remaining slide is kept. */
+  deleteSlide: () => unknown;
+  moveSlide: (to: "up" | "down" | "start" | "end") => unknown;
+  setBackground: (color: string) => unknown;
   addText: () => unknown;
-  addShape: () => unknown;
+  addShape: (kind?: ShapeKind) => unknown;
+  /** Inserts an image from a URL or data URL into the active slide. */
+  addImage: (source: string) => Promise<unknown>;
   present: () => unknown;
 }
 
@@ -101,6 +112,11 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
       });
     }
 
+    function activeIndex() {
+      const active = deck.getActiveSlide();
+      return active ? deck.getSlides().findIndex((slide) => slide.getId() === active.getId()) : -1;
+    }
+
     function prepareSave() {
       if (hasActiveSlideTextEditor(injector, file.id)) api.syncExecuteCommand(EndSlideTextEditingCommand.id, { unitId: file.id });
     }
@@ -111,19 +127,45 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
       preview: () => (deck.getSlideByIndex(0)?.getElements().flatMap((element) =>
         "getText" in element ? [element.getText().getPlainText() ?? ""] : []) ?? []).filter(Boolean).join("\n").slice(0, 300),
       zoom: (ratio) => api.executeCommand(SetSlideZoomRatioOperation.id, { unitId: file.id, zoomRatio: ratio }),
-      addSlide: () => {
+      addSlide: (layout) => {
         prepareSave();
-        return deck.setActiveSlide(deck.appendSlide());
+        return deck.setActiveSlide(layout === undefined ? deck.appendSlide()
+          : deck.appendSlide(createSlideByLayout({ layoutType: layout, name: "" })));
+      },
+      deleteSlide: () => {
+        prepareSave();
+        const active = deck.getActiveSlide();
+        const index = activeIndex();
+        if (!active || deck.getSlides().length < 2) return false;
+        const removed = deck.deleteSlide(active);
+        const next = deck.getSlideByIndex(Math.max(0, index - 1));
+        if (removed && next) deck.setActiveSlide(next);
+        return removed;
+      },
+      moveSlide: (to) => {
+        prepareSave();
+        const active = deck.getActiveSlide();
+        const index = activeIndex();
+        const last = deck.getSlides().length - 1;
+        const target = to === "start" ? 0 : to === "end" ? last : to === "up" ? index - 1 : index + 1;
+        if (!active || index < 0 || target < 0 || target > last || target === index) return false;
+        return deck.moveSlide(active, target);
+      },
+      setBackground: (color) =>
+        deck.getActiveSlide()?.setBackground({ type: api.Enum.SlideBackgroundTypeEnum.Solid, color }) ?? false,
+      addImage: async (source) => {
+        prepareSave();
+        return await deck.getActiveSlide()?.insertImageAsync(source) ?? false;
       },
       addText: () => {
         prepareSave();
         const slide = deck.getActiveSlide();
         return slide ? textBox(slide, "Add your text", 90, 95, 320, 25) : false;
       },
-      addShape: () => {
+      addShape: (kind = "RoundRect") => {
         prepareSave();
         return deck.getActiveSlide()?.insertShape({
-          shapeType: api.Enum.ShapeTypeEnum.RoundRect, transform: { left: 130, top: 170, width: 225, height: 115 },
+          shapeType: api.Enum.ShapeTypeEnum[kind], transform: { left: 130, top: 170, width: 225, height: 115 },
           shapeData: { fill: { fillType: api.Enum.ShapeFillEnum.SolidFill, color: "#b7d9c7" } },
         }) ?? false;
       },

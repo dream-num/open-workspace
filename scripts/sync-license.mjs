@@ -5,11 +5,17 @@
 // run this again after a rotation. .env.local is git-ignored.
 //
 // Usage: node scripts/sync-license.mjs [--from <path or URL of license.ts>] [--out <file>]
-import { readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
-const DEFAULT_SOURCE =
-  "https://raw.githubusercontent.com/dream-num/univer-workspace/main/apps/workspace/web/src/features/editor/features/license.ts";
+const REPOSITORY = "https://github.com/dream-num/univer-workspace";
+const LICENSE_PATH = "apps/workspace/web/src/features/editor/features/license.ts";
+const DEFAULT_SOURCE = `https://raw.githubusercontent.com/dream-num/univer-workspace/main/${LICENSE_PATH}`;
+const run = promisify(execFile);
 const MARKER = "# Univer license:";
 
 function option(name) {
@@ -17,11 +23,43 @@ function option(name) {
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
+// Node's fetch does not use the system or environment proxy, so a network that needs one times out.
+// curl honors the proxy environment variables and git honors its own proxy settings; try each in turn.
+async function download(location) {
+  const attempts = [
+    ["fetch", async () => {
+      const response = await fetch(location, { signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    }],
+    ["curl", async () => (await run("curl", ["-fsSL", "--max-time", "30", location])).stdout],
+    ["git", async () => {
+      const directory = await mkdtemp(join(tmpdir(), "univer-license-"));
+      try {
+        await run("git", ["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--sparse", REPOSITORY, directory]);
+        return await readFile(join(directory, LICENSE_PATH), "utf8").catch(async () => {
+          await run("git", ["-C", directory, "sparse-checkout", "set", "--no-cone", LICENSE_PATH]);
+          return readFile(join(directory, LICENSE_PATH), "utf8");
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }],
+  ];
+  const failures = [];
+  for (const [name, attempt] of attempts) {
+    try {
+      return await attempt();
+    } catch (error) {
+      failures.push(`${name}: ${error.cause?.code ?? error.code ?? error.message}`);
+    }
+  }
+  throw new Error(`Could not download the license module (${failures.join("; ")}). ` +
+    "Check the network or proxy, or pass --from <path to license.ts>.");
+}
+
 async function read(location) {
-  if (!/^https?:\/\//.test(location)) return readFile(location, "utf8");
-  const response = await fetch(location);
-  if (!response.ok) throw new Error(`Could not download the license module: HTTP ${response.status}`);
-  return response.text();
+  return /^https?:\/\//.test(location) ? download(location) : readFile(location, "utf8");
 }
 
 const source = option("--from") ?? DEFAULT_SOURCE;

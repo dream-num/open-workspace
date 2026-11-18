@@ -64,6 +64,25 @@ const messages: Record<string, string> = {
   "Fill": "填充", "Light yellow": "浅黄", "Light green": "浅绿", "Light blue": "浅蓝", "Light red": "浅红",
   "All borders": "所有边框", "Align left": "左对齐", "Align center": "居中对齐", "Align right": "右对齐",
   "Align justify": "两端对齐", "Wrap text": "自动换行", "Paragraph style": "段落样式", "Paragraph": "段落",
+  // Docs and Slides, as captured from Google's menus
+  "Paste without formatting": "粘贴时不带格式", "Mode": "模式", "Show print layout": "显示打印版式",
+  "Show non-printing characters": "显示非打印字符", "Equation": "公式", "Break": "分隔符", "Bookmark": "书签",
+  "Line & paragraph spacing": "行间距和段落间距", "Headers & footers": "页眉和页脚", "Page numbers": "页码",
+  "Page orientation": "页面方向", "Switch to pageless format": "切换到无页面格式", "Insert row above": "在上方插入行",
+  "Insert row below": "在下方插入行", "Insert column left": "在左侧插入列", "Insert column right": "在右侧插入列",
+  "Delete row": "删除行", "Delete column": "删除列", "Delete table": "删除表格", "Borders & lines": "边框和线条",
+  "Spelling and grammar": "拼写和语法", "Motion": "动画", "Grid view": "网格视图", "Guides": "参考线",
+  "Show speaker notes": "显示演讲者备注", "Show filmstrip": "显示幻灯片缩略图", "Diagram": "图表示意图", "Line": "线条",
+  "Word art": "艺术字", "Video": "视频", "Audio": "音频", "Slide numbers": "幻灯片编号", "Format options": "格式选项",
+  "Create a slide": "创建幻灯片", "Skip slide": "跳过幻灯片", "Move slide": "移动幻灯片",
+  "Move slide to beginning": "将幻灯片移至开头", "Move slide up": "上移幻灯片", "Move slide down": "下移幻灯片",
+  "Move slide to end": "将幻灯片移至末尾", "Change background": "更改背景", "Transition": "切换效果",
+  "Change theme": "更改主题", "Duplicate": "创建副本", "Distribute": "分布", "Center on page": "页面居中", "Rotate": "旋转", "Ungroup": "取消组合",
+  "Title slide": "标题幻灯片", "Section header": "章节标题", "Title and body": "标题和正文",
+  "Title and two columns": "标题和两栏", "Title only": "仅标题", "Comparison": "对比", "Picture with caption": "图片和说明",
+  "Blank": "空白", "Rectangle": "矩形", "Rounded rectangle": "圆角矩形", "Ellipse": "椭圆", "Triangle": "三角形",
+  "Diamond": "菱形", "Right arrow": "右箭头", "Star": "星形", "White": "白色", "Light gray": "浅灰", "Sage": "灰绿",
+  "Clay": "陶土", "Lavender": "淡紫", "Background": "背景",
 };
 
 export default messages;

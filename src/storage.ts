@@ -90,6 +90,25 @@ export async function saveContent(id: string, snapshot: unknown, preview: string
   notify();
 }
 
+/** Copies a file and its content. The editors rewrite the snapshot's unit ID to the new file ID when it opens. */
+export async function duplicateFile(id: string, name: string) {
+  const tx = (await database).transaction(["files", "content"], "readwrite");
+  const files = tx.objectStore("files");
+  const entries = await files.getAll();
+  const source = entries.find((entry) => entry.id === id);
+  if (!source || source.kind === "folder" || isTrashed(entries, source)) throw new Error("The file is unavailable.");
+  const now = Date.now();
+  const copy: WorkspaceFile = {
+    ...source, id: crypto.randomUUID(), name, createdAt: now, modifiedAt: now, openedAt: undefined, starred: false,
+  };
+  const content = await tx.objectStore("content").get(id);
+  await files.add(copy);
+  if (content !== undefined) await tx.objectStore("content").add(content, copy.id);
+  await tx.done;
+  notify();
+  return copy;
+}
+
 export async function deleteFile(id: string) {
   const tx = (await database).transaction(["files", "content"], "readwrite");
   const entries = tx.objectStore("files");

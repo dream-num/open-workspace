@@ -1,0 +1,51 @@
+/* Application UI layer. Class names carry the `ow-` prefix; Univer's own styles are left untouched. */
+.editor-shell {
+  --ow-ink: #1f1f1f;
+  --ow-muted: #5f6368;
+  --ow-hover: #e9eef0;
+  --ow-active: #d3e3fd;
+  --ow-panel: #f0f4f9;
+  --ow-line: #dadce0;
+  --ow-surface: #fff;
+  --ow-shadow: 0 2px 6px 2px rgb(60 64 67 / 15%), 0 1px 2px rgb(60 64 67 / 30%);
+}
+
+.ow-menubar { display: flex; align-items: center; gap: 0; padding: 0 clamp(9px, 1.8vw, 28px) 4px; background: #fcfdfb; overflow: visible; }
+.ow-menubar-item { position: relative; }
+.ow-menubar-button { font: inherit; font-size: 14px; color: var(--ow-ink); background: transparent; border: 0; border-radius: 4px; padding: 3px 7px; line-height: 20px; cursor: default; }
+.ow-menubar-button:hover, .ow-menubar-button[aria-expanded="true"] { background: var(--ow-hover); }
+.ow-menubar-button:focus-visible, .ow-menu-item:focus-visible { outline: 2px solid #43957d; outline-offset: -2px; }
+
+.ow-dropdown, .ow-submenu { position: absolute; z-index: 1000; }
+.ow-dropdown { top: 100%; left: 0; }
+.ow-submenu { top: -6px; left: 100%; }
+.ow-menu { min-width: 248px; padding: 6px 0; background: var(--ow-surface); border-radius: 4px; box-shadow: var(--ow-shadow); }
+.ow-menu-row { position: relative; }
+.ow-menu-item { display: grid; grid-template-columns: 28px 1fr auto auto; align-items: center; width: 100%; min-height: 32px; padding: 0 12px 0 8px; gap: 4px; font: inherit; font-size: 14px; color: var(--ow-ink); text-align: left; white-space: nowrap; background: transparent; border: 0; cursor: default; }
+.ow-menu-item:hover, .ow-menu-item[aria-expanded="true"] { background: var(--ow-hover); }
+.ow-menu-item[aria-disabled="true"] { color: #9aa0a6; }
+.ow-menu-item[aria-disabled="true"]:hover { background: transparent; }
+.ow-menu-mark { display: inline-grid; place-items: center; color: var(--ow-muted); }
+.ow-menu-item kbd { font: inherit; font-size: 13px; color: var(--ow-muted); padding-left: 28px; }
+.ow-menu-item[aria-disabled="true"] kbd { color: inherit; }
+.ow-menu-arrow { color: var(--ow-muted); margin-right: -6px; }
+.ow-menu-separator { height: 1px; margin: 6px 0; background: var(--ow-line); }
+
+.ow-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; min-height: 40px; margin: 2px clamp(9px, 1.8vw, 28px) 6px; padding: 4px 12px; background: var(--ow-panel); border-radius: 24px; overflow-x: auto; }
+.ow-toolbar-separator { flex: 0 0 auto; width: 1px; height: 20px; margin: 0 6px; background: #c7c7c7; }
+.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 28px; height: 28px; padding: 0 5px; font: inherit; font-size: 13px; color: #444746; white-space: nowrap; background: transparent; border: 0; border-radius: 4px; }
+.ow-tool:hover:not(:disabled) { background: #dfe3e8; }
+.ow-tool[aria-pressed="true"] { background: var(--ow-active); color: #041e49; }
+.ow-tool:disabled { color: #b0b4b9; }
+.ow-tool.labeled { padding: 0 9px; font-weight: 600; }
+.ow-tool-select { flex: 0 0 auto; height: 28px; max-width: 132px; padding: 0 4px; font: inherit; font-size: 13px; color: #444746; background: transparent; border: 0; border-radius: 4px; }
+.ow-tool-select:hover { background: #dfe3e8; }
+.editor-shell { background: #f9fbfd; }
+.editor-shell .editor-header { min-height: 52px; padding-bottom: 2px; background: transparent; border-bottom: 0; }
+.editor-shell .ow-menubar { background: transparent; }
+.editor-shell:fullscreen { background: #fff; }
+
+@media (max-width: 670px) {
+  .ow-menubar { flex-wrap: wrap; }
+  .ow-toolbar { border-radius: 12px; }
+}

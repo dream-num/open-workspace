@@ -1,87 +1,41 @@
-import { AlignCenter, AlignLeft, AlignRight, ArrowDownToLine, ArrowLeft, Bold, Check,
-  CircleAlert, Italic, Play, Plus, Redo2, Square, Star, Type, Underline, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CommandType, NamedStyleType } from "@univerjs/core";
+import { ArrowDownToLine, ArrowLeft, Check, CircleAlert, Star } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CommandType } from "@univerjs/core";
+import { getLocale, setLocale, translate, useLocale } from "../i18n";
 import { kinds, type OfficeKind, type WorkspaceFile } from "../model";
-import { readContent, saveContent, updateFile } from "../storage";
+import { createFile, duplicateFile, readContent, saveContent, updateFile } from "../storage";
+import { MenuBar } from "../ui/MenuBar";
+import { Toolbar } from "../ui/Toolbar";
+import "../ui/ui.css";
 import { download, KindIcon } from "../workspace";
-import type { EditorSession } from "./session";
-
-const engines = {
-  doc: () => import("./doc"),
-  sheet: () => import("./sheet"),
-  slide: () => import("./slide"),
-};
-const fonts = ["Arial", "Georgia", "Times New Roman", "Verdana", "Courier New"];
-const sizes = [9, 10, 11, 12, 14, 16, 18, 24, 32, 48];
+import { products } from "./registry";
+import type { AppActions, EditorContext, EditorSession, ProductModule, SelectionFormat } from "./session";
 
 type Control = () => unknown;
-
-function Tool({ name, run, disabled, children }: { name: string; run: Control; disabled?: boolean; children: ReactNode }) {
-  return <button type="button" className="editor-tool" title={name} aria-label={name} disabled={disabled}
-    onMouseDown={(event) => event.preventDefault()} onClick={run}>{children}</button>;
-}
-
-function Toolbar({ session, run }: { session: EditorSession; run: (action: Control) => void }) {
-  const [zoom, setZoom] = useState("1");
-  const formatting = session.format;
-  return <div className="editor-toolbar" role="group" aria-label="Editing toolbar">
-    <div className="tool-group"><Tool name="Undo" run={() => run(() => session.api.undo())}><Undo2 size={17}/></Tool>
-      <Tool name="Redo" run={() => run(() => session.api.redo())}><Redo2 size={17}/></Tool>
-    </div>
-    <div className="tool-group"><select aria-label="Zoom" value={zoom} onChange={(event) => {
-      const next = event.target.value;
-      setZoom(next);
-      run(() => session.zoom(Number(next)));
-    }}>
-      {["0.5", "0.75", "1", "1.25", "1.5", "2"].map((ratio) => <option key={ratio} value={ratio}>{Number(ratio) * 100}%</option>)}
-    </select></div>
-    {session.paragraph && <div className="tool-group"><select aria-label="Paragraph style" value="" onChange={(event) => run(() => session.paragraph!(event.target.value))}>
-      <option value="" disabled>Paragraph</option>
-      <option value={NamedStyleType.NORMAL_TEXT}>Normal text</option><option value={NamedStyleType.TITLE}>Title</option>
-      <option value={NamedStyleType.HEADING_1}>Heading 1</option><option value={NamedStyleType.HEADING_2}>Heading 2</option>
-    </select></div>}
-    {formatting && <>
-      <div className="tool-group"><select aria-label="Font family" value="" onChange={(event) => run(() => formatting("font", event.target.value))}>
-        <option value="" disabled>Font</option>{fonts.map((font) => <option key={font}>{font}</option>)}
-      </select>
-      <select aria-label="Font size" value="" onChange={(event) => run(() => formatting("size", event.target.value))}>
-        <option value="" disabled>Size</option>{sizes.map((size) => <option key={size}>{size}</option>)}
-      </select></div>
-      <div className="tool-group">
-        <Tool name="Bold" run={() => run(() => formatting("bold"))}><Bold size={17}/></Tool>
-        <Tool name="Italic" run={() => run(() => formatting("italic"))}><Italic size={17}/></Tool>
-        <Tool name="Underline" run={() => run(() => formatting("underline"))}><Underline size={17}/></Tool>
-        <select aria-label="Text color" value="" onChange={(event) => run(() => formatting("color", event.target.value))}>
-          <option value="" disabled>Color</option><option value="#242424">Black</option><option value="#275944">Forest</option>
-          <option value="#315998">Blue</option><option value="#a8463f">Red</option>
-        </select>
-      </div>
-    </>}
-    {session.alignment && <div className="tool-group">
-      {([[AlignLeft, "left"], [AlignCenter, "center"], [AlignRight, "right"]] as const).map(([Icon, value]) =>
-        <Tool key={value} name={`Align ${value}`} run={() => run(() => session.alignment!(value))}><Icon size={17}/></Tool>)}
-    </div>}
-    {session.numberFormat && <div className="tool-group"><select aria-label="Number format" value="" onChange={(event) => run(() => session.numberFormat!(event.target.value))}>
-      <option value="" disabled>Number format</option><option value="General">Automatic</option><option value="#,##0.00">Number</option>
-      <option value="$#,##0.00">Currency</option><option value="0.0%">Percent</option>
-      <option value="yyyy-mm-dd">Date</option>
-    </select></div>}
-    {session.addSlide && <div className="tool-group">
-      <button type="button" className="editor-tool labeled" onClick={() => run(session.addSlide!)}><Plus size={17}/> New slide</button>
-      <button type="button" className="editor-tool labeled" onClick={() => run(session.addText!)}><Type size={17}/> Text box</button>
-      <button type="button" className="editor-tool labeled" onClick={() => run(session.addShape!)}><Square size={16}/> Shape</button>
-    </div>}
-  </div>;
-}
-
 type SaveState = "saved" | "saving" | "error";
+interface Loaded { session: EditorSession; product: ProductModule }
 
+function readFormat(session: EditorSession): SelectionFormat {
+  try {
+    return session.selectionFormat?.() ?? {};
+  } catch {
+    // There may be no selection yet, for example while the unit is still loading.
+    return {};
+  }
+}
+
+/** The application shell around one open file: title bar, menu bar, toolbar, saving, and the editor canvas. */
 export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; back: string }) {
+  const locale = useLocale();
+  const t = (text: string) => translate(text, locale);
+  const shell = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   const initial = useRef(file);
   const flushRef = useRef<() => Promise<void>>(async () => {});
-  const [session, setSession] = useState<EditorSession>();
+  const [loaded, setLoaded] = useState<Loaded>();
+  const [, setRevision] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [initializationError, setInitializationError] = useState("");
   const [actionError, setActionError] = useState("");
   const [saveState, setSaveState] = useState<SaveState>("saved");
@@ -101,6 +55,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     let version = 0;
     let committed = 0;
     let timer: number | undefined;
+    let frame = 0;
     let pending: Promise<void> | undefined;
 
     async function flush(finalize = false): Promise<void> {
@@ -138,6 +93,14 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       window.clearTimeout(timer);
       timer = window.setTimeout(flushInBackground, 360);
     }
+    // Menus and tools read the selection's format on render; one render per frame keeps them current.
+    function refresh() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (alive) setRevision((revision) => revision + 1);
+      });
+    }
     function persistWhenHidden() {
       if (document.visibilityState === "hidden") void flush(true).catch(() => {});
     }
@@ -149,13 +112,19 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     }
 
     flushRef.current = () => flush(true);
-    void Promise.all([engines[kind](), readContent(entry.id)]).then(([module, snapshot]) => {
+    void Promise.all([products[kind](), readContent(entry.id)]).then(async ([product, snapshot]) => {
       if (!alive) return;
-      engine = module.mount(container, entry, snapshot);
-      subscription = engine.api.addEvent(engine.api.Event.CommandExecuted, (event) => {
+      const session: EditorSession = await product.mount(container, entry, snapshot, { locale: getLocale() });
+      if (!alive) {
+        session.dispose();
+        return;
+      }
+      engine = session;
+      subscription = session.api.addEvent(session.api.Event.CommandExecuted, (event) => {
         if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === entry.id)) markDirty();
+        refresh();
       });
-      setSession(engine);
+      setLoaded({ session, product });
       if (!snapshot) markDirty();
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
         if (alive) setActionError(error instanceof Error ? error.message : String(error));
@@ -183,10 +152,18 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       } finally {
         subscription?.dispose();
         window.clearTimeout(timer);
+        cancelAnimationFrame(frame);
         queueMicrotask(() => { active?.dispose(); container.remove(); });
       }
     };
   }, [attempt, kind]);
+
+  // Built once per session: availability depends on which commands the mounted editor registered.
+  const view = useMemo(() => loaded && {
+    menus: loaded.product.menus(loaded.session),
+    tools: loaded.product.toolbar(loaded.session),
+    actions: loaded.product.actions?.(loaded.session) ?? [],
+  }, [loaded]);
 
   function handleError(error: unknown) {
     setActionError(error instanceof Error ? error.message : String(error));
@@ -195,7 +172,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     setActionError("");
     try {
       void Promise.resolve(action()).then((result) => {
-        if (result === false) setActionError("This action is unavailable for the current selection.");
+        if (result === false) setActionError(t("This action is unavailable for the current selection."));
       }).catch(handleError);
     } catch (error) {
       handleError(error);
@@ -209,45 +186,72 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       handleError(error);
     });
   }
-  function exportFile() {
-    if (!session) return;
-    run(async () => {
-      await flushRef.current();
-      download(new Blob([JSON.stringify({ sdk: "1.5.2", kind, name: file.name, data: session.save() }, null, 2)], { type: "application/json" }),
-        `${file.name}.univer.json`);
-    });
+  async function exportFile() {
+    if (!loaded) return;
+    await flushRef.current();
+    download(new Blob([JSON.stringify({ sdk: "1.5.2", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
+      `${file.name}.univer.json`);
+  }
+  /** Saves pending edits, runs `next`, then navigates to the route it returns. */
+  async function leave(next: () => Promise<string> | string) {
+    await flushRef.current();
+    window.location.hash = await next();
   }
 
-  return <main className={`editor-shell editor-${kind}`}>
+  const app: AppActions = {
+    newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId)).id}`),
+    openFiles: () => leave(() => back),
+    makeCopy: () => leave(async () => `#/file/${(await duplicateFile(file.id, `${t("Copy of")} ${file.name}`)).id}`),
+    rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
+    trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
+    download: exportFile,
+    fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
+    setLocale,
+    zoom: (ratio) => { setZoom(ratio); return loaded?.session.zoom(ratio); },
+  };
+  const context: EditorContext | undefined = loaded && {
+    session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), app,
+  };
+  const kindLabel = t(kinds[kind].label);
+
+  return <main ref={shell} className={`editor-shell editor-${kind}`}>
     <header className="editor-header">
-      <a className="editor-back" href={back} aria-label="Back to files" title="Back to files" onClick={(event) => {
+      <a className="editor-back" href={back} aria-label={t("Back to files")} title={t("Back to files")} onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        void flushRef.current().then(() => { window.location.hash = back; }).catch(handleError);
+        void leave(() => back).catch(handleError);
       }}><ArrowLeft size={20}/></a>
       <KindIcon kind={kind} size={23}/>
       <div className="editor-name">
-        <span>{kinds[kind].label}</span>
-        <input aria-label="File name" value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
+        <span>{kindLabel}</span>
+        <input ref={nameInput} aria-label={t("File name")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
           onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
       </div>
-      <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={file.starred ? "Remove star" : "Add star"}
-        aria-label={file.starred ? "Remove star" : "Add star"} aria-pressed={Boolean(file.starred)}
+      <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "Remove star" : "Add star")}
+        aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
         onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}><Star size={18}/></button>
       <div className="editor-header-actions">
-        {session && <span className="save-status" role="status">
-          {saveState === "saved" ? <><Check size={15}/> Saved locally</> : saveState === "saving" ? "Saving…" :
-            <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> Retry save</button>}
+        {loaded && <span className="save-status" role="status">
+          {saveState === "saved" ? <><Check size={15}/> {t("Saved locally")}</> : saveState === "saving" ? t("Saving…") :
+            <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
         </span>}
-        {session?.present && <button className="secondary" onClick={() => run(session.present!)}><Play size={15}/> Present</button>}
-        <button className="secondary editor-download" onMouseDown={(event) => event.preventDefault()} onClick={exportFile} disabled={!session}><ArrowDownToLine size={15}/> Download snapshot</button>
+        {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
+          <button key={action.id} className="secondary" disabled={!action.run} onClick={() => run(() => action.run!(context))}>
+            <action.icon size={15}/> {t(action.label)}
+          </button>)}
+        <button className="secondary editor-download" onMouseDown={(event) => event.preventDefault()} onClick={() => run(exportFile)} disabled={!loaded}>
+          <ArrowDownToLine size={15}/> {t("Download snapshot")}
+        </button>
       </div>
     </header>
-    {session && <Toolbar session={session} run={run}/>}
+    {context && view && <>
+      <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}/>
+      <Toolbar entries={view.tools} context={context} run={run} label={t("Editing toolbar")}/>
+    </>}
     {actionError && <p className="editor-error" role="alert">{actionError}</p>}
-    {initializationError ? <div className="message editor-message" role="alert"><h1>Editor could not load</h1><p>{initializationError}</p>
-      <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>Try again</button>
-    </div> : !session && <div className="message editor-message" role="status">Opening {kinds[kind].label.toLowerCase()}…</div>}
-    <div ref={host} className="univer-host" aria-label={`${kinds[kind].label} canvas`}/>
+    {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
+      <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>
+    </div> : !loaded && <div className="message editor-message" role="status">{t("Opening")} {kindLabel.toLowerCase()}…</div>}
+    <div ref={host} className="univer-host" aria-label={`${kindLabel} canvas`}/>
   </main>;
 }

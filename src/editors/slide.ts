@@ -1,4 +1,4 @@
-import { LocaleType, mergeLocales, Univer } from "@univerjs/core";
+import { mergeLocales, Univer } from "@univerjs/core";
 import { FUniver } from "@univerjs/core/facade";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
 import { createSlideByLayout, SetSlideZoomRatioOperation, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData } from "@univerjs-pro/slides";
@@ -10,12 +10,6 @@ import { UniverDrawingPlugin } from "@univerjs/drawing";
 import { UniverDrawingUIPlugin } from "@univerjs/drawing-ui";
 import { UniverRenderEnginePlugin } from "@univerjs/engine-render";
 import { UniverUIPlugin } from "@univerjs/ui";
-import designLocale from "@univerjs/design/locale/en-US";
-import uiLocale from "@univerjs/ui/locale/en-US";
-import docsLocale from "@univerjs/docs-ui/locale/en-US";
-import drawingLocale from "@univerjs/drawing-ui/locale/en-US";
-import slidesLocale from "@univerjs-pro/slides/locale/en-US";
-import slidesUILocale from "@univerjs-pro/slides-ui/locale/en-US";
 import "@univerjs/design/lib/index.css";
 import "@univerjs/ui/lib/index.css";
 import "@univerjs/docs-ui/lib/index.css";
@@ -23,15 +17,40 @@ import "@univerjs/drawing-ui/lib/index.css";
 import "@univerjs-pro/slides-ui/lib/index.css";
 import "@univerjs-pro/slides/facade";
 import { templateById } from "../templates";
-import type { MountEditor } from "./session";
+import { commandBridge, univerLocale } from "./commands";
+import type { EditorSession, MountEditor } from "./session";
 
-export const mount: MountEditor = (container, file, data) => {
+export { actions, menus, toolbar } from "./slide.menus";
+
+// Each plugin that renders UI text ships its own locale pack; only the active language is loaded.
+const localePacks = {
+  "en-US": () => Promise.all([
+    import("@univerjs/design/locale/en-US"), import("@univerjs/ui/locale/en-US"), import("@univerjs/docs-ui/locale/en-US"),
+    import("@univerjs/drawing-ui/locale/en-US"), import("@univerjs-pro/slides/locale/en-US"), import("@univerjs-pro/slides-ui/locale/en-US"),
+  ]),
+  "zh-CN": () => Promise.all([
+    import("@univerjs/design/locale/zh-CN"), import("@univerjs/ui/locale/zh-CN"), import("@univerjs/docs-ui/locale/zh-CN"),
+    import("@univerjs/drawing-ui/locale/zh-CN"), import("@univerjs-pro/slides/locale/zh-CN"), import("@univerjs-pro/slides-ui/locale/zh-CN"),
+  ]),
+};
+
+export interface SlideSession extends EditorSession {
+  addSlide: () => unknown;
+  addText: () => unknown;
+  addShape: () => unknown;
+  present: () => unknown;
+}
+
+export const mount: MountEditor<SlideSession> = async (container, file, data, { locale }) => {
+  const type = univerLocale(locale);
+  const packs = await localePacks[locale]();
   const univer = new Univer({
-    locale: LocaleType.EN_US,
-    locales: { [LocaleType.EN_US]: mergeLocales(designLocale, uiLocale, docsLocale, drawingLocale, slidesLocale, slidesUILocale) },
+    locale: type,
+    locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
   });
 
   try {
+    // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
     univer.registerPlugin(UniverLicensePlugin, { license: import.meta.env.VITE_UNIVER_LICENSE });
     univer.registerPlugin(UniverRenderEnginePlugin);
     univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
@@ -87,7 +106,8 @@ export const mount: MountEditor = (container, file, data) => {
     }
 
     return {
-      api, save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
+      api, commands: commandBridge(univer),
+      save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
       preview: () => (deck.getSlideByIndex(0)?.getElements().flatMap((element) =>
         "getText" in element ? [element.getText().getPlainText() ?? ""] : []) ?? []).filter(Boolean).join("\n").slice(0, 300),
       zoom: (ratio) => api.executeCommand(SetSlideZoomRatioOperation.id, { unitId: file.id, zoomRatio: ratio }),

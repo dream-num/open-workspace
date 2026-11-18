@@ -1,23 +1,26 @@
 import { NamedStyleType, type IDocumentData } from "@univerjs/core";
-import { SetDocZoomRatioCommand, SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand,
-  SetInlineFormatFontSizeCommand, SetInlineFormatItalicCommand, SetInlineFormatTextColorCommand,
-  SetInlineFormatUnderlineCommand, SetParagraphNamedStyleCommand } from "@univerjs/docs-ui";
+import { SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { UniverDocsCorePreset } from "@univerjs/preset-docs-core";
-import enUS from "@univerjs/preset-docs-core/locales/en-US";
-import { createUniver, LocaleType } from "@univerjs/presets";
+import { createUniver } from "@univerjs/presets";
 import "@univerjs/preset-docs-core/lib/index.css";
 import { templateById } from "../templates";
-import type { MountEditor } from "./session";
+import { commandBridge, univerLocale } from "./commands";
+import type { EditorSession, MountEditor } from "./session";
 
-const formatCommands = {
-  bold: SetInlineFormatBoldCommand, italic: SetInlineFormatItalicCommand, underline: SetInlineFormatUnderlineCommand,
-  font: SetInlineFormatFontFamilyCommand, size: SetInlineFormatFontSizeCommand, color: SetInlineFormatTextColorCommand,
+export { menus, toolbar } from "./doc.menus";
+
+const localePacks = {
+  "en-US": () => import("@univerjs/preset-docs-core/locales/en-US"),
+  "zh-CN": () => import("@univerjs/preset-docs-core/locales/zh-CN"),
 };
 
-export const mount: MountEditor = (container, file, data) => {
+export type DocSession = EditorSession;
+
+export const mount: MountEditor<DocSession> = async (container, file, data, { locale }) => {
+  const type = univerLocale(locale);
   const { univer, univerAPI } = createUniver({
-    locale: LocaleType.EN_US,
-    locales: { [LocaleType.EN_US]: enUS },
+    locale: type,
+    locales: { [type]: (await localePacks[locale]()).default },
     presets: [UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false })],
   });
 
@@ -33,12 +36,11 @@ export const mount: MountEditor = (container, file, data) => {
     }
 
     return {
-      api: univerAPI, save: () => document.save(), dispose: () => univer.dispose(),
+      api: univerAPI, commands: commandBridge(univer),
+      save: () => document.save(), dispose: () => univer.dispose(),
       preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").split("\n")
         .map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n"),
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
-      format: (key, value) => univerAPI.executeCommand(formatCommands[key].id, { value: key === "size" ? Number(value) : value }),
-      paragraph: (style) => univerAPI.executeCommand(SetParagraphNamedStyleCommand.id, { value: Number(style) }),
     };
   } catch (error) {
     univer.dispose();

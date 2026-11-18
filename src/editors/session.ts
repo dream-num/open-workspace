@@ -1,21 +1,81 @@
 import type { FUniver } from "@univerjs/core/facade";
-import type { WorkspaceFile } from "../model";
+import type { Locale } from "../i18n";
+import type { OfficeKind, WorkspaceFile } from "../model";
+import type { MenuGroup } from "../ui/menu";
+import type { ToolEntry } from "../ui/Toolbar";
 
+/** Format at the active cell or cursor, used to reflect state in the toolbar and menus. */
+export interface SelectionFormat {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  font?: string;
+  size?: number;
+  align?: "left" | "center" | "right";
+  wrap?: boolean;
+}
+
+/** Access to the editor's registered commands, so the UI can tell an installed feature from a missing one. */
+export interface CommandBridge {
+  has(id: string): boolean;
+  execute(id: string, params?: object): Promise<boolean>;
+}
+
+/** What every product editor exposes to the application shell. Products extend it with their own Facade roots. */
 export interface EditorSession {
   api: FUniver;
+  commands: CommandBridge;
   save: () => unknown;
   preview: () => string;
   dispose: () => void;
+  /** Commits in-progress input (for example an open text editor) before a snapshot is taken. */
   prepareSave?: () => void;
   zoom: (ratio: number) => unknown;
-  format?: (key: "bold" | "italic" | "underline" | "font" | "size" | "color", value?: string) => unknown;
-  numberFormat?: (pattern: string) => unknown;
-  alignment?: (alignment: "left" | "center" | "right") => unknown;
-  paragraph?: (style: string) => unknown;
-  addSlide?: () => unknown;
-  addText?: () => unknown;
-  addShape?: () => unknown;
-  present?: () => unknown;
+  /** Absent when the product cannot report the selection's format yet. */
+  selectionFormat?: () => SelectionFormat;
 }
 
-export type MountEditor = (container: HTMLElement, file: WorkspaceFile, data: unknown) => EditorSession;
+export interface MountOptions {
+  locale: Locale;
+}
+
+export type MountEditor<S extends EditorSession = EditorSession> =
+  (container: HTMLElement, file: WorkspaceFile, data: unknown, options: MountOptions) => Promise<S>;
+
+/** Application-level actions the menus can trigger; implemented once by the editor shell. */
+export interface AppActions {
+  newFile(kind: OfficeKind): unknown;
+  openFiles(): unknown;
+  makeCopy(): unknown;
+  rename(): void;
+  trash(): unknown;
+  download(): unknown;
+  fullScreen(): unknown;
+  setLocale(locale: Locale): void;
+  zoom(ratio: number): unknown;
+}
+
+/** Passed to every menu and toolbar entry when it runs or reports its state. */
+export interface EditorContext<S extends EditorSession = EditorSession> {
+  session: S;
+  file: WorkspaceFile;
+  kind: OfficeKind;
+  locale: Locale;
+  zoom: number;
+  /** Computed once per render from `session.selectionFormat`. */
+  format: SelectionFormat;
+  app: AppActions;
+}
+
+/**
+ * A product is one module: how to mount its editor, and the menus and tools the shell shows for it.
+ * Adding a product means adding a module and one line in `registry.ts`.
+ */
+export interface ProductModule<S extends EditorSession = EditorSession> {
+  mount: MountEditor<S>;
+  menus: (session: S) => MenuGroup<EditorContext<S>>[];
+  toolbar: (session: S) => ToolEntry<EditorContext<S>>[];
+  /** Prominent actions for the title bar, such as starting a slideshow. */
+  actions?: (session: S) => ToolEntry<EditorContext<S>>[];
+}

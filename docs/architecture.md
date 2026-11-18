@@ -111,8 +111,11 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | --- | --- |
 | [工作区页面](../src/workspace.tsx) | 路由、导航、模板入口、文件列表与文件操作 |
 | [文件模型](../src/model.ts) 和 [本地存储](../src/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
-| [编辑器外壳](../src/editors/editor.tsx) 和 [会话接口](../src/editors/session.ts) | 工具栏、通用操作、保存状态与生命周期。将拆分为 **2.3** 的界面层 |
-| [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | SDK 装配、按产品打开与保存、把界面动作映射到公开能力 |
+| [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏 |
+| [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
+| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、中英文文案 |
+| [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
+| [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | SDK 装配、按产品打开与保存。各自的菜单与工具栏定义在同名的 `.menus.ts` 文件中 |
 | [模板](../src/templates.ts) 和 [现有样式](../src/styles.css) | 模板数据、示例目录、应用视觉样式 |
 
 ### 2.2 Univer 1.5.2 集成
@@ -148,7 +151,7 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | 图标 | 图标注册 | 应用按钮使用 `lucide-react` |
 | 语言 | 语言包与 `setLocale` | 应用文案提供 en-US 和 zh-CN 两套，切换时同步切换 SDK 语言。默认跟随浏览器语言，无法识别时用英文，选择保存在浏览器中。SDK 的中文语言包随编辑器按需加载 |
 
-样式使用 Tailwind CSS v4，只加载 `theme` 和 `utilities`，省略 Preflight 全局重置。Univer 的类名带 `univer-` 前缀、变量带 `--univer-tw-` 前缀，不会与应用侧撞名。[Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight)
+界面层目前用带 `ow-` 前缀的普通 CSS 和 CSS 变量实现，见 [ui.css](../src/ui/ui.css)，不依赖 Tailwind。安装 Tailwind CSS v4 后再决定是否迁移，迁移时只加载 `theme` 和 `utilities`，省略 Preflight 全局重置。Univer 的类名带 `univer-` 前缀、变量带 `--univer-tw-` 前缀，不会与应用侧撞名。[Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight)
 
 **迁移规则。** Tailwind v4 的工具类位于层叠层内，现有 [styles.css](../src/styles.css) 没有分层，未分层规则的优先级高于任何分层规则。迁移时先把旧样式整体放入比 `utilities` 更低的层，再按组件删除旧规则，避免工具类写了不生效。
 

@@ -6,6 +6,7 @@ import { ancestry, formatBytes, formatDate, isOffice, isTrashed, kinds, officeKi
   type Kind, type OfficeKind, type WorkspaceFile } from "./model";
 import { createFile, deleteFile, listFiles, readContent, subscribe, updateFile } from "./storage";
 import { templateById, templates } from "./templates";
+import { useLocale } from "./i18n";
 
 const Editor = lazy(() => import("./editors/editor"));
 const kindIcons = { doc: FileText, sheet: Table2, slide: Presentation, folder: FolderClosed, upload: File };
@@ -145,6 +146,7 @@ function UploadPreview({ file, back }: { file: WorkspaceFile; back: string }) {
 }
 
 export function App() {
+  const locale = useLocale();
   const [route, setRoute] = useState(getRoute);
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [query, setQuery] = useState("");
@@ -260,7 +262,8 @@ export function App() {
     if (!selected || selected.kind === "folder") return <main className="message"><h1>File unavailable</h1><a href="#/files">Back to files</a></main>;
     if (selected.kind === "upload") return <UploadPreview key={selected.id} file={selected} back={back} />;
     if (isOffice(selected.kind)) return <Suspense fallback={<main className="message" role="status">Loading editor…</main>}>
-      <Editor key={selected.id} file={selected} kind={selected.kind} back={back}/>
+      {/* Remounting on a language change lets the editor load the SDK locale pack for that language. */}
+      <Editor key={`${selected.id}:${locale}`} file={selected} kind={selected.kind} back={back}/>
     </Suspense>;
   }
 

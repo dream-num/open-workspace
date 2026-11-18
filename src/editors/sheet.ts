@@ -1,15 +1,29 @@
-import type { IWorkbookData } from "@univerjs/core";
+import { HorizontalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
 import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
-import enUS from "@univerjs/preset-sheets-core/locales/en-US";
-import { createUniver, LocaleType } from "@univerjs/presets";
+import { createUniver } from "@univerjs/presets";
 import "@univerjs/preset-sheets-core/lib/index.css";
 import { templateById } from "../templates";
-import type { MountEditor } from "./session";
+import { commandBridge, univerLocale } from "./commands";
+import type { EditorSession, MountEditor } from "./session";
 
-export const mount: MountEditor = (container, file, data) => {
+export { menus, toolbar } from "./sheet.menus";
+
+const localePacks = {
+  "en-US": () => import("@univerjs/preset-sheets-core/locales/en-US"),
+  "zh-CN": () => import("@univerjs/preset-sheets-core/locales/zh-CN"),
+};
+
+type Workbook = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createWorkbook"]>;
+
+export interface SheetSession extends EditorSession {
+  workbook: Workbook;
+}
+
+export const mount: MountEditor<SheetSession> = async (container, file, data, { locale }) => {
+  const type = univerLocale(locale);
   const { univer, univerAPI } = createUniver({
-    locale: LocaleType.EN_US,
-    locales: { [LocaleType.EN_US]: enUS },
+    locale: type,
+    locales: { [type]: (await localePacks[locale]()).default },
     presets: [UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true })],
   });
 
@@ -24,24 +38,22 @@ export const mount: MountEditor = (container, file, data) => {
     }
 
     return {
-      api: univerAPI, save: () => workbook.save(), dispose: () => univer.dispose(),
+      api: univerAPI, workbook, commands: commandBridge(univer),
+      save: () => workbook.save(), dispose: () => univer.dispose(),
       preview: () => sheet.getRange("A1:E6").getDisplayValues()
         .map((row) => row.map((value) => value.replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t")).join("\n"),
       zoom: (ratio) => workbook.getActiveSheet().zoom(ratio),
-      numberFormat: (pattern) => workbook.getActiveRange()?.setNumberFormat(pattern) ?? false,
-      alignment: (alignment) => workbook.getActiveRange()?.setHorizontalAlignment(alignment === "right" ? "normal" : alignment) ?? false,
-      format: (key, value) => {
-        const range = workbook.getActiveRange();
-        if (!range) return false;
-        const style = range.getCellStyleData();
-        switch (key) {
-          case "bold": return range.setFontWeight(style?.bl ? "normal" : "bold");
-          case "italic": return range.setFontStyle(style?.it ? "normal" : "italic");
-          case "underline": return range.setFontLine(style?.ul?.s ? "none" : "underline");
-          case "font": return range.setFontFamily(value ?? "Arial");
-          case "size": return range.setFontSize(Number(value));
-          case "color": return range.setFontColor(value ?? "#202020");
-        }
+      // Like Google Sheets, the toolbar reflects the active cell rather than scanning the whole selection.
+      selectionFormat: () => {
+        const style = workbook.getActiveRange()?.getCellStyleData();
+        return {
+          bold: Boolean(style?.bl), italic: Boolean(style?.it),
+          underline: Boolean(style?.ul?.s), strikethrough: Boolean(style?.st?.s),
+          font: style?.ff ?? undefined, size: style?.fs ?? undefined,
+          align: style?.ht === HorizontalAlign.CENTER ? "center" : style?.ht === HorizontalAlign.RIGHT ? "right"
+            : style?.ht === HorizontalAlign.LEFT ? "left" : undefined,
+          wrap: style?.tb === WrapStrategy.WRAP,
+        };
       },
     };
   } catch (error) {

@@ -1,0 +1,128 @@
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Italic, List, ListChecks, ListOrdered, Underline } from "lucide-react";
+import { NamedStyleType } from "@univerjs/core";
+import {
+  AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
+  CreateDocTableCommand, DocCopyCommand, DocCutCommand, DocPasteCommand, DocSelectAllCommand, HorizontalLineCommand,
+  OrderListCommand, SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand,
+  SetInlineFormatItalicCommand, SetInlineFormatStrikethroughCommand, SetInlineFormatSubscriptCommand,
+  SetInlineFormatSuperscriptCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand,
+  SetParagraphNamedStyleCommand,
+} from "@univerjs/docs-ui";
+import type { MenuGroup } from "../ui/menu";
+import type { ToolEntry } from "../ui/Toolbar";
+import type { DocSession } from "./doc";
+import type { EditorContext } from "./session";
+import {
+  commandEntry, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, textColors, unavailable,
+  undoRedo, zoomMenu, zoomTool,
+} from "./shared";
+
+// Top-level menus follow Google Docs. The entries are limited to what the installed SDK was checked for;
+// the full item-by-item comparison against Google Docs is the next pass.
+
+type Context = EditorContext<DocSession>;
+
+const styles = [
+  { value: String(NamedStyleType.NORMAL_TEXT), label: "Normal text" }, { value: String(NamedStyleType.TITLE), label: "Title" },
+  { value: String(NamedStyleType.HEADING_1), label: "Heading 1" }, { value: String(NamedStyleType.HEADING_2), label: "Heading 2" },
+  { value: String(NamedStyleType.HEADING_3), label: "Heading 3" },
+];
+const execute = (command: { id: string }, params?: object) => ({ session }: Context) => session.commands.execute(command.id, params);
+
+export function menus(session: DocSession): MenuGroup<Context>[] {
+  const command = (id: string, label: string, target: { id: string }, extra?: Parameters<typeof commandEntry<DocSession>>[4]) =>
+    commandEntry(session, id, label, target, extra);
+
+  return [
+    fileMenu<DocSession>([
+      unavailable("file.download.docx", "Microsoft Word (.docx)", "server"),
+      unavailable("file.download.pdf", "PDF (.pdf)", "server"),
+    ]),
+    { id: "edit", label: "Edit", entries: [
+      ...undoRedo<DocSession>(),
+      "separator",
+      command("edit.cut", "Cut", DocCutCommand, { shortcut: "Mod+X" }),
+      command("edit.copy", "Copy", DocCopyCommand, { shortcut: "Mod+C" }),
+      command("edit.paste", "Paste", DocPasteCommand, { shortcut: "Mod+V" }),
+      "separator",
+      command("edit.select-all", "Select all", DocSelectAllCommand, { shortcut: "Mod+A" }),
+      "separator",
+      unavailable("edit.find", "Find and replace", "plugin", "Mod+Shift+H"),
+    ] },
+    { id: "view", label: "View", entries: [
+      unavailable("view.ruler", "Show ruler", "unsupported"),
+      "separator",
+      zoomMenu<DocSession>(),
+      fullScreen<DocSession>(),
+    ] },
+    { id: "insert", label: "Insert", entries: [
+      unavailable("insert.image", "Image", "plugin"),
+      command("insert.table", "Table (3 × 3)", CreateDocTableCommand, { params: { rowCount: 3, colCount: 3 } }),
+      command("insert.line", "Horizontal line", HorizontalLineCommand),
+      "separator",
+      unavailable("insert.link", "Link", "plugin", "Mod+K"),
+      unavailable("insert.comment", "Comment", "server", "Mod+Alt+M"),
+    ] },
+    { id: "format", label: "Format", entries: [
+      { id: "format.text", label: "Text", children: [
+        command("format.text.bold", "Bold", SetInlineFormatBoldCommand, { shortcut: "Mod+B" }),
+        command("format.text.italic", "Italic", SetInlineFormatItalicCommand, { shortcut: "Mod+I" }),
+        command("format.text.underline", "Underline", SetInlineFormatUnderlineCommand, { shortcut: "Mod+U" }),
+        command("format.text.strikethrough", "Strikethrough", SetInlineFormatStrikethroughCommand, { shortcut: "Mod+Shift+X" }),
+        command("format.text.superscript", "Superscript", SetInlineFormatSuperscriptCommand, { shortcut: "Mod+." }),
+        command("format.text.subscript", "Subscript", SetInlineFormatSubscriptCommand, { shortcut: "Mod+," }),
+      ] },
+      { id: "format.styles", label: "Paragraph styles", children: styles.map(({ value, label }) =>
+        command(`format.styles.${value}`, label, SetParagraphNamedStyleCommand, { params: { value: Number(value) } })) },
+      { id: "format.align", label: "Align & indent", children: [
+        command("format.align.left", "Left", AlignLeftCommand, { shortcut: "Mod+Shift+L" }),
+        command("format.align.center", "Center", AlignCenterCommand, { shortcut: "Mod+Shift+E" }),
+        command("format.align.right", "Right", AlignRightCommand, { shortcut: "Mod+Shift+R" }),
+        command("format.align.justify", "Justified", AlignJustifyCommand, { shortcut: "Mod+Shift+J" }),
+      ] },
+      { id: "format.lists", label: "Bullets & numbering", children: [
+        command("format.lists.ordered", "Numbered list", OrderListCommand, { shortcut: "Mod+Shift+7" }),
+        command("format.lists.bullet", "Bulleted list", BulletListCommand, { shortcut: "Mod+Shift+8" }),
+        command("format.lists.check", "Checklist", CheckListCommand, { shortcut: "Mod+Shift+9" }),
+      ] },
+      "separator",
+      unavailable("format.clear", "Clear formatting", "unsupported", "Mod+\\"),
+    ] },
+    { id: "tools", label: "Tools", entries: [
+      unavailable("tools.spelling", "Spelling", "unsupported"),
+      unavailable("tools.word-count", "Word count", "unsupported", "Mod+Shift+C"),
+    ] },
+    helpMenu<DocSession>(),
+  ];
+}
+
+export function toolbar(): ToolEntry<Context>[] {
+  return [
+    ...historyTools<DocSession>(),
+    "separator",
+    zoomTool<DocSession>(),
+    "separator",
+    { type: "select", id: "tool.style", label: "Paragraph style", placeholder: "Paragraph", options: styles,
+      run: (context, value) => execute(SetParagraphNamedStyleCommand, { value: Number(value) })(context) },
+    "separator",
+    { type: "select", id: "tool.font", label: "Font family", placeholder: "Font", options: fontOptions,
+      run: (context, value) => execute(SetInlineFormatFontFamilyCommand, { value })(context) },
+    { type: "select", id: "tool.size", label: "Font size", placeholder: "Size", options: sizeOptions,
+      run: (context, value) => execute(SetInlineFormatFontSizeCommand, { value: Number(value) })(context) },
+    "separator",
+    { type: "button", id: "tool.bold", label: "Bold", icon: Bold, run: execute(SetInlineFormatBoldCommand) },
+    { type: "button", id: "tool.italic", label: "Italic", icon: Italic, run: execute(SetInlineFormatItalicCommand) },
+    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, run: execute(SetInlineFormatUnderlineCommand) },
+    { type: "select", id: "tool.color", label: "Text color", placeholder: "Color", options: textColors,
+      run: (context, value) => execute(SetInlineFormatTextColorCommand, { value })(context) },
+    "separator",
+    { type: "button", id: "tool.align.left", label: "Align left", icon: AlignLeft, run: execute(AlignLeftCommand) },
+    { type: "button", id: "tool.align.center", label: "Align center", icon: AlignCenter, run: execute(AlignCenterCommand) },
+    { type: "button", id: "tool.align.right", label: "Align right", icon: AlignRight, run: execute(AlignRightCommand) },
+    { type: "button", id: "tool.align.justify", label: "Align justify", icon: AlignJustify, run: execute(AlignJustifyCommand) },
+    "separator",
+    { type: "button", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, run: execute(OrderListCommand) },
+    { type: "button", id: "tool.list.bullet", label: "Bulleted list", icon: List, run: execute(BulletListCommand) },
+    { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, run: execute(CheckListCommand) },
+  ];
+}

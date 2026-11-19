@@ -10,10 +10,10 @@ import { createCoverRenderer, isContentError } from "./renderer.ts";
  */
 export const covers: ServerModule = {
   name: "covers",
-  start({ app, config }) {
+  start({ app, config, allow }) {
     const renderer = createCoverRenderer({ pageRoot: config.renderPage, license: config.browserLicense });
 
-    app.post(routes.cover(":unit"), express.json({ limit: "64mb" }), async (request, response) => {
+    app.post(routes.cover(":unit"), allow("read"), express.json({ limit: "64mb" }), async (request, response) => {
       const unit = request.params.unit as CoverUnit;
       if (!coverUnits.includes(unit)) return void response.status(404).json({ message: `No covers for ${unit} files.` });
       try {
@@ -29,6 +29,25 @@ export const covers: ServerModule = {
     });
 
     return {
+      tools: [{
+        name: "render_first_page",
+        description: "Draws the first page of a spreadsheet, document, presentation, whiteboard or smart table as a PNG, exactly as the editor shows it. Give the content as a Univer snapshot, the JSON that File › Download › Univer snapshot saves.",
+        input: {
+          type: "object",
+          properties: {
+            unit: { type: "string", enum: [...coverUnits], description: "What the content is: sheet, doc, slide, board, or base for a smart table." },
+            content: { type: "object", description: "The Univer snapshot to draw." },
+          },
+          required: ["unit", "content"],
+        },
+        scope: "read",
+        async call({ unit, content }) {
+          if (!coverUnits.includes(unit as CoverUnit)) throw new Error(`unit must be one of ${coverUnits.join(", ")}.`);
+          if (!content || typeof content !== "object") throw new Error("content must be a Univer snapshot.");
+          const image = await renderer.render(unit as CoverUnit, content as Record<string, unknown>);
+          return { image: image.bytes, mimeType: "image/png" };
+        },
+      }],
       status: (): Promise<ModuleStatus["covers"]> => renderer.status(),
       async notes() {
         const { ready, reason } = await renderer.status();

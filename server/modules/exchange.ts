@@ -27,7 +27,7 @@ import type { ServerModule } from "../core/module.ts";
  */
 export const exchange: ServerModule = {
   name: "exchange",
-  async start({ app, http, config, identify }) {
+  async start({ app, http, config, identify, allow }) {
     // These files sit directly in the data directory, where they were before the server had modules.
     await mkdir(config.data, { recursive: true });
     const filename = resolve(config.data, "collaboration.sqlite");
@@ -43,7 +43,9 @@ export const exchange: ServerModule = {
     const exchangeService = new UniverExchangeService({ collabService: service, fileService });
     const transport = createNodeTransport();
     transport.use(async (context, next) => {
-      context.userID = identify().id;
+      const principal = identify();
+      if (!principal) throw new Error("Sign in to use the workspace.");
+      context.userID = principal.user.id;
       await next();
     });
     transport.register(new UniverCollabEndpoint(service));
@@ -54,7 +56,7 @@ export const exchange: ServerModule = {
 
     // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
     // the board's active page becomes one editable slide. It counts against the same export quota.
-    app.post(routes.boardExport, express.json({ limit: "64mb" }), async (request, response) => {
+    app.post(routes.boardExport, allow("read"), express.json({ limit: "64mb" }), async (request, response) => {
       try {
         const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
         response.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));

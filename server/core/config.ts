@@ -10,6 +10,8 @@ export interface Config {
   renderPage: string;
   /** Passed to the render page at start so covers carry no watermark. It is never written into built files. */
   browserLicense: string | undefined;
+  /** How people sign in (server/core/identity.ts). `local` is the one way there is today. */
+  auth: string;
   /** Whether a Univer server license pair is set. The SDK reads the pair itself; it never leaves the server. */
   licensed: boolean;
 }
@@ -21,6 +23,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../dist-render"),
     browserLicense: env.VITE_UNIVER_LICENSE?.trim() || undefined,
+    auth: env.WORKSPACE_AUTH?.trim() || "local",
     licensed: Boolean(env.UNIVER_LICENSE?.trim() && env.UNIVER_LICENSE_KEY?.trim()),
   };
 }

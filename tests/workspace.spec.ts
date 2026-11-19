@@ -570,3 +570,36 @@ test("runs a menu entry from the toolbar's search box and hides the menus", asyn
   await page.keyboard.press("Control+Shift+F");
   await expect(page.getByRole("menubar")).toBeVisible();
 });
+
+test("tells who is asking and serves its modules' tools to MCP clients", async ({ request }) => {
+  const session = await request.get("/workspace-api/session").then((response) => response.json());
+  // A local workspace has no accounts: one person who may do everything, and nothing to sign in with.
+  expect(session.principal).toMatchObject({ user: { id: "local-user" }, kind: "person", scopes: ["read", "write"] });
+  expect(session.methods).toEqual([{ id: "local", kind: "local", name: "Local workspace" }]);
+
+  // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
+  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp";
+  const call = async (method: string, params: object) => (await request.post(endpoint, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
+  })).json();
+  const hello = await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+  expect(hello.result.capabilities.tools).toBeTruthy();
+  const listed = await call("tools/list", {});
+  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status", "render_first_page"]);
+
+  const status = await call("tools/call", { name: "workspace_status", arguments: {} });
+  const modules = JSON.parse(status.result.content[0].text).modules;
+  expect(Object.keys(modules)).toEqual(["exchange", "covers"]);
+  // A tool that cannot do what was asked says why instead of failing the request.
+  const refused = await call("tools/call", { name: "render_first_page", arguments: { unit: "pdf", content: {} } });
+  expect(refused.result).toMatchObject({ isError: true, content: [{ type: "text", text: expect.stringContaining("unit must be one of") }] });
+  expect((await request.get(endpoint)).status()).toBe(405);
+  expect((await request.post(endpoint, { headers: { Host: "elsewhere.example:3010" }, data: {} })).status()).toBe(403);
+
+  test.skip(!modules.covers?.ready, "the workspace server cannot draw pages here");
+  const drawn = await call("tools/call", { name: "render_first_page", arguments: { unit: "sheet", content: {
+    id: "mcp-check", sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Sheet1", cellData: { 0: { 0: { v: "Drawn for a program" } } } } },
+  } } });
+  expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+  expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+});

@@ -140,6 +140,8 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-more, .dr-quick { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 16px; background: transparent; color: var(--dr-ink); }
 .dr-more:hover, .dr-quick:hover { background: var(--dr-state); }
 .dr-item[aria-selected="true"], .dr-item[aria-selected="true"]:hover { background: var(--dr-selected); color: var(--dr-on-selected); }
+/* Where dragged files would land. */
+.dr [data-drop] { background: var(--dr-selected) !important; color: var(--dr-on-selected); outline: 2px solid var(--dr-primary); outline-offset: -2px; }
 .dr-item[aria-selected="true"] :is(.dr-more, .dr-quick, .dr-starred, .dr-mark-folder, td) { color: var(--dr-on-selected); }
 
 /* List */

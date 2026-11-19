@@ -139,6 +139,11 @@ test("previews uploaded files and groups files in projects", async ({ page }) =>
   await expect(page.getByText("No preview available")).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
 
+  // Dragging a file onto a folder moves it there.
+  await cell(page, "archive.bin").dragTo(cell(page, "Operations"));
+  await expect(page.getByRole("status")).toContainText("File moved");
+  await expect(cell(page, "archive.bin")).toHaveCount(0);
+
   // A project is a top-level container next to My files, with its own folders.
   await side(page, "Projects").click();
   await expect(page.getByText("No projects yet")).toBeVisible();

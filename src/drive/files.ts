@@ -63,6 +63,38 @@ export function uploadTone(file: Named) {
   return viewer === "image" || viewer === "video" || viewer === "audio" ? "media" : "plain";
 }
 
+/** A frame from near the start of an uploaded video, as a data URL; `undefined` when the browser cannot play it. */
+export async function videoThumbnail(blob: Blob, width = 416) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.preload = "auto";
+    video.src = url;
+    await new Promise<void>((resolve, reject) => {
+      video.onloadeddata = () => resolve();
+      video.onerror = () => reject(new Error("The video cannot be decoded."));
+      window.setTimeout(() => reject(new Error("The video took too long to load.")), 4000);
+    });
+    // The very first frame is often black, so the picture is taken a little way in.
+    await new Promise<void>((resolve) => {
+      video.onseeked = () => resolve();
+      window.setTimeout(resolve, 1500);
+      video.currentTime = Math.min(1, (video.duration || 0) / 4);
+    });
+    const scale = Math.min(1, width / video.videoWidth);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/webp", 0.72);
+  } catch {
+    return undefined;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** A small picture of an uploaded image for the file grid, as a data URL; `undefined` when the browser cannot decode it. */
 export async function imageThumbnail(blob: Blob, width = 416) {
   try {

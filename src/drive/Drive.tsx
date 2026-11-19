@@ -1,8 +1,8 @@
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download, EllipsisVertical,
   ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, Grip, HardDrive, House, Info, LayoutGrid, List,
   Menu as MenuIcon, Pencil, Plus, RotateCcw, Search, Settings, Star, Trash2, X } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
-  type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { readPreference, usePreference, writePreference } from "../home/preferences";
 import { HelpDialog, SettingsDialog } from "../home/dialogs";
 import { Thumbnail } from "../home/Thumbnail";
@@ -12,7 +12,7 @@ import { ancestry, formatBytes, formatWhen, isContainer, isOffice, isTrashed, ki
 import { serverStatus } from "../server";
 import { download, errorText, FileDialog, filePath, format, ProductIcon, type Action } from "../shell";
 import { createFile, createFromUpload, deleteFile, duplicateFile, readContent, updateFile } from "../storage";
-import { convertsOnUpload, editorsFor, extension, imageThumbnail, uploadIcon, uploadTone, viewerFor } from "./files";
+import { convertsOnUpload, editorsFor, extension, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "./files";
 import "./drive.css";
 
 /** The pages of Drive that list files. `folder` and `project` show what one container holds. */
@@ -28,6 +28,8 @@ const navigation = [
 ] as const;
 
 const DAY = 86_400_000;
+/** The data type of a drag that carries files of this workspace, as opposed to files from the desktop. */
+const DRAG_TYPE = "application/x-open-workspace-files";
 /** The small filled triangle the reference product puts on its dropdown buttons. */
 const Caret = () => <svg className="dr-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg>;
 type T = (text: string) => string;
@@ -296,8 +298,11 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
       const target = folders.get(location)!;
       const editor = convert ? convertsOnUpload(blob.name) : undefined;
       if (editor) await createFile(editor, target, { name: blob.name.replace(/\.[^.]+$/, "") || blob.name, blob, importName: blob.name });
-      else await createFile("upload", target, { name: blob.name, blob,
-        preview: viewerFor({ name: blob.name, mediaType: blob.type }) === "image" ? await imageThumbnail(blob) : undefined });
+      else {
+        const viewer = viewerFor({ name: blob.name, mediaType: blob.type });
+        await createFile("upload", target, { name: blob.name, blob,
+          preview: viewer === "image" ? await imageThumbnail(blob) : viewer === "video" ? await videoThumbnail(blob) : undefined });
+      }
     }
   }
   function receive(list: FileList | null, folder = false) {
@@ -363,6 +368,34 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
     }
   }
   const startMove = (targets: WorkspaceFile[]) => { moving.current = targets; setAction({ type: "move", files: targets }); };
+
+  /* ---- dragging files onto a folder, a project or a place in the side column ---- */
+  const [dropOn, setDropOn] = useState<string>();
+  /** Makes an element accept dragged files and move them into `destination`; `null` is the top of My files. */
+  const dropTarget = (key: string, destination: string | null) => ({
+    onDragOver: (event: ReactDragEvent) => {
+      if (!event.dataTransfer.types.includes(DRAG_TYPE)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = "move";
+      if (dropOn !== key) setDropOn(key);
+    },
+    onDragLeave: () => setDropOn((current) => current === key ? undefined : current),
+    onDrop: (event: ReactDragEvent) => {
+      const ids: string[] = JSON.parse(event.dataTransfer.getData(DRAG_TYPE) || "[]");
+      event.preventDefault();
+      event.stopPropagation();
+      setDropOn(undefined);
+      // A project stays at the top level, and dropping something where it already is does nothing.
+      const moved = files.filter((file) => ids.includes(file.id) && file.id !== destination && file.kind !== "project" && file.parentId !== destination);
+      if (!moved.length) return;
+      setSelection([]);
+      const origins = new Map(moved.map((file) => [file.id, file.parentId]));
+      void perform(async () => { for (const file of moved) await updateFile(file.id, { parentId: destination }); },
+        moved.length === 1 ? t("File moved") : t("{0} items moved").replace("{0}", String(moved.length)),
+        async () => { for (const file of moved) await updateFile(file.id, { parentId: origins.get(file.id) ?? null }); });
+    },
+  });
 
   /* ---- menus ---- */
   function fileEntries(targets: WorkspaceFile[]): Entry[] {
@@ -478,6 +511,15 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
     onDoubleClick: (event: ReactMouseEvent) => { if (!(event.target as HTMLElement).closest("button") && !trash) open(file); },
     onContextMenu: (event: ReactMouseEvent) => contextMenu(event, file),
     onKeyDown: (event: ReactKeyboardEvent) => itemKeys(event, file),
+    // Dragging an item carries the whole selection when the item is part of it.
+    draggable: !trash,
+    onDragStart: (event: ReactDragEvent) => {
+      const dragged = selection.includes(file.id) ? picked : [file];
+      event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dragged.map((entry) => entry.id)));
+      event.dataTransfer.effectAllowed = "move";
+    },
+    ...(isContainer(file.kind) && !trash ? dropTarget(file.id, file.id) : {}),
+    "data-drop": dropOn === file.id || undefined,
   });
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "You opened" : "You modified")} • ${formatWhen(activity(file), locale)}`;
   const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t("My files");
@@ -605,10 +647,14 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
                 {/* The expander sits over the left edge of the link, as the tree arrows of the reference product do. */}
                 {tree && <button type="button" className="dr-expander" aria-label={t(collapsed ? "Expand" : "Collapse")}
                   aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14}/></button>}
-                <a href={`#/${target}`} aria-current={current ? "page" : undefined}><i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
+                <a href={`#/${target}`} aria-current={current ? "page" : undefined}
+                  {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
+                  <i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
               </div>
               {target === "projects" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
-                aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}><i/><FolderKanban size={20}/><span>{entry.name}</span></a>)}
+                aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}
+                {...dropTarget(`nav:${entry.id}`, entry.id)} data-drop={dropOn === `nav:${entry.id}` || undefined}>
+                <i/><FolderKanban size={20}/><span>{entry.name}</span></a>)}
             </Fragment>;
           })}
         </div>)}
@@ -627,8 +673,10 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
       onClick={(event) => { if (!(event.target as HTMLElement).closest(".dr-item, button, a, input, .dr-menu-layer")) setSelection([]); }}>
       <div className="dr-head">
         {here && !searching ? <nav className="dr-crumbs" aria-label={t("Folder")}>
-          <a href={project ? "#/projects" : "#/files"}>{t(project ? "Projects" : "My files")}</a>
-          {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24}/><a href={filePath(parent)}>{parent.name}</a></Fragment>)}
+          <a href={project ? "#/projects" : "#/files"} {...(project ? {} : dropTarget("crumb:root", null))}
+            data-drop={dropOn === "crumb:root" || undefined}>{t(project ? "Projects" : "My files")}</a>
+          {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24}/>
+            <a href={filePath(parent)} {...dropTarget(`crumb:${parent.id}`, parent.id)} data-drop={dropOn === `crumb:${parent.id}` || undefined}>{parent.name}</a></Fragment>)}
           <ChevronRight size={24}/><h1>{here.name}</h1>
         </nav> : <h1>{title}</h1>}
         {!home && !missing && page !== "storage" && viewToggle}

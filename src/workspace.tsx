@@ -1,5 +1,5 @@
-import { ArrowDownToLine, ArrowLeft, ArrowUpRight, Check, ChevronRight, Clock3, Ellipsis,
-  File, FileText, Folder, FolderClosed, FolderInput, Grid2X2, HardDrive, House, LayoutGrid, List,
+import { ArrowDownToLine, ArrowLeft, ArrowUpRight, Check, ChevronRight, Clock3, Database, Ellipsis,
+  File, FileText, FileType, Shapes, Folder, FolderClosed, FolderInput, Grid2X2, HardDrive, House, LayoutGrid, List,
   Menu, Pencil, Plus, Presentation, Search, Star, Table2, Trash2, Upload, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ancestry, formatBytes, formatDate, isOffice, isTrashed, kinds, officeKinds,
@@ -9,7 +9,11 @@ import { templateById, templates } from "./templates";
 import { useLocale } from "./i18n";
 
 const Editor = lazy(() => import("./editors/editor"));
-const kindIcons = { doc: FileText, sheet: Table2, slide: Presentation, folder: FolderClosed, upload: File };
+const kindIcons = { doc: FileText, sheet: Table2, slide: Presentation, base: Database, board: Shapes, pdf: FileType, folder: FolderClosed, upload: File };
+const quickHints: Record<OfficeKind, string> = {
+  doc: "Write and format", sheet: "Organize and calculate", slide: "Design and present",
+  base: "Track records and views", board: "Sketch and brainstorm", pdf: "Annotate and assemble",
+};
 const sections = [
   { path: "/", name: "Home", icon: House },
   { path: "/files", name: "My files", icon: FolderClosed },
@@ -53,8 +57,9 @@ function Popover({ icon, label, children, className }: {
 
 function FileArt({ kind, templateId, title, preview }: { kind: Kind; templateId?: string; title: string; preview?: string }) {
   const template = templateById(templateId);
-  if (kind === "folder" || kind === "upload") {
-    const Illustration = kind === "folder" ? Folder : File;
+  // Base, Board and PDF have no miniature preview yet; they show their product icon instead.
+  if (kind !== "doc" && kind !== "sheet" && kind !== "slide") {
+    const Illustration = kind === "folder" ? Folder : kindIcons[kind];
     return <div className={`file-art art-${kind}`} aria-hidden><Illustration size={49} strokeWidth={1.2}/></div>;
   }
   return <div className={`file-art art-${kind} art-${template?.style ?? "fern"}`} aria-hidden>
@@ -333,7 +338,7 @@ export function App() {
           <section className="quick-start" aria-labelledby="quick-title">
             <h2 id="quick-title">Quick start</h2>
             <div className="quick-grid">{officeKinds.map((kind) => <button key={kind} className={`quick-card quick-${kind}`} onClick={() => void create(kind)}>
-              <KindIcon kind={kind} size={22}/><span><strong>New {kinds[kind].label.toLowerCase()}</strong><small>{kind === "doc" ? "Write and format" : kind === "sheet" ? "Organize and calculate" : "Design and present"}</small></span><ArrowUpRight size={18}/>
+              <KindIcon kind={kind} size={22}/><span><strong>New {kinds[kind].label.toLowerCase()}</strong><small>{quickHints[kind]}</small></span><ArrowUpRight size={18}/>
             </button>)}</div>
           </section>
         </>}

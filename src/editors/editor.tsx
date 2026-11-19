@@ -252,7 +252,8 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         </button>
       </div>
     </header>
-    {context && view && <Toolbar entries={view.tools} context={context} run={run} label={t("Editing toolbar")}/>}
+    {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
+    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} context={context} run={run} label={t("Editing toolbar")}/>}
     {actionError && <p className="editor-error" role="alert">{actionError}</p>}
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>

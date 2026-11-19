@@ -1,4 +1,4 @@
-export const officeKinds = ["doc", "sheet", "slide"] as const;
+export const officeKinds = ["doc", "sheet", "slide", "base", "board", "pdf"] as const;
 export type OfficeKind = (typeof officeKinds)[number];
 export type Kind = OfficeKind | "folder" | "upload";
 
@@ -6,6 +6,9 @@ export const kinds = {
   doc: { label: "Document", plural: "Documents", title: "Untitled document", color: "#466ca9" },
   sheet: { label: "Spreadsheet", plural: "Spreadsheets", title: "Untitled spreadsheet", color: "#41816a" },
   slide: { label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#af722f" },
+  base: { label: "Base", plural: "Bases", title: "Untitled base", color: "#9334e6" },
+  board: { label: "Board", plural: "Boards", title: "Untitled board", color: "#e8710a" },
+  pdf: { label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025" },
   folder: { label: "Folder", plural: "Folders", title: "Untitled folder", color: "#826429" },
   upload: { label: "File", plural: "Uploads", title: "Untitled file", color: "#6e617f" },
 } as const;

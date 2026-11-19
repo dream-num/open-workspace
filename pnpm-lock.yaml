@@ -14,9 +14,81 @@ importers:
       '@fontsource-variable/manrope':
         specifier: 5.2.8
         version: 5.2.8
+      '@univerjs-pro/bases':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/bases-dashboard':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)
+      '@univerjs-pro/bases-dashboard-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/bases-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-chart':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-chart-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-mind':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-mind-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-table':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-table-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs-pro/boards-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/chart-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-latex':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-latex-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-chart':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-formula':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/ink':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/ink-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
       '@univerjs-pro/license':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/pdfs':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)
+      '@univerjs-pro/pdfs-editor':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/pdfs-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
       '@univerjs-pro/slides':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -41,10 +113,16 @@ importers:
       '@univerjs/drawing-ui':
         specifier: 1.5.2
         version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-formula':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/engine-render':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/preset-docs-core':
+        specifier: 1.5.2
+        version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/preset-docs-hyper-link':
         specifier: 1.5.2
         version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/preset-sheets-core':
@@ -53,6 +131,15 @@ importers:
       '@univerjs/presets':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol':
+        specifier: 1.5.2
+        version: 1.5.2
+      '@univerjs/rpc':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/themes':
+        specifier: 1.5.2
+        version: 1.5.2
       '@univerjs/ui':
         specifier: 1.5.2
         version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
@@ -75,6 +162,9 @@ importers:
       '@playwright/test':
         specifier: 1.58.2
         version: 1.58.2
+      '@tailwindcss/vite':
+        specifier: ^4.3.5
+        version: 4.3.5(vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0))
       '@types/react':
         specifier: ^19.2.0
         version: 19.3.0
@@ -83,13 +173,16 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       '@vitejs/plugin-react':
         specifier: ^5.1.4
-        version: 5.2.0(vite@7.3.8(@types/node@26.6.6))
+        version: 5.2.0(vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0))
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
       typescript:
         specifier: ~5.9.3
         version: 5.9.3
       vite:
         specifier: ^7.3.1
-        version: 7.3.8(@types/node@26.6.6)
+        version: 7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)
 
 packages:
 
@@ -895,6 +988,99 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@tailwindcss/node@4.3.5':
+    resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
+
+  '@tailwindcss/oxide-android-arm64@4.3.5':
+    resolution: {integrity: sha512-Se0z5xMqcSQanJD1IYmO0cGpK3iv0fp3ZsIT7xRJZ1Da5PghvNoc46zz4jIQn+aan3dV9T8AermFNN9QPmsh0Q==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [android]
+
+  '@tailwindcss/oxide-darwin-arm64@4.3.5':
+    resolution: {integrity: sha512-UPrgTDuUbvmqGMZuCnmI3FKee/tYKzKdp00/kuB4oSGB213VYg8QTdF7lVhnPoBXq/mIfJ+ILoBFqNOboWcMwQ==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@tailwindcss/oxide-darwin-x64@4.3.5':
+    resolution: {integrity: sha512-E+p7HEtjI0b8D7kbbWxH067cGui6d4c79COGko9fAPVE3rwc1E7ld2HFCbaG86AOGWS5VKQYqZOaf38ya4uxTQ==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@tailwindcss/oxide-freebsd-x64@4.3.5':
+    resolution: {integrity: sha512-yWEWcWyAG7rWOcTpJTjdhQ3pcaFY2h+0bqTRfgU3G2fz87ZU3AKdvdZKhslD+kyHnjBUWKvNdRYwIYC5dI1tIg==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@tailwindcss/oxide-linux-arm-gnueabihf@4.3.5':
+    resolution: {integrity: sha512-WmeVjtJhZlr+smpqcdR2kQkkn6arHIJnUIBxTO2EJcTLGY1ecVXNo2hbSn8xc0IH2aEtys936iMWKGyj0GaKnA==}
+    engines: {node: '>= 20'}
+    cpu: [arm]
+    os: [linux]
+
+  '@tailwindcss/oxide-linux-arm64-gnu@4.3.5':
+    resolution: {integrity: sha512-DTCSyucc6ShMp1QMqV5R94Z7xlgNgUzkGmFF1rL5HH2Qjy4eSmEqy+YLGkqqYvWa4sILtgrBt1JjRKbneQtiFQ==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tailwindcss/oxide-linux-arm64-musl@4.3.5':
+    resolution: {integrity: sha512-H9lsvO4x9E4nE4Hi8h7NHHw0O/kcVSu+iOyFHNGdYzazGgDjFHZbE6S3hQ8kMcbNXSBlMdNi67LV5EVqtpaJtw==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@tailwindcss/oxide-linux-x64-gnu@4.3.5':
+    resolution: {integrity: sha512-4uxQvtBvPuIdl13WfUBj9xMZHH14PtHZ8OZdtLmdyDtG66sCa1t599NZT+jagkUzRtWhuul1qRZQ1nAJscXN5g==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tailwindcss/oxide-linux-x64-musl@4.3.5':
+    resolution: {integrity: sha512-0JQAzs7jwbA7O6+z/adU+Jk3AXwsu3npAhtr5escXS7TqEqWcaDV7qHuI+0Vy/KQRuVGnLQREcSJWYauyV3oqg==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@tailwindcss/oxide-wasm32-wasi@4.3.5':
+    resolution: {integrity: sha512-OJhFmlEfdzMr+avACdi40RPtnkW0B6hXyxL/8r+tnEHBWZji36CYRjEXrrvgBmaYsD3oEOBqwYFRKsYvzFe7Bw==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+    bundledDependencies:
+      - '@napi-rs/wasm-runtime'
+      - '@emnapi/core'
+      - '@emnapi/runtime'
+      - '@tybys/wasm-util'
+      - '@emnapi/wasi-threads'
+      - tslib
+
+  '@tailwindcss/oxide-win32-arm64-msvc@4.3.5':
+    resolution: {integrity: sha512-9o8jgthi+QE5eandnboiJT64VQfnIArfZzSTdgbhEK5aafdiu2jTW9Honi/mwYHxBZuH1vAC57IFyrh+0iK5Gg==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@tailwindcss/oxide-win32-x64-msvc@4.3.5':
+    resolution: {integrity: sha512-XiKFfIy1RWe7qK4WqByxNW7Oz1/nkOy8o/BWhHminyV1PmpUd8Eedj5v2A8h2kpqeVlz6xRnwk9Fr/ZXNLcZfg==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [win32]
+
+  '@tailwindcss/oxide@4.3.5':
+    resolution: {integrity: sha512-PynqGLZsZvwM9tqD/CUxkOIfyd6K5elZ2MooauzJryP/UqXYgi3yYbtt3N0Xe+MHV/eFKPFQCEfIKAqlAS1CBg==}
+    engines: {node: '>= 20'}
+
+  '@tailwindcss/vite@4.3.5':
+    resolution: {integrity: sha512-BCNiY0a1ZjdOHVqw7kyb7U72BwfMF3dfUuN+tQsLWky/J5JOI/r7abibglXfygrZhVO/3u3V+E25kkKTeMkXaQ==}
+    peerDependencies:
+      vite: ^5.2.0 || ^6 || ^7 || ^8
+
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
 
@@ -921,6 +1107,16 @@ packages:
   '@types/react@19.3.0':
     resolution: {integrity: sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==}
 
+  '@univerjs-pro/bases-dashboard-ui@1.5.2':
+    resolution: {integrity: sha512-K+KZ/2PaEq5Stq7u5oR94DFL2tdypuWsOMJArOH/4nbVazEZuDMmYs/Z5m4s3+Io0STyxBBNDfri52LsKudSUg==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      react-dom: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/bases-dashboard@1.5.2':
+    resolution: {integrity: sha512-uuzwtKZl2jGhSx1SdBZTChE1Isw7Z6/Aefe7NPupXY4Gyyc8fFzfx/90qDPfOtcYqVTU4eo8mPduoM8rwppk7w==}
+
   '@univerjs-pro/bases-ui@1.5.2':
     resolution: {integrity: sha512-Vc263iKUJ1DJwOIkXmIVkaD+lOZqVojGzpW0gjiy5CFC8IIczndJAkql9T2UrZ0iD248ziLfsEOjfeWRbXuSDA==}
     peerDependencies:
@@ -931,11 +1127,40 @@ packages:
   '@univerjs-pro/bases@1.5.2':
     resolution: {integrity: sha512-09Ex783AFYheIRWs1lfMz2HMdzJZh/YOTVe0iyXy7WHdx61C/ifb+sowA8PIc+tn06wn52hXbrpWDAJ+W9xj9Q==}
 
+  '@univerjs-pro/boards-chart-ui@1.5.2':
+    resolution: {integrity: sha512-8ib+QNWbelQgq3aKBJoLk2ZIJ/LqY8kUASO50zLElVadD6+HiPUw8PYr/MYN2wC0x5BLJY9TIl+Y5ShfRXzl0Q==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/boards-chart@1.5.2':
+    resolution: {integrity: sha512-wPCnmtk8yit7zRORHMMBqSJY/Hq/e8v6PWlFCm+MGbSVc3sogxr0uU569jdVyYxJm9YNDNhjySjnNXKNxsR9aQ==}
+    peerDependencies:
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/boards-mind-ui@1.5.2':
+    resolution: {integrity: sha512-4PXhmJ+hlDZlVvwK3VsEVhV0PaPlikOX7LwpoVM/CPxWXGkNXJyYQ/D2daA7K2YRE5wdxbb3hBU+z8fEiSs2cg==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
   '@univerjs-pro/boards-mind@1.5.2':
     resolution: {integrity: sha512-nANsRI+IerdCg4NwQOnhzbTgIrfh4OuHKfWc/f11Aqnmo3suq8qcQuERGCQh0TwhZSDGQSp48T4ltJQUzy4NEQ==}
 
+  '@univerjs-pro/boards-table-ui@1.5.2':
+    resolution: {integrity: sha512-VdjUFoq2IRhmC5mqEHYZkFVSMvt3+ORopHoFmZDMzxdmUKXJMiwXUcS9IK4UczTWWVkUdAiaODYvexejlV3Sjw==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+
   '@univerjs-pro/boards-table@1.5.2':
     resolution: {integrity: sha512-astBh6cTZ3hm4Vm9i/9aGnFcUQjmCISUzZ0Wr/A/jUl/nwigo9QeJ3crSLYyR3QX6CqP6w9Pkx6TBCxToITUgw==}
+
+  '@univerjs-pro/boards-ui@1.5.2':
+    resolution: {integrity: sha512-9YO32fokWpY9NeUgkuDjhfJgwW0x6gmGNT92ZtflKst2bBTiiLGE8qOskWCiqXrFfE2DXXLmWL7kNYWjNqhf9g==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      react-dom: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
 
   '@univerjs-pro/boards@1.5.2':
     resolution: {integrity: sha512-90DoOIPkvj/ngkRxWRKa+NdXrssZ9x7xQJHVgdunr52h/SRmY3CKRMGGGOW06hKDwj8uXL/pW4OscXil+y3fPg==}
@@ -947,6 +1172,12 @@ packages:
     peerDependencies:
       rxjs: '>=7.0.0'
 
+  '@univerjs-pro/chart-ui@1.5.2':
+    resolution: {integrity: sha512-4MD9qX7jJ7sJP9+eWIYiYwdMXi3sizVPXUrKjRnLibR8ljknyOAS1z0Dij1OUzTQbpT8/sC5ghi+9NjzI3GCPw==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
   '@univerjs-pro/collaboration-client@1.5.2':
     resolution: {integrity: sha512-yJj/YRbd0gJhnNomBXAtRvvNMDpbEeYJtsXvD4cT79AMNyj2MxGONlCBYZMpX4dZhd4LrSUy+VzDC02f9CxCHg==}
     peerDependencies:
@@ -954,6 +1185,22 @@ packages:
 
   '@univerjs-pro/collaboration@1.5.2':
     resolution: {integrity: sha512-AlnUcJ7Wd6lJLKYad1iDiRVDhEQM6ipUqub5k5Srmf1XA9R902WVHt2DWS2EEsKQ+cD1FJ7MoPkOV/472fk4jg==}
+    peerDependencies:
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/docs-latex-ui@1.5.2':
+    resolution: {integrity: sha512-pobqTPEDvaNqVFv66kXteDP3kNGlJWz0srHkIFP3mYvRdUN+1q/ncl5+Fuk4puA5y+5tY3WTREo0a/Qp7xCljw==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/docs-latex@1.5.2':
+    resolution: {integrity: sha512-EGt83ggtfzs0vjn8d0eE/lRcaaEOPLduA92GW3aPOy85TfqqyadiwjptCiX/9JsJu8h13X/GXNIvG3qTXLQTAg==}
+    peerDependencies:
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/docs-table@1.5.2':
+    resolution: {integrity: sha512-3gBvJ1yOMMB9zVkzzb9XmKn1EkLYt9hDgiwZqmrEoPXOLiXEpwMfW6SLvgKYTIY2cXFfDZ6hM9LIBZPB7+5HLA==}
     peerDependencies:
       rxjs: '>=7.0.0'
 
@@ -982,12 +1229,27 @@ packages:
   '@univerjs-pro/engine-shape@1.5.2':
     resolution: {integrity: sha512-Or3wepyeliwjpVrYlcJB0qgUMFwng1yR9jSTRQMKbBeLU9KQA26J0RDyrLS+h/TeZ7dhViR/+SCrn7t5Kw7z/g==}
 
+  '@univerjs-pro/ink-ui@1.5.2':
+    resolution: {integrity: sha512-V5tRTnfigLJG2vpVXSpNKv0Cciyx6FxkuHV+Y+cYJ2qPyBqRumxwOKO5ttx8IvQ7W0+95SfKNXbGaryqbmXnlQ==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
   '@univerjs-pro/ink@1.5.2':
     resolution: {integrity: sha512-MJl8Sifzn7JZ9PttGPRoX2MZKoBVXKdMZVhBpgpyqZEGOEacLWLOdITau4CkPawBl1p5OIsnCTGi+zV1r6Qrtw==}
 
   '@univerjs-pro/license@1.5.2':
     resolution: {integrity: sha512-8JfQPKn72XJ6S2nT9f++Qj/Fef7H9SCYVVqhnG9gKb+O4gCBvUamZROjhidzn2n9WJecT4Uj7IuMW+UQGd33rg==}
     peerDependencies:
+      rxjs: '>=7.0.0'
+
+  '@univerjs-pro/pdfs-editor@1.5.2':
+    resolution: {integrity: sha512-VXLlfn6hIDt2hYzBT9OYDOjlU8eluWZlRxQhIzi6Vk1Guw8B6NKGvNqdN0M1kt+lbE9mLbTXM+0l9cDqVtuJkg==}
+
+  '@univerjs-pro/pdfs-ui@1.5.2':
+    resolution: {integrity: sha512-Hc4V2i40aDICqnyjG4JYrkkm6nykp+lN1u38jfeaXiuAYNI6XW97o1ahvB7wZTTOUAYQw3JSnboBqTHYNXeyoA==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
       rxjs: '>=7.0.0'
 
   '@univerjs-pro/pdfs@1.5.2':
@@ -1051,6 +1313,12 @@ packages:
     peerDependencies:
       rxjs: '>=7.0.0'
 
+  '@univerjs-pro/slides-table-ui@1.5.2':
+    resolution: {integrity: sha512-CwSICKspWSIt7vMiKcSqCOuJYt7QzM/VngA77cLS/9dgbHgsJkRLTJYjyQ4nM7y8+oT3Xb91hKX7kBWnHWq3Lw==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      react-dom: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+
   '@univerjs-pro/slides-table@1.5.2':
     resolution: {integrity: sha512-QubX/E7eIHtnBa3A9U2hJqJia/io0K0RMHPB+MIZym+JDs3APueOwTIXcU4MpoBQnYEByvK2qoRoLg2kmj765w==}
 
@@ -1081,6 +1349,15 @@ packages:
     peerDependencies:
       react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
       react-dom: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+
+  '@univerjs/docs-hyper-link-ui@1.5.2':
+    resolution: {integrity: sha512-ToNplKsfgInxGuhiRntw8VcJsut7BdTS1KbohsIMchkTD9AqZRJqUKS6iqkvvOmIRcsgwJw83KbwuHp4Ax8QIg==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
+  '@univerjs/docs-hyper-link@1.5.2':
+    resolution: {integrity: sha512-2MImXSyBecta2oRlI7QwdDvgs3sczw6qEKu3YJKv0B52T+NMeyE7x0iK1kDFQ2lnZW90aBRFP91RYB5Yu45+5Q==}
 
   '@univerjs/docs-ui@1.5.2':
     resolution: {integrity: sha512-k2G/ohaKWTsHmOzmwRiCCYZ27QSiyzO61/Jzrs+irN+ReGMgiKTr3E/WiN17U4RqehbpYq1XrHcIvYqIl8W9aw==}
@@ -1127,6 +1404,13 @@ packages:
 
   '@univerjs/preset-docs-core@1.5.2':
     resolution: {integrity: sha512-0PwcyHZIG130daWhVefqbFWiqLujkNSQPR6OuVvyEs5wmzP1VlsP5dPkSSz63AdakTHhzvytGSs4KiDFiBc7Hg==}
+    peerDependencies:
+      react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      react-dom: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
+      rxjs: '>=7.0.0'
+
+  '@univerjs/preset-docs-hyper-link@1.5.2':
+    resolution: {integrity: sha512-dxRswDfK5ghv8IkAgc+GHKeHz5o9P31BASN4oaXdPn2aE3llI4QBRW3jQBYM3fkUzsaycqyVClMrL47lAe4aTA==}
     peerDependencies:
       react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
       react-dom: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
@@ -1317,6 +1601,10 @@ packages:
   decimal.js@10.6.0:
     resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
 
+  detect-libc@2.1.2:
+    resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
+    engines: {node: '>=8'}
+
   detect-node-es@1.1.0:
     resolution: {integrity: sha512-ypdmJU/TbBby2Dxibuv7ZLW3Bs1QEmM7nHjEANfohJLvE0XVujisn1qPJcZxg+qDucsr+bP6fLD1rPS3AhJ7EQ==}
 
@@ -1325,6 +1613,10 @@ packages:
 
   emoji-regex@8.0.0:
     resolution: {integrity: sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==}
+
+  enhanced-resolve@5.27.0:
+    resolution: {integrity: sha512-Do6BB2xzlcc/odFg+XEYyneAx4T/WfywO71yw9ePS2tVfRsf7JVR4mUeELadIeHzixkzbG5DpluiEFPi2WGfYQ==}
+    engines: {node: '>=10.13.0'}
 
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
@@ -1372,12 +1664,19 @@ packages:
     resolution: {integrity: sha512-FJhYRoDaiatfEkUK8HKlicmu/3SGFD51q3itKDGoSTysQJBnfOcxU5GxnhE1E6soB76MbT0MBtnKJuXyAx+96Q==}
     engines: {node: '>=6'}
 
+  graceful-fs@4.2.12:
+    resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
+
   idb@8.0.3:
     resolution: {integrity: sha512-LtwtVyVYO5BqRvcsKuB2iUMnHwPVByPCXFXOpuU96IZPPoPN6xjOGxZQ74pgSVVLQWtUOYgyeL4GE98BY5D3wg==}
 
   is-fullwidth-code-point@3.0.0:
     resolution: {integrity: sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==}
     engines: {node: '>=8'}
+
+  jiti@2.7.0:
+    resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
+    hasBin: true
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -1395,6 +1694,80 @@ packages:
   kdbush@4.1.0:
     resolution: {integrity: sha512-e9vurzrXJQrFX6ckpHP3bvj5l+9CnYzkxDNnNQ1h2QTqdWsUAJgXiKdGNcOa1EY85dU8KbQ+z/FdQdB7P+9yfQ==}
 
+  lightningcss-android-arm64@1.33.0:
+    resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [android]
+
+  lightningcss-darwin-arm64@1.33.0:
+    resolution: {integrity: sha512-Sciaz8eenNTKn9b3t7+xr0ipTp9YxKQY4npwQ3mrRuL0BAVHBLyZxofhaKBAVtzmtRZ/zTyo0/to4B1uWG/Djg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  lightningcss-darwin-x64@1.33.0:
+    resolution: {integrity: sha512-Z5UPAxzrjlWNNyGy6i65cJzzvgJ5D3T6wMvs+gWpY9d7qRhANrxqAp6LhxIgZhWEw18RfJTGcRxjuLIBr+m8XQ==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [darwin]
+
+  lightningcss-freebsd-x64@1.33.0:
+    resolution: {integrity: sha512-QQM/Ti/hQajJwCY+RiWuCZ9sdtI/XQk7nDK5vC8kkdwixezOlDgvDx7+RT+QjK6FcFT4MpsuoBnHIo/O3StRRg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [freebsd]
+
+  lightningcss-linux-arm-gnueabihf@1.33.0:
+    resolution: {integrity: sha512-N7FVBe6iS24MlM6R/4RBTxGhQheZGs7tiQ9U32UtF75NzP5Q7xWPRqLBCKxlRQRk3rY1jCIPLzx7WzOhuUIRLQ==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm]
+    os: [linux]
+
+  lightningcss-linux-arm64-gnu@1.33.0:
+    resolution: {integrity: sha512-j2v/itmy4HlNxlc6voKXYgBqNi0Ng2LShg4z7GufpEgs05P+2suBVyi9I6YHq5uoVFx9ETin3eCEhLVyXGQnKg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  lightningcss-linux-arm64-musl@1.33.0:
+    resolution: {integrity: sha512-yiO5ROMuYQgXbC60yjZU5CYSFZGKXL0HFATXt9mHJn1+zW55oCtMI9NfcVhYLMFDL7gV7oBPon/EmMMGg2OvtQ==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  lightningcss-linux-x64-gnu@1.33.0:
+    resolution: {integrity: sha512-ar+Ju7LmcN0Jo4FpL4hpFybwNG9/3A/Br5KW2n2jyODg3MEZXaDYADdemoNS+BDNfMgKvylJLj4S5tyRActuAg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  lightningcss-linux-x64-musl@1.33.0:
+    resolution: {integrity: sha512-RYiYbkokw0trfKqqzfF55lginwEPrD3OJDfTuJzFs1MK6iFnDenaz1fqLLtX4ITG3OktJQXOeTaw1awrBAlZPw==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  lightningcss-win32-arm64-msvc@1.33.0:
+    resolution: {integrity: sha512-1K+MPfLSFVpphzpdbfkhlWk6wBrTObBzS2T6db10PNOZgR9GoVsAWzwNyuhUYYbTp23j+4RrncfujZ4uAzXvwA==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [win32]
+
+  lightningcss-win32-x64-msvc@1.33.0:
+    resolution: {integrity: sha512-OlEICDx/Xl0FqSp4bry8zFnCvGpig3Gl4gCquvYwHuqJKEC1+n9NgDniFvqHGmMv1ZkqDJrDqKKSykTDX+ehuA==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [win32]
+
+  lightningcss@1.33.0:
+    resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
+    engines: {node: '>= 12.0.0'}
+
   lodash-es@4.18.1:
     resolution: {integrity: sha512-J8xewKD/Gk22OZbhpOVSwcs60zhd95ESDwezOFuA3/099925PdHJ7OFHNTGtajL3AlZkykD32HykiMo+BIBI8A==}
 
@@ -1411,6 +1784,9 @@ packages:
     resolution: {integrity: sha512-4LjoFv2eEPwYDPg/CUdBJQSDfPyzXCRrVW1X7jrx/trgxnxkHFjnVZINbzvzxjN70dxychOfg+FTYwBiS3pQ5A==}
     peerDependencies:
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
+  magic-string@1.4.5:
+    resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
@@ -1551,6 +1927,13 @@ packages:
   strip-ansi@6.0.1:
     resolution: {integrity: sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==}
     engines: {node: '>=8'}
+
+  tailwindcss@4.3.5:
+    resolution: {integrity: sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ==}
+
+  tapable@2.3.4:
+    resolution: {integrity: sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg==}
+    engines: {node: '>=6'}
 
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
@@ -2339,6 +2722,74 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.68.6':
     optional: true
 
+  '@tailwindcss/node@4.3.5':
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      enhanced-resolve: 5.27.0
+      jiti: 2.7.0
+      lightningcss: 1.33.0
+      magic-string: 1.4.5
+      source-map-js: 1.2.2
+      tailwindcss: 4.3.5
+
+  '@tailwindcss/oxide-android-arm64@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-darwin-arm64@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-darwin-x64@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-freebsd-x64@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-linux-arm-gnueabihf@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-linux-arm64-gnu@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-linux-arm64-musl@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-linux-x64-gnu@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-linux-x64-musl@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-wasm32-wasi@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-win32-arm64-msvc@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide-win32-x64-msvc@4.3.5':
+    optional: true
+
+  '@tailwindcss/oxide@4.3.5':
+    optionalDependencies:
+      '@tailwindcss/oxide-android-arm64': 4.3.5
+      '@tailwindcss/oxide-darwin-arm64': 4.3.5
+      '@tailwindcss/oxide-darwin-x64': 4.3.5
+      '@tailwindcss/oxide-freebsd-x64': 4.3.5
+      '@tailwindcss/oxide-linux-arm-gnueabihf': 4.3.5
+      '@tailwindcss/oxide-linux-arm64-gnu': 4.3.5
+      '@tailwindcss/oxide-linux-arm64-musl': 4.3.5
+      '@tailwindcss/oxide-linux-x64-gnu': 4.3.5
+      '@tailwindcss/oxide-linux-x64-musl': 4.3.5
+      '@tailwindcss/oxide-wasm32-wasi': 4.3.5
+      '@tailwindcss/oxide-win32-arm64-msvc': 4.3.5
+      '@tailwindcss/oxide-win32-x64-msvc': 4.3.5
+
+  '@tailwindcss/vite@4.3.5(vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0))':
+    dependencies:
+      '@tailwindcss/node': 4.3.5
+      '@tailwindcss/oxide': 4.3.5
+      tailwindcss: 4.3.5
+      vite: 7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)
+
   '@types/babel__core@7.20.5':
     dependencies:
       '@babel/parser': 7.29.14
@@ -2374,6 +2825,46 @@ snapshots:
     dependencies:
       csstype: 3.2.4
 
+  '@univerjs-pro/bases-dashboard-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/bases': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/bases-dashboard': 1.5.2(react@19.2.4)
+      '@univerjs-pro/bases-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/chart-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-client': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-pivot': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      react-dom: 19.2.4(react@19.2.4)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - '@univerjs-pro/embed'
+
+  '@univerjs-pro/bases-dashboard@1.5.2(react@19.2.4)':
+    dependencies:
+      '@univerjs-pro/bases': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-pivot': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/rpc': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react
+
   '@univerjs-pro/bases-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
       '@univerjs-pro/bases': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -2406,6 +2897,61 @@ snapshots:
       - react
       - rxjs
 
+  '@univerjs-pro/boards-chart-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/chart-embed': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/chart-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/embed-unit-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
+
+  '@univerjs-pro/boards-chart@1.5.2(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/chart-embed': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react
+
+  '@univerjs-pro/boards-mind-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-mind': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
+
   '@univerjs-pro/boards-mind@1.5.2(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
       '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -2416,6 +2962,33 @@ snapshots:
       - react
       - rxjs
 
+  '@univerjs-pro/boards-table-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)':
+    dependencies:
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/slides-table': 1.5.2(react@19.2.4)
+      '@univerjs-pro/slides-table-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs-pro/slides-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
+
   '@univerjs-pro/boards-table@1.5.2(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
       '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -2425,6 +2998,32 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+
+  '@univerjs-pro/boards-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/ink': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/ink-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      react-dom: 19.2.4(react@19.2.4)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
 
   '@univerjs-pro/boards@1.5.2(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
@@ -2448,6 +3047,21 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+
+  '@univerjs-pro/chart-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/engine-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
 
   '@univerjs-pro/collaboration-client@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
@@ -2504,6 +3118,43 @@ snapshots:
       uuid: 14.0.3
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
+      - react
+
+  '@univerjs-pro/docs-latex-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/docs-latex': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
+
+  '@univerjs-pro/docs-latex@1.5.2(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react
+
+  '@univerjs-pro/docs-table@1.5.2(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
       - react
 
   '@univerjs-pro/embed-unit-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
@@ -2584,6 +3235,22 @@ snapshots:
       - react
       - rxjs
 
+  '@univerjs-pro/ink-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/ink': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
+
   '@univerjs-pro/ink@1.5.2(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
       '@univerjs-pro/engine-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -2602,6 +3269,36 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+
+  '@univerjs-pro/pdfs-editor@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/collaboration': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/pdfs': 1.5.2(react@19.2.4)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+    transitivePeerDependencies:
+      - '@univerjs-pro/embed'
+      - react
+      - rxjs
+
+  '@univerjs-pro/pdfs-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/pdfs': 1.5.2(react@19.2.4)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      opentype.js: 2.0.0
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
 
   '@univerjs-pro/pdfs@1.5.2(react@19.2.4)':
     dependencies:
@@ -2777,6 +3474,30 @@ snapshots:
     transitivePeerDependencies:
       - react
 
+  '@univerjs-pro/slides-table-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)':
+    dependencies:
+      '@univerjs-pro/docs-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/shape-editor-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/slides': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/slides-table': 1.5.2(react@19.2.4)
+      '@univerjs-pro/slides-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      react-dom: 19.2.4(react@19.2.4)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+
   '@univerjs-pro/slides-table@1.5.2(react@19.2.4)':
     dependencies:
       '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -2863,6 +3584,31 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+
+  '@univerjs/docs-hyper-link-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/design': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-hyper-link': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/icons': 1.47.0(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - react-dom
+
+  '@univerjs/docs-hyper-link@1.5.2(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+    transitivePeerDependencies:
+      - react
+      - rxjs
 
   '@univerjs/docs-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
@@ -2955,6 +3701,17 @@ snapshots:
       '@univerjs/engine-render': 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/network': 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      react: 19.2.4
+      react-dom: 19.2.4(react@19.2.4)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+
+  '@univerjs/preset-docs-hyper-link@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs/docs-hyper-link': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-hyper-link-ui': 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
       react: 19.2.4
       react-dom: 19.2.4(react@19.2.4)
       rxjs: 7.8.2
@@ -3189,7 +3946,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
 
-  '@vitejs/plugin-react@5.2.0(vite@7.3.8(@types/node@26.6.6))':
+  '@vitejs/plugin-react@5.2.0(vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0))':
     dependencies:
       '@babel/core': 7.29.13
       '@babel/plugin-transform-react-jsx-self': 7.29.7(@babel/core@7.29.13)
@@ -3197,7 +3954,7 @@ snapshots:
       '@rolldown/pluginutils': 1.0.0-rc.3
       '@types/babel__core': 7.20.5
       react-refresh: 0.18.0
-      vite: 7.3.8(@types/node@26.6.6)
+      vite: 7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -3271,11 +4028,18 @@ snapshots:
 
   decimal.js@10.6.0: {}
 
+  detect-libc@2.1.2: {}
+
   detect-node-es@1.1.0: {}
 
   electron-to-chromium@1.5.490: {}
 
   emoji-regex@8.0.0: {}
+
+  enhanced-resolve@5.27.0:
+    dependencies:
+      graceful-fs: 4.2.12
+      tapable: 2.3.4
 
   esbuild@0.28.2:
     optionalDependencies:
@@ -3330,9 +4094,13 @@ snapshots:
 
   get-nonce@1.0.1: {}
 
+  graceful-fs@4.2.12: {}
+
   idb@8.0.3: {}
 
   is-fullwidth-code-point@3.0.0: {}
+
+  jiti@2.7.0: {}
 
   js-tokens@4.0.0: {}
 
@@ -3341,6 +4109,55 @@ snapshots:
   json5@2.2.3: {}
 
   kdbush@4.1.0: {}
+
+  lightningcss-android-arm64@1.33.0:
+    optional: true
+
+  lightningcss-darwin-arm64@1.33.0:
+    optional: true
+
+  lightningcss-darwin-x64@1.33.0:
+    optional: true
+
+  lightningcss-freebsd-x64@1.33.0:
+    optional: true
+
+  lightningcss-linux-arm-gnueabihf@1.33.0:
+    optional: true
+
+  lightningcss-linux-arm64-gnu@1.33.0:
+    optional: true
+
+  lightningcss-linux-arm64-musl@1.33.0:
+    optional: true
+
+  lightningcss-linux-x64-gnu@1.33.0:
+    optional: true
+
+  lightningcss-linux-x64-musl@1.33.0:
+    optional: true
+
+  lightningcss-win32-arm64-msvc@1.33.0:
+    optional: true
+
+  lightningcss-win32-x64-msvc@1.33.0:
+    optional: true
+
+  lightningcss@1.33.0:
+    dependencies:
+      detect-libc: 2.1.2
+    optionalDependencies:
+      lightningcss-android-arm64: 1.33.0
+      lightningcss-darwin-arm64: 1.33.0
+      lightningcss-darwin-x64: 1.33.0
+      lightningcss-freebsd-x64: 1.33.0
+      lightningcss-linux-arm-gnueabihf: 1.33.0
+      lightningcss-linux-arm64-gnu: 1.33.0
+      lightningcss-linux-arm64-musl: 1.33.0
+      lightningcss-linux-x64-gnu: 1.33.0
+      lightningcss-linux-x64-musl: 1.33.0
+      lightningcss-win32-arm64-msvc: 1.33.0
+      lightningcss-win32-x64-msvc: 1.33.0
 
   lodash-es@4.18.1: {}
 
@@ -3355,6 +4172,10 @@ snapshots:
   lucide-react@0.577.0(react@19.2.4):
     dependencies:
       react: 19.2.4
+
+  magic-string@1.4.5:
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.6.0
 
   ms@2.1.3: {}
 
@@ -3509,6 +4330,10 @@ snapshots:
     dependencies:
       ansi-regex: 5.0.1
 
+  tailwindcss@4.3.5: {}
+
+  tapable@2.3.4: {}
+
   tinyglobby@0.2.17:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
@@ -3550,7 +4375,7 @@ snapshots:
 
   uuid@14.0.3: {}
 
-  vite@7.3.8(@types/node@26.6.6):
+  vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -3561,6 +4386,8 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.6
       fsevents: 2.3.3
+      jiti: 2.7.0
+      lightningcss: 1.33.0
 
   wrap-ansi@7.0.0:
     dependencies:

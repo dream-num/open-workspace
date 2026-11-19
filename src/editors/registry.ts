@@ -11,4 +11,7 @@ export const products: Record<OfficeKind, () => Promise<ProductModule<any>>> = {
   doc: () => import("./doc"),
   sheet: () => import("./sheet"),
   slide: () => import("./slide"),
+  base: () => import("./base"),
+  board: () => import("./board"),
+  pdf: () => import("./pdf"),
 };

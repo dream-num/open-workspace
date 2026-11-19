@@ -12,6 +12,12 @@ export const routes = {
   status: `${API}/server`,
   /** GET: who the caller is and how people sign in, as a `Session`. */
   session: `${API}/session`,
+  /** GET: sends the browser to a way of signing in. `?return=` is the page address to come back to, as `#/…`. */
+  signIn: (method: string) => `${API}/sign-in/${method}`,
+  /** GET: where a way of signing in sends the browser back to. The answer is a redirect to the page. */
+  signInReturn: (method: string) => `${API}/sign-in/${method}/callback`,
+  /** POST: ends the caller's session. */
+  signOut: `${API}/sign-out`,
   /** POST: the Model Context Protocol endpoint (Streamable HTTP), where programs call the server's tools. */
   mcp: `${API}/mcp`,
   /** GET the caller's catalog; POST a `NewFile` without its id to add an entry. */
@@ -26,7 +32,10 @@ export const routes = {
   fileConversion: (id: string) => `${API}/files/${id}/conversion`,
   /** PUT the bytes of a file, as `application/octet-stream`: they become the content of an entry added before. */
   fileBytes: (id: string) => `${API}/files/${id}/bytes`,
-  /** POST `{ files }`: the whole catalog of a browser, taken as it is. Only an empty catalog accepts one. */
+  /**
+   * POST `{ files }`: the whole catalog of a browser, taken as it is. Only an empty catalog accepts one. The
+   * answer is `{ ids }`: an id another file already has was replaced, and `ids` maps each such id to its new one.
+   */
   catalogImport: `${API}/import`,
   /** PUT an editor's snapshot for an imported file, without the entry counting as saved again. */
   importedSnapshot: (id: string) => `${API}/import/${id}/snapshot`,
@@ -46,8 +55,8 @@ export const COVER_CROP = "X-Cover-Crop";
 export const CONTENT_KIND = "X-Content-Kind";
 export type ContentKind = "snapshot" | "bytes";
 
-/** A person, as the server knows them. */
-export interface User { id: string; name: string }
+/** A person, as the server knows them. The address and the picture come from where they signed in, if it gives them. */
+export interface User { id: string; name: string; email?: string; picture?: string }
 
 /** What a caller may do: `read` looks at content, `write` changes it. */
 export type Scope = "read" | "write";
@@ -72,6 +81,14 @@ export interface SignInMethod {
   /** Where the browser goes to start signing in. Absent when there is nothing to do, as with `local`. */
   start?: string;
 }
+
+/**
+ * When signing in does not end in a session, the browser comes back to the page with this in the address,
+ * as `?sign-in-error=denied`. `denied`: the person said no at the provider. `not-allowed`: they signed in
+ * there, and this workspace does not admit them. `failed`: anything else, with the reason in the server's log.
+ */
+export const SIGN_IN_ERROR = "sign-in-error";
+export type SignInError = "denied" | "not-allowed" | "failed";
 
 export interface Session {
   /** `null` when the caller has to sign in first. */

@@ -1,6 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import type { Principal, SignInKind, SignInMethod } from "../../shared/api.ts";
-import type { Config } from "./config.ts";
+import type { Principal, SignInMethod } from "../../shared/api.ts";
 
 /*
  * Who is asking. Every way into the server asks here: its HTTP routes, the collaboration transport and the
@@ -14,9 +13,9 @@ import type { Config } from "./config.ts";
  *    server that is reached over HTTP.
  * Both end in `identify`: it turns a request's session cookie or bearer token into a Principal.
  *
- * Today there is one method, `local`: a workspace on one's own machine, with no accounts. Every request is
- * the one local person and may do everything. WORKSPACE_AUTH names the method; the others are refused at
- * start until they are built, so a server never runs open when it was meant to ask for a sign-in.
+ * WORKSPACE_AUTH names how people sign in, and server/main.ts picks the Identity for it. `local`, below, is a
+ * workspace on one's own machine with no accounts. With accounts, the identity module (server/modules/identity)
+ * keeps users and sessions and answers from them.
  */
 export interface Identity {
   /** The principal a request acts for, or `undefined` when the caller has to sign in first. */
@@ -25,19 +24,17 @@ export interface Identity {
   methods(): SignInMethod[];
 }
 
-// One person uses a local workspace. Accounts replace this fixed user when the workspace is shared.
-const localPerson: Principal = { user: { id: "local-user", name: "Local user" }, kind: "person", scopes: ["read", "write"] };
+/**
+ * The one person of a workspace without accounts. When accounts are turned on, the first person to sign in
+ * is given this id, so what the local workspace held is theirs.
+ */
+export const LOCAL_USER = "local-user";
 
-const planned: SignInKind[] = ["password", "oauth2", "oidc", "saml"];
-
-export function createIdentity(config: Config): Identity {
-  if (config.auth === "local") {
-    return {
-      identify: () => localPerson,
-      methods: () => [{ id: "local", kind: "local", name: "Local workspace" }],
-    };
-  }
-  throw new Error((planned as string[]).includes(config.auth)
-    ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Only "local" works today.`
-    : `WORKSPACE_AUTH=${config.auth} is not a way of signing in. Use "local".`);
+/** Every request is the one local person and may do everything. */
+export function localIdentity(): Identity {
+  const person: Principal = { user: { id: LOCAL_USER, name: "Local user" }, kind: "person", scopes: ["read", "write"] };
+  return {
+    identify: () => person,
+    methods: () => [{ id: "local", kind: "local", name: "Local workspace" }],
+  };
 }

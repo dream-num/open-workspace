@@ -42,10 +42,18 @@ export const exchange: ServerModule = {
     });
     const exchangeService = new UniverExchangeService({ collabService: service, fileService });
     const transport = createNodeTransport();
+    // The SDK's routes are told who is asking the same way the workspace's own are.
     transport.use(async (context, next) => {
-      const principal = identify();
-      if (!principal) throw new Error("Sign in to use the workspace.");
+      const principal = identify(context.incomingMessage);
+      if (!principal) {
+        context.response.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Sign in to use the workspace." }));
+        return;
+      }
       context.userID = principal.user.id;
+      await next();
+    });
+    transport.useUpgrade(async (context, next) => {
+      if (!identify(context.incomingMessage)) return context.reject(401, "Sign in to use the workspace.");
       await next();
     });
     transport.register(new UniverCollabEndpoint(service));

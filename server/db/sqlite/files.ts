@@ -65,6 +65,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       preview = excluded.preview, media_type = excluded.media_type, size = excluded.size
     WHERE files.owner = excluded.owner
   `);
+  const taken = database.prepare("SELECT 1 FROM files WHERE id = ?");
   const remove = database.prepare("DELETE FROM files WHERE owner = ? AND id = ?");
   const removeContent = database.prepare("DELETE FROM file_contents WHERE file_id = ?");
   const content = database.prepare("SELECT kind, body, media_type FROM file_contents WHERE file_id = ?");
@@ -82,6 +83,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         importName: file.importName ?? null, preview: file.preview ?? null, mediaType: file.mediaType ?? null, size: file.size ?? null,
       });
     },
+    taken: (ids) => ids.filter((id) => taken.get(id)),
     remove(owner, ids) {
       for (const id of ids) if (remove.run(owner, id).changes) removeContent.run(id);
     },

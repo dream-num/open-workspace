@@ -15,6 +15,8 @@ export interface FilesRepository {
   list(owner: string): WorkspaceFile[];
   /** Adds an entry or replaces the one with the same id. */
   put(owner: string, file: WorkspaceFile): void;
+  /** Which of these ids already name a file, whoever it belongs to. An id names one file in the whole workspace. */
+  taken(ids: string[]): string[];
   /** Removes entries and what is stored of their content. */
   remove(owner: string, ids: string[]): void;
   content(id: string): StoredContent | undefined;

@@ -6,9 +6,10 @@ import { WHOLE_FILE, type ServerContext, type Tool, type ToolOutput } from "./mo
  * server's modules and calls them. It speaks Streamable HTTP and keeps no session: each POST carries one
  * request and is answered with JSON, so it works the same behind a proxy or with several servers.
  *
- * A caller sees the tools its principal has the scope for and no others. Until people sign in (see
- * identity.ts) the only principal is the local person, and the endpoint accepts requests addressed to this
- * machine only, which keeps a web page elsewhere from reaching it through the browser.
+ * A caller sees the tools its principal has the scope for and no others. In a workspace of one's own the
+ * caller is the local person, and the endpoint accepts requests addressed to this machine only, which keeps
+ * a web page elsewhere from reaching it through the browser. In a workspace with accounts a program has no
+ * way to say who it acts for yet, so it is turned away: the tokens for that are the next step (identity.ts).
  */
 
 // The SDK loads with the first MCP request, so a server whose packages predate it still starts.

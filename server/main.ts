@@ -2,14 +2,16 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "../shared/api.ts";
 import { readConfig } from "./core/config.ts";
-import { createIdentity } from "./core/identity.ts";
+import { localIdentity } from "./core/identity.ts";
 import { serveTools } from "./core/mcp.ts";
 import { createContext, type RunningModule, type ServerModule, type Tool } from "./core/module.ts";
+import { accountsMigrations, sqliteAccounts } from "./db/sqlite/accounts.ts";
 import { openDatabase } from "./db/sqlite/database.ts";
 import { filesMigrations, sqliteFiles } from "./db/sqlite/files.ts";
 import { covers } from "./modules/covers/index.ts";
 import { exchange } from "./modules/exchange.ts";
 import { files } from "./modules/files/index.ts";
+import { accounts } from "./modules/identity/index.ts";
 
 /*
  * The local server of the workspace. It is put together from modules, and this file only starts them, answers
@@ -24,12 +26,18 @@ if (config.database !== "sqlite") {
 }
 // The workspace's own data. A module that stores something is handed the database's answer to its repository
 // interface, so the module itself holds no SQL and another database is another set of answers.
-const database = openDatabase(config.data, [...filesMigrations]);
+const database = openDatabase(config.data, [...filesMigrations, ...accountsMigrations]);
 const modules: ServerModule[] = [exchange, covers, files(sqliteFiles(database))];
 
-// A way of signing in that is not built yet stops the server here, with the reason on one line.
+// A workspace of one's own has one person and nothing to sign in to. Any other setting brings accounts, and
+// settings that do not add up to a way of signing in stop the server here, with the reason on one line.
 const identity = (() => {
-  try { return createIdentity(config); } catch (error) {
+  if (config.auth === "local") return localIdentity();
+  try {
+    const signIn = accounts(config, sqliteAccounts(database));
+    modules.push(signIn.module);
+    return signIn.identity;
+  } catch (error) {
     console.error(`Workspace server did not start: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   }

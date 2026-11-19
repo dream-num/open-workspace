@@ -205,15 +205,21 @@ export const files = (repository: FilesRepository): ServerModule => ({
 
       scope.post<{ Body: { files: WorkspaceFile[] } }>(routes.catalogImport, {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
-        schema: { summary: "Take over a browser's catalog", description: "Stores the entries as they are, ids and dates included. Only an empty catalog accepts them.", tags, body: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "object" } } } } },
+        schema: { summary: "Take over a browser's catalog", description: "Stores the entries as they are, dates included. An id another file already has is replaced, and the answer maps each such id to its new one. Only an empty catalog accepts them.", tags, body: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "object" } } } } },
       }, (request, reply) => {
         const owner = request.principal!.user.id;
         if (request.body.files.some((file) => !new RegExp(ID).test(String(file.id)))) return reply.code(400).send({ message: "A file has an id that cannot be stored." });
+        // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
+        // browser. An id that someone's file already has is replaced here, and the answer says by what.
+        const ids: Record<string, string> = {};
         repository.atomically(() => {
           if (repository.list(owner).length) throw new CatalogError("This workspace already has files.");
-          for (const file of request.body.files) repository.put(owner, file);
+          for (const id of repository.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
+          for (const file of request.body.files) {
+            repository.put(owner, { ...file, id: ids[file.id] ?? file.id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+          }
         });
-        return reply.code(204).send();
+        return reply.send({ ids });
       });
 
       scope.put<WithId & { Body: unknown }>(routes.importedSnapshot(":id"), {

@@ -50,7 +50,7 @@ Google 没有这三款产品的对应编辑器。2026-11-19 用无头 Chrome 对
 
 | 菜单 | 条目 | 判定 | 实现或原因 | 验证 |
 | --- | --- | --- | --- | --- |
-| 文件 | Download › Microsoft PowerPoint (.pptx) | 置灰 | `exchange-node` 能把白板写成 PPTX，但 Server SDK 的 Exchange Service 目前拒绝白板 | |
+| 文件 | Download › Microsoft PowerPoint (.pptx) | 可用（需运行 `pnpm server`） | Server SDK 的 Exchange Service 拒绝白板，所以工作区服务自己提供 `POST /workspace-api/export/board`，用 `exchange-node` 的 `exportToBuffer` 转换。当前页导出为一张幻灯片 | 加一个带文字的形状后下载得到 `Untitled board.pptx`，幻灯片里有这段文字。空白页提示没有可导出的内容 |
 | 文件 | Download › PNG、JPEG | 可用 | `boards-print.operation.export-image` | 下载得到 `Untitled board.png` 和 `.jpeg` |
 | 文件 | Print | 可用 | `boards-print.operation.print` | 命令成功 |
 | 编辑 | Cut、Copy、Delete | 可用 | `board.operation.cut-selection` 等 | ⚠ |
@@ -58,6 +58,6 @@ Google 没有这三款产品的对应编辑器。2026-11-19 用无头 Chrome 对
 | 插入 | Chart | 可用 | `board.operation.insert.open-chart-dialog` | 图表对话框打开 |
 | 插入 | Comment | 可用 | `board.operation.start-comment-placement` | 命令成功 |
 
-空白白板没有可输出的内容，这时导出图片和打印会被 SDK 拒绝，应用提示当前无法执行。
+空白白板没有可输出的内容，这时导出图片、导出 PPTX 和打印都会被 SDK 拒绝，应用给出提示。
 
 白板的素材库插件已经安装，没有接入：它需要应用自己提供素材包，没有素材时面板是空的。

@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import express from "express";
+import { UniverInstanceType } from "@univerjs/core";
 import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
@@ -17,7 +18,7 @@ import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
 import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
-import { getExportQuota } from "@univerjs-pro/exchange-node";
+import { ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 
@@ -57,6 +58,17 @@ app.get("/workspace-api/server", async (_request, response) => {
   const quota = await getExportQuota().catch(() => undefined);
   response.setHeader("Cache-Control", "no-store");
   response.json({ ok: true, licensed, exportQuota: quota ?? null });
+});
+
+// The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
+// the board's active page becomes one editable slide. It counts against the same export quota.
+app.post("/workspace-api/export/board", express.json({ limit: "64mb" }), async (request, response) => {
+  try {
+    const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
+    response.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
+  } catch (error) {
+    response.status(422).json({ message: error instanceof Error ? error.message : String(error) });
+  }
 });
 
 const server = createServer(app);

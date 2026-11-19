@@ -39,7 +39,8 @@ import "@univerjs-pro/engine-chart/facade";
 import { commandBridge } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
-import { commandEntry, commandRun, fileMenu, fullScreen, helpMenu, noExport, undoRedo } from "./shared";
+import { commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
+import { translate } from "../i18n";
 import type { MenuGroup } from "../ui/menu";
 
 const localePacks = {
@@ -99,6 +100,17 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
     return {
       api, commands: commandBridge(univer),
       save: () => board.save(), dispose: () => univer.dispose(),
+      // The Server SDK's Exchange Service rejects boards, so the workspace server converts this one with exchange-node.
+      exchange: { imports: [], exports: { pptx: async () => {
+        const response = await fetch(`${window.location.origin}/workspace-api/export/board`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(board.save()),
+        });
+        if (!response.ok) {
+          const message: string = (await response.json().catch(() => undefined))?.message ?? `HTTP ${response.status}`;
+          throw new Error(/no exportable elements/.test(message) ? translate("The board has nothing to export yet.", locale) : message);
+        }
+        return response.blob();
+      } } },
       preview: () => `${Object.keys(board.getElements()).length}`,
       zoom: () => undefined,
       insertChart: () => {
@@ -131,8 +143,7 @@ export function menus(session: BoardSession): MenuGroup<Context>[] {
   return [
     fileMenu<BoardSession>({
       downloads: [
-        // exchange-node can write a board as PowerPoint; the Server SDK's Exchange Service does not accept boards yet.
-        noExport("Microsoft PowerPoint (.pptx)", "pptx"),
+        exportEntry("Microsoft PowerPoint (.pptx)", "pptx"),
         commandEntry(session, "file.download.png", "PNG image (.png)", commands.exportImage, { params: { format: "png" } }),
         commandEntry(session, "file.download.jpeg", "JPEG image (.jpeg)", commands.exportImage, { params: { format: "jpeg" } }),
       ],

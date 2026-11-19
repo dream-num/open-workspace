@@ -2,14 +2,14 @@
 
 对照对象是 Google Slides，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [slide.menus.ts](../../src/editors/slide.menus.ts)。文件菜单与 [Sheets](sheets.md) 相同。
 
-「计划实现」表示 SDK 有对应能力，但需要先做一层选区桥接，让菜单知道当前选中的是哪个对象，目前还没做。2026-11-19 在浏览器里执行并从编辑模型读回了结果：新建幻灯片、按版式新建、上移、移至开头和末尾、更改背景、插入形状和文本框、删除幻灯片、缩放。标 ⚠ 的条目还没有在浏览器里验证。
+作用于选中对象的条目通过选区桥接实现：菜单从 SDK 的 `ISlideDrawingStateService` 读取当前选中的对象，没有选中对象时提示无法执行。「计划实现」表示 SDK 有对应能力但还没接。2026-11-19 在浏览器里执行并从编辑模型读回了结果：新建幻灯片、按版式新建、上移、移至开头和末尾、更改背景、插入形状和文本框、删除幻灯片、缩放，以及全选、粗体开关、字号、页面对齐、垂直居中、组合与取消组合、创建副本、置于底层、删除对象。标 ⚠ 的条目还没有在浏览器里验证。
 
 | 菜单 | Google 条目 | 判定 | 实现或原因 |
 | --- | --- | --- | --- |
 | 编辑 | Undo、Redo | 可用 | Facade `undo`、`redo` |
 | 编辑 | Cut、Copy、Paste | 可用 ⚠ | `SlideCutSelectionOperation`、`SlideCopySelectionOperation`、`PasteCommand` |
 | 编辑 | Paste without formatting、Find and replace | 置灰 | SDK 不支持 |
-| 编辑 | Select all、Delete、Duplicate | 置灰 | 计划实现 |
+| 编辑 | Select all、Delete、Duplicate | 可用 | 选区桥接。创建副本会偏移 20 像素并选中副本 |
 | 查看 | Slideshow | 可用 | 放映服务 |
 | 查看 | Mode、Motion、Grid view、Show ruler、Guides、Show filmstrip | 置灰 | SDK 不支持 |
 | 查看 | Comments | 置灰 | 等服务端 |
@@ -25,7 +25,9 @@
 | 插入 | Comment | 置灰 | 等服务端 |
 | 插入 | New slide | 可用 | `appendSlide` |
 | 插入 | Help me visualize、Building blocks、Special characters、Animation、Create a slide、Templates、Placeholder | 不出现 | Google 专属或无对应能力 |
-| 格式 | Text、Align & indent、Line & paragraph spacing、Bullets & numbering、Image、Borders & lines、Format options | 置灰 | 计划实现，SDK 的形状文本有对应方法 |
+| 格式 | Text › 粗体、斜体、下划线、删除线、字号 | 可用 | 形状文本的 `setBold` 等方法，勾选状态来自选中文本 |
+| 格式 | Align & indent › 左、中、右、上、中、下 | 可用 | `setHorizontalAlign`、`setVerticalAlign` |
+| 格式 | Line & paragraph spacing、Bullets & numbering、Image、Borders & lines、Format options | 置灰 | 计划实现 |
 | 格式 | Table | 置灰 | 需要 `slides-table` 插件 |
 | 格式 | Clear formatting | 置灰 | SDK 不支持 |
 | 幻灯片 | New slide | 可用 | `appendSlide` |
@@ -36,13 +38,16 @@
 | 幻灯片 | Change background | 可用 | `setBackground`，5 种纯色 |
 | 幻灯片 | Skip slide、Apply layout、Change theme | 置灰 | SDK 不支持。SDK 只能按版式新建，不能给已有页面换版式 |
 | 幻灯片 | Beautify as image、Templates、Edit theme | 不出现 | Google 专属 |
-| 排列 | Order、Align、Distribute、Center on page、Rotate、Group、Ungroup | 置灰 | 计划实现 |
+| 排列 | Order › 置于顶层、置于底层 | 可用 | `ReorderSlideElementsCommand` |
+| 排列 | Align、Center on page | 可用 | 相对页面对齐 |
+| 排列 | Group、Ungroup | 可用 | `group`、`ungroup` |
+| 排列 | Distribute、Rotate | 置灰 | 计划实现 |
 | 工具 | Spelling、Accessibility | 置灰 | SDK 不支持 |
 | 工具 | Notification settings | 置灰 | 等服务端 |
 | 顶层 | Extensions | 不出现 | Google 专属 |
 
 ## 工具栏
 
-新建幻灯片、撤消、重做、缩放、文本框、图片、形状、背景。放映按钮在标题栏右侧。
+新建幻灯片、撤消、重做、缩放、文本框、图片、形状、粗体、斜体、下划线、文字颜色、背景。放映按钮在标题栏右侧。
 
 与 Google 的差距：打印、格式刷、选择工具、线条、版式、主题、切换效果这些按钮还没有。

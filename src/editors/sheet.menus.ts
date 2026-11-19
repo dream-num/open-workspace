@@ -1,17 +1,17 @@
-import { AlignCenter, AlignLeft, AlignRight, Bold, Grid2X2, Italic, Merge, Strikethrough, Underline, WrapText } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Baseline, Bold, Grid2X2, Italic, Merge, PaintBucket, Strikethrough, Underline, WrapText } from "lucide-react";
 import { BorderStyleTypes, BorderType, WrapStrategy } from "@univerjs/core";
 import {
   ClearSelectionContentCommand, ClearSelectionFormatCommand, CutCommand, DeleteRangeMoveLeftConfirmCommand,
-  DeleteRangeMoveUpConfirmCommand, InsertColAfterCommand, InsertColBeforeCommand, InsertFunctionOperation,
+  DeleteRangeMoveUpConfirmCommand, InsertColAfterCommand, InsertColBeforeCommand,
   InsertRangeMoveDownConfirmCommand, InsertRangeMoveRightConfirmCommand, InsertRowAfterCommand, InsertRowBeforeCommand,
-  InsertSheetCommand, MoreFunctionsOperation, RemoveColConfirmCommand, RemoveRowConfirmCommand, SetSelectionFrozenCommand,
+  InsertSheetCommand, RemoveColConfirmCommand, RemoveRowConfirmCommand, ResetBackgroundColorCommand, ResetTextColorCommand, SetSelectionFrozenCommand,
   SheetPasteFormatCommand, SheetPasteValueCommand, ToggleGridlinesCommand,
 } from "@univerjs/preset-sheets-core";
 import type { MenuAction, MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
 import type { EditorContext } from "./session";
 import {
-  commandEntry, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, textColors, unavailable,
+  commandEntry, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, zoomMenu, zoomTool,
 } from "./shared";
 import type { SheetSession } from "./sheet";
@@ -36,11 +36,30 @@ const numberFormats = [
   { id: "time", label: "Time", pattern: "hh:mm:ss" },
   { id: "datetime", label: "Date time", pattern: "yyyy-mm-dd hh:mm:ss" },
 ];
-const fills = [
-  { value: "#fff2cc", label: "Light yellow" }, { value: "#d9ead3", label: "Light green" },
-  { value: "#cfe2f3", label: "Light blue" }, { value: "#f4cccc", label: "Light red" },
-];
 const functions = ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"];
+const borders = [
+  { type: BorderType.ALL, label: "All borders" }, { type: BorderType.INSIDE, label: "Inner borders" },
+  { type: BorderType.HORIZONTAL, label: "Horizontal borders" }, { type: BorderType.VERTICAL, label: "Vertical borders" },
+  { type: BorderType.OUTSIDE, label: "Outer borders" }, { type: BorderType.LEFT, label: "Left border" },
+  { type: BorderType.TOP, label: "Top border" }, { type: BorderType.RIGHT, label: "Right border" },
+  { type: BorderType.BOTTOM, label: "Bottom border" }, { type: BorderType.NONE, label: "Clear borders" },
+];
+
+/**
+ * Writes `=NAME(range)` into the active cell. Like the Σ button in Google Sheets, the range is the run
+ * of numbers directly above the cell; with none, the function is inserted with empty arguments.
+ */
+const insertFunction = (name: string) => (context: Context) => {
+  const active = range(context);
+  if (!active) return false;
+  const grid = sheet(context);
+  const row = active.getRow();
+  const column = active.getColumn();
+  let start = row;
+  while (start > 0 && typeof grid.getRange(start - 1, column).getValue() === "number") start--;
+  const argument = start < row ? grid.getRange(start, column, row - start, 1).getA1Notation() : "";
+  return active.setValue(`=${name}(${argument})`);
+};
 
 // Toggles read the format at the moment they run; `context.format` is from the last render and is only for display.
 const current = ({ session }: Context) => session.selectionFormat?.() ?? {};
@@ -131,11 +150,11 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     unavailable("insert.image", "Image", "plugin"),
     unavailable("insert.drawing", "Drawing", "unsupported"),
     "separator",
-    // The function operations are not registered while the SDK toolbar is off; the entry falls back to disabled.
-    { id: "insert.function", label: "Function", reason: "planned", children: [
-      ...functions.map((name) => command(`insert.function.${name}`, name, InsertFunctionOperation, { params: { value: name } })),
+    // The SDK's own function operations are not registered while its toolbar is off, so these go through the Facade.
+    { id: "insert.function", label: "Function", children: [
+      ...functions.map((name): Action => ({ id: `insert.function.${name}`, label: name, run: insertFunction(name) })),
       "separator" as const,
-      command("insert.function.more", "More functions", MoreFunctionsOperation),
+      unavailable("insert.function.more", "More functions", "planned"),
     ] },
     unavailable("insert.link", "Link", "plugin", "Mod+K"),
     "separator",
@@ -247,13 +266,16 @@ export function toolbar(): ToolEntry<Context>[] {
     { type: "button", id: "tool.italic", label: "Italic", icon: Italic, active: ({ format }) => Boolean(format.italic), run: toggles.italic },
     { type: "button", id: "tool.underline", label: "Underline", icon: Underline, active: ({ format }) => Boolean(format.underline), run: toggles.underline },
     { type: "button", id: "tool.strikethrough", label: "Strikethrough", icon: Strikethrough, active: ({ format }) => Boolean(format.strikethrough), run: toggles.strikethrough },
-    { type: "select", id: "tool.color", label: "Text color", placeholder: "Color", options: textColors,
-      run: (context, color) => range(context)?.setFontColor(color) ?? false },
+    { type: "color", id: "tool.color", label: "Text color", icon: Baseline,
+      run: (context, color) => range(context)?.setFontColor(color) ?? false,
+      reset: { label: "Reset", run: ({ session }) => session.commands.execute(ResetTextColorCommand.id) } },
     "separator",
-    { type: "select", id: "tool.fill", label: "Fill color", placeholder: "Fill", options: fills,
-      run: (context, color) => range(context)?.setBackground(color) ?? false },
-    { type: "button", id: "tool.borders", label: "All borders", icon: Grid2X2,
-      run: (context) => range(context)?.setBorder(BorderType.ALL, BorderStyleTypes.THIN) ?? false },
+    { type: "color", id: "tool.fill", label: "Fill color", icon: PaintBucket,
+      run: (context, color) => range(context)?.setBackground(color) ?? false,
+      reset: { label: "Reset", run: ({ session }) => session.commands.execute(ResetBackgroundColorCommand.id) } },
+    { type: "menu", id: "tool.borders", label: "Borders", icon: Grid2X2, entries: borders.map(({ type, label }) => ({
+      id: `tool.borders.${type}`, label, run: (context: Context) => range(context)?.setBorder(type, BorderStyleTypes.THIN) ?? false,
+    })) },
     { type: "button", id: "tool.merge", label: "Merge cells", icon: Merge, run: (context) => range(context)?.merge() ?? false },
     "separator",
     { type: "button", id: "tool.align.left", label: "Align left", icon: AlignLeft, active: ({ format }) => format.align === "left", run: align("left") },

@@ -1,11 +1,11 @@
-import { ImagePlus, Play, Plus, Square, Type } from "lucide-react";
+import { Baseline, Bold, ImagePlus, Italic, Play, Plus, Square, Type, Underline } from "lucide-react";
 import { SlideCopySelectionOperation, SlideCutSelectionOperation } from "@univerjs-pro/slides-ui";
 import { PasteCommand } from "@univerjs/ui";
 import type { MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
 import type { EditorContext } from "./session";
-import { commandEntry, fileMenu, fullScreen, helpMenu, historyTools, pickImage, unavailable, undoRedo, zoomMenu, zoomTool } from "./shared";
-import { SlidePageLayoutTypeEnum, type ShapeKind, type SlideSession } from "./slide";
+import { commandEntry, fileMenu, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo, zoomMenu, zoomTool } from "./shared";
+import { SlidePageLayoutTypeEnum, type PageEdge, type ShapeKind, type SlideSession, type TextFormat } from "./slide";
 
 // The menu structure, order and shortcuts follow Google Slides as captured on 2026-11-19.
 // docs/menus/slides.md records the decision for every entry. `planned` entries have SDK support
@@ -32,6 +32,16 @@ const backgrounds = [
   { value: "#ffffff", label: "White" }, { value: "#f1f3f4", label: "Light gray" }, { value: "#e0ece6", label: "Sage" },
   { value: "#f8e5da", label: "Clay" }, { value: "#eae0f5", label: "Lavender" },
 ];
+// Text toggles read the format of the selected text when they run; `context.format` is only for display.
+const toggle = (key: "bold" | "italic" | "underline" | "strikethrough") => ({ session }: Context) =>
+  session.formatText({ [key]: !session.selectionFormat?.()[key] } as TextFormat);
+const formatText = (style: TextFormat) => ({ session }: Context) => session.formatText(style);
+const alignOnPage = (edge: PageEdge) => ({ session }: Context) => session.alignOnPage(edge);
+const edges: { edge: PageEdge; label: string }[] = [
+  { edge: "left", label: "Left" }, { edge: "center", label: "Center" }, { edge: "right", label: "Right" },
+  { edge: "top", label: "Top" }, { edge: "middle", label: "Middle" }, { edge: "bottom", label: "Bottom" },
+];
+
 const insertImage = async ({ session }: Context) => {
   const source = await pickImage();
   return source ? session.addImage(source) : undefined;
@@ -54,9 +64,9 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       command("edit.paste", "Paste", PasteCommand, { shortcut: "Mod+V" }),
       unavailable("edit.paste-plain", "Paste without formatting", "unsupported", "Mod+Shift+V"),
       "separator",
-      unavailable("edit.select-all", "Select all", "planned", "Mod+A"),
-      unavailable("edit.delete", "Delete", "planned"),
-      unavailable("edit.duplicate", "Duplicate", "planned", "Mod+D"),
+      { id: "edit.select-all", label: "Select all", shortcut: "Mod+A", run: ({ session }) => session.selectAll() },
+      { id: "edit.delete", label: "Delete", run: ({ session }) => session.deleteSelected() },
+      { id: "edit.duplicate", label: "Duplicate", shortcut: "Mod+D", run: ({ session }) => session.duplicateSelected() },
       "separator",
       unavailable("edit.find", "Find and replace", "unsupported", "Mod+Shift+H"),
     ] },
@@ -98,8 +108,24 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       unavailable("insert.slide-numbers", "Slide numbers", "unsupported"),
     ] },
     { id: "format", label: "Format", entries: [
-      unavailable("format.text", "Text", "planned"),
-      unavailable("format.align", "Align & indent", "planned"),
+      { id: "format.text", label: "Text", children: [
+        { id: "format.text.bold", label: "Bold", shortcut: "Mod+B", checked: ({ format }) => Boolean(format.bold), run: toggle("bold") },
+        { id: "format.text.italic", label: "Italic", shortcut: "Mod+I", checked: ({ format }) => Boolean(format.italic), run: toggle("italic") },
+        { id: "format.text.underline", label: "Underline", shortcut: "Mod+U", checked: ({ format }) => Boolean(format.underline), run: toggle("underline") },
+        { id: "format.text.strikethrough", label: "Strikethrough", shortcut: "Mod+Shift+X", checked: ({ format }) => Boolean(format.strikethrough), run: toggle("strikethrough") },
+        "separator",
+        { id: "format.text.size", label: "Font size", children: sizeOptions.map(({ value }) => (
+          { id: `format.text.size.${value}`, label: value, checked: ({ format }) => format.size === Number(value), run: formatText({ size: Number(value) }) })) },
+      ] },
+      { id: "format.align", label: "Align & indent", children: [
+        { id: "format.align.left", label: "Left", shortcut: "Mod+Shift+L", run: formatText({ align: "left" }) },
+        { id: "format.align.center", label: "Center", shortcut: "Mod+Shift+E", run: formatText({ align: "center" }) },
+        { id: "format.align.right", label: "Right", shortcut: "Mod+Shift+R", run: formatText({ align: "right" }) },
+        "separator",
+        { id: "format.align.top", label: "Top", run: formatText({ valign: "top" }) },
+        { id: "format.align.middle", label: "Middle", run: formatText({ valign: "middle" }) },
+        { id: "format.align.bottom", label: "Bottom", run: formatText({ valign: "bottom" }) },
+      ] },
       unavailable("format.spacing", "Line & paragraph spacing", "planned"),
       unavailable("format.lists", "Bullets & numbering", "planned"),
       "separator",
@@ -134,14 +160,21 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       unavailable("slide.theme", "Change theme", "unsupported"),
     ] },
     { id: "arrange", label: "Arrange", entries: [
-      unavailable("arrange.order", "Order", "planned"),
-      unavailable("arrange.align", "Align", "planned"),
+      { id: "arrange.order", label: "Order", children: [
+        { id: "arrange.order.front", label: "Bring to front", shortcut: "Mod+Shift+ArrowUp", run: ({ session }) => session.reorder("front") },
+        { id: "arrange.order.back", label: "Send to back", shortcut: "Mod+Shift+ArrowDown", run: ({ session }) => session.reorder("back") },
+      ] },
+      { id: "arrange.align", label: "Align", children: edges.map(({ edge, label }) => (
+        { id: `arrange.align.${edge}`, label, run: alignOnPage(edge) })) },
       unavailable("arrange.distribute", "Distribute", "planned"),
-      unavailable("arrange.center", "Center on page", "planned"),
+      { id: "arrange.center", label: "Center on page", children: [
+        { id: "arrange.center.horizontal", label: "Horizontally", run: alignOnPage("center") },
+        { id: "arrange.center.vertical", label: "Vertically", run: alignOnPage("middle") },
+      ] },
       unavailable("arrange.rotate", "Rotate", "planned"),
       "separator",
-      unavailable("arrange.group", "Group", "planned", "Mod+Alt+G"),
-      unavailable("arrange.ungroup", "Ungroup", "planned", "Mod+Alt+Shift+G"),
+      { id: "arrange.group", label: "Group", shortcut: "Mod+Alt+G", run: ({ session }) => session.group() },
+      { id: "arrange.ungroup", label: "Ungroup", shortcut: "Mod+Alt+Shift+G", run: ({ session }) => session.ungroup() },
     ] },
     { id: "tools", label: "Tools", entries: [
       unavailable("tools.spelling", "Spelling", "unsupported"),
@@ -163,6 +196,11 @@ export function toolbar(): ToolEntry<Context>[] {
     { type: "button", id: "tool.text", label: "Text box", icon: Type, showLabel: true, run: ({ session }) => session.addText() },
     { type: "button", id: "tool.image", label: "Image", icon: ImagePlus, run: insertImage },
     { type: "button", id: "tool.shape", label: "Shape", icon: Square, showLabel: true, run: ({ session }) => session.addShape() },
+    "separator",
+    { type: "button", id: "tool.bold", label: "Bold", icon: Bold, active: ({ format }) => Boolean(format.bold), run: toggle("bold") },
+    { type: "button", id: "tool.italic", label: "Italic", icon: Italic, active: ({ format }) => Boolean(format.italic), run: toggle("italic") },
+    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, active: ({ format }) => Boolean(format.underline), run: toggle("underline") },
+    { type: "color", id: "tool.color", label: "Text color", icon: Baseline, run: ({ session }, color) => session.formatText({ color }) },
     "separator",
     { type: "select", id: "tool.background", label: "Background", options: backgrounds,
       run: ({ session }, color) => session.setBackground(color) },

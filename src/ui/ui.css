@@ -62,3 +62,12 @@
   .ow-menubar { flex-wrap: wrap; }
   .ow-toolbar { border-radius: 12px; }
 }
+
+.ow-popover { position: fixed; z-index: 1001; padding: 8px; background: var(--g-surface); border-radius: 4px; box-shadow: var(--g-elevation-menu); }
+.ow-popover-menu { min-width: 200px; padding: 6px 0; }
+.ow-popover-reset { display: block; width: 100%; height: 32px; margin-bottom: 6px; padding: 0 8px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; background: transparent; border: 0; border-radius: 4px; }
+.ow-popover-reset:hover { background: rgb(31 31 31 / 10%); }
+.ow-swatches { display: grid; grid-template-columns: repeat(10, 18px); gap: 3px; }
+.ow-swatch { width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 50%; }
+.ow-swatch[aria-label="#ffffff"] { border-color: #dadce0; }
+.ow-swatch:hover { box-shadow: 0 0 0 2px rgb(31 31 31 / 25%); }

@@ -1,9 +1,9 @@
-import { mergeLocales, Univer } from "@univerjs/core";
+import { HorizontalAlign, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
 import { FUniver } from "@univerjs/core/facade";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
-import { createSlideByLayout, SetSlideZoomRatioOperation, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData } from "@univerjs-pro/slides";
+import { createSlideByLayout, ReorderSlideElementsCommand, SetSlideZoomRatioOperation, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData } from "@univerjs-pro/slides";
 import type { FSlide } from "@univerjs-pro/slides/facade";
-import { EndSlideTextEditingCommand, hasActiveSlideTextEditor, ISlidePlaybackService, UniverSlidesUIPlugin } from "@univerjs-pro/slides-ui";
+import { EndSlideTextEditingCommand, hasActiveSlideTextEditor, ISlideDrawingStateService, ISlidePlaybackService, UniverSlidesUIPlugin } from "@univerjs-pro/slides-ui";
 import { UniverDocsPlugin } from "@univerjs/docs";
 import { UniverDocsUIPlugin } from "@univerjs/docs-ui";
 import { UniverDrawingPlugin } from "@univerjs/drawing";
@@ -51,7 +51,28 @@ export interface SlideSession extends EditorSession {
   /** Inserts an image from a URL or data URL into the active slide. */
   addImage: (source: string) => Promise<unknown>;
   present: () => unknown;
+  // The methods below act on the elements selected on the active slide and return false when nothing is selected.
+  selectAll: () => unknown;
+  deleteSelected: () => unknown;
+  duplicateSelected: () => unknown;
+  formatText: (style: TextFormat) => unknown;
+  alignOnPage: (edge: PageEdge) => unknown;
+  reorder: (to: "front" | "back") => unknown;
+  group: () => unknown;
+  ungroup: () => unknown;
 }
+
+export interface TextFormat {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  color?: string;
+  size?: number;
+  align?: "left" | "center" | "right";
+  valign?: "top" | "middle" | "bottom";
+}
+export type PageEdge = "left" | "center" | "right" | "top" | "middle" | "bottom";
 
 export const mount: MountEditor<SlideSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
@@ -119,6 +140,33 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
       return active ? deck.getSlides().findIndex((slide) => slide.getId() === active.getId()) : -1;
     }
 
+    // The bridge between the SDK's selection on the canvas and the application's menus.
+    const drawings = injector.get(ISlideDrawingStateService);
+    const selectedIds = () => drawings.getSnapshot().selectedIds;
+    function selectedElements() {
+      const slide = deck.getActiveSlide();
+      return slide ? selectedIds().flatMap((id) => slide.getElementById(id) ?? []) : [];
+    }
+    function selectedTexts() {
+      const slide = deck.getActiveSlide();
+      return slide ? selectedIds().flatMap((id) => {
+        const shape = slide.getShape(id);
+        return shape && "getText" in shape ? [shape.getText()] : [];
+      }) : [];
+    }
+    type SelectedElement = ReturnType<typeof selectedElements>[number];
+    // Shapes and other page elements expose position through differently named Facade methods.
+    function box(element: SelectedElement) {
+      const transform = element.getTransform();
+      return { left: transform?.left ?? 0, top: transform?.top ?? 0, width: transform?.width ?? 0, height: transform?.height ?? 0 };
+    }
+    function moveTo(element: SelectedElement, left: number, top: number) {
+      if ("setAbsolutePosition" in element) element.setAbsolutePosition(left, top);
+      else element.setPosition(left, top);
+    }
+    const horizontal = { left: HorizontalAlign.LEFT, center: HorizontalAlign.CENTER, right: HorizontalAlign.RIGHT };
+    const vertical = { top: VerticalAlign.TOP, middle: VerticalAlign.MIDDLE, bottom: VerticalAlign.BOTTOM };
+
     function prepareSave() {
       if (hasActiveSlideTextEditor(injector, file.id)) api.syncExecuteCommand(EndSlideTextEditingCommand.id, { unitId: file.id });
     }
@@ -172,6 +220,93 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
         }) ?? false;
       },
       present: () => { prepareSave(); return injector.get(ISlidePlaybackService).start({ unitId: file.id }); },
+      selectionFormat: () => {
+        const run = selectedTexts()[0]?.getRichText()?.getData().body?.textRuns?.[0]?.ts;
+        return {
+          bold: Boolean(run?.bl), italic: Boolean(run?.it), underline: Boolean(run?.ul?.s),
+          strikethrough: Boolean(run?.st?.s), size: run?.fs ?? undefined,
+        };
+      },
+      selectAll: () => {
+        const slide = deck.getActiveSlide();
+        if (!slide) return false;
+        return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, slide.getElements().map((element) => element.getId()));
+      },
+      deleteSelected: () => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        if (!slide || !elements.length) return false;
+        drawings.clearSelection();
+        return elements.every((element) => slide.deleteElement(element));
+      },
+      duplicateSelected: () => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        if (!slide || !elements.length) return false;
+        const stored = slide.getData().elements;
+        const copies = elements.flatMap((element) => {
+          const data = stored[element.getId()];
+          if (!data) return [];
+          const { left, top } = box(element);
+          const copy = slide.insertElement({ ...structuredClone(data), id: crypto.randomUUID().slice(0, 8) });
+          moveTo(copy, left + 20, top + 20);
+          return [copy.getId()];
+        });
+        if (!copies.length) return false;
+        return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, copies);
+      },
+      formatText: (style) => {
+        const texts = selectedTexts();
+        if (!texts.length) return false;
+        for (const text of texts) {
+          if (style.bold !== undefined) text.setBold(style.bold);
+          if (style.italic !== undefined) text.setItalic(style.italic);
+          if (style.underline !== undefined) text.setUnderline(style.underline);
+          if (style.strikethrough !== undefined) text.setStrikethrough(style.strikethrough);
+          if (style.color) text.setColor(style.color);
+          if (style.size) text.setFontSize(style.size);
+          if (style.align) text.setHorizontalAlign(horizontal[style.align]);
+          if (style.valign) text.setVerticalAlign(vertical[style.valign]);
+        }
+        return true;
+      },
+      alignOnPage: (edge) => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        if (!slide || !elements.length) return false;
+        const page = slide.getPageSize();
+        for (const element of elements) {
+          const { left, top, width, height } = box(element);
+          moveTo(element,
+            edge === "left" ? 0 : edge === "center" ? (page.width - width) / 2 : edge === "right" ? page.width - width : left,
+            edge === "top" ? 0 : edge === "middle" ? (page.height - height) / 2 : edge === "bottom" ? page.height - height : top,
+          );
+        }
+        return true;
+      },
+      reorder: (to) => {
+        const slide = deck.getActiveSlide();
+        const moving = new Set(selectedIds());
+        if (!slide || !moving.size) return false;
+        const ids = slide.getElements().map((element) => element.getId());
+        const rest = ids.filter((id) => !moving.has(id));
+        const picked = ids.filter((id) => moving.has(id));
+        return api.executeCommand(ReorderSlideElementsCommand.id, {
+          unitId: file.id, subUnitId: slide.getId(), drawingIds: to === "front" ? [...rest, ...picked] : [...picked, ...rest],
+        });
+      },
+      group: () => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        return slide && elements.length > 1 ? slide.group(elements) : false;
+      },
+      ungroup: () => {
+        const slide = deck.getActiveSlide();
+        const groups = slide?.getGroups().filter((group) => selectedIds().includes(group.getId())) ?? [];
+        if (!slide || !groups.length) return false;
+        groups.forEach((group) => slide.ungroup(group));
+        return true;
+      },
     };
   } catch (error) {
     univer.dispose();

@@ -1,13 +1,13 @@
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Italic, List, ListChecks, ListOrdered, Strikethrough, Underline } from "lucide-react";
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, Italic, List, ListChecks, ListOrdered, Strikethrough, Underline } from "lucide-react";
 import { NamedStyleType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
   CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCutCommand, DocPasteCommand, DocSelectAllCommand,
   DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand, DocTableDeleteTableCommand, DocTableInsertColumnLeftCommand,
   DocTableInsertColumnRightCommand, DocTableInsertRowAboveCommand, DocTableInsertRowBellowCommand, HorizontalLineCommand,
-  OrderListCommand, SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand,
+  OrderListCommand, ResetInlineFormatTextBackgroundColorCommand, ResetInlineFormatTextColorCommand, SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand,
   SetInlineFormatItalicCommand, SetInlineFormatStrikethroughCommand, SetInlineFormatSubscriptCommand,
-  SetInlineFormatSuperscriptCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand,
+  SetInlineFormatSuperscriptCommand, SetInlineFormatTextBackgroundColorCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand,
   SetParagraphNamedStyleCommand, SwitchDocModeCommand,
 } from "@univerjs/docs-ui";
 import type { MenuGroup } from "../ui/menu";
@@ -15,7 +15,7 @@ import type { ToolEntry } from "../ui/Toolbar";
 import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
 import {
-  commandEntry, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, textColors, unavailable,
+  commandEntry, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, zoomTool,
 } from "./shared";
 
@@ -153,8 +153,12 @@ export function toolbar(): ToolEntry<Context>[] {
     { type: "button", id: "tool.italic", label: "Italic", icon: Italic, run: execute(SetInlineFormatItalicCommand) },
     { type: "button", id: "tool.underline", label: "Underline", icon: Underline, run: execute(SetInlineFormatUnderlineCommand) },
     { type: "button", id: "tool.strikethrough", label: "Strikethrough", icon: Strikethrough, run: execute(SetInlineFormatStrikethroughCommand) },
-    { type: "select", id: "tool.color", label: "Text color", placeholder: "Color", options: textColors,
-      run: (context, value) => execute(SetInlineFormatTextColorCommand, { value })(context) },
+    { type: "color", id: "tool.color", label: "Text color", icon: Baseline,
+      run: (context, value) => execute(SetInlineFormatTextColorCommand, { value })(context),
+      reset: { label: "Reset", run: execute(ResetInlineFormatTextColorCommand) } },
+    { type: "color", id: "tool.highlight", label: "Highlight color", icon: Highlighter,
+      run: (context, value) => execute(SetInlineFormatTextBackgroundColorCommand, { value })(context),
+      reset: { label: "None", run: execute(ResetInlineFormatTextBackgroundColorCommand) } },
     "separator",
     { type: "button", id: "tool.align.left", label: "Align left", icon: AlignLeft, run: execute(AlignLeftCommand) },
     { type: "button", id: "tool.align.center", label: "Align center", icon: AlignCenter, run: execute(AlignCenterCommand) },

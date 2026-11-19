@@ -5,6 +5,7 @@ import { createUniver } from "@univerjs/presets";
 import "@univerjs/preset-docs-core/lib/index.css";
 import { templateById } from "../templates";
 import { commandBridge, univerLocale } from "./commands";
+import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 
 export { menus, toolbar } from "./doc.menus";
@@ -19,6 +20,7 @@ export type DocSession = EditorSession;
 export const mount: MountEditor<DocSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
   const { univer, univerAPI } = createUniver({
+    theme: googleTheme,
     locale: type,
     locales: { [type]: (await localePacks[locale]()).default },
     presets: [UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false })],

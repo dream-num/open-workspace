@@ -8,6 +8,7 @@ import "@univerjs/design/lib/index.css";
 import "@univerjs/ui/lib/index.css";
 import type { Locale } from "../i18n";
 import { univerLocale } from "./commands";
+import { googleTheme } from "./theme";
 
 type LocalePack = { default: ILocales[string] };
 
@@ -19,6 +20,7 @@ type LocalePack = { default: ILocales[string] };
 export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>) {
   const type = univerLocale(locale);
   const univer = new Univer({
+    theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...(await packs).map((pack) => pack.default)) },
   });

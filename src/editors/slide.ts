@@ -18,6 +18,7 @@ import "@univerjs-pro/slides-ui/lib/index.css";
 import "@univerjs-pro/slides/facade";
 import { templateById } from "../templates";
 import { commandBridge, univerLocale } from "./commands";
+import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 
 export { actions, menus, toolbar } from "./slide.menus";
@@ -56,6 +57,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
   const type = univerLocale(locale);
   const packs = await localePacks[locale]();
   const univer = new Univer({
+    theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
   });

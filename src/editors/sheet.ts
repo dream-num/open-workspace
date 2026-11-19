@@ -4,6 +4,7 @@ import { createUniver } from "@univerjs/presets";
 import "@univerjs/preset-sheets-core/lib/index.css";
 import { templateById } from "../templates";
 import { commandBridge, univerLocale } from "./commands";
+import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 
 export { menus, toolbar } from "./sheet.menus";
@@ -22,6 +23,7 @@ export interface SheetSession extends EditorSession {
 export const mount: MountEditor<SheetSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
   const { univer, univerAPI } = createUniver({
+    theme: googleTheme,
     locale: type,
     locales: { [type]: (await localePacks[locale]()).default },
     presets: [UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true })],

@@ -172,10 +172,15 @@ export function useCover(file: WorkspaceFile) {
   return supported ? shown.get(file.id) : undefined;
 }
 
-/** A file's cover, or `children` (its drawn miniature) while there is no cover. */
+/**
+ * A file's cover. While there is none, a file that has saved content shows an empty frame: the server is
+ * expected to be running, and a sketch drawn in its place would pass for the cover and be wrong. `children`
+ * (the drawn miniature) shows only for a kind the server does not draw, and for a file that was never opened,
+ * whose content is still exactly its template.
+ */
 export function Cover({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
   const cover = useCover(file);
-  if (!cover) return <>{children}</>;
+  if (!cover) return hasCover(file.kind) && file.savedAt ? null : <>{children}</>;
   const drawn = coverOf(file.kind);
   // A cover fills the width of its frame from the top. One that is shown whole sits on the frame's white, or
   // on the color of its own edge when the picture has a background that should carry on.

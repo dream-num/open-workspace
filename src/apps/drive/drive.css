@@ -233,8 +233,8 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dv-bar h1 { min-width: 0; margin: 0 16px 0 2px; font: 400 18px/24px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; letter-spacing: 0; color: #e3e3e3; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dv-kind { flex: 0 0 auto; color: #c4c7c5; }
 .dv-space { flex: 1; }
-.dv-button, .dv-menu > summary { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: #e3e3e3; text-decoration: none; }
-.dv-button:hover, .dv-menu > summary:hover { background: rgb(227 227 227 / 12%); }
+.dv-button, .dv-menu > .popover-trigger { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: #e3e3e3; text-decoration: none; }
+.dv-button:hover, .dv-menu > .popover-trigger:hover { background: rgb(227 227 227 / 12%); }
 .dv-open { display: flex; flex: 0 0 auto; gap: 8px; }
 .dv-open button { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 10px; border: 1px solid #5f6368; border-radius: 18px; background: #2d2f31; color: #e3e3e3; font-weight: 500; white-space: nowrap; }
 .dv-open button:hover { background: #3c4043; }

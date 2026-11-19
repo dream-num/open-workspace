@@ -132,7 +132,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const productTemplates = made.templates ?? [];
   const homeLabel = format(t, "{0} home", product, true);
 
-  const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" label={`Actions for ${file.name}`} icon={<EllipsisVertical size={20}/>}>
+  const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" align="center" label={`Actions for ${file.name}`} icon={<EllipsisVertical size={20}/>}>
     <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("Rename")}</button>
     <button type="button" onClick={() => void perform(() => updateFile(file.id, { trashedAt: Date.now() }), "Moved to Trash")}><Trash2 size={20}/>{t("Remove")}</button>
     <a href={filePath(file)} target="_blank" rel="noreferrer"><ExternalLink size={20}/>{t("Open in new tab")}</a>
@@ -209,7 +209,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
         <div className={`ph-recent-head ${view}`}><div className="ph-width">
           <h2 id="ph-recent-title">{searching ? t("Search results") : format(t, "Recent {0}", plural)}</h2>
           <div className="ph-owner">
-            <Popover className="ph-menu ph-select" label={t(owners[owner])} icon={<>{t(owners[owner])}<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M7 10l5 5 5-5z"/></svg></>}>
+            <Popover className="ph-menu ph-select" align="start" label={t(owners[owner])} icon={<>{t(owners[owner])}<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M7 10l5 5 5-5z"/></svg></>}>
               {(Object.keys(owners) as Owner[]).map((entry) => <button type="button" key={entry} role="menuitemradio" aria-checked={owner === entry}
                 onClick={() => setOwner(entry)}>{owner === entry ? <Check size={18}/> : <i/>}{t(owners[entry])}</button>)}
             </Popover>

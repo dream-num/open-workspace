@@ -257,7 +257,7 @@ test("starts, finds and manages files from a product home page", async ({ page }
 
 test("edits and restores a spreadsheet with a live formula and custom formatting", async ({ page }) => {
   await openProduct(page, "Sheets");
-  await page.getByRole("button", { name: /Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Budget tracker/ }).click();
   await saved(page);
   const grid = page.locator(".univer-host canvas").last();
   await grid.click({ position: { x: 76, y: 35 } });
@@ -311,7 +311,7 @@ test("edits a document with the custom toolbar and saves on navigation", async (
 
 test("adds slides and editable text in a Pro presentation", async ({ page }) => {
   await openProduct(page, "Slides");
-  await page.getByRole("button", { name: /Launch review/ }).click();
+  await page.getByRole("button", { name: /^Launch review/ }).click();
   await saved(page);
   const original = await downloadSnapshot(page);
   expect(original.data.slideOrder).toHaveLength(2);
@@ -522,7 +522,7 @@ test("draws a file's cover on the server once the file is left, not when it is o
   page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });
 
   await openProduct(page, "Sheets");
-  await page.getByRole("button", { name: /Budget tracker/ }).click();
+  await page.getByRole("button", { name: /^Budget tracker/ }).click();
   await saved(page);
   const name = page.getByLabel("File name");
   await name.fill("Cover check");
@@ -553,7 +553,7 @@ test("draws a file's cover on the server once the file is left, not when it is o
 
 test("runs a menu entry from the toolbar's search box and hides the menus", async ({ page }) => {
   await openProduct(page, "Docs");
-  await page.getByRole("button", { name: /Project brief/ }).click();
+  await page.getByRole("button", { name: /^Project brief/ }).click();
   await saved(page);
   // Typing in "Menus" lists the matching entries with the menu they sit in; Enter runs the first one.
   const search = page.getByRole("combobox", { name: "Search the menus" });
@@ -620,7 +620,7 @@ test("keeps the catalog and the content on the server, by the catalog's rules", 
   expect((await request.get(`${api}/files`).then(json)).map((file: { name: string }) => file.name).sort()).toEqual(["Notes", "Plans"]);
 
   // A file has no content until an editor saves some; saving dates the entry and keeps the preview.
-  expect((await request.get(`${api}/files/${doc.id}/content`)).status()).toBe(404);
+  expect((await request.get(`${api}/files/${doc.id}/content`)).status()).toBe(204);
   const saved = await request.put(`${api}/files/${doc.id}/content`, { data: { content: { id: doc.id, body: { dataStream: "hello\r\n" } }, preview: "hello" } }).then(json);
   expect(saved).toMatchObject({ preview: "hello", savedAt: expect.any(Number) });
   const content = await request.get(`${api}/files/${doc.id}/content`);

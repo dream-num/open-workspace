@@ -1,5 +1,6 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import type { PopoverProps } from "./overlays";
 import { appFor, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
@@ -59,40 +60,24 @@ export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }
   </span>;
 }
 
-export function Popover({ icon, label, children, className, title }: {
-  icon: ReactNode; label: string; children: ReactNode; className?: string; title?: string;
-}) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  const [up, setUp] = useState(false);
-  const [shift, setShift] = useState(0);
-  useEffect(() => {
-    function close(event: PointerEvent) {
-      if (!ref.current?.contains(event.target as Node) && ref.current) ref.current.open = false;
-    }
-    window.addEventListener("pointerdown", close);
-    return () => window.removeEventListener("pointerdown", close);
-  }, []);
-  return <details className={`popover ${up ? "up" : ""} ${className ?? ""}`} ref={ref} onToggle={() => {
-    // The menu opens upward when the space below the button cannot hold it, and slides sideways to stay on screen.
-    const items = ref.current?.querySelector<HTMLElement>(".popover-items");
-    if (!ref.current?.open || !items) return;
-    const button = ref.current.getBoundingClientRect();
-    const menu = items.getBoundingClientRect();
-    const left = menu.left - shift;
-    setUp(button.bottom + menu.height + 12 > window.innerHeight && button.top - menu.height > 12);
-    setShift(Math.round(Math.max(0, 8 - left) - Math.max(0, left + menu.width - (document.documentElement.clientWidth - 8))));
-  }} onKeyDown={(event) => {
-    if (event.key === "Escape" && ref.current?.open) {
-      event.stopPropagation();
-      ref.current.open = false;
-      ref.current.querySelector("summary")?.focus();
-    }
-  }}>
-    <summary aria-label={label} title={title ?? label}>{icon}</summary>
-    <div className="popover-items" style={shift ? { translate: `${shift}px 0` } : undefined} onClick={(event) => {
-      if ((event.target as HTMLElement).closest("button, a") && ref.current) ref.current.open = false;
-    }}>{children}</div>
-  </details>;
+// The layers over a page are built on Base UI, which is loaded apart from the first page. The download starts
+// here, alongside that page, so a menu is ready by the time anyone reaches for one.
+const overlays = import("./overlays");
+const PopoverMenu = lazy(() => overlays.then((module) => ({ default: module.PopoverMenu })));
+
+/**
+ * A button that opens a small menu of the buttons and links given as children. Until the menu's code has
+ * arrived the button is shown plain; pressed that early, it opens the menu as soon as it can.
+ */
+export function Popover(props: PopoverProps) {
+  const [wanted, setWanted] = useState(false);
+  const { icon, label, className = "", title } = props;
+  return <Suspense fallback={<span className={`popover ${className}`}>
+    <button type="button" className="popover-trigger" aria-label={label} title={title ?? label} aria-haspopup="dialog" aria-expanded="false"
+      onClick={() => setWanted(true)}>{icon}</button>
+  </span>}>
+    <PopoverMenu {...props} startOpen={wanted}/>
+  </Suspense>;
 }
 
 /**
@@ -101,7 +86,7 @@ export function Popover({ icon, label, children, className, title }: {
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
-  return <Popover className="apps" label={t("Apps")} icon={<Grip size={24}/>}>
+  return <Popover className="apps" label={t("Apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
       {apps().map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}>
         <ProductIcon kind={app.id} size={40}/><span>{t(app.name)}</span>

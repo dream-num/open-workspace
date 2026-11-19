@@ -94,20 +94,19 @@
 .ph-owner { flex: 1; display: flex; justify-content: flex-end; margin-right: 84px; }
 .ph-sort-label { flex: 0 0 170px; font-weight: 500; color: var(--ph-variant); white-space: nowrap; }
 .ph-recent-tools { display: flex; align-items: center; flex: 0 0 auto; padding: 0 24px; }
-.ph-recent-tools .ph-icon-button, .ph-recent-tools .ph-menu > summary { width: 42px; height: 42px; }
-.ph-menu > summary { width: 32px; height: 32px; border-radius: 50%; color: var(--ph-variant); }
-.ph-menu > summary:hover { background: var(--ph-state); }
-.ph-select > summary { gap: 4px; width: auto; height: 32px; padding: 0 8px 0 12px; border-radius: 4px; font-weight: 500; white-space: nowrap; }
-.ph-select > summary svg { fill: currentColor; }
+.ph-recent-tools .ph-icon-button, .ph-recent-tools .ph-menu > .popover-trigger { width: 42px; height: 42px; }
+.ph-menu > .popover-trigger { width: 32px; height: 32px; border-radius: 50%; color: var(--ph-variant); }
+.ph-menu > .popover-trigger:hover { background: var(--ph-state); }
+.ph-select > .popover-trigger { gap: 4px; width: auto; height: 32px; padding: 0 8px 0 12px; border-radius: 4px; font-weight: 500; white-space: nowrap; }
+.ph-select > .popover-trigger svg { fill: currentColor; }
 .ph .ph-menu .popover-items { min-width: 194px; padding: 6px 0; border: 0; border-radius: 4px; box-shadow: 0 2px 4px rgb(0 0 0 / 20%), 0 0 1px rgb(0 0 0 / 20%); }
 .ph .ph-menu .popover-items :is(button, a) { gap: 12px; padding: 7px 42px 7px 12px; border-radius: 0; font-size: 14px; line-height: 20px; color: var(--ph-ink); }
 .ph .ph-menu .popover-items :is(button, a):hover { background: rgb(31 31 31 / 8%); }
 .ph .ph-menu .popover-items [aria-checked="true"] { font-weight: 500 !important; }
 .ph .ph-menu .popover-items i { width: 18px; }
 .ph .ph-menu .popover-items svg { color: var(--ph-variant); }
-.ph-select .popover-items { left: 0; right: auto; }
 /* Google centers this menu under its button. */
-.ph .ph-file-menu .popover-items { min-width: 242px; right: auto; left: 50%; transform: translateX(-50%); }
+.ph .ph-file-menu .popover-items { min-width: 242px; }
 .ph .ph-file-menu .popover-items :is(button, a) { gap: 16px; height: 40px; padding: 8px 16px; }
 .ph .ph-file-menu .popover-items button:disabled { opacity: 1; color: rgb(31 31 31 / 55%); }
 .ph-switch { position: relative; width: 36px; height: 14px; margin-left: auto; border-radius: 7px; background: rgb(11 87 208 / 45%); }
@@ -131,7 +130,7 @@
 .ph-card-row .product-icon { width: 24px !important; height: 24px !important; }
 .ph-card-row > span:last-child { margin-left: 5px; font-size: 12px; line-height: 24px; color: var(--ph-variant); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ph-card .ph-file-menu { position: absolute; right: 7px; bottom: 11px; z-index: 2; }
-.ph-card .ph-file-menu > summary { width: 30px; height: 30px; }
+.ph-card .ph-file-menu > .popover-trigger { width: 30px; height: 30px; }
 
 .ph-list { padding-top: 8px; }
 .ph-list h3 { height: 48px; padding: 0 16px; font: 500 14px/48px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--ph-ink); }
@@ -144,7 +143,7 @@
 .ph-recent-head.list .ph-owner { flex: 0 0 170px; justify-content: flex-start; margin: 0 0 0 -12px; }
 .ph-recent-head.list h2 { flex: 1; }
 .ph-list-more { position: relative; z-index: 2; flex: 0 0 154px; display: flex; justify-content: flex-end; padding-right: 12px; }
-.ph-list-row:has(.popover[open]), .ph-card:has(.popover[open]) { z-index: 3; }
+.ph-list-row:has(.popover.open), .ph-card:has(.popover.open) { z-index: 3; }
 
 .ph-empty { display: grid; justify-items: center; gap: 8px; padding: 72px 24px; text-align: center; color: var(--ph-variant); }
 .ph-empty strong { font: 400 22px/28px var(--ph-heading); color: var(--ph-ink); }

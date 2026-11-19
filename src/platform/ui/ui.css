@@ -32,9 +32,9 @@
 .editor-round:disabled { color: var(--g-ink-disabled); }
 .editor-header .secondary { height: 40px; min-height: 0; padding: 0 16px; border-color: var(--g-outline); color: var(--g-ink-variant); }
 .editor-header .secondary:hover { background: rgb(68 71 70 / 8%); }
-.editor-share > summary { gap: 8px; height: 40px; padding: 0 12px 0 20px; border-radius: 20px; background: var(--g-secondary-container); color: var(--g-on-secondary-container); font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
-.editor-share > summary:hover { background: var(--g-secondary-container); box-shadow: var(--g-elevation); }
-.editor-share > summary .editor-caret { margin-left: 2px; fill: currentColor; }
+.editor-share > .popover-trigger { gap: 8px; height: 40px; padding: 0 12px 0 20px; border-radius: 20px; background: var(--g-secondary-container); color: var(--g-on-secondary-container); font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.editor-share > .popover-trigger:hover { background: var(--g-secondary-container); box-shadow: var(--g-elevation); }
+.editor-share > .popover-trigger .editor-caret { margin-left: 2px; fill: currentColor; }
 .editor-share .popover-items { min-width: 220px; }
 .editor-share .popover-items svg { color: var(--g-ink-variant); }
 .editor-share .popover-items button:disabled svg { color: inherit; }
@@ -46,8 +46,8 @@
 @media (max-width: 670px) {
   .editor-header { flex-wrap: wrap; }
   .editor-header-actions { height: 44px; gap: 4px; padding-left: 8px; }
-  .editor-header-actions .editor-round:disabled, .editor-share > summary span { display: none; }
-  .editor-share > summary { padding: 0 11px; }
+  .editor-header-actions .editor-round:disabled, .editor-share > .popover-trigger span { display: none; }
+  .editor-share > .popover-trigger { padding: 0 11px; }
   .editor-name { max-width: 48vw; }
 }
 

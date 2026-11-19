@@ -1,13 +1,13 @@
 import {
   ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp, EllipsisVertical,
-  ExternalLink, Folder, FolderClosed, FolderKanban, Grip, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
+  ExternalLink, Folder, FolderClosed, FolderKanban, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
   X,
 } from "../ui/icons";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { setLocale, useLocale, useT } from "../i18n";
 import { Cover } from "../covers";
 import { ancestry, formatActivity, isContainer, isTrashed, kinds, officeKinds, type OfficeKind, type WorkspaceFile } from "../model";
-import { errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon, NewMark } from "../shell";
+import { AppsLauncher, errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, updateFile } from "../storage";
 import { templates } from "../templates";
 import { Dialog, HelpDialog, SettingsDialog } from "./dialogs";
@@ -150,11 +150,7 @@ export function ProductHome({ kind, files }: { kind: OfficeKind; files: Workspac
       <div className="ph-bar-end">
         <button type="button" className="ph-language" aria-label={t("Language")} title={t("Language")}
           onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
-        <Popover className="ph-apps" label={t("Apps")} icon={<Grip size={24}/>}>
-          <a href="#/"><ProductIcon kind="drive" size={40}/><span>{t("Drive")}</span></a>
-          {officeKinds.map((entry) => <a key={entry} href={`#/${entry}`} aria-current={entry === kind ? "page" : undefined}>
-            <ProductIcon kind={entry} size={40}/><span>{t(kinds[entry].product)}</span></a>)}
-        </Popover>
+        <AppsLauncher current={kind}/>
       </div>
     </header>
 

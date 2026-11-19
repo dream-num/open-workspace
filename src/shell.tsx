@@ -1,8 +1,8 @@
 import { FileText, FileType, Presentation, ScrollText, Shapes, Sheet, TableProperties } from "lucide-react";
-import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, HardDrive } from "./ui/icons";
+import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "./i18n";
-import { ancestry, isContainer, isTrashed, type Kind, type OfficeKind, type WorkspaceFile } from "./model";
+import { ancestry, isContainer, isTrashed, kinds, officeKinds, type Kind, type OfficeKind, type WorkspaceFile } from "./model";
 
 /** Pieces shared by the file manager, the product home pages and the editor shell. */
 
@@ -105,6 +105,22 @@ export function Popover({ icon, label, children, className, title }: {
       if ((event.target as HTMLElement).closest("button, a") && ref.current) ref.current.open = false;
     }}>{children}</div>
   </details>;
+}
+
+/**
+ * The apps behind the nine-dot button, laid out as in Google's launcher: a tinted panel around a lighter card of
+ * tiles, three to a row. It closes when an app is chosen, on Escape, and on a click anywhere else.
+ */
+export function AppsLauncher({ current }: { current: OfficeKind | "drive" }) {
+  const t = useT();
+  return <Popover className="apps" label={t("Apps")} icon={<Grip size={24}/>}>
+    <div className="apps-card">
+      {(["drive", ...officeKinds] as const).map((app) => <a key={app} href={app === "drive" ? "#/" : `#/${app}`}
+        aria-current={app === current ? "page" : undefined}>
+        <ProductIcon kind={app} size={40}/><span>{app === "drive" ? t("Drive") : t(kinds[app].product)}</span>
+      </a>)}
+    </div>
+  </Popover>;
 }
 
 export type Action = { type: "name"; file: WorkspaceFile } | { type: "move"; files: WorkspaceFile[] } | { type: "purge"; files: WorkspaceFile[] }

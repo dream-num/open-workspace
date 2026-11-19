@@ -82,6 +82,17 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover-items button:disabled { color: var(--g-ink-disabled); cursor: default; }
 .popover-items .destructive { color: var(--g-error); }
 
+/* The apps launcher, measured on Google's: a 344 px tinted panel with 28 px corners and 8 px of padding around a
+   lighter card with 24 px corners; tiles three to a row, about 109 x 96 px, a 40 px mark and a 14 px name. */
+.popover.apps > summary { width: 40px; height: 40px; padding: 0; border-radius: 50%; color: var(--g-ink-variant); }
+.popover.apps > summary:hover { background: rgb(68 71 70 / 8%); }
+.popover.apps[open] > summary { background: rgb(68 71 70 / 12%); }
+.popover.apps .popover-items { top: calc(100% + 8px); width: 344px; max-width: calc(100vw - 16px); min-width: 0; padding: 8px; border: 0; border-radius: 28px; background: #e9eef6; box-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 8px 3px rgb(0 0 0 / 15%); }
+.popover.apps .apps-card { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; padding: 12px 0; border-radius: 24px; background: #f8fafd; }
+.popover.apps .apps-card a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: 96px; margin: 0 6px; padding: 14px 2px 0; border-radius: 16px; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: #1f1f1f; text-align: center; white-space: nowrap; }
+.popover.apps .apps-card a:hover { background: #e9eef6; }
+.popover.apps .apps-card a[aria-current] { background: #d3e3fd; }
+
 /* Snackbar */
 .toast { position: fixed; z-index: 12; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: 4px; background: #303030; color: #f2f2f2; font-size: 14px; box-shadow: var(--g-elevation-menu); }
 

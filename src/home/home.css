@@ -26,7 +26,7 @@
 .ph-bar-end { justify-content: flex-end; gap: 6px; padding-right: 4px; }
 .ph-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 48px; height: 48px; border: 0; border-radius: 50%; background: transparent; color: var(--ph-variant); }
 .ph .ph-icon-button { color: var(--ph-variant); }
-.ph-icon-button:hover, .ph-apps > summary:hover, .ph-language:hover { background: var(--ph-state); }
+.ph-icon-button:hover, .ph-language:hover { background: var(--ph-state); }
 .ph-menu-button { margin: 0 4px; }
 .ph-logo { display: flex; align-items: center; height: 48px; padding-right: 8px; }
 .ph-logo > span:last-child { padding-left: 8px; font: 400 22px/48px var(--ph-heading); color: var(--ph-ink); white-space: nowrap; }
@@ -40,10 +40,6 @@
 .ph-search input::-webkit-search-cancel-button { display: none; }
 .ph-language { height: 40px; min-width: 40px; padding: 0 10px; border: 0; border-radius: 20px; background: transparent; font-weight: 500 !important; }
 .ph .ph-language { color: var(--ph-variant); }
-.ph-apps > summary { width: 40px; height: 40px; border-radius: 50%; color: var(--ph-variant); }
-.ph .ph-apps .popover-items { display: grid; grid-template-columns: repeat(3, 84px); gap: 4px; width: auto; padding: 12px; border: 0; border-radius: 16px; box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 2px 6px 2px rgb(0 0 0 / 15%); }
-.ph .ph-apps .popover-items a { flex-direction: column; justify-content: center; gap: 8px; height: 84px; padding: 0; border-radius: 12px; font-size: 13px; color: var(--ph-ink); }
-.ph .ph-apps .popover-items a:hover, .ph .ph-apps .popover-items a[aria-current] { background: var(--ph-tonal); }
 
 /* Drawer */
 .ph-scrim { position: fixed; inset: 0; z-index: 985; }

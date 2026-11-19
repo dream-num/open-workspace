@@ -15,7 +15,7 @@ const saved = (page: Page) => expect(page.getByRole("status")).toContainText("Sa
 async function openProduct(page: Page, name: string) {
   await page.goto("/");
   await page.getByLabel("Apps").click();
-  await page.locator(".dr-apps-panel").getByRole("link", { name, exact: true }).click();
+  await page.locator(".apps-card").getByRole("link", { name, exact: true }).click();
 }
 
 /** Runs a menu entry by its visible path, for example `menu(page, "Insert", "Chart", "Column chart")`. */

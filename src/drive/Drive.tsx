@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
-  FolderPlus, FolderUp, Grip, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
+  FolderPlus, FolderUp, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
   Settings, Star, Trash2, X,
   StarFilled,
   ArrowRight,
@@ -16,7 +16,7 @@ import { useLocale, useT } from "../i18n";
 import { ancestry, formatBytes, formatWhen, isContainer, isOffice, isTrashed, kinds, officeKinds, type OfficeKind,
   type WorkspaceFile } from "../model";
 import { serverStatus } from "../server";
-import { download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "../shell";
+import { AppsLauncher, download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "../shell";
 import { createFile, createFromUpload, deleteFile, duplicateFile, readContent, updateFile } from "../storage";
 import { convertsOnUpload, editorsFor, extension, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "./files";
 import "./drive.css";
@@ -629,12 +629,7 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
       <div className="dr-bar-end">
         <button type="button" className="dr-icon" aria-label={t("Help")} title={t("Help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
         <button type="button" className="dr-icon" aria-label={t("Settings")} title={t("Settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
-        <details className="dr-apps">
-          <summary className="dr-icon" aria-label={t("Apps")} title={t("Apps")}><Grip size={24}/></summary>
-          <div className="dr-apps-panel">
-            {officeKinds.map((kind) => <a key={kind} href={`#/${kind}`}><ProductIcon kind={kind} size={40}/><span>{t(kinds[kind].product)}</span></a>)}
-          </div>
-        </details>
+        <AppsLauncher current="drive"/>
       </div>
     </header>
 

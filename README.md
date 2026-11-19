@@ -17,13 +17,13 @@ Every Univer capability that runs without a server is registered: charts, pivot 
 
 ### Office import and export
 
-The workspace server is a Node process that assembles the Univer Server SDK and converts Office and PDF files; `pnpm dev` starts it, and `pnpm server` starts it on its own. With it running, **File › Import** opens `.xlsx`, `.docx`, `.pptx` and `.pdf` files as new files, and **File › Download** writes them. Drive keeps an uploaded Office file as it is; **Open with** converts a copy for an editor, and the **Convert uploads** setting converts Word, Excel and PowerPoint files as they arrive. A board downloads as PowerPoint, PNG or JPEG. Without the server those entries are disabled and everything else works. The server keeps its data in `.data/`.
+The workspace server is a Node process that assembles the Univer Server SDK and converts Office and PDF files; `pnpm dev` starts it, and `pnpm serve` starts it on its own. (The script is not called `server` because `pnpm server` is pnpm's own store command: it would run that instead and print nothing.) With it running, **File › Import** opens `.xlsx`, `.docx`, `.pptx` and `.pdf` files as new files, and **File › Download** writes them. Drive keeps an uploaded Office file as it is; **Open with** converts a copy for an editor, and the **Convert uploads** setting converts Word, Excel and PowerPoint files as they arrive. A board downloads as PowerPoint, PNG or JPEG. Without the server those entries are disabled and everything else works. The server keeps its data in `.data/`.
 
 ### File covers
 
 The same server draws file covers. Run `pnpm build:render` once to build the render page into `dist-render/`; the server then renders the first page of a document, sheet, presentation, base or board in a headless Chrome, Chromium or Edge and the file cards in Drive and on the home pages show that picture in place of the drawn miniature. A cover is drawn after a file was edited and closed, and when a list shows a file whose cover is missing or out of date — never while a file is opening. **Settings › File covers** says what is missing when covers are off. [docs/covers.md](docs/covers.md) explains the timing and the limits.
 
-Without a server license the SDK allows ten exports a month. `pnpm license:sync` also writes the development server license pair into `.env.local`, which `pnpm server` reads.
+Without a server license the SDK allows ten exports a month. `pnpm license:sync` also writes the development server license pair into `.env.local`, which `pnpm serve` reads.
 
 For local development, `pnpm license:sync` writes the development licenses that [univer-workspace](https://github.com/dream-num/univer-workspace) ships for `localhost` and `127.0.0.1` into `.env.local`. For any other origin, copy `.env.example` to `.env.local` and set `VITE_UNIVER_LICENSE` to a browser license valid for that origin. The variable is embedded in the client build. Keep server credentials out of it.
 

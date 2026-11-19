@@ -10,8 +10,8 @@
 | --- | --- | --- | --- | --- |
 | 文件 | Page setup | 可用 | `docs.operation.open-page-setting` | 页面设置对话框含纸张和页边距 |
 | 文件 | Print | 可用 | `docs.operation.print`，调用浏览器的打印 | ⚠ 无头环境看不到系统打印对话框 |
-| 文件 | Import | 可用（需运行 `pnpm server`） | `importDocToSnapshotAsync`，接受 docx、doc，作为新文档打开。Docs 按传统文档导入，Smart Docs 按现代文档导入 | docx 往返后文字一致，Docs 里格式为分页 |
-| 文件 | Download › Microsoft Word (.docx) | 可用（需运行 `pnpm server`） | `exportDocBySnapshotAsync` | 下载得到 zip 结构的 `.docx` |
+| 文件 | Import | 可用（需运行 `pnpm serve`） | `importDocToSnapshotAsync`，接受 docx、doc，作为新文档打开。Docs 按传统文档导入，Smart Docs 按现代文档导入 | docx 往返后文字一致，Docs 里格式为分页 |
+| 文件 | Download › Microsoft Word (.docx) | 可用（需运行 `pnpm serve`） | `exportDocBySnapshotAsync` | 下载得到 zip 结构的 `.docx` |
 | 文件 | Download › PDF Document (.pdf) | 可用 | 打开打印对话框，由浏览器另存为 PDF。Google 是直接下载 | |
 | 文件 | Download › Plain Text (.txt) | 可用 | 应用实现：每段一行 | 下载内容与正文一致 |
 | 文件 | Download › odt、rtf、html、epub、md | 置灰 | SDK 不能写这些格式 | |

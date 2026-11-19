@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// The workspace server (pnpm server) converts Office and PDF files. Development and preview reach it under the
+// The workspace server (pnpm serve) converts Office and PDF files. Development and preview reach it under the
 // page's own origin, so the exchange clients need no cross-origin setup.
 const server = process.env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
 const proxy = { "/universer-api": { target: server, ws: true }, "/workspace-api": server };

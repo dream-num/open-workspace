@@ -320,7 +320,7 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
   }
   function openWith(file: WorkspaceFile, kind: OfficeKind) {
     return perform(async () => {
-      if (!(await serverStatus(true))?.ok) throw new Error(t("Start the workspace server (pnpm server) to use this"));
+      if (!(await serverStatus(true))?.ok) throw new Error(t("Start the workspace server (pnpm serve) to use this"));
       open(await createFromUpload(file.id, kind));
     });
   }

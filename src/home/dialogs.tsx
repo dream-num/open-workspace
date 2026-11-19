@@ -27,7 +27,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => { void serverStatus(true).then((status) => setServer(status ?? null)); }, []);
   const covers = server?.covers;
   const coverNote = covers?.ready ? t("The workspace server draws a file's cover from its saved content after the file is edited and closed.")
-    : !server || !covers ? t("Start the workspace server (pnpm server) to see covers drawn from each file's content.")
+    : !server || !covers ? t("Start the workspace server (pnpm serve) to see covers drawn from each file's content.")
     : covers.reason === "browser" ? t("The workspace server needs Chrome, Chromium or Edge on this device to draw covers.")
     : t("Run pnpm build:render once and restart the workspace server to see covers drawn from each file's content.");
   return <Dialog title={t("Settings")} className="ph-settings" onClose={onClose}>

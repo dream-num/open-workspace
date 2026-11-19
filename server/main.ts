@@ -97,6 +97,13 @@ app.post("/workspace-api/export/board", express.json({ limit: "64mb" }), async (
 
 const server = createServer(app);
 transport.attach(server);
+// Without this a busy port ends in a stack trace. The usual cause is a second start while one is running.
+server.on("error", (error: NodeJS.ErrnoException) => {
+  console.error(error.code === "EADDRINUSE"
+    ? `Workspace server did not start: ${host}:${port} is in use. One is probably running already; stop it, or set PORT.`
+    : `Workspace server did not start: ${error.message}`);
+  process.exit(1);
+});
 server.listen(port, host, async () => {
   console.info(`Workspace server is running at http://${host}:${port}; data in ${directory}`);
   const { ready, reason } = await covers.status();

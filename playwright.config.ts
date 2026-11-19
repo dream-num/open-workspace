@@ -13,7 +13,7 @@ export default defineConfig({
     },
     // The workspace server converts Office files; the preview proxies its routes.
     {
-      command: "pnpm server",
+      command: "pnpm serve",
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },

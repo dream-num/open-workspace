@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copies the Univer development licenses that the public dream-num/univer-workspace
 // repository ships for local use into .env.local: the browser runtime license for the
-// editors, and the server license pair that lifts the export quota of `pnpm server`.
+// editors, and the server license pair that lifts the export quota of `pnpm serve`.
 // They are valid for localhost and 127.0.0.1 and rotate every 90 days; run this again
 // after a rotation. .env.local is git-ignored, and only the VITE_ variable reaches the browser.
 //
@@ -95,7 +95,7 @@ try {
   const serverKey = module.match(/export const UNIVER_LICENSE_KEY\s*=\s*"([^"]+)"/)?.[1];
   if (!serverLicense || !serverKey) throw new Error("the module has no UNIVER_LICENSE and UNIVER_LICENSE_KEY pair");
   lines.push(`UNIVER_LICENSE="${serverLicense}"`, `UNIVER_LICENSE_KEY="${serverKey}"`);
-  server = " The server license pair was written too; restart `pnpm server` to apply it.";
+  server = " The server license pair was written too; restart `pnpm serve` to apply it.";
 } catch (error) {
   server = ` The server license was not written (${error.message}); exports stay on the free tier.`;
 }

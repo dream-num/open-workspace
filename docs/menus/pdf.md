@@ -9,8 +9,8 @@ Google 没有这三款产品的对应编辑器。2026-11-19 用无头 Chrome 对
 | 菜单 | 条目 | 判定 | 实现或原因 | 验证 |
 | --- | --- | --- | --- | --- |
 | 文件 | Print | 可用 | `pdf.operation.print` | 命令成功 ⚠ 无头环境看不到打印对话框 |
-| 文件 | Import | 可用（需运行 `pnpm server`） | `importPdfToSnapshotAsync`，把已有 PDF 作为新文件打开 | 导出的 PDF 再导入后页数一致 |
-| 文件 | Download › PDF Document (.pdf) | 可用（需运行 `pnpm server`） | `exportPdfBySnapshotAsync` | 下载内容以 `%PDF-` 开头 |
+| 文件 | Import | 可用（需运行 `pnpm serve`） | `importPdfToSnapshotAsync`，把已有 PDF 作为新文件打开 | 导出的 PDF 再导入后页数一致 |
+| 文件 | Download › PDF Document (.pdf) | 可用（需运行 `pnpm serve`） | `exportPdfBySnapshotAsync` | 下载内容以 `%PDF-` 开头 |
 | 编辑 | Undo、Redo | 可用 | Facade `undo`、`redo` | 撤消后快照回到上一步的大小 |
 | 编辑 | Delete | 可用 | `pdf.command.delete-selection` | ⚠ |
 | 编辑 | Find and replace | 置灰 | SDK 不支持 | |
@@ -40,8 +40,8 @@ Google 没有这三款产品的对应编辑器。2026-11-19 用无头 Chrome 对
 | 编辑 | Undo、Redo | 可用 | Facade | |
 | 查看 | Comments | 可用 | `base.operation.open-comment-panel` | 评论面板打开 |
 | 查看 | Watermark | 可用 | Univer 水印插件 | 命令成功 |
-| 文件 | Import | 可用（需运行 `pnpm server`） | `importBaseToSnapshotAsync`，接受 xlsx、xls、csv、tsv | ⚠ 未单独验证 |
-| 文件 | Download › Microsoft Excel (.xlsx) | 可用（需运行 `pnpm server`） | `exportBaseBySnapshotAsync` | 下载得到 zip 结构的 `.xlsx` |
+| 文件 | Import | 可用（需运行 `pnpm serve`） | `importBaseToSnapshotAsync`，接受 xlsx、xls、csv、tsv | ⚠ 未单独验证 |
+| 文件 | Download › Microsoft Excel (.xlsx) | 可用（需运行 `pnpm serve`） | `exportBaseBySnapshotAsync` | 下载得到 zip 结构的 `.xlsx` |
 | 文件 | Print | 置灰 | SDK 没有 Base 的打印 | |
 
 ## Board
@@ -50,7 +50,7 @@ Google 没有这三款产品的对应编辑器。2026-11-19 用无头 Chrome 对
 
 | 菜单 | 条目 | 判定 | 实现或原因 | 验证 |
 | --- | --- | --- | --- | --- |
-| 文件 | Download › Microsoft PowerPoint (.pptx) | 可用（需运行 `pnpm server`） | Server SDK 的 Exchange Service 拒绝白板，所以工作区服务自己提供 `POST /workspace-api/export/board`，用 `exchange-node` 的 `exportToBuffer` 转换。当前页导出为一张幻灯片 | 加一个带文字的形状后下载得到 `Untitled board.pptx`，幻灯片里有这段文字。空白页提示没有可导出的内容 |
+| 文件 | Download › Microsoft PowerPoint (.pptx) | 可用（需运行 `pnpm serve`） | Server SDK 的 Exchange Service 拒绝白板，所以工作区服务自己提供 `POST /workspace-api/export/board`，用 `exchange-node` 的 `exportToBuffer` 转换。当前页导出为一张幻灯片 | 加一个带文字的形状后下载得到 `Untitled board.pptx`，幻灯片里有这段文字。空白页提示没有可导出的内容 |
 | 文件 | Download › PNG、JPEG | 可用 | `boards-print.operation.export-image` | 下载得到 `Untitled board.png` 和 `.jpeg` |
 | 文件 | Print | 可用 | `boards-print.operation.print` | 命令成功 |
 | 编辑 | Cut、Copy、Delete | 可用 | `board.operation.cut-selection` 等 | ⚠ |

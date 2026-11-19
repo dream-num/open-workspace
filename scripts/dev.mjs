@@ -20,6 +20,6 @@ web.on("exit", (code) => close(code ?? 0));
 // The server may fail to start, most often because one is already running on its port. The page carries on and
 // uses whichever server answers there.
 server.on("exit", (code) => {
-  if (!closing && code) console.error("\nThe workspace server stopped (see above). The page keeps running; start it again with `pnpm server`.\n");
+  if (!closing && code) console.error("\nThe workspace server stopped (see above). The page keeps running; start it again with `pnpm serve`.\n");
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => close(0));

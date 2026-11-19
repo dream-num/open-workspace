@@ -77,7 +77,7 @@ Drive 是文件管理页（`#/`、`#/files`、`#/projects` 等），对照对象
 | pptx、ppt | Slides |
 | pdf | PDF |
 
-- **转换在工作区服务上做**（`pnpm server`，见[需求文档 3.4](architecture.md)）。服务没开时「打开方式」提示先启动服务，「转换上传的文件」退回原样保存。
+- **转换在工作区服务上做**（`pnpm serve`，见[需求文档 3.4](architecture.md)）。服务没开时「打开方式」提示先启动服务，「转换上传的文件」退回原样保存。
 - **转换发生在第一次打开时。** 新文件先带着原件的字节和原文件名（`importName`）入库，编辑器打开时用一个临时实例把字节转成快照，写回后清掉 `importName`。所以上传很快，失败的转换可以在服务恢复后重新打开再试。
 - **univer-workspace 的做法**是服务端的 Resource 分 `univer` 和 `blob` 两种，这里在浏览器本地用 `kind` 区分，思路一致。
 

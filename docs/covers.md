@@ -107,11 +107,11 @@ sequenceDiagram
 ```sh
 pnpm install          # 新增了三个 @univer-cli 包
 pnpm build:render     # 构建渲染页面到 dist-render/，一次即可，升级 SDK 后重新构建
-pnpm server           # 启动时会说明封面是否可用
+pnpm serve            # 启动时会说明封面是否可用
 ```
 
 - 本机要有 Chrome、Chromium 或 Edge。查找顺序是环境变量 `UNIVER_RENDER_BROWSER`、SDK 的缓存、系统的常见安装位置。
-- `pnpm server` 读 `.env.local` 里的 `VITE_UNIVER_LICENSE` 交给渲染页面，封面上没有水印。没有授权时封面带 Univer 的水印。
+- `pnpm serve` 读 `.env.local` 里的 `VITE_UNIVER_LICENSE` 交给渲染页面，封面上没有水印。没有授权时封面带 Univer 的水印。
 - `WORKSPACE_RENDER_PAGE` 可以把渲染页面指到别的目录，默认是仓库里的 `dist-render/`。
 - 条件不满足时，**设置 › 文件封面**里会写明缺的是哪一项。
 

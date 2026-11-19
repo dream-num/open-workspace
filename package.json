@@ -15,7 +15,7 @@
     "check": "tsc --noEmit",
     "preview": "vite preview",
     "test:e2e": "playwright test",
-    "server": "node --env-file-if-exists=.env.local --experimental-strip-types server/main.ts",
+    "serve": "node --env-file-if-exists=.env.local --experimental-strip-types server/main.ts",
     "license:sync": "node scripts/sync-license.mjs"
   },
   "dependencies": {

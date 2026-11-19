@@ -8,8 +8,8 @@
 | 菜单 | Google 条目 | 判定 | 实现或原因 | 验证 |
 | --- | --- | --- | --- | --- |
 | 文件 | Print | 可用 | `slide.operation.print-open` | 命令成功 ⚠ 没有核对预览内容 |
-| 文件 | Import | 可用（需运行 `pnpm server`） | `importSlideToSnapshotAsync`，接受 pptx、ppt，作为新演示文稿打开 | pptx 往返后页数和文字一致 |
-| 文件 | Download › Microsoft PowerPoint (.pptx) | 可用（需运行 `pnpm server`） | `exportSlideBySnapshotAsync` | 下载得到 zip 结构的 `.pptx` |
+| 文件 | Import | 可用（需运行 `pnpm serve`） | `importSlideToSnapshotAsync`，接受 pptx、ppt，作为新演示文稿打开 | pptx 往返后页数和文字一致 |
+| 文件 | Download › Microsoft PowerPoint (.pptx) | 可用（需运行 `pnpm serve`） | `exportSlideBySnapshotAsync` | 下载得到 zip 结构的 `.pptx` |
 | 文件 | Download › PDF Document (.pdf) | 可用 | 打开打印对话框，由浏览器另存为 PDF | |
 | 文件 | Download › Plain Text (.txt) | 可用 | 应用实现：各页文字，页与页之间空一行 | |
 | 文件 | Download › odp、jpg、png、svg | 置灰 | SDK 不能写这些格式 | |

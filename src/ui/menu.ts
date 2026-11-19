@@ -48,7 +48,7 @@ export function isAvailable<C>(entry: MenuAction<C>, context: C): boolean {
 const reasons: Record<UnavailableReason, string> = {
   plugin: "Needs a Univer plugin that is not installed yet",
   server: "Available once the server is connected",
-  offline: "Start the workspace server (pnpm server) to use this",
+  offline: "Start the workspace server (pnpm serve) to use this",
   files: "Available from the file list",
   planned: "Planned for a later step",
   unsupported: "Not supported by the Univer SDK yet",

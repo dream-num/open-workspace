@@ -244,13 +244,13 @@ Transport (HTTP/WS) -> Endpoint (协议、会话、房间) -> Service (生命周
 
 | 项目 | 说明 |
 | --- | --- |
-| 启动 | `pnpm server`，监听 `127.0.0.1:3010`。开发服务和预览服务把 `/universer-api` 和 `/workspace-api` 代理过去，浏览器只访问页面自己的源 |
+| 启动 | `pnpm dev` 会一起启动；单独启动用 `pnpm serve`（脚本不叫 `server`：`pnpm server` 是 pnpm 自带的命令，不会运行脚本，也没有任何输出）。监听 `127.0.0.1:3010`，端口被占用时直接说明原因并退出。开发服务和预览服务把 `/universer-api` 和 `/workspace-api` 代理过去，浏览器只访问页面自己的源 |
 | 客户端 | Sheets 和 Docs 的 Advanced preset 自带转换客户端，配置 `universerEndpoint` 即可。Slides、Base、PDF 注册 `UniverExchangeClientPlugin` 和各自的转换客户端。菜单调用 Facade 的 `import…ToSnapshotAsync` 和 `export…BySnapshotAsync` |
 | 文件怎么存 | 导入得到的快照作为新文件存进浏览器的 IndexedDB，导出时把当前快照发给服务转换。服务端只保留转换用的临时文件，协作数据库目前是空的 |
 | 支持的格式 | 导入：xlsx、xls、csv、tsv（Sheets、Base），docx、doc（Docs 按传统文档导入，Smart Docs 按现代文档导入），pptx、ppt（Slides），pdf（PDF）。导出：xlsx、docx、pptx、pdf |
 | Board | Exchange Service 不接受白板，转换客户端也就用不上。服务自己加了一个接口 `POST /workspace-api/export/board`，用 `exchange-node` 的 `exportToBuffer` 把白板快照转成 PPTX：当前页变成一张幻灯片，空白页没有可导出的内容。PNG 和 JPEG 由浏览器端的打印插件导出，不需要服务 |
 | Drive 里的 Office 文件 | 「打开方式」和「转换上传的文件」把原件的字节交给一个临时的编辑器实例，走同一条导入路径，结果存成编辑器文件。见 [drive.md](drive.md) |
-| 没开服务时 | Import 和需要转换的 Download 条目置灰，提示运行 `pnpm server`，其他功能不受影响 |
+| 没开服务时 | Import 和需要转换的 Download 条目置灰，提示运行 `pnpm serve`，其他功能不受影响 |
 | 授权和额度 | 服务端读环境变量 `UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`。没有这对授权时走免费档，每月只能成功导出 10 次，导入不计数。`pnpm license:sync` 会把 univer-workspace 公开的开发授权写进 `.env.local` |
 | 自检 | `node scripts/exchange-smoke.mjs` 对运行中的服务做一次 CSV → 快照 → XLSX → 快照的往返 |
 
@@ -351,7 +351,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | --- | --- |
 | 本地源码参考 | 使用 `~/Documents/GitHub/univer-pro`（dev 分支，2026-11-11，包版本标为 1.4.0），包含全部七款产品。`~/repos` 下的 0.6.x 检出不作参考。源码与安装包不一致时以安装包的类型声明为准 |
 | Base、Board、PDF 脱离协作运行 | 已验证。三款产品只注册协作核心插件、不接协作客户端，可以在本地新建、编辑和保存 |
-| 打开已有 PDF | 运行 `pnpm server` 后，在 Drive 里对上传的 PDF 选「用 PDF 打开」，或在编辑器里用 File › Import |
+| 打开已有 PDF | 运行 `pnpm serve` 后，在 Drive 里对上传的 PDF 选「用 PDF 打开」，或在编辑器里用 File › Import |
 | Board 的 Office 导入、PDF 评论与版本历史、Base 打印 | SDK 未提供。Board 的 PPTX 导出每次只有当前页 |
 | 文档的两种格式 | 分成两个产品：Docs 是分页文档，Smart Docs 是不分页的现代文档。脚注、尾注、分隔符、页眉页脚只在 Docs 里，分栏只在 Smart Docs 里。两种格式之间不提供切换，SDK 的切换命令会丢掉页眉页脚等分页内容 |
 | Drive 和编辑器外观 | 已对照实测。没量的部分：Drive 的预览页、Google 的列表视图（取自 Storage 页）、编辑器工具栏的图标和顺序 |

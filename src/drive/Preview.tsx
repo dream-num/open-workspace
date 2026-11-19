@@ -52,7 +52,7 @@ export function Preview({ file, files, back }: { file: WorkspaceFile; files: Wor
     setError("");
     try {
       // The conversion runs on the workspace server; without it the new file could never open.
-      if (!(await serverStatus(true))?.ok) throw new Error(t("Start the workspace server (pnpm server) to use this"));
+      if (!(await serverStatus(true))?.ok) throw new Error(t("Start the workspace server (pnpm serve) to use this"));
       window.location.hash = filePath(await createFromUpload(file.id, kind));
     } catch (error) {
       setError(errorText(error));

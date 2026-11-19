@@ -164,7 +164,7 @@ const messages: Record<string, string> = {
   "Untitled document": "无标题文档", "Untitled spreadsheet": "无标题电子表格", "Untitled presentation": "无标题演示文稿",
   "Untitled smart table": "无标题智能表格", "Untitled whiteboard": "无标题白板", "Untitled PDF": "无标题 PDF",
   // Import and export through the workspace server
-  "Start the workspace server (pnpm server) to use this": "运行 pnpm server 启动工作区服务后可用",
+  "Start the workspace server (pnpm serve) to use this": "运行 pnpm serve 启动工作区服务后可用",
   "Importing…": "正在导入…",
   "Exporting…": "正在导出…",
   "The file could not be imported. Check its format and that the workspace server is running.": "无法导入此文件。请检查文件格式，并确认工作区服务正在运行。",
@@ -232,7 +232,7 @@ const messages: Record<string, string> = {
   "Read or print final document": "阅读或打印最终文档", "Not supported by the installed editor yet": "当前安装的编辑器还不支持",
   "Decrease font size": "减小字号", "Increase font size": "增大字号", "More formats": "更多格式",
   "The workspace server draws a file's cover from its saved content after the file is edited and closed.": "文件编辑并关闭后，工作区服务会根据已保存的内容绘制封面。",
-  "Start the workspace server (pnpm server) to see covers drawn from each file's content.": "启动工作区服务（pnpm server）后，封面会按每个文件的内容绘制。",
+  "Start the workspace server (pnpm serve) to see covers drawn from each file's content.": "启动工作区服务（pnpm serve）后，封面会按每个文件的内容绘制。",
   "The workspace server needs Chrome, Chromium or Edge on this device to draw covers.": "工作区服务需要本设备安装 Chrome、Chromium 或 Edge 才能绘制封面。",
   "Run pnpm build:render once and restart the workspace server to see covers drawn from each file's content.": "运行一次 pnpm build:render 并重启工作区服务后，封面会按每个文件的内容绘制。",
   "Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.":

@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ExternalLink } from "../ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
 import { serverStatus, type ServerStatus } from "../server";

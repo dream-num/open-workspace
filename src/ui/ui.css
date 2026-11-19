@@ -23,7 +23,7 @@
 .editor-name > input:hover { border-color: var(--g-line); }
 .editor-name > input:focus { border-color: var(--g-primary); outline: 1px solid var(--g-primary) !important; outline-offset: 0 !important; }
 .editor-tool { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; translate: 0 1.5px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--g-ink-variant); }
-.editor-tool.starred svg { fill: var(--g-ink-variant); }
+.editor-tool.starred svg { color: var(--g-ink-variant); }
 .save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; translate: 0 1.5px; padding: 0 5px; color: var(--g-ink-variant); font-size: 14px; white-space: nowrap; }
 .save-status .icon-button { display: inline-flex; gap: 4px; }
 .editor-titleblock .ow-menubar { height: 24px; margin: 0 0 2px; padding: 0; }

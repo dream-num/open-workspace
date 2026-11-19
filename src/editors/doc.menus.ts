@@ -1,7 +1,8 @@
 import {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease, IndentIncrease, Italic, Link,
-  List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer, RemoveFormatting, Underline, UnfoldVertical,
-} from "lucide-react";
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
+  IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
+  RemoveFormatting, Underline, UnfoldVertical,
+} from "../ui/icons";
 import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,

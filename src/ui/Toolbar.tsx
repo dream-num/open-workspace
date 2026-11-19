@@ -2,7 +2,8 @@ import { Menu } from "@base-ui/react/menu";
 import { NumberField } from "@base-ui/react/number-field";
 import { Popover } from "@base-ui/react/popover";
 import { Select } from "@base-ui/react/select";
-import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search, type LucideIcon } from "lucide-react";
+import { type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search } from "./icons";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { translate, useLocale } from "../i18n";
 import { useEditorFocus } from "./focus";
@@ -100,7 +101,7 @@ export function Toolbar<C>({ entries, menus, context, run, label, modes, collaps
       {modes && <><Modes {...shared}/><span className="ow-toolbar-separator" role="separator"/></>}
       <button type="button" className="ow-tool" aria-label={hide} title={`${hide} (Ctrl+Shift+F)`} aria-pressed={collapsed}
         onMouseDown={(event) => event.preventDefault()} onClick={() => onCollapse(!collapsed)}>
-        {collapsed ? <ChevronDown size={18}/> : <ChevronUp size={18}/>}
+        {collapsed ? <ChevronDown size={20}/> : <ChevronUp size={20}/>}
       </button>
     </div>
   </div>;
@@ -208,7 +209,7 @@ function Button<C>({ entry, context, run, t }: Shared<C> & { entry: Of<C, "butto
   return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`} title={name} aria-label={name}
     aria-pressed={entry.active ? Boolean(entry.active(context)) : undefined} disabled={!entry.run}
     onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.run!(context))}>
-    {!entry.showLabel && <entry.icon size={18}/>}{entry.showLabel && name}
+    {!entry.showLabel && <entry.icon size={20}/>}{entry.showLabel && name}
   </button>;
 }
 
@@ -269,7 +270,7 @@ function Color<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "
   const [open, setOpen] = useState(false);
   const choose = (action: () => unknown) => { setOpen(false); run(action); };
   return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger className="ow-tool" aria-label={name} title={name}><entry.icon size={18}/></Popover.Trigger>
+    <Popover.Trigger className="ow-tool" aria-label={name} title={name}><entry.icon size={20}/></Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner className="ow-layer" side="bottom" align="start" sideOffset={4}>
         <Popover.Popup className="ow-popup ow-colors" aria-label={name} finalFocus={back}>
@@ -299,11 +300,11 @@ function Actions<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C,
   return <Menu.Root modal={false}>
     {entry.primary && <button type="button" className="ow-tool ow-split" title={name} aria-label={name}
       onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.primary!(context))}>
-      {entry.icon && <entry.icon size={18}/>}
+      {entry.icon && <entry.icon size={20}/>}
     </button>}
     <Menu.Trigger className={entry.primary ? "ow-tool ow-split-arrow" : `ow-tool ${entry.arrow ? "with-arrow" : ""} ${entry.text ? "with-text" : ""}`}
       aria-label={options} title={options}>
-      {!entry.primary && (entry.text ?? (entry.icon && <entry.icon size={18}/>))}{(entry.arrow || entry.primary) && <Caret/>}
+      {!entry.primary && (entry.text ?? (entry.icon && <entry.icon size={20}/>))}{(entry.arrow || entry.primary) && <Caret/>}
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="ow-layer" side="bottom" align="start" sideOffset={2}>

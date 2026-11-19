@@ -1,4 +1,4 @@
-import { Redo2, Undo2 } from "lucide-react";
+import { Redo2, Undo2 } from "../ui/icons";
 import { localeNames, locales, translate } from "../i18n";
 import { kinds, officeKinds } from "../model";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "../ui/menu";

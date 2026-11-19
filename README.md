@@ -36,6 +36,6 @@ The production build of all the editors peaks at about 5 GB of memory, so the bu
 
 Files are scoped to the browser profile and origin. Use **File › Download › Univer snapshot** in the editor to export Univer JSON for use with the SDK. Uploaded files can be downloaded in their original format. Clearing site data removes this copy of the workspace.
 
-The favicon is the Univer mark, copied unchanged from `examples/public/favicon.svg` of the [Univer repository](https://github.com/dream-num/univer). The Drive mark, a folder with a cloud, is drawn for this application in [shell.tsx](src/shell.tsx).
+Interface icons are [Material Symbols](https://fonts.google.com/icons) (Apache-2.0); `node scripts/icons.mjs` regenerates `src/ui/icons` from the map in that script. The favicon is the Univer mark, copied unchanged from `examples/public/favicon.svg` of the [Univer repository](https://github.com/dream-num/univer). The Drive mark, a folder with a cloud, is drawn for this application in [shell.tsx](src/shell.tsx).
 
 [产品需求与技术方案](docs/architecture.md)

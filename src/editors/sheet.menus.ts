@@ -1,8 +1,8 @@
 import {
-  AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Baseline, Bold,
-  ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter, Merge, MessageSquarePlus,
-  PaintBucket, PaintRoller, Percent, Printer, RotateCw, Sigma, Strikethrough, WrapText,
-} from "lucide-react";
+  AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
+  Baseline, Bold, ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter,
+  Merge, MessageSquarePlus, PaintBucket, PaintRoller, Percent, Printer, RotateCw, Sigma, Strikethrough, WrapText,
+} from "../ui/icons";
 import { BorderStyleTypes, BorderType, DataValidationType, WrapStrategy } from "@univerjs/core";
 import { ChartTypeBits } from "@univerjs/preset-sheets-advanced";
 import {

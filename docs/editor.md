@@ -18,7 +18,7 @@
 | 项目 | Google | 本应用 |
 | --- | --- | --- |
 | 条目 | 高 32px，18px 图标在 x=13，文字从 x=38 开始，14px 字 | 相同 |
-| 图标 | 大多数一级条目有图标 | 图标集中在 [menuIcons.ts](../src/ui/menuIcons.ts)，按条目 ID 对应，产品的菜单定义不用改。用的是 lucide 图标，形状和 Google 的 Material 图标不完全一样 |
+| 图标 | 大多数一级条目有图标，子菜单用实心小三角 | 图标集中在 [menuIcons.ts](../src/ui/menuIcons.ts)，按条目 ID 对应，产品的菜单定义不用改。图标是 Material Symbols，子菜单同样是小三角 |
 | 面板 | 白底，圆角 0 4px 4px 4px，阴影 `0 2px 6px 2px rgba(0,0,0,.15)` | 相同，最小宽度 280px |
 
 ## 工具栏
@@ -27,7 +27,7 @@
 
 | 部位 | Google | 本应用 |
 | --- | --- | --- |
-| 按钮 | 30×30 的盒子，每 32px 一个，圆角 4px，图标 20px | 相同，lucide 图标 18px |
+| 按钮 | 30×30 的盒子，每 32px 一个，圆角 4px，图标 20px | 相同，图标是 Material Symbols，20px |
 | 分隔线 | 1×20，`#c4c7c5`，左右各 3px，跨过分隔线的两个按钮相距 9px | 相同 |
 | 下拉框 | 14px/500 的 Google Sans，`rgb(31 31 31 / 70%)`。文字从 +11px 开始，宽度固定（样式 80px、字体 55px），放不下就省略。三角在文字后 5px。整体样式 122px、字体 97px、缩放 75px | 相同，缩放 76px |
 | 字号 | 减号 24×24、输入框 34×24、加号 24×24，间距 3px，共 88px | 相同，输入数字后回车生效 |
@@ -51,6 +51,12 @@
 
 Drive、单品首页和标题栏的弹出菜单，以及对话框，没有换成 Base UI。原因是它们在首页入口脚本里：实测 Base UI 的 Popover 压缩后 40 KB，加上 Menu 是 63 KB，再加 Dialog 是 66 KB，而入口脚本现在是 98 KB，预算 100 KB。这些菜单已经有方向键、Esc、点外面关闭和贴边避让，对话框用的是浏览器原生的 `<dialog>`，自带焦点限制。编辑器的部分随编辑器按需加载，不占入口。
 
+### 图标
+
+界面上的图标来自 [Material Symbols](https://fonts.google.com/icons)（Outlined，字重 400，Apache-2.0），也就是 Google 编辑器用的那一族。[scripts/icons.mjs](../scripts/icons.mjs) 里有一张表，写明代码里的每个图标名用哪个 symbol；运行 `node scripts/icons.mjs` 会从 `@material-symbols/svg-400` 读出路径，生成 [src/ui/icons](../src/ui/icons)，每个图标一个模块，所以每个页面只带自己用到的图标。[symbol.tsx](../src/ui/symbol.tsx) 把路径包成组件，接受原来 lucide 图标的那些属性，调用的地方没有改。
+
+没有换的只有七个产品图标里的图形（Docs、Sheets 等），它们是本应用自己的标志，仍然用 lucide 的线条画。哪个 symbol 对应 Google 的哪个按钮是凭名称选的，没有逐个和 Google 的图标比对像素。
+
 ### 光标处的格式
 
 三款产品的工具栏都显示选区的格式。Docs 的 Facade 没有读取光标格式的方法，[doc.ts](../src/editors/doc.ts) 直接问 SDK 的选区服务，再用 `getStyleInTextRange` 读选区覆盖的文字样式，段落样式取光标所在段落的命名样式。标题的字号按文字自己的设置显示；标题样式自带的粗体不算作按下了粗体，和 Google 一样。
@@ -59,7 +65,6 @@ Drive、单品首页和标题栏的弹出菜单，以及对话框，没有换成
 
 - 项目符号和编号的小三角列出的是 SDK 的六种预设，用文字描述，Google 用的是图示。核对清单只有一种预设，没有小三角。
 - 编辑模式的按钮比 Google 的窄（Google 是 161px），Suggesting 和 Viewing 不能用。
-- 图标用的是 lucide，形状和 Material 图标不完全一样。
 
 ## 原来右上角的「Download snapshot」
 

@@ -1,6 +1,8 @@
-import { ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp,
-  EllipsisVertical, ExternalLink, Folder, FolderClosed, FolderKanban, Grip, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
-  X } from "lucide-react";
+import {
+  ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp, EllipsisVertical,
+  ExternalLink, Folder, FolderClosed, FolderKanban, Grip, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
+  X,
+} from "../ui/icons";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { setLocale, useLocale, useT } from "../i18n";
 import { Cover } from "../covers";

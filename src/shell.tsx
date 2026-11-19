@@ -1,4 +1,5 @@
-import { ArrowLeft, ChevronRight, File, FileText, FileType, FolderClosed, FolderKanban, HardDrive, Presentation, ScrollText, Shapes, Sheet, TableProperties } from "lucide-react";
+import { FileText, FileType, Presentation, ScrollText, Shapes, Sheet, TableProperties } from "lucide-react";
+import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, HardDrive } from "./ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type Kind, type OfficeKind, type WorkspaceFile } from "./model";

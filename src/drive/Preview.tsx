@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2, StarFilled } from "../ui/icons";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useT } from "../i18n";
 import { formatBytes, kinds, type OfficeKind, type WorkspaceFile } from "../model";
@@ -79,7 +79,7 @@ export function Preview({ file, files, back }: { file: WorkspaceFile; files: Wor
       <Popover className="dv-menu" label={t("More actions")} icon={<EllipsisVertical size={21}/>}>
         <button type="button" onClick={() => setRenaming(true)}><Pencil size={16}/> {t("Rename")}</button>
         <button type="button" onClick={() => act(() => updateFile(file.id, { starred: !file.starred }))}>
-          <Star size={16}/> {t(file.starred ? "Remove star" : "Add star")}</button>
+          {file.starred ? <StarFilled size={16}/> : <Star size={16}/>} {t(file.starred ? "Remove star" : "Add star")}</button>
         <button type="button" className="destructive" onClick={() => act(async () => {
           await updateFile(file.id, { trashedAt: Date.now() });
           window.location.hash = back;

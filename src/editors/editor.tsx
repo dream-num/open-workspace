@@ -1,4 +1,4 @@
-import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus } from "lucide-react";
+import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CommandType } from "@univerjs/core";
 import { getLocale, setLocale, translate, useLocale } from "../i18n";
@@ -355,7 +355,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
           </span>
           <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "Remove star" : "Add star")}
             aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
-            onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}><Star size={18}/></button>
+            onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
           <button className="editor-tool" type="button" title={t("Move")} aria-label={t("Move")} onClick={() => app.move()}><FolderInput size={18}/></button>
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t("Saved locally")}</span></>

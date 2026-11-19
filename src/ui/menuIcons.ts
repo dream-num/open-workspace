@@ -1,11 +1,18 @@
-import { Accessibility, AlignHorizontalJustifyCenter, AlignHorizontalSpaceAround, AlignLeft, ArrowDownAZ, ArrowUpDown, Bell, Bold, BookOpen, Bookmark,
-  ChartColumn, ChartLine, CircleCheckBig, CircleChevronDown, ClipboardList, ClipboardPaste, ClipboardType, Columns2, Columns3, Copy, CopyPlus,
-  Download, Droplet, Eye, EyeOff, File, FilePlus, FolderInput, FolderOpen, GalleryVertical, Globe, Grid2x2, Grid3x3, Group, Hash, Heading, History,
-  Image, Import, Info, Keyboard, Layers, LayoutTemplate, Link, List, ListChecks, ListFilter, ListTree, Lock, Mail, Maximize, MessageSquare,
-  MessageSquarePlus, Minus, MoveVertical, PaintBucket, Paintbrush, Palette, PanelTop, Pencil, PenLine, Pi, Pilcrow, Play, Plus, Presentation, Printer,
-  RectangleVertical, Redo2, RemoveFormatting, Replace, RotateCw, Rows3, Ruler, Scissors, SeparatorHorizontal, Shapes, Sigma, SlidersHorizontal,
-  Sparkles, SpellCheck, SquareCheck, SquareDashed, SquareSplitHorizontal, StickyNote, Superscript, Table, TableCellsMerge, TableProperties, Tag, TextCursorInput, Trash2, Type,
-  Undo2, UnfoldVertical, Ungroup, UserPlus, Video, Volume2, WholeWord, WrapText, ZoomIn, type LucideIcon } from "lucide-react";
+import { type LucideIcon } from "lucide-react";
+import {
+  Accessibility, AlignHorizontalJustifyCenter, AlignHorizontalSpaceAround, AlignLeft, ArrowDownAZ, ArrowUpDown, Bell,
+  Bold, BookOpen, Bookmark, ChartColumn, ChartLine, CircleCheckBig, CircleChevronDown, ClipboardList, ClipboardPaste,
+  ClipboardType, Columns2, Columns3, Copy, CopyPlus, Download, Droplet, Eye, EyeOff, File, FilePlus, FolderInput,
+  FolderOpen, GalleryVertical, Globe, Grid3x3, Group, Hash, Heading, History, Image, Import, Info, Keyboard,
+  Layers, LayoutTemplate, Link, List, ListChecks, ListFilter, ListTree, Lock, Mail, Maximize, MessageSquare,
+  MessageSquarePlus, Minus, MoveVertical, PaintBucket, Paintbrush, Palette, PanelTop, Pencil, PenLine, Pi, Pilcrow,
+  Play, Plus, Presentation, Printer, RectangleVertical, Redo2, RemoveFormatting, Replace, RotateCw, Rows3, Ruler,
+  Scissors, SeparatorHorizontal, Shapes, Sigma, SlidersHorizontal, Sparkles, SpellCheck, SquareCheck, SquareDashed,
+  SquareSplitHorizontal, StickyNote, Superscript, Table, TableCellsMerge, TableProperties, Tag, TextCursorInput,
+  Trash2, Type, Undo2, UnfoldVertical, Ungroup, UserPlus, Video, Volume2, WholeWord, WrapText, ZoomIn,
+  RotateRight,
+  Grid2X2,
+} from "./icons";
 
 /**
  * The icon in front of a menu entry, by entry ID. The Google editors put an icon on most top-level entries;
@@ -30,7 +37,7 @@ const icons: Record<string, LucideIcon> = {
   "insert.footnote": Superscript, "insert.endnote": Superscript, "insert.diagram": Shapes, "insert.word-art": Type,
   "format.text": Bold, "format.align": AlignLeft, "format.alignment": AlignLeft, "format.wrapping": WrapText, "format.rotation": RotateCw,
   "format.number": Hash, "format.merge": TableCellsMerge, "format.conditional": Paintbrush, "format.alternating": PaintBucket,
-  "format.clear": RemoveFormatting, "format.borders": Grid2x2, "format.styles": Heading, "format.spacing": UnfoldVertical, "format.columns": Columns2,
+  "format.clear": RemoveFormatting, "format.borders": Grid2X2, "format.styles": Heading, "format.spacing": UnfoldVertical, "format.columns": Columns2,
   "format.lists": List, "format.headers": PanelTop, "format.page-numbers": Hash, "format.orientation": RectangleVertical, "format.table": Table,
   "format.image": Image, "format.theme": Palette, "format.options": SlidersHorizontal,
   "data.sort-sheet": ArrowDownAZ, "data.sort-range": ArrowUpDown, "data.filter": ListFilter, "data.slicer": SlidersHorizontal, "data.protect": Lock,
@@ -38,7 +45,7 @@ const icons: Record<string, LucideIcon> = {
   "tools.spelling": SpellCheck, "tools.word-count": WholeWord, "tools.notifications": Bell, "tools.accessibility": Accessibility,
   "slide.new": Plus, "slide.duplicate": Copy, "slide.delete": Trash2, "slide.skip": EyeOff, "slide.move": MoveVertical, "slide.background": Image,
   "slide.layout": LayoutTemplate, "slide.transition": Sparkles, "slide.theme": Palette,
-  "arrange.order": Layers, "arrange.align": AlignHorizontalJustifyCenter, "arrange.distribute": AlignHorizontalSpaceAround, "arrange.rotate": RotateCw,
+  "arrange.order": Layers, "arrange.align": AlignHorizontalJustifyCenter, "arrange.distribute": AlignHorizontalSpaceAround, "arrange.rotate": RotateRight,
   "arrange.group": Group, "arrange.ungroup": Ungroup,
   "help.docs": BookOpen, "help.shortcuts": Keyboard,
 };

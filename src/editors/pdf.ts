@@ -1,6 +1,6 @@
 import { UniverPdfsExchangeClientPlugin } from "@univerjs-pro/pdfs-exchange-client";
 import "@univerjs-pro/pdfs-exchange-client/facade";
-import { FilePlus2, Highlighter, ImagePlus, MousePointer2, Pencil, Printer, Strikethrough, Type, Underline } from "lucide-react";
+import { FilePlus2, Highlighter, ImagePlus, MousePointer2, Pencil, Printer, Strikethrough, Type, Underline } from "../ui/icons";
 import { getPdfsEmptySnapshot, PdfEditorToolMode, UniverPdfsPlugin } from "@univerjs-pro/pdfs";
 import { UniverPdfEditorPlugin } from "@univerjs-pro/pdfs-editor";
 import { UniverPdfsPrintPlugin } from "@univerjs-pro/pdfs-print";

@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { Menubar } from "@base-ui/react/menubar";
-import { Check, ChevronRight } from "lucide-react";
+import { ArrowRight, Check } from "./icons";
 import { useRef } from "react";
 import { translate, useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
@@ -24,7 +24,7 @@ function Entries<C>({ entries, context, run, locale }: { entries: MenuEntry<C>[]
       <span className="ow-menu-mark">{checked ? <Check size={18}/> : Icon ? <Icon size={18}/> : null}</span>
       <span className="ow-menu-label">{translate(entry.labelFor?.(context) ?? entry.label, locale)}</span>
       {entry.shortcut && <kbd aria-hidden>{shortcutText(entry.shortcut)}</kbd>}
-      {entry.children && <ChevronRight size={16} className="ow-menu-arrow" aria-hidden/>}
+      {entry.children && <ArrowRight size={20} className="ow-menu-arrow" aria-hidden/>}
     </>;
     if (entry.children) return <Menu.SubmenuRoot key={entry.id} disabled={!available}>
       <Menu.SubmenuTrigger {...shared}>{content}</Menu.SubmenuTrigger>

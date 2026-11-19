@@ -1,6 +1,7 @@
 import {
-  Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Sparkles, Square, Type, Underline,
-} from "lucide-react";
+  Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Sparkles, Square, Type,
+  Underline,
+} from "../ui/icons";
 import { SLIDE_THEME_PRESETS } from "@univerjs-pro/slides";
 import { SlideCopySelectionOperation, SlideCutSelectionOperation } from "@univerjs-pro/slides-ui";
 import { BulletListCommand, CheckListCommand, OrderListCommand } from "@univerjs/docs-ui";

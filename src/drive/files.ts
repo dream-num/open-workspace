@@ -1,5 +1,5 @@
-import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileType, FileVideo, Presentation,
-  type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Presentation , FileType } from "../ui/icons";
 import type { OfficeKind, WorkspaceFile } from "../model";
 
 /** How Drive shows an uploaded file. `none` offers a download, and an editor when one can convert the file. */

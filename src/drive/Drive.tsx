@@ -1,6 +1,11 @@
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download, EllipsisVertical,
-  ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, Grip, HardDrive, House, Info, LayoutGrid, List,
-  Menu as MenuIcon, Pencil, RotateCcw, Search, Settings, Star, Trash2, X } from "lucide-react";
+import {
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download,
+  EllipsisVertical, ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
+  FolderPlus, FolderUp, Grip, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
+  Settings, Star, Trash2, X,
+  StarFilled,
+  ArrowRight,
+} from "../ui/icons";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Cover } from "../covers";
@@ -60,7 +65,7 @@ function MenuList({ entries, close, label }: { entries: Entry[]; close: () => vo
           <span className="dr-menu-icon" aria-hidden>{entry.checked ? <Check size={20}/> : entry.icon}</span>
           <span className="dr-menu-label">{entry.label}</span>
           {entry.shortcut && <kbd aria-hidden>{entry.shortcut}</kbd>}
-          {entry.children && <ChevronRight size={18} className="dr-menu-arrow" aria-hidden/>}
+          {entry.children && <ArrowRight size={20} className="dr-menu-arrow" aria-hidden/>}
         </button>
         {entry.children && open === entry.id && <div className="dr-submenu">
           <MenuList entries={entry.children} close={close} label={entry.label}/></div>}
@@ -527,11 +532,11 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
 
   const tile = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className="dr-item dr-tile" {...itemProps(file)}>
     <FileMark file={file} size={24}/><strong title={file.name}>{file.name}</strong>
-    {file.starred && <Star size={14} className="dr-starred" aria-label={t("Starred")}/>}{more(file)}
+    {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("Starred")}/>}{more(file)}
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`} {...itemProps(file)}>
     <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}>{file.name}</strong>
-      {file.starred && <Star size={14} className="dr-starred" aria-label={t("Starred")}/>}{more(file)}</div>
+      {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("Starred")}/>}{more(file)}</div>
     {/* The product class gives the glyph of a Base, Board or PDF miniature its product color. */}
     <div className={`dr-card-thumb product-${file.kind}`}>
       {isOffice(file.kind) ? <Cover file={file}><Thumbnail kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
@@ -545,7 +550,7 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
       : trash ? ["Name", "Owner", "Date trashed", "File size"] : ["Name", "Owner", page === "recent" ? "Date opened" : "Date modified", "File size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
     <td><span className="dr-row-name"><FileMark file={file}/><strong>{file.name}</strong>
-      {file.starred && <Star size={14} className="dr-starred" aria-label={t("Starred")}/>}</span></td>
+      {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("Starred")}/>}</span></td>
     {home ? <><td>{reason(file)}</td><td>{t("me")}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
         : <><td>{t("me")}</td>
@@ -554,7 +559,7 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
     <td className="dr-row-actions">
       {!trash && <><button type="button" className="dr-quick" aria-label={t("Rename")} title={t("Rename")} onClick={() => setAction({ type: "name", file })}><Pencil size={18}/></button>
         <button type="button" className="dr-quick" aria-label={t(file.starred ? "Remove from starred" : "Add to starred")}
-          title={t(file.starred ? "Remove from starred" : "Add to starred")} onClick={() => void star([file])}><Star size={18}/></button></>}
+          title={t(file.starred ? "Remove from starred" : "Add to starred")} onClick={() => void star([file])}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button></>}
       {more(file)}</td>
   </tr>;
   const sortLabel = t(sortKeys[sort.key]);

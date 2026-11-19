@@ -124,7 +124,7 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | [文件封面](../src/covers.tsx) | 决定什么时候向服务要封面，缩小、保存并显示。服务端的渲染在 [server/covers.ts](../server/covers.ts)，渲染页面在 [render-page](../render-page)。见 [covers.md](covers.md) |
 | [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
 | [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
-| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件，样式自己写；Drive 和首页的菜单、对话框留在原生实现，原因和实测数字见 [editor.md](editor.md) |
+| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、Material Symbols 图标（由 `scripts/icons.mjs` 生成）、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件，样式自己写；Drive 和首页的菜单、对话框留在原生实现，原因和实测数字见 [editor.md](editor.md) |
 | [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
 | [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/editors/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
 | [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化。界面上 Base 叫 Smart Tables（智能表格），Board 叫 Whiteboard（白板）；文件类型、路由和 SDK 的包名仍是 `base` 和 `board`，本文档沿用这两个名字 |
@@ -320,7 +320,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 
 | 指标 | 当前（2026-11-19，全量装配后） | 预算 |
 | --- | --- | --- |
-| 首页入口脚本（gzip） | 99 KB。Drive 重做后单品首页和预览页改为按需加载，文件封面的客户端部分占 1 KB 左右。Base UI 只在编辑器的模块里，不在入口 | 不超过 100 KB |
+| 首页入口脚本（gzip） | 91 KB。单品首页和预览页按需加载；中文词典改为用到时才取（约 11 KB），中文用户在首帧之前多取这一个文件；图标每个一个模块，入口只带 Drive 用到的那些。Base UI 只在编辑器的模块里 | 不超过 100 KB |
 | 进入文件列表时加载的编辑器模块 | 0 | 保持 0，编辑器与语言包随文件打开按需加载 |
 | 编辑器公共模块（gzip） | 2.9 MB，打开任一编辑器时加载 | 待定。这个模块混入了不是每款产品都需要的代码，拆分后再定预算 |
 | 各产品自己的模块（gzip） | Sheets 466 KB、Docs 311 KB、Slides 50 KB、Base 59 KB、Board 435 KB、PDF 213 KB | 各自独立分块，互不拖累 |

@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import zhCN from "./zh-CN";
 
 export const locales = ["en-US", "zh-CN"] as const;
 export type Locale = (typeof locales)[number];
@@ -8,7 +7,17 @@ export const localeNames: Record<Locale, string> = { "en-US": "English", "zh-CN"
 const STORAGE_KEY = "open-workspace:locale";
 // The English source text is the message key. Other languages map it to a translation and
 // fall back to the source text, so a new string works before it is translated.
-const messages: Record<Locale, Record<string, string>> = { "en-US": {}, "zh-CN": zhCN };
+// A dictionary is fetched when its language is first used, so the first script stays small for everyone else.
+const messages: Record<Locale, Record<string, string>> = { "en-US": {}, "zh-CN": {} };
+const loaders: Partial<Record<Locale, () => Promise<{ default: Record<string, string> }>>> = { "zh-CN": () => import("./zh-CN") };
+const loaded = new Set<Locale>(["en-US"]);
+
+/** Fetches the dictionary of a language. The app waits for the current one before it first draws. */
+export async function loadLocale(locale: Locale = current) {
+  if (loaded.has(locale)) return;
+  messages[locale] = (await loaders[locale]!()).default;
+  loaded.add(locale);
+}
 const listeners = new Set<() => void>();
 
 function initialLocale(): Locale {
@@ -24,10 +33,13 @@ export const getLocale = () => current;
 
 export function setLocale(locale: Locale) {
   if (locale === current) return;
-  current = locale;
-  localStorage.setItem(STORAGE_KEY, locale);
-  document.documentElement.lang = locale;
-  listeners.forEach((listener) => listener());
+  // The page switches once the dictionary is here; without it the text would flash in English first.
+  void loadLocale(locale).catch(() => {}).then(() => {
+    current = locale;
+    localStorage.setItem(STORAGE_KEY, locale);
+    document.documentElement.lang = locale;
+    listeners.forEach((listener) => listener());
+  });
 }
 
 export function translate(text: string, locale: Locale = current) {

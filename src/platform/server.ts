@@ -20,13 +20,20 @@ export function exchangeEndpoints(origin = window.location.origin) {
   };
 }
 
+/**
+ * A server started from an older build answers in another shape, and keeps doing so until it is restarted.
+ * Such an answer counts as no server, so the page neither trusts it nor trips over it.
+ */
+const understood = (answer: unknown) =>
+  typeof (answer as ServerStatus | null)?.modules === "object" ? answer as ServerStatus : undefined;
+
 let pending: Promise<ServerStatus | undefined> | undefined;
 
 /** Asks once whether the server is running; `refresh` asks again, for example after an export used quota. */
 export function serverStatus(refresh = false) {
   if (!pending || refresh) {
     pending = fetch(window.location.origin + routes.status, { cache: "no-store" })
-      .then(async (response) => response.ok ? await response.json() as ServerStatus : undefined)
+      .then(async (response) => response.ok ? understood(await response.json()) : undefined)
       // No server, or a static host that answers every path with the page: both mean "not available".
       .catch(() => undefined);
   }

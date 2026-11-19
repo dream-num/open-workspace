@@ -98,6 +98,6 @@ Drive 是文件管理页（`#/`、`#/files`、`#/projects` 等），对照对象
 
 ## 还没有的
 
-- PDF 上传件的首页缩略图。图片和视频有缩略图，视频取开头附近的一帧。Base、Board、PDF 文件的卡片显示产品图标。
+- PDF 上传件和 PDF 文件的缩略图。图片和视频有缩略图，视频取开头附近的一帧。Docs、Smart Docs、Sheets、Slides、Base、Board 文件在工作区服务可用时显示服务画的封面，见 [covers.md](covers.md)；没有封面时，Base、Board、PDF 文件的卡片显示产品图标。
 - 预览页的尺寸没有对照 Google 实测。
 - 首页只有「建议的文件」，没有「建议的文件夹」。

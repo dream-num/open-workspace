@@ -1,12 +1,14 @@
 /**
- * The browser's view of the workspace server (server/main.ts). The server converts Office and PDF files today;
- * the editors work without it and offer import and export once it answers.
+ * The browser's view of the workspace server (server/main.ts). The server converts Office and PDF files and draws
+ * file covers; the editors work without it and offer import and export once it answers.
  */
 export interface ServerStatus {
   ok: boolean;
   /** Whether the server has a Univer license pair; without one the SDK allows ten exports a month. */
   licensed: boolean;
   exportQuota: { limit: number | null; remaining: number | null } | null;
+  /** Whether the server can draw covers: it needs its render page built (`page`) and a Chromium browser (`browser`). */
+  covers?: { ready: boolean; reason?: "page" | "browser" };
 }
 
 /** The routes the Univer exchange clients call, as the Server SDK's File and Exchange Endpoints serve them. */

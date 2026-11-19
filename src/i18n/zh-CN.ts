@@ -226,6 +226,11 @@ const messages: Record<string, string> = {
   "Open with {0}": "用{0}打开", "No preview available": "无法预览", "More actions": "更多操作",
   "The preview shows the beginning of this file. Download it to see the rest.": "预览只显示文件开头的部分，下载后可查看全部内容。",
   "Convert uploads": "转换上传的文件",
+  "File covers": "文件封面",
+  "The workspace server draws a file's cover from its saved content after the file is edited and closed.": "文件编辑并关闭后，工作区服务会根据已保存的内容绘制封面。",
+  "Start the workspace server (pnpm server) to see covers drawn from each file's content.": "启动工作区服务（pnpm server）后，封面会按每个文件的内容绘制。",
+  "The workspace server needs Chrome, Chromium or Edge on this device to draw covers.": "工作区服务需要本设备安装 Chrome、Chromium 或 Edge 才能绘制封面。",
+  "Run pnpm build:render once and restart the workspace server to see covers drawn from each file's content.": "运行一次 pnpm build:render 并重启工作区服务后，封面会按每个文件的内容绘制。",
   "Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.":
     "上传 Word、Excel 和 PowerPoint 文件时直接转换为可编辑的文件。不开启时按原样保存，之后可以随时用编辑器打开。",
   "{0} files uploaded": "已上传 {0} 个文件", "Actions for {0}": "{0} 的操作",

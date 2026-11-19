@@ -40,3 +40,5 @@
 ## 缩略图
 
 模板和文件的缩略图由 [Thumbnail](../src/home/Thumbnail.tsx) 根据模板定义或编辑器保存的文字预览绘制，不加载编辑器。Docs 画成一页纸，Sheets 画成网格并显示模板公式的计算结果，Slides 画成首页幻灯片。模板的配色集中在 [templates.ts](../src/templates.ts) 的 `templateStyles`，编辑器按同一套配色生成真实内容，所以缩略图和打开后的文件一致。Base、Board、PDF 目前没有内容预览，显示产品图标。
+
+工作区服务能画封面时，打开并关闭过的文件改为显示真实的第一页，示意图只在封面出现之前使用。见 [covers.md](covers.md)。

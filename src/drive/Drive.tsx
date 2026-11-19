@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, Circ
   Menu as MenuIcon, Pencil, Plus, RotateCcw, Search, Settings, Star, Trash2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Cover } from "../covers";
 import { readPreference, usePreference, writePreference } from "../home/preferences";
 import { HelpDialog, SettingsDialog } from "../home/dialogs";
 import { Thumbnail } from "../home/Thumbnail";
@@ -533,7 +534,7 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
       {file.starred && <Star size={14} className="dr-starred" aria-label={t("Starred")}/>}{more(file)}</div>
     {/* The product class gives the glyph of a Base, Board or PDF miniature its product color. */}
     <div className={`dr-card-thumb product-${file.kind}`}>
-      {isOffice(file.kind) ? <Thumbnail kind={file.kind} templateId={file.templateId} preview={file.preview}/>
+      {isOffice(file.kind) ? <Cover file={file}><Thumbnail kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
         : file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
           : <span className="dr-card-glyph"><FileMark file={file} size={64}/></span>}
     </div>

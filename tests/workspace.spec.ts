@@ -501,3 +501,36 @@ test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
     await expect(page.getByRole("alert")).toHaveCount(0);
   }
 });
+
+test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {
+  const status = await request.get("/workspace-api/server").then((response) => response.json());
+  // Covers need the render page (`pnpm build:render`) and a Chromium browser next to the workspace server.
+  test.skip(!status.covers?.ready, "the workspace server cannot draw covers here");
+  const drawn: string[] = [];
+  page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });
+
+  await openProduct(page, "Sheets");
+  await page.getByRole("button", { name: /Budget tracker/ }).click();
+  await saved(page);
+  const name = page.getByLabel("File name");
+  await name.fill("Cover check");
+  await name.press("Enter");
+  await saved(page);
+  expect(drawn).toEqual([]);
+
+  // Leaving the editor asks for the cover; Drive shows it in place of the drawn miniature when it arrives.
+  await page.goto("/");
+  const cover = cell(page, "Cover check").locator("img.file-cover");
+  await expect(cover).toBeVisible();
+  expect(drawn).toEqual(["/workspace-api/cover/sheet"]);
+  // The stored cover is the top-left block of the sheet at the width covers are kept at.
+  expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(640);
+
+  // A cover belongs to the saved content: opening the file again and leaving it unchanged draws nothing.
+  await cell(page, "Cover check").dblclick();
+  await saved(page);
+  await page.goto("/");
+  await expect(cover).toBeVisible();
+  await page.waitForTimeout(2500);
+  expect(drawn).toHaveLength(1);
+});

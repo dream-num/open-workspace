@@ -3,6 +3,7 @@ import { ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circl
   X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { setLocale, useLocale, useT } from "../i18n";
+import { Cover } from "../covers";
 import { ancestry, formatActivity, isContainer, isTrashed, kinds, officeKinds, type OfficeKind, type WorkspaceFile } from "../model";
 import { errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon } from "../shell";
 import { createFile, updateFile } from "../storage";
@@ -230,7 +231,7 @@ export function ProductHome({ kind, files }: { kind: OfficeKind; files: Workspac
         {shown.length > 0 && view === "grid" && <div className="ph-width ph-grid">
           {shown.map((file) => <article className="ph-card" key={file.id}>
             <a className="ph-card-thumb" href={filePath(file)} aria-label={`Open ${file.name}`}>
-              <Thumbnail kind={kind} templateId={file.templateId} preview={file.preview}/></a>
+              <Cover file={file}><Thumbnail kind={kind} templateId={file.templateId} preview={file.preview}/></Cover></a>
             <div className="ph-card-meta">
               <a className="ph-card-title" href={filePath(file)} title={file.name} tabIndex={-1}>{file.name}</a>
               <div className="ph-card-row"><ProductIcon kind={kind} size={20}/>

@@ -37,9 +37,14 @@ export interface WorkspaceFile {
    */
   importName?: string;
   preview?: string;
+  /** When the content was last saved. A cover is current while it was drawn from this save. */
+  savedAt?: number;
   mediaType?: string;
   size?: number;
 }
+
+/** The version of a file's content, for anything derived from it. Renaming or moving a file does not change it. */
+export const contentRevision = (file: WorkspaceFile) => file.savedAt ?? file.createdAt;
 
 export const isOffice = (kind: Kind): kind is OfficeKind => kind !== "folder" && kind !== "project" && kind !== "upload";
 /** Folders and projects hold other files. */

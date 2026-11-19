@@ -2,7 +2,7 @@
 
 Open Workspace 为个人和团队试用者提供一个统一的文件入口，可以整理文件，并用 Univer 打开和编辑文档、智能文档、表格、演示文稿、多维表格、白板和 PDF。文件管理页（Drive）参考 Google Drive：它装下所有产品的文件，也装图片、视频、Markdown 等任意附件，并用「项目」分组。七款产品各有单品首页和编辑器，菜单与工具栏对照 Google 的同类产品，界面由应用自建。
 
-**当前版本**是浏览器本地单用户版，七款产品都能完成「创建 → 整理 → 编辑 → 保存 → 再次打开」，Docs、Sheets、Slides 另有模板。Univer 1.5.2 里不依赖服务端的能力已全部装配，菜单对照见 [docs/menus](menus)。服务端已经起步：仓库里的 Node 服务用 Univer Server SDK 做 Office 和 PDF 的导入导出（见 **3.4**）。Drive 的预览、项目和 Office 文件的处理见 [drive.md](drive.md)。**还没做的**是账号、跨设备文件、协作、多人评论和版本历史。
+**当前版本**是浏览器本地单用户版，七款产品都能完成「创建 → 整理 → 编辑 → 保存 → 再次打开」，Docs、Sheets、Slides 另有模板。Univer 1.5.2 里不依赖服务端的能力已全部装配，菜单对照见 [docs/menus](menus)。服务端已经起步：仓库里的 Node 服务用 Univer Server SDK 做 Office 和 PDF 的导入导出（见 **3.4**），并用无头浏览器画文件封面（见 **3.5** 和 [covers.md](covers.md)）。Drive 的预览、项目和 Office 文件的处理见 [drive.md](drive.md)。**还没做的**是账号、跨设备文件、协作、多人评论和版本历史。
 
 ## 1. 产品需求
 
@@ -121,6 +121,7 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | [单品首页](../src/home) | 七款产品共用的首页组件、缩略图、样式和浏览器偏好。对照表见 [home.md](home.md) |
 | [共用外壳](../src/shell.tsx) 和 [共用样式](../src/styles.css) | 产品图标、弹出菜单、文件对话框（新建、重命名、移动、永久删除）、下载，以及配色变量、按钮和对话框样式 |
 | [文件模型](../src/model.ts) 和 [本地存储](../src/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
+| [文件封面](../src/covers.tsx) | 决定什么时候向服务要封面，缩小、保存并显示。服务端的渲染在 [server/covers.ts](../server/covers.ts)，渲染页面在 [render-page](../render-page)。见 [covers.md](covers.md) |
 | [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
 | [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
 | [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、中英文文案 |
@@ -187,8 +188,9 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 
 | 存储 | 键 | 内容 |
 | --- | --- | --- |
-| IndexedDB `files` | 文件 ID | 类型、名称、父目录 ID、创建及修改时间、最近打开时间、星标、回收站时间、模板、水印文字、轻量预览与上传件元信息 |
+| IndexedDB `files` | 文件 ID | 类型、名称、父目录 ID、创建及修改时间、内容最近一次保存的时间、最近打开时间、星标、回收站时间、模板、水印文字、轻量预览与上传件元信息 |
 | IndexedDB `content` | 同一文件 ID | 七款产品保存各自的 SDK 快照。上传文件保存原始 Blob |
+| IndexedDB `covers` | 同一文件 ID | 文件封面：WebP 图片、宽高、画它时的内容版本。数据库版本 2 新增，见 [covers.md](covers.md) |
 | localStorage | 用户界面偏好键 | 文件列表的网格或列表、是否显示模板、是否转换上传的文件、界面语言 |
 
 `parentId` 为 `null` 时表示根目录。同一路由在移动和重命名后仍指向原文件。文件类型在现有的 `doc`、`sheet`、`slide`、`folder`、`upload` 之外增加 `base`、`board`、`pdf`、`smartdoc` 和 `project`，属于新增取值，现有数据无需迁移。此前在 Docs 里切到无页面格式的文档，下次打开时自动归到 Smart Docs。`project` 的 `parentId` 始终为 `null`。编辑器文件带 `importName` 时，内容库里存的还是 Office 原件的字节，编辑器首次打开时经工作区服务转换成快照并清掉这个字段。预览内容从编辑模型或模板生成。新建编辑文件时先写目录，首次挂载时写入编辑器快照。上传件的目录记录与 Blob 在同一事务写入。
@@ -252,6 +254,10 @@ Transport (HTTP/WS) -> Endpoint (协议、会话、房间) -> Service (生命周
 | 授权和额度 | 服务端读环境变量 `UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`。没有这对授权时走免费档，每月只能成功导出 10 次，导入不计数。`pnpm license:sync` 会把 univer-workspace 公开的开发授权写进 `.env.local` |
 | 自检 | `node scripts/exchange-smoke.mjs` 对运行中的服务做一次 CSV → 快照 → XLSX → 快照的往返 |
 
+### 3.5 文件封面（已实现）
+
+同一个服务还负责画文件封面：`POST /workspace-api/cover/:kind` 收到快照，用 Univer 的渲染运行时在无头浏览器里画出第一页，返回 PNG。封面在关闭编辑器之后生成，文件列表发现封面缺失或过期时补画，打开文件时不生成。时机的依据、每种文件画什么、运行条件和限制都写在 [covers.md](covers.md)。需要先运行一次 `pnpm build:render`，本机要有 Chrome、Chromium 或 Edge。
+
 ## 4. 授权
 
 Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册了 Pro 的 Advanced preset，所以七款编辑器都需要授权。没有授权时功能仍可运行，界面带水印，部分操作受限。本项目在本地开发时沿用 [univer-workspace](https://github.com/dream-num/univer-workspace/tree/5b1641b) 内置的运行时开发授权。
@@ -303,9 +309,9 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 两个独立的浏览器上下文 | 验证协作同步和权限 |
 
 - **输入法的边界。** 合成事件能覆盖输入结果，覆盖不了真实输入法的候选窗位置和手感，这一项保留为人工抽查。
-- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 12 条 Chrome 测试，并启动预览服务和导入导出服务，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
+- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 13 条 Chrome 测试，并启动预览服务和导入导出服务，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
 - **构建内存。** 七款编辑器全量装配后，生产构建的内存峰值约 5 GB，超过 Node 默认的堆上限，构建脚本因此指定了 `--max-old-space-size=8192`。在 8 GB 内存的机器上用这个上限构建，三次里有两次被系统终止，改用 `node --max-old-space-size=6000 node_modules/vite/bin/vite.js build` 后通过。
-- **2026-11-19 的结果。** 在 Linux 上用未注入浏览器授权的生产构建运行，导入导出服务带开发授权，12 条测试全部通过。菜单逐项验证用的是同一环境的开发服务，结果记在各产品的对照表里。带授权的画面和真实剪贴板、系统打印对话框要在本机浏览器里复查。
+- **2026-11-19 的结果。** 在 Linux 上用未注入浏览器授权的生产构建运行，工作区服务带开发授权并构建了渲染页面，13 条测试全部通过。菜单逐项验证用的是同一环境的开发服务，结果记在各产品的对照表里。带授权的画面和真实剪贴板、系统打印对话框要在本机浏览器里复查。
 - **真实依赖。** 逐项验收使用真实 SDK 与编辑器。测试替身仅用于网络、时间、文件系统或不可用的原生平台边界。
 
 ### 5.3 性能预算
@@ -314,7 +320,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 
 | 指标 | 当前（2026-11-19，全量装配后） | 预算 |
 | --- | --- | --- |
-| 首页入口脚本（gzip） | 97 KB。Drive 重做后单品首页和预览页改为按需加载 | 不超过 100 KB |
+| 首页入口脚本（gzip） | 98 KB。Drive 重做后单品首页和预览页改为按需加载，文件封面的客户端部分占不到 1 KB | 不超过 100 KB |
 | 进入文件列表时加载的编辑器模块 | 0 | 保持 0，编辑器与语言包随文件打开按需加载 |
 | 编辑器公共模块（gzip） | 2.9 MB，打开任一编辑器时加载 | 待定。这个模块混入了不是每款产品都需要的代码，拆分后再定预算 |
 | 各产品自己的模块（gzip） | Sheets 466 KB、Docs 311 KB、Slides 50 KB、Base 59 KB、Board 435 KB、PDF 213 KB | 各自独立分块，互不拖累 |
@@ -333,10 +339,11 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 3c. Drive 功能和文档拆分 | 附件预览、项目、Office 文件的打开方式和上传转换。无页面文档拆成 Smart Docs。白板导出 PPTX | 完成，见 [drive.md](drive.md) |
 | 3d. Drive 和编辑器界面对照 | Drive 页面按 Google Drive 实测值重做，选择和菜单的行为跟着改。编辑器标题栏按 Google 编辑器实测值重做，菜单加图标，File 菜单补上 Share、Email、Move、Make available offline、Details | 完成，见 [drive.md](drive.md) 和 [editor.md](editor.md) |
 | 4a. 导入导出服务 | `server/main.ts` 装配 Server SDK 的协作、File 和 Exchange 服务，编辑器的 Import 和 Download 接到它 | 完成，见 **3.4** |
+| 4b. 文件封面 | 服务用 `@univer-cli` 的渲染运行时在无头浏览器里画封面。关闭编辑器后生成，列表显示时补画，按内容版本缓存 | 完成，见 **3.5** 和 [covers.md](covers.md) |
 | 4. 服务端 | 按 **3.3** 实现身份、产品库、协作、文件、评论和版本历史，前端切换到服务端数据 | 未开始。客户端包已安装 |
 | 5. 验收 | 按 **5.2** 走完全部场景，核对性能预算，同步 README | 本地部分已做，带授权的复查和服务端场景未做 |
 
-依赖清单以 [package.json](../package.json) 为准，全部 `@univerjs/*` 和 `@univerjs-pro/*` 固定在 1.5.2。改动依赖后运行 `pnpm install`。服务端依赖在步骤 4 开始时另行安装。
+依赖清单以 [package.json](../package.json) 为准，全部 `@univerjs/*`、`@univerjs-pro/*` 和 `@univer-cli/*` 固定在 1.5.2。改动依赖后运行 `pnpm install`。服务端依赖在步骤 4 开始时另行安装。
 
 ## 7. 待确认与已知限制
 

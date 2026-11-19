@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
+    "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
     "check": "tsc --noEmit",
     "preview": "vite preview",
     "test:e2e": "playwright test",
@@ -19,6 +20,9 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.2.8",
     "@fontsource-variable/manrope": "5.2.8",
+    "@univer-cli/unit-screenshot": "1.5.2",
+    "@univer-cli/univer-render-page": "1.5.2",
+    "@univer-cli/univer-render-runtime": "1.5.2",
     "@univerjs-pro/bases": "1.5.2",
     "@univerjs-pro/bases-dashboard": "1.5.2",
     "@univerjs-pro/bases-dashboard-ui": "1.5.2",

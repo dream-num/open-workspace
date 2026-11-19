@@ -2,17 +2,28 @@ import { openDB, type DBSchema } from "idb";
 import { ancestry, isContainer, isTrashed, kinds, type Kind, type OfficeKind, type WorkspaceFile } from "./model";
 import { starterFiles } from "./templates";
 
+/** A picture of a file's first page, with the content revision it was drawn from and the color at its edge. */
+export interface Cover { blob: Blob; revision: number; width: number; height: number; edge: string }
+
 interface WorkspaceDB extends DBSchema {
   files: { key: string; value: WorkspaceFile };
   content: { key: string; value: unknown };
+  covers: { key: string; value: Cover };
 }
 
-const database = openDB<WorkspaceDB>("open-workspace", 1, {
-  upgrade(db) {
-    const files = db.createObjectStore("files", { keyPath: "id" });
-    db.createObjectStore("content");
-    for (const file of starterFiles()) void files.put(file);
+const database = openDB<WorkspaceDB>("open-workspace", 2, {
+  upgrade(db, oldVersion) {
+    if (oldVersion < 1) {
+      const files = db.createObjectStore("files", { keyPath: "id" });
+      db.createObjectStore("content");
+      for (const file of starterFiles()) void files.put(file);
+    }
+    // Version 2 adds covers. They are kept apart from the catalog, which every page reads whole.
+    if (oldVersion < 2) db.createObjectStore("covers");
   },
+  // A tab running a newer build cannot upgrade the database while this one holds it open. Reloading lets go of
+  // it the way any reload does, pending save included, and brings this tab to the same build.
+  blocking() { window.location.reload(); },
 });
 
 const changes = new BroadcastChannel("open-workspace");
@@ -30,7 +41,10 @@ export function subscribe(listener: () => void) {
 }
 
 export const listFiles = async () => (await database).getAll("files");
+export const readFile = async (id: string) => (await database).get("files", id);
 export const readContent = async (id: string) => (await database).get("content", id);
+export const readCover = async (id: string) => (await database).get("covers", id);
+export const saveCover = async (id: string, cover: Cover) => { await (await database).put("covers", cover, id); };
 
 function requireFolder(files: WorkspaceFile[], parentId: string | null) {
   if (parentId === null) return;
@@ -92,14 +106,15 @@ export async function saveContent(id: string, snapshot: unknown, preview: string
   const file = entries.find((entry) => entry.id === id);
   if (!file || isTrashed(entries, file)) throw new Error("The file is unavailable.");
   await tx.objectStore("content").put(snapshot, id);
-  await files.put({ ...file, preview, modifiedAt: Date.now() });
+  const now = Date.now();
+  await files.put({ ...file, preview, modifiedAt: now, savedAt: now });
   await tx.done;
   notify();
 }
 
 /** Copies a file and its content. The editors rewrite the snapshot's unit ID to the new file ID when it opens. */
 export async function duplicateFile(id: string, name: string) {
-  const tx = (await database).transaction(["files", "content"], "readwrite");
+  const tx = (await database).transaction(["files", "content", "covers"], "readwrite");
   const files = tx.objectStore("files");
   const entries = await files.getAll();
   const source = entries.find((entry) => entry.id === id);
@@ -111,6 +126,9 @@ export async function duplicateFile(id: string, name: string) {
   const content = await tx.objectStore("content").get(id);
   await files.add(copy);
   if (content !== undefined) await tx.objectStore("content").add(content, copy.id);
+  // The copy has the same content, so the cover is still right for it.
+  const cover = await tx.objectStore("covers").get(id);
+  if (cover) await tx.objectStore("covers").add({ ...cover, revision: copy.savedAt ?? copy.createdAt }, copy.id);
   await tx.done;
   notify();
   return copy;
@@ -142,7 +160,7 @@ export async function createFromUpload(id: string, kind: OfficeKind) {
 }
 
 export async function deleteFile(id: string) {
-  const tx = (await database).transaction(["files", "content"], "readwrite");
+  const tx = (await database).transaction(["files", "content", "covers"], "readwrite");
   const entries = tx.objectStore("files");
   const files = await entries.getAll();
   const file = files.find((candidate) => candidate.id === id);
@@ -150,6 +168,7 @@ export async function deleteFile(id: string) {
   for (const candidate of files) {
     if (candidate.id === id || ancestry(files, candidate).some((parent) => parent.id === id)) {
       await tx.objectStore("content").delete(candidate.id);
+      await tx.objectStore("covers").delete(candidate.id);
       await entries.delete(candidate.id);
     }
   }

@@ -1,6 +1,7 @@
 import { ExternalLink } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
+import { serverStatus, type ServerStatus } from "../server";
 import { usePreference, writePreference } from "./preferences";
 
 /** A modal dialog with a title; the dialogs of Drive and of the product home pages share it. */
@@ -21,6 +22,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const locale = useLocale();
   const templatesHidden = usePreference("templates") === "hidden";
   const convertUploads = usePreference("convert-uploads") === "on";
+  // Covers are the one setting that is not the user's to change here: the workspace server either draws them or not.
+  const [server, setServer] = useState<ServerStatus | null>();
+  useEffect(() => { void serverStatus(true).then((status) => setServer(status ?? null)); }, []);
+  const covers = server?.covers;
+  const coverNote = covers?.ready ? t("The workspace server draws a file's cover from its saved content after the file is edited and closed.")
+    : !server || !covers ? t("Start the workspace server (pnpm server) to see covers drawn from each file's content.")
+    : covers.reason === "browser" ? t("The workspace server needs Chrome, Chromium or Edge on this device to draw covers.")
+    : t("Run pnpm build:render once and restart the workspace server to see covers drawn from each file's content.");
   return <Dialog title={t("Settings")} className="ph-settings" onClose={onClose}>
     <label>{t("Language")}<select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
       {locales.map((entry) => <option key={entry} value={entry}>{localeNames[entry]}</option>)}
@@ -31,6 +40,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     <label className="ph-check"><input type="checkbox" checked={convertUploads}
       onChange={(event) => writePreference("convert-uploads", event.target.checked ? "on" : null)}/>
       <span>{t("Convert uploads")}<small>{t("Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.")}</small></span></label>
+    <label className="ph-check"><input type="checkbox" checked={Boolean(covers?.ready)} disabled readOnly/>
+      <span>{t("File covers")}<small>{server === undefined ? "\u00a0" : coverNote}</small></span></label>
     <label className="ph-check"><input type="checkbox" checked disabled readOnly/>
       <span>{t("Offline")}<small>{t("Files in this workspace are stored on this device and open without a connection.")}</small></span></label>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("OK")}</button></div>

@@ -2,6 +2,7 @@ import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock,
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CommandType } from "@univerjs/core";
 import { getLocale, setLocale, translate, useLocale } from "../i18n";
+import { coverAfterEditing } from "../covers";
 import { DetailsDialog } from "../drive/Drive";
 import { kinds, type OfficeKind, type WorkspaceFile } from "../model";
 import { createFile, duplicateFile, listFiles, readContent, saveContent, updateFile } from "../storage";
@@ -209,6 +210,8 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
           }).catch((error: unknown) => console.error("Workspace save failed", error));
         }
       } finally {
+        // Leaving the editor is when the cover is redrawn: the content is settled and nobody is waiting for it.
+        coverAfterEditing(entry.id);
         subscription?.dispose();
         lifecycle?.dispose();
         window.clearTimeout(timer);

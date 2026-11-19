@@ -19,6 +19,10 @@ Every Univer capability that runs without a server is registered: charts, pivot 
 
 `pnpm server` starts the workspace server, a Node process that assembles the Univer Server SDK and converts Office and PDF files. With it running next to `pnpm dev`, **File › Import** opens `.xlsx`, `.docx`, `.pptx` and `.pdf` files as new files, and **File › Download** writes them. Drive keeps an uploaded Office file as it is; **Open with** converts a copy for an editor, and the **Convert uploads** setting converts Word, Excel and PowerPoint files as they arrive. A board downloads as PowerPoint, PNG or JPEG. Without the server those entries are disabled and everything else works. The server keeps its data in `.data/`.
 
+### File covers
+
+The same server draws file covers. Run `pnpm build:render` once to build the render page into `dist-render/`; the server then renders the first page of a document, sheet, presentation, base or board in a headless Chrome, Chromium or Edge and the file cards in Drive and on the home pages show that picture in place of the drawn miniature. A cover is drawn after a file was edited and closed, and when a list shows a file whose cover is missing or out of date — never while a file is opening. **Settings › File covers** says what is missing when covers are off. [docs/covers.md](docs/covers.md) explains the timing and the limits.
+
 Without a server license the SDK allows ten exports a month. `pnpm license:sync` also writes the development server license pair into `.env.local`, which `pnpm server` reads.
 
 For local development, `pnpm license:sync` writes the development licenses that [univer-workspace](https://github.com/dream-num/univer-workspace) ships for `localhost` and `127.0.0.1` into `.env.local`. For any other origin, copy `.env.example` to `.env.local` and set `VITE_UNIVER_LICENSE` to a browser license valid for that origin. The variable is embedded in the client build. Keep server credentials out of it.
@@ -28,7 +32,7 @@ pnpm build
 pnpm test:e2e
 ```
 
-The production build of all the editors peaks at about 5 GB of memory, so the build script raises Node's heap limit. The end-to-end tests use installed Google Chrome and start a preview of the production build and the workspace server.
+The production build of all the editors peaks at about 5 GB of memory, so the build script raises Node's heap limit. The end-to-end tests use installed Google Chrome and start a preview of the production build and the workspace server. The cover test is skipped until `pnpm build:render` has run.
 
 Files are scoped to the browser profile and origin. Use **File › Download › Univer snapshot** in the editor to export Univer JSON for use with the SDK. Uploaded files can be downloaded in their original format. Clearing site data removes this copy of the workspace.
 

@@ -43,6 +43,11 @@ body { margin: 0; }
 .product-pdf { --product: #d93025; }
 .product-drive { --product: #5f6368; }
 
+/* A file cover fills the width of its frame from the top; a taller page is cut off at the bottom, as in Drive.
+   A slide or a board is shown whole instead, on the color of its own edge. */
+img.file-cover { display: block; width: 100%; height: auto; background: #fff; }
+img.file-cover.whole { height: 100%; object-fit: contain; }
+
 /* Full-page messages: loading, a missing file, an editor that could not start. */
 .message { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 85dvh; padding: 28px 18px; color: var(--g-ink-variant); font-size: 14px; text-align: center; }
 .message h1 { margin: 0; font: 400 24px/32px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-ink); }

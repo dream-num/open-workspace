@@ -21,6 +21,7 @@ import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node"
 import { ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
+import { coverKinds, createCoverRenderer, type CoverKind } from "./covers.ts";
 
 // One person uses a local workspace. Accounts replace this fixed user when sharing is added.
 const USER_ID = "local-user";
@@ -41,6 +42,12 @@ const fileService = new UniverFileService({
 });
 const exchangeService = new UniverExchangeService({ collabService: service, fileService });
 const transport = createNodeTransport();
+// Covers are drawn by Univer's render page (pnpm build:render) in a headless browser. The browser license keeps
+// the watermark off them; it is passed to the page at start and never written into the built files.
+const covers = createCoverRenderer({
+  pageRoot: process.env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../dist-render"),
+  license: process.env.VITE_UNIVER_LICENSE?.trim() || undefined,
+});
 
 transport.use(async (context, next) => {
   context.userID = USER_ID;
@@ -57,7 +64,22 @@ app.get("/workspace-api/server", async (_request, response) => {
   const licensed = Boolean(process.env.UNIVER_LICENSE?.trim() && process.env.UNIVER_LICENSE_KEY?.trim());
   const quota = await getExportQuota().catch(() => undefined);
   response.setHeader("Cache-Control", "no-store");
-  response.json({ ok: true, licensed, exportQuota: quota ?? null });
+  response.json({ ok: true, licensed, exportQuota: quota ?? null, covers: await covers.status() });
+});
+
+// Draws the cover of one file from its snapshot and answers with a PNG. The browser asks for one after a file
+// was edited and left, and for files whose cover is missing or older than their content.
+app.post("/workspace-api/cover/:kind", express.json({ limit: "64mb" }), async (request, response) => {
+  const kind = request.params.kind as CoverKind;
+  if (!coverKinds.includes(kind)) return void response.status(404).json({ message: `No covers for ${kind} files.` });
+  try {
+    const image = await covers.render(kind, request.body);
+    // The part of the picture that is the cover, when the renderer could only draw more than that.
+    if (image.crop) response.setHeader("X-Cover-Crop", [image.crop.left, image.crop.top, image.crop.width, image.crop.height].join(","));
+    response.type("image/png").send(Buffer.from(image.bytes));
+  } catch (error) {
+    response.status(422).json({ message: error instanceof Error ? error.message : String(error) });
+  }
 });
 
 // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
@@ -73,8 +95,11 @@ app.post("/workspace-api/export/board", express.json({ limit: "64mb" }), async (
 
 const server = createServer(app);
 transport.attach(server);
-server.listen(port, host, () => {
+server.listen(port, host, async () => {
   console.info(`Workspace server is running at http://${host}:${port}; data in ${directory}`);
+  const { ready, reason } = await covers.status();
+  if (!ready) console.info(reason === "page" ? "File covers are off: run `pnpm build:render` once to build the render page."
+    : "File covers are off: no Chrome, Chromium or Edge was found. Set UNIVER_RENDER_BROWSER to a browser executable.");
 });
 
 let closing = false;
@@ -83,6 +108,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (closing) return;
     closing = true;
     server.close();
+    await covers.close();
     // Disposed in reverse order of assembly, as the Server SDK asks.
     await transport.dispose();
     await service.dispose();

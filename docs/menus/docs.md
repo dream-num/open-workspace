@@ -2,7 +2,7 @@
 
 对照对象是 Google Docs，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [doc.menus.ts](../../src/editors/doc.menus.ts)。文件菜单与 [Sheets](sheets.md) 相同，Google Docs 的文件菜单里本来就有 Language 子菜单。
 
-标 ⚠ 的条目类型检查已通过，命令参数还没有在浏览器里验证。
+2026-11-19 在浏览器里执行并从编辑模型读回了结果：全选、粗体、删除线、居中、项目符号、标题样式、水平线、插入表格、切换无页面格式、撤消。标 ⚠ 的条目还没有在浏览器里验证。
 
 | 菜单 | Google 条目 | 判定 | 实现或原因 |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 查看 | Collapse tabs & outlines sidebar、Show equation toolbar | 不出现 | 无对应能力 |
 | 查看 | Full screen | 可用 | 浏览器全屏 |
 | 插入 | Image | 置灰 | 需要 `docs-drawing` 插件 |
-| 插入 | Table | 可用 ⚠ | `CreateDocTableCommand`，提供 2×2 到 5×5 |
+| 插入 | Table | 可用 | `CreateDocTableCommand`，提供 2×2 到 5×5 |
 | 插入 | Link | 置灰 | 需要 `docs-hyper-link` 插件 |
 | 插入 | Drawing | 置灰 | SDK 不支持 |
 | 插入 | Chart、Equation | 置灰 | 需要对应的 Pro 插件 |
@@ -31,7 +31,7 @@
 | 格式 | Line & paragraph spacing、Columns | 置灰 | SDK 不支持 |
 | 格式 | Bullets & numbering | 可用 | `OrderListCommand`、`BulletListCommand`、`CheckListCommand` |
 | 格式 | Headers & footers、Page numbers、Page orientation | 置灰 | SDK 不支持 |
-| 格式 | Switch to Pageless format | 可用 ⚠ | `SwitchDocModeCommand` |
+| 格式 | Switch to Pageless format | 可用 | `SwitchDocModeCommand` |
 | 格式 | Table › 插入行列、删除行列、删除表格 | 可用 | `DocTableInsert*Command`、`DocTableDelete*Command` |
 | 格式 | Image | 置灰 | 需要 `docs-drawing` 插件 |
 | 格式 | Borders & lines、Clear formatting | 置灰 | SDK 不支持 |

@@ -5,7 +5,8 @@
 - **可用**：已接到公开命令或 Facade 方法。命令类条目在运行时用 `hasCommand` 确认已注册，未注册时自动置灰。
 - **置灰**：保留位置，悬停显示原因。原因分为缺插件、等服务端、SDK 不支持、在文件列表中操作。
 - **不出现**：Google 专属能力。
-- 标 ⚠ 的条目类型检查已通过，命令参数还没有在浏览器里验证。
+- 2026-11-19 在浏览器里逐项执行并从编辑模型读回了结果：格式菜单的文本、对齐、换行、数字、字号、旋转、合并、清除格式，插入行、列、工作表，删除值，网格线，冻结，缩放，撤消。
+- 标 ⚠ 的条目还没有在浏览器里验证。
 
 ## 文件
 
@@ -60,16 +61,15 @@
 | Google 条目 | 判定 | 实现或原因 |
 | --- | --- | --- |
 | Cells › shift right、down | 可用 | `InsertRangeMoveRightConfirmCommand`、`InsertRangeMoveDownConfirmCommand` |
-| Rows › above、below | 可用 | `InsertRowBeforeCommand`、`InsertRowAfterCommand` |
-| Columns › left、right | 可用 | `InsertColBeforeCommand`、`InsertColAfterCommand` |
+| Rows › above、below | 可用 | `InsertRowBeforeCommand`、`InsertRowAfterCommand`，参数 `value` 为行数 |
+| Columns › left、right | 可用 | `InsertColBeforeCommand`、`InsertColAfterCommand`，参数 `value` 为列数 |
 | Sheet | 可用 | `InsertSheetCommand` |
 | Generate a table、Pre-built tables | 置灰 | 合并为「Tables」，需要 `sheets-table` 插件 |
 | Create a canvas、Kanban board、Dashboard、Emoji、Smart chips | 不出现 | Google 专属 |
 | Chart、Pivot table | 置灰 | 需要对应的 Pro 插件 |
 | Image | 置灰 | 需要 `sheets-drawing` 插件 |
 | Drawing | 置灰 | SDK 不支持 |
-| Function › SUM 等 | 可用 ⚠ | `InsertFunctionOperation`，参数为函数名 |
-| Function › More functions | 可用 | `MoreFunctionsOperation`，打开 SDK 的函数面板 |
+| Function | 置灰 | 计划实现。关闭 SDK 工具栏后，`InsertFunctionOperation` 和 `MoreFunctionsOperation` 没有注册，需要改用 Facade 写入公式 |
 | Link | 置灰 | 需要 `sheets-hyper-link-ui` 插件 |
 | Checkbox、Dropdown | 置灰 | 需要数据验证插件 |
 | Comment | 置灰 | 等服务端 |

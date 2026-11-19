@@ -120,6 +120,8 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         return;
       }
       engine = session;
+      // In development the Facade is reachable from the console, so a result can be read back from the model.
+      if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api });
       subscription = session.api.addEvent(session.api.Event.CommandExecuted, (event) => {
         if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === entry.id)) markDirty();
         refresh();
@@ -222,19 +224,25 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         void leave(() => back).catch(handleError);
       }}><ArrowLeft size={20}/></a>
       <KindIcon kind={kind} size={23}/>
-      <div className="editor-name">
-        <span>{kindLabel}</span>
-        <input ref={nameInput} aria-label={t("File name")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
-          onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
+      {/* As in the Google editors: the title row and the menu bar stack to the right of the product icon. */}
+      <div className="editor-titleblock">
+        <div className="editor-titlerow">
+          <div className="editor-name">
+            <span>{kindLabel}</span>
+            <input ref={nameInput} aria-label={t("File name")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
+              onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
+          </div>
+          <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "Remove star" : "Add star")}
+            aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
+            onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}><Star size={18}/></button>
+            {loaded && <span className="save-status" role="status">
+              {saveState === "saved" ? <><Check size={15}/> {t("Saved locally")}</> : saveState === "saving" ? t("Saving…") :
+                <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
+            </span>}
+        </div>
+        {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}/>}
       </div>
-      <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "Remove star" : "Add star")}
-        aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
-        onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}><Star size={18}/></button>
       <div className="editor-header-actions">
-        {loaded && <span className="save-status" role="status">
-          {saveState === "saved" ? <><Check size={15}/> {t("Saved locally")}</> : saveState === "saving" ? t("Saving…") :
-            <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
-        </span>}
         {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
           <button key={action.id} className="secondary" disabled={!action.run} onClick={() => run(() => action.run!(context))}>
             <action.icon size={15}/> {t(action.label)}
@@ -244,10 +252,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         </button>
       </div>
     </header>
-    {context && view && <>
-      <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}/>
-      <Toolbar entries={view.tools} context={context} run={run} label={t("Editing toolbar")}/>
-    </>}
+    {context && view && <Toolbar entries={view.tools} context={context} run={run} label={t("Editing toolbar")}/>}
     {actionError && <p className="editor-error" role="alert">{actionError}</p>}
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>

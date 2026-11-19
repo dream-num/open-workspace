@@ -115,12 +115,12 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
       command("insert.cells.down", "Insert cells and shift down", InsertRangeMoveDownConfirmCommand),
     ] },
     { id: "insert.rows", label: "Rows", children: [
-      command("insert.rows.above", "Insert 1 row above", InsertRowBeforeCommand),
-      command("insert.rows.below", "Insert 1 row below", InsertRowAfterCommand),
+      command("insert.rows.above", "Insert 1 row above", InsertRowBeforeCommand, { params: { value: 1 } }),
+      command("insert.rows.below", "Insert 1 row below", InsertRowAfterCommand, { params: { value: 1 } }),
     ] },
     { id: "insert.columns", label: "Columns", children: [
-      command("insert.columns.left", "Insert 1 column left", InsertColBeforeCommand),
-      command("insert.columns.right", "Insert 1 column right", InsertColAfterCommand),
+      command("insert.columns.left", "Insert 1 column left", InsertColBeforeCommand, { params: { value: 1 } }),
+      command("insert.columns.right", "Insert 1 column right", InsertColAfterCommand, { params: { value: 1 } }),
     ] },
     command("insert.sheet", "Sheet", InsertSheetCommand, { shortcut: "Shift+F11" }),
     "separator",
@@ -131,7 +131,8 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     unavailable("insert.image", "Image", "plugin"),
     unavailable("insert.drawing", "Drawing", "unsupported"),
     "separator",
-    { id: "insert.function", label: "Function", children: [
+    // The function operations are not registered while the SDK toolbar is off; the entry falls back to disabled.
+    { id: "insert.function", label: "Function", reason: "planned", children: [
       ...functions.map((name) => command(`insert.function.${name}`, name, InsertFunctionOperation, { params: { value: name } })),
       "separator" as const,
       command("insert.function.more", "More functions", MoreFunctionsOperation),

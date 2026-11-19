@@ -1,0 +1,142 @@
+/*
+ * Google Workspace palette. Every value here was read from the live Google Drive and Google Sheets
+ * interfaces on 2026-11-19. This file changes colors only; layout stays in styles.css and ui.css.
+ */
+:root {
+  --g-page: #f8fafd;
+  --g-surface: #fff;
+  --g-ink: #1f1f1f;
+  --g-ink-variant: #444746;
+  --g-ink-muted: #5f6368;
+  --g-ink-disabled: rgb(31 31 31 / 38%);
+  --g-outline: #747775;
+  --g-line: #c4c7c5;
+  --g-line-soft: #e3e3e3;
+  --g-primary: #0b57d0;
+  --g-primary-container: #d3e3fd;
+  --g-secondary-container: #c2e7ff;
+  --g-on-secondary-container: #004a77;
+  --g-tonal: #f0f4f9;
+  --g-search: #e9eef6;
+  --g-hover: rgb(31 31 31 / 8%);
+  --g-error: #b3261e;
+  --g-error-container: #f9dedc;
+  --g-elevation: 0 1px 2px 0 rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 15%);
+  --g-elevation-menu: 0 1px 2px 0 rgb(0 0 0 / 30%), 0 2px 6px 2px rgb(0 0 0 / 15%);
+  --g-docs: #4285f4;
+  --g-sheets: #0f9d58;
+  --g-slides: #f4b400;
+
+  /* The variables styles.css already uses, pointed at the Google values. */
+  --surface: var(--g-surface);
+  --ink: var(--g-ink);
+  --muted: var(--g-ink-variant);
+  --line: var(--g-line-soft);
+  --accent: var(--g-primary);
+  --sidebar: var(--g-page);
+  --heading: "Google Sans", Roboto, "Manrope Variable", sans-serif;
+  color: var(--g-ink);
+  background: var(--g-page);
+  font-family: "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif;
+}
+
+.workspace button:focus-visible, .workspace a:focus-visible, .workspace input:focus-visible, .workspace select:focus-visible,
+.editor-shell button:focus-visible, .editor-shell a:focus-visible, .editor-shell input:focus-visible,
+.editor-shell select:focus-visible, .editor-shell summary:focus-visible { outline-color: var(--g-primary); }
+
+/* Navigation */
+.workspace { background: var(--g-page); color: var(--g-ink); }
+.sidebar { background: var(--g-page); color: var(--g-ink); border-color: transparent; }
+.brand { color: var(--g-ink); }
+.brand-mark { background: var(--g-primary-container); color: var(--g-primary); }
+.nav-label { color: var(--g-ink-variant); }
+.sidebar nav a { color: var(--g-ink); border-radius: 9999px; }
+.sidebar nav a:hover { background: var(--g-hover); color: var(--g-ink); }
+.sidebar nav a[aria-current] { background: var(--g-secondary-container); color: #001d35; }
+.sidebar nav a[aria-current]::after { display: none; }
+.nav-doc { color: var(--g-docs); }
+.nav-sheet { color: var(--g-sheets); }
+.nav-slide { color: var(--g-slides); }
+.sidebar-status { background: transparent; border-color: var(--g-line-soft); color: var(--g-ink-variant); }
+.sidebar-status strong { color: var(--g-ink); }
+.sidebar-status span { color: var(--g-ink-variant); }
+
+/* Top bar */
+.topbar { background: var(--g-page); border-color: transparent; }
+.nav-toggle { color: var(--g-ink-variant); }
+.search { background: var(--g-search); border-color: transparent; color: var(--g-ink-variant); border-radius: 24px; }
+.search:focus-within { background: var(--g-surface); border-color: transparent; box-shadow: var(--g-elevation); }
+.search input { color: var(--g-ink); }
+.search input::placeholder { color: var(--g-ink-muted); }
+.search kbd { background: transparent; border-color: var(--g-line); color: var(--g-ink-variant); }
+
+/* Buttons */
+.primary { background: var(--g-primary); border-color: var(--g-primary); color: #fff; border-radius: 9999px; }
+.primary:hover { background: var(--g-primary); box-shadow: var(--g-elevation); }
+.new-menu > summary { background: var(--g-surface); border-color: transparent; color: var(--g-ink); border-radius: 16px; box-shadow: var(--g-elevation); }
+.new-menu > summary:hover { background: #edf2fa; }
+.secondary { background: var(--g-surface); border-color: var(--g-outline); color: var(--g-primary); border-radius: 9999px; }
+.secondary:hover { background: rgb(11 87 208 / 8%); }
+.danger { background: var(--g-error); border-color: var(--g-error); color: #fff; border-radius: 9999px; }
+.view-toggle { border-color: var(--g-outline); }
+.view-toggle button, .icon-button { color: var(--g-ink-variant); }
+.view-toggle button:hover, .icon-button:hover { background: var(--g-hover); color: var(--g-ink); }
+.view-toggle button[aria-pressed="true"] { background: var(--g-secondary-container); color: #001d35; }
+.filters button { background: var(--g-surface); border-color: var(--g-outline); color: var(--g-ink-variant); border-radius: 8px; }
+.filters button:hover { background: var(--g-hover); border-color: var(--g-outline); color: var(--g-ink-variant); }
+.filters button[aria-pressed="true"] { background: var(--g-secondary-container); border-color: transparent; color: #001d35; }
+.sort select { background: var(--g-surface); border-color: var(--g-outline); color: var(--g-ink-variant); }
+
+/* Content */
+.workspace-main { background: var(--g-surface); }
+.workspace h1, .workspace h2, .message h1, .page-title h1 { color: var(--g-ink); }
+.workspace p { color: var(--g-ink-variant); }
+.welcome { background: var(--g-tonal); border-color: transparent; color: var(--g-ink); }
+.welcome h1 { color: var(--g-ink); }
+.welcome p { color: var(--g-ink-variant); }
+.welcome-art::before { background: var(--g-primary-container); }
+.welcome-art::after { background: var(--g-secondary-container); }
+.welcome-tile { background: var(--g-surface); border-color: transparent; box-shadow: var(--g-elevation); }
+.tile-doc { color: var(--g-docs); }
+.tile-sheet { color: var(--g-sheets); }
+.tile-slide { color: var(--g-slides); }
+.quick-card, .quick-doc, .quick-sheet, .quick-slide { background: var(--g-tonal); border-color: transparent; color: var(--g-ink); }
+.quick-card:hover, .template-card:hover { background: #e9eef6; border-color: transparent; }
+.quick-card strong { color: var(--g-ink); }
+.quick-card small, .template-card small { color: var(--g-ink-variant); }
+.quick-card > svg { color: var(--g-ink-variant); }
+.kind-icon.doc { background: #e8f0fe; color: var(--g-docs); }
+.kind-icon.sheet { background: #e6f4ea; color: var(--g-sheets); }
+.kind-icon.slide { background: #fef7e0; color: #e37400; }
+.kind-icon.folder { background: var(--g-line-soft); color: var(--g-ink-variant); }
+.kind-icon.upload { background: #f1f3f4; color: var(--g-ink-muted); }
+.breadcrumbs, .breadcrumbs span { color: var(--g-ink-variant); }
+.breadcrumbs a:hover { color: var(--g-ink); }
+.template-card { background: transparent; border-color: transparent; color: var(--g-ink); }
+.template-card > strong { color: var(--g-ink); }
+.template-blank { background: var(--g-surface); border-color: #dadce0; color: var(--g-primary); }
+.file-count { color: var(--g-ink-variant); }
+.file-card { background: var(--g-tonal); border-color: transparent; }
+.file-card:hover { background: #e1e5ea; border-color: transparent; }
+.file-caption strong { color: var(--g-ink); }
+.file-caption small { color: var(--g-ink-variant); }
+.file-caption a:hover, .file-list a:hover { color: var(--g-primary); }
+.starred { color: var(--g-ink-variant); fill: var(--g-ink-variant); }
+.file-list th { color: var(--g-ink-variant); border-color: var(--g-line); }
+.file-list td { color: var(--g-ink); border-color: var(--g-line-soft); }
+.file-list tr:hover td { background: var(--g-tonal); }
+
+/* Menus, dialogs, messages */
+.popover > summary:hover { background: var(--g-hover); }
+.popover-items { background: var(--g-surface); border-color: transparent; box-shadow: var(--g-elevation-menu); }
+.popover-items button, .popover-items a { color: var(--g-ink); }
+.popover-items button:hover, .popover-items a:hover { background: rgb(31 31 31 / 10%); color: var(--g-ink); }
+.popover-items .destructive { color: var(--g-error); }
+.empty, .message { color: var(--g-ink-variant); }
+.message a:not(.secondary), .empty a { color: var(--g-primary); }
+.error { background: var(--g-error-container); color: #8c1d18; border-color: transparent; }
+.toast { background: #303030; color: #f2f2f2; }
+.workspace dialog { background: var(--g-surface); color: var(--g-ink); border-color: transparent; box-shadow: var(--g-elevation-menu); }
+.workspace dialog::backdrop { background: rgb(0 0 0 / 32%); }
+.workspace dialog label { color: var(--g-ink-variant); }
+.workspace dialog input, .workspace dialog select { background: var(--g-surface); border-color: var(--g-outline); color: var(--g-ink); }

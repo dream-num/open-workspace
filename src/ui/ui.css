@@ -1,49 +1,62 @@
-/* Application UI layer. Class names carry the `ow-` prefix; Univer's own styles are left untouched. */
-.editor-shell {
-  --ow-ink: #1f1f1f;
-  --ow-muted: #5f6368;
-  --ow-hover: #e9eef0;
-  --ow-active: #d3e3fd;
-  --ow-panel: #f0f4f9;
-  --ow-line: #dadce0;
-  --ow-surface: #fff;
-  --ow-shadow: 0 2px 6px 2px rgb(60 64 67 / 15%), 0 1px 2px rgb(60 64 67 / 30%);
-}
+/*
+ * Application UI layer for the editors. Class names carry the `ow-` prefix; Univer's own styles are untouched.
+ * Colors and metrics follow the Google Sheets editor as measured on 2026-11-19; the palette variables
+ * come from theme-google.css.
+ */
+.editor-shell { background: var(--g-page); color: var(--g-ink); }
+.editor-shell .editor-header { min-height: 64px; padding: 6px 16px 0 8px; gap: 6px; align-items: center; background: transparent; border-bottom: 0; }
+.editor-titleblock { min-width: 0; display: flex; flex-direction: column; }
+.editor-titlerow { display: flex; align-items: center; gap: 4px; min-height: 30px; }
+.editor-titlerow .save-status { margin-left: 6px; font-size: 13px; }
+.editor-titleblock .ow-menubar { padding: 0; margin: 0 0 2px -3px; }
+.editor-shell .editor-header .kind-icon { background: transparent; }
+.editor-shell .editor-tool { width: 28px; height: 28px; min-width: 28px; padding: 0; }
+.editor-shell .editor-name span { display: none; }
+.editor-shell .editor-name input { font: 400 18px/24px "Google Sans", Roboto, sans-serif; color: var(--g-ink); }
+.editor-shell .editor-name input:hover { border-color: var(--g-line); }
+.editor-shell .editor-back, .editor-shell .editor-tool { color: var(--g-ink-variant); border-radius: 50%; }
+.editor-shell .editor-back:hover, .editor-shell .editor-tool:hover { background: rgb(68 71 70 / 8%); }
+.editor-shell .editor-tool.starred svg { fill: var(--g-ink-variant); color: var(--g-ink-variant); }
+.editor-shell .save-status { color: var(--g-ink-variant); }
+.editor-shell .editor-header .secondary { height: 40px; padding: 0 20px; font-weight: 500; font-size: 14px; color: var(--g-ink-variant); border-color: var(--g-outline); }
+.editor-shell .editor-header .secondary:hover { background: rgb(68 71 70 / 8%); }
+/* The right-most action takes the place and the tonal style of Google's Share button. */
+.editor-shell .editor-header .editor-download { background: var(--g-secondary-container); border-color: transparent; color: var(--g-on-secondary-container); }
+.editor-shell .editor-header .editor-download:hover { background: var(--g-secondary-container); box-shadow: var(--g-elevation); }
+.editor-shell .editor-error { background: var(--g-error-container); color: #8c1d18; }
+.editor-shell:fullscreen { background: var(--g-page); }
 
-.ow-menubar { display: flex; align-items: center; gap: 0; padding: 0 clamp(9px, 1.8vw, 28px) 4px; background: #fcfdfb; overflow: visible; }
+.ow-menubar { display: flex; align-items: center; padding: 0 16px 0 14px; background: transparent; overflow: visible; }
 .ow-menubar-item { position: relative; }
-.ow-menubar-button { font: inherit; font-size: 14px; color: var(--ow-ink); background: transparent; border: 0; border-radius: 4px; padding: 3px 7px; line-height: 20px; cursor: default; }
-.ow-menubar-button:hover, .ow-menubar-button[aria-expanded="true"] { background: var(--ow-hover); }
-.ow-menubar-button:focus-visible, .ow-menu-item:focus-visible { outline: 2px solid #43957d; outline-offset: -2px; }
+.ow-menubar-button { font: inherit; font-size: 14px; line-height: 20px; color: var(--g-ink); background: transparent; border: 0; border-radius: 4px; padding: 2px 7px; cursor: default; }
+.ow-menubar-button:hover, .ow-menubar-button[aria-expanded="true"] { background: #ededed; }
+.ow-menubar-button:focus-visible, .ow-menu-item:focus-visible { outline: 2px solid var(--g-primary); outline-offset: -2px; }
 
 .ow-dropdown, .ow-submenu { position: absolute; z-index: 1000; }
 .ow-dropdown { top: 100%; left: 0; }
 .ow-submenu { top: -6px; left: 100%; }
-.ow-menu { min-width: 248px; padding: 6px 0; background: var(--ow-surface); border-radius: 4px; box-shadow: var(--ow-shadow); }
+.ow-menu { min-width: 248px; padding: 6px 0; background: var(--g-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--g-elevation-menu); }
+.ow-submenu > .ow-menu { border-radius: 4px; }
 .ow-menu-row { position: relative; }
-.ow-menu-item { display: grid; grid-template-columns: 28px 1fr auto auto; align-items: center; width: 100%; min-height: 32px; padding: 0 12px 0 8px; gap: 4px; font: inherit; font-size: 14px; color: var(--ow-ink); text-align: left; white-space: nowrap; background: transparent; border: 0; cursor: default; }
-.ow-menu-item:hover, .ow-menu-item[aria-expanded="true"] { background: var(--ow-hover); }
-.ow-menu-item[aria-disabled="true"] { color: #9aa0a6; }
+.ow-menu-item { display: grid; grid-template-columns: 24px 1fr auto auto; align-items: center; column-gap: 0; width: 100%; min-height: 32px; padding: 0 15px 0 14px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; white-space: nowrap; background: transparent; border: 0; cursor: default; }
+.ow-menu-item:hover, .ow-menu-item[aria-expanded="true"] { background: rgb(31 31 31 / 10%); }
+.ow-menu-item[aria-disabled="true"] { color: var(--g-ink-disabled); }
 .ow-menu-item[aria-disabled="true"]:hover { background: transparent; }
-.ow-menu-mark { display: inline-grid; place-items: center; color: var(--ow-muted); }
-.ow-menu-item kbd { font: inherit; font-size: 13px; color: var(--ow-muted); padding-left: 28px; }
-.ow-menu-item[aria-disabled="true"] kbd { color: inherit; }
-.ow-menu-arrow { color: var(--ow-muted); margin-right: -6px; }
-.ow-menu-separator { height: 1px; margin: 6px 0; background: var(--ow-line); }
+.ow-menu-mark { display: inline-grid; place-items: center start; color: var(--g-ink-variant); }
+.ow-menu-item[aria-disabled="true"] .ow-menu-mark { color: inherit; }
+.ow-menu-item kbd { font: inherit; color: var(--g-ink-disabled); padding-left: 32px; }
+.ow-menu-arrow { color: var(--g-ink-variant); margin: 0 -8px 0 16px; }
+.ow-menu-separator { height: 0; margin: 8px 0; border-top: 1px solid var(--g-line); }
 
-.ow-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; min-height: 40px; margin: 2px clamp(9px, 1.8vw, 28px) 6px; padding: 4px 12px; background: var(--ow-panel); border-radius: 24px; overflow-x: auto; }
-.ow-toolbar-separator { flex: 0 0 auto; width: 1px; height: 20px; margin: 0 6px; background: #c7c7c7; }
-.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 28px; height: 28px; padding: 0 5px; font: inherit; font-size: 13px; color: #444746; white-space: nowrap; background: transparent; border: 0; border-radius: 4px; }
-.ow-tool:hover:not(:disabled) { background: #dfe3e8; }
-.ow-tool[aria-pressed="true"] { background: var(--ow-active); color: #041e49; }
-.ow-tool:disabled { color: #b0b4b9; }
-.ow-tool.labeled { padding: 0 9px; font-weight: 600; }
-.ow-tool-select { flex: 0 0 auto; height: 28px; max-width: 132px; padding: 0 4px; font: inherit; font-size: 13px; color: #444746; background: transparent; border: 0; border-radius: 4px; }
-.ow-tool-select:hover { background: #dfe3e8; }
-.editor-shell { background: #f9fbfd; }
-.editor-shell .editor-header { min-height: 52px; padding-bottom: 2px; background: transparent; border-bottom: 0; }
-.editor-shell .ow-menubar { background: transparent; }
-.editor-shell:fullscreen { background: #fff; }
+.ow-toolbar { flex: 0 0 auto; display: flex; align-items: center; height: 40px; margin: 6px 16px 8px; padding: 0 8px; background: var(--g-tonal); border-radius: 28px; overflow-x: auto; scrollbar-width: none; }
+.ow-toolbar-separator { flex: 0 0 auto; width: 0; height: 20px; margin: 0 3px; border-left: 1px solid var(--g-line); }
+.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 28px; height: 28px; margin: 0 1px; padding: 0 5px; font: inherit; font-size: 14px; color: var(--g-ink-variant); white-space: nowrap; background: transparent; border: 0; border-radius: 4px; }
+.ow-tool:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
+.ow-tool[aria-pressed="true"] { background: var(--g-primary-container); }
+.ow-tool:disabled { color: var(--g-ink-disabled); }
+.ow-tool.labeled { padding: 0 9px; font-weight: 500; }
+.ow-tool-select { flex: 0 0 auto; height: 28px; max-width: 132px; margin: 0 1px; padding: 0 4px; font: inherit; font-size: 14px; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; }
+.ow-tool-select:hover { background: rgb(68 71 70 / 8%); }
 
 @media (max-width: 670px) {
   .ow-menubar { flex-wrap: wrap; }

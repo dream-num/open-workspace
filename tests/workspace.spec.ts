@@ -599,7 +599,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const hello = await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
   expect(hello.result.capabilities.tools).toBeTruthy();
   const listed = await call("tools/list", {});
-  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status", "render_first_page", "files_list", "file_read"]);
+  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status", "render_first_page", "files_list", "file_read",
+    "folder_create", "file_update", "file_trash", "file_restore", "file_copy"]);
 
   const status = await call("tools/call", { name: "workspace_status", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
@@ -616,6 +617,60 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   } } });
   expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
   expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("lets a program organize the files the way a person does in Drive", async ({ request }) => {
+  const tool = async (name: string, input: object) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
+  })).json().then((answer) => answer.result);
+  const made = async (name: string, input: object) => JSON.parse((await tool(name, input)).content[0].text);
+  const refusal = async (name: string, input: object) => {
+    const result = await tool(name, input);
+    expect(result.isError).toBe(true);
+    return result.content[0].text as string;
+  };
+  const catalog = async (): Promise<{ id: string; name: string; parentId: string | null; trashedAt?: number; starred?: boolean }[]> =>
+    request.get(`${SERVER}/workspace-api/files`).then((response) => response.json());
+
+  // A folder and a project, and a document a person made, with something in it.
+  const plans = await made("folder_create", { name: "  Plans  " });
+  expect(plans).toMatchObject({ kind: "folder", name: "Plans", parentId: null });
+  const team = await made("folder_create", { name: "Team space", project: true });
+  expect(team).toMatchObject({ kind: "project", parentId: null });
+  const brief = await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "doc", name: "Brief", parentId: null } }).then((response) => response.json());
+  expect((await request.put(`${SERVER}/workspace-api/files/${brief.id}/content`, { data: { content: { id: brief.id, body: { dataStream: "Hello\r\n" } }, preview: "" } })).ok()).toBe(true);
+
+  // Rename, move and star in one call; only what is named changes.
+  expect(await made("file_update", { id: brief.id, name: "Launch brief", folder: plans.id, starred: true }))
+    .toMatchObject({ id: brief.id, name: "Launch brief", parentId: plans.id, starred: true });
+  expect(await made("file_update", { id: brief.id, starred: false })).toMatchObject({ name: "Launch brief", parentId: plans.id });
+  expect((await catalog()).find((file) => file.id === brief.id)?.starred).toBeUndefined();
+  expect(await made("file_update", { id: plans.id, folder: team.id })).toMatchObject({ parentId: team.id });
+
+  // A copy has the content of its original and sits next to it.
+  const copy = await made("file_copy", { id: brief.id });
+  expect(copy).toMatchObject({ kind: "doc", name: "Copy of Launch brief", parentId: plans.id });
+  expect(copy.id).not.toBe(brief.id);
+  const copied = await request.get(`${SERVER}/workspace-api/files/${copy.id}/content`).then((response) => response.json());
+  expect(copied.body.dataStream).toBe("Hello\r\n");
+
+  // Trash takes what is inside along, and a program's list no longer shows it. Restore brings it back.
+  expect((await made("file_trash", { id: plans.id })).trashedAt).toBeGreaterThan(0);
+  const listed = JSON.parse((await tool("files_list", {})).content[0].text) as { id: string }[];
+  expect(listed.map((file) => file.id)).toEqual(expect.not.arrayContaining([plans.id, brief.id, copy.id]));
+  expect(listed.map((file) => file.id)).toContain(team.id);
+  expect((await made("file_restore", { id: plans.id })).trashedAt).toBeUndefined();
+  expect((await catalog()).filter((file) => file.parentId === plans.id).map((file) => file.name).sort()).toEqual(["Copy of Launch brief", "Launch brief"]);
+
+  // The catalog's rules hold for a program as for the page, and it is told which one.
+  expect(await refusal("folder_create", { name: "Nested", project: true, folder: plans.id })).toContain("A project stays at the top level.");
+  expect(await refusal("file_update", { id: team.id, folder: plans.id })).toContain("A project stays at the top level.");
+  const inner = await made("folder_create", { name: "Inner", folder: plans.id });
+  expect(await refusal("file_update", { id: plans.id, folder: inner.id })).toContain("A folder cannot be moved into itself.");
+  expect(await refusal("file_update", { id: brief.id, name: "   " })).toContain("A name is needed.");
+  expect(await refusal("file_copy", { id: plans.id })).toContain("The file is unavailable.");
+  expect(await refusal("file_trash", { id: "no-such-file" })).toContain("The file is unavailable.");
+  expect(await refusal("folder_create", { name: "Lost", folder: "no-such-folder" })).toContain("The destination folder is unavailable.");
 });
 
 test("keeps the catalog and the content on the server, by the catalog's rules", async ({ request }) => {

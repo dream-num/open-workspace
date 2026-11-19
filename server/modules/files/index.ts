@@ -9,7 +9,7 @@ import {
   CatalogError, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "../../../shared/files.ts";
-import { WHOLE_FILE, type ServerModule } from "../../core/module.ts";
+import { WHOLE_FILE, type ServerModule, type Tool } from "../../core/module.ts";
 import type { FilesRepository } from "./repository.ts";
 
 /*
@@ -37,6 +37,39 @@ export const files = (repository: FilesRepository): ServerModule => ({
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
     const mine = (owner: string, id: string) => repository.list(owner).find((file) => file.id === id);
+
+    /** Changes one entry by the catalog's rules and stores the outcome. */
+    const change = (owner: string, id: string, patch: FilePatch) => repository.atomically(() => {
+      const entry = planUpdate(repository.list(owner), id, patch, Date.now());
+      repository.put(owner, entry);
+      return entry;
+    });
+    // What a tool says of an entry: what a program needs to find it again, without the picture of its first page.
+    const described = ({ preview: _preview, ...entry }: WorkspaceFile) => ({ text: JSON.stringify(entry) });
+    function named(value: unknown) {
+      const name = typeof value === "string" ? value.trim() : "";
+      if (!name) throw new CatalogError("A name is needed.");
+      return name;
+    }
+
+    /** Stores the entry `plan` gives next to `source`, with a copy of the source's content. */
+    async function derive(owner: string, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
+      const stored = mine(owner, source) && repository.content(source);
+      if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
+      const id = randomUUID();
+      if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
+      try {
+        return repository.atomically(() => {
+          const entry = plan(repository.list(owner), id);
+          repository.put(owner, entry);
+          if (stored) repository.putContent(id, stored);
+          return entry;
+        });
+      } catch (error) {
+        await rm(blob(id), { force: true });
+        throw error;
+      }
+    }
 
     await app.register(async (scope) => {
       // A change the catalog refuses is the caller's to fix, and says how.
@@ -114,12 +147,7 @@ export const files = (repository: FilesRepository): ServerModule => ({
         // JSON has no way to say "present and empty", so null stands for it; only a parent can really be null.
         const patch = Object.fromEntries(Object.entries(request.body)
           .map(([key, value]) => [key, value === null && key !== "parentId" ? undefined : value])) as FilePatch;
-        const file = repository.atomically(() => {
-          const entry = planUpdate(repository.list(owner), request.params.id, patch, Date.now());
-          repository.put(owner, entry);
-          return entry;
-        });
-        return reply.send(file);
+        return reply.send(change(owner, request.params.id, patch));
       });
 
       scope.delete<WithId>(routes.file(":id"), {
@@ -168,25 +196,6 @@ export const files = (repository: FilesRepository): ServerModule => ({
         await rm(blob(id), { force: true });
         return reply.send(file);
       });
-
-      /** Stores the entry `plan` gives next to `source`, with a copy of the source's content. */
-      async function derive(owner: string, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
-        const stored = mine(owner, source) && repository.content(source);
-        if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
-        const id = randomUUID();
-        if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
-        try {
-          return repository.atomically(() => {
-            const entry = plan(repository.list(owner), id);
-            repository.put(owner, entry);
-            if (stored) repository.putContent(id, stored);
-            return entry;
-          });
-        } catch (error) {
-          await rm(blob(id), { force: true });
-          throw error;
-        }
-      }
 
       scope.post<WithId & { Body: { name: string } }>(routes.fileCopy(":id"), {
         preHandler: allow("write"),
@@ -244,33 +253,104 @@ export const files = (repository: FilesRepository): ServerModule => ({
       }
     });
 
-    return {
-      status: (): ModuleStatus["files"] => ({ ready: true }),
-      tools: [{
-        name: "files_list",
-        description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
-        input: { type: "object" },
-        scope: "read",
-        call(_input, principal) {
-          const all = repository.list(principal.user.id);
-          return { text: JSON.stringify(all.filter((file) => !isTrashed(all, file))
-            .map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }))) };
+    const tools: Tool[] = [{
+      name: "files_list",
+      description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
+      input: { type: "object" },
+      scope: "read",
+      call(_input, principal) {
+        const all = repository.list(principal.user.id);
+        return { text: JSON.stringify(all.filter((file) => !isTrashed(all, file))
+          .map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }))) };
+      },
+    }, {
+      name: "file_read",
+      description: "Reads one file by the id that files_list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
+      input: { type: "object", properties: { id: { type: "string", description: "The file's id." } }, required: ["id"] },
+      scope: "read",
+      async call({ id }, principal) {
+        const file = mine(principal.user.id, String(id));
+        if (!file) throw new Error("There is no file with that id. Use files_list to see the ids.");
+        const stored = repository.content(file.id);
+        if (!stored) return { text: `${file.name} has no content yet: it has not been opened since it was made.` };
+        if (stored.kind === "snapshot") return { text: stored.body ?? "" };
+        if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return { text: await readFile(blob(file.id), "utf8") };
+        return { text: `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.` };
+      },
+    }, {
+      // The tools below change the catalog by the rules the page's routes go by (shared/files.ts), so a
+      // program can do what a person can do in Drive and nothing else. Deleting for good is left to people.
+      name: "folder_create",
+      description: "Makes a folder, or a project: a top-level place for a team's files, next to My files. Answers with the new entry.",
+      input: {
+        type: "object", required: ["name"],
+        properties: {
+          name: { type: "string", description: "What to call it." },
+          folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
+          project: { type: "boolean", description: "True makes a project instead of a folder. A project is always at the top." },
         },
-      }, {
-        name: "file_read",
-        description: "Reads one file by the id that files_list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
-        input: { type: "object", properties: { id: { type: "string", description: "The file's id." } }, required: ["id"] },
-        scope: "read",
-        async call({ id }, principal) {
-          const file = mine(principal.user.id, String(id));
-          if (!file) throw new Error("There is no file with that id. Use files_list to see the ids.");
-          const stored = repository.content(file.id);
-          if (!stored) return { text: `${file.name} has no content yet: it has not been opened since it was made.` };
-          if (stored.kind === "snapshot") return { text: stored.body ?? "" };
-          if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return { text: await readFile(blob(file.id), "utf8") };
-          return { text: `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.` };
+      },
+      scope: "write",
+      call({ name, folder, project }, principal) {
+        const owner = principal.user.id;
+        return described(repository.atomically(() => {
+          const entry = planCreate(repository.list(owner),
+            { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder === undefined ? null : String(folder) }, Date.now());
+          repository.put(owner, entry);
+          return entry;
+        }));
+      },
+    }, {
+      name: "file_update",
+      description: "Renames a file or folder, moves it, or stars it. Give the id and only what should change. Answers with the entry as it is afterwards.",
+      input: {
+        type: "object", required: ["id"],
+        properties: {
+          id: { type: "string", description: "The id of the file or folder, as files_list gives it." },
+          name: { type: "string", description: "The new name." },
+          folder: { type: ["string", "null"], description: "The id of the folder or project to move it into, or null for the top." },
+          starred: { type: "boolean", description: "Whether it is starred." },
         },
-      }],
-    };
+      },
+      scope: "write",
+      call({ id, name, folder, starred }, principal) {
+        const patch: FilePatch = {};
+        if (name !== undefined) patch.name = named(name);
+        if (folder !== undefined) patch.parentId = folder === null ? null : String(folder);
+        if (starred !== undefined) patch.starred = Boolean(starred) || undefined;
+        return described(change(principal.user.id, String(id), patch));
+      },
+    }, {
+      name: "file_trash",
+      description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and file_restore brings it back.",
+      input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder." } } },
+      scope: "write",
+      call: ({ id }, principal) => described(change(principal.user.id, String(id), { trashedAt: Date.now() })),
+    }, {
+      name: "file_restore",
+      description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
+      input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
+      scope: "write",
+      call: ({ id }, principal) => described(change(principal.user.id, String(id), { trashedAt: undefined })),
+    }, {
+      name: "file_copy",
+      description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
+      input: {
+        type: "object", required: ["id"],
+        properties: {
+          id: { type: "string", description: "The id of the file to copy." },
+          name: { type: "string", description: "The copy's name. Left out, it is \"Copy of\" and the original's name." },
+        },
+      },
+      scope: "write",
+      async call({ id, name }, principal) {
+        const owner = principal.user.id;
+        const source = mine(owner, String(id));
+        if (!source) throw new Error("There is no file with that id. Use files_list to see the ids.");
+        return described(await derive(owner, source.id,
+          (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now())));
+      },
+    }];
+    return { status: (): ModuleStatus["files"] => ({ ready: true }), tools };
   },
 });

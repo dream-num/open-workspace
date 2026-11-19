@@ -1,25 +1,22 @@
-import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../../platform/ui/icons";
+import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CommandType } from "@univerjs/core";
-import { getLocale, setLocale, translate, useLocale } from "../../platform/i18n";
-import { coverAfterEditing } from "../../platform/covers";
-import { appOfKind, describe, type FileViewProps } from "../../platform/apps";
-import { DetailsDialog } from "../../platform/FileDetails";
-import type { WorkspaceFile } from "../../platform/model";
-import type { OfficeKind } from "./kinds";
-import { createFile, duplicateFile, listFiles, readContent, saveContent, updateFile } from "../../platform/storage";
-import { isAvailable, type MenuAction, type MenuEntry } from "../../platform/ui/menu";
-import { MenuBar } from "../../platform/ui/MenuBar";
-import { Toolbar } from "../../platform/ui/Toolbar";
-import "../../platform/ui/ui.css";
-import { download, FileDialog, format, Popover, ProductIcon } from "../../platform/shell";
-import { serverStatus } from "../../platform/server";
-import { products } from "./registry";
-import type { AppActions, EditorContext, EditorSession, ProductModule, SelectionFormat } from "./session";
+import { getLocale, setLocale, translate, useLocale } from "../i18n";
+import { coverAfterEditing } from "../covers";
+import { appOfKind, describe, kindById, type FileViewProps } from "../apps";
+import { DetailsDialog } from "../FileDetails";
+import type { Kind, WorkspaceFile } from "../model";
+import { createFile, duplicateFile, listFiles, readContent, saveContent, updateFile } from "../storage";
+import { isAvailable, type MenuAction, type MenuEntry } from "../ui/menu";
+import { MenuBar } from "../ui/MenuBar";
+import { Toolbar } from "../ui/Toolbar";
+import "../ui/ui.css";
+import { download, FileDialog, format, Popover, ProductIcon } from "../shell";
+import { serverStatus } from "../server";
+import type { AppActions, EditorContext, EditorModule, EditorSession, SelectionFormat } from "./session";
 
 type Control = () => unknown;
 type SaveState = "saved" | "saving" | "error";
-interface Loaded { session: EditorSession; product: ProductModule }
+interface Loaded { session: EditorSession; product: EditorModule }
 
 /** Finds a menu entry by ID, so a title bar button can run the same action as its menu entry. */
 function findEntry<C>(entries: MenuEntry<C>[], id: string): MenuAction<C> | undefined {
@@ -40,15 +37,24 @@ function readFormat(session: EditorSession): SelectionFormat {
   }
 }
 
-/** How the platform opens a file of any of the Office kinds. */
-export default function OfficeFile({ file, back }: FileViewProps) {
+/**
+ * How the platform opens a file whose kind names an editor module. An editor is mounted in one language, so a
+ * change of language mounts it again and it can load what it needs for the new one.
+ */
+export default function EditorShell({ file, back }: FileViewProps) {
   const locale = useLocale();
-  // Remounting on a language change lets the editor load the SDK locale pack for that language.
-  return <Editor key={locale} file={file} kind={file.kind as OfficeKind} back={back}/>;
+  return <Editor key={locale} file={file} kind={file.kind} back={back}/>;
 }
 
-/** The application shell around one open file: title bar, menu bar, toolbar, saving, and the editor canvas. */
-function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; back: string }) {
+/** The module that edits a kind of file, as the kind's app declares it. */
+async function loadEditor(kind: Kind) {
+  const load = kindById(kind)?.editor;
+  if (!load) throw new Error(`No editor is installed for ${describe(kind).plural.toLowerCase()}.`);
+  return load();
+}
+
+/** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
+function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: string }) {
   const locale = useLocale();
   const t = (text: string) => translate(text, locale);
   const shell = useRef<HTMLElement>(null);
@@ -103,8 +109,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; b
     container.className = "univer-mount";
     host.current?.appendChild(container);
     let engine: EditorSession | undefined;
-    let subscription: { dispose: () => void } | undefined;
-    let lifecycle: { dispose: () => void } | undefined;
+    let unwatch: (() => void) | undefined;
     let alive = true;
     let version = 0;
     let committed = 0;
@@ -166,7 +171,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; b
     }
 
     flushRef.current = () => flush(true);
-    void Promise.all([products[kind](), readContent(entry.id)]).then(async ([product, stored]) => {
+    void Promise.all([loadEditor(kind), readContent(entry.id)]).then(async ([product, stored]) => {
       if (!alive) return;
       let snapshot = stored;
       const converted = stored instanceof Blob;
@@ -193,14 +198,12 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; b
       }
       engine = session;
       session.watermark?.(entry.watermark);
-      // In development the Facade is reachable from the console, so a result can be read back from the model.
-      if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
-      subscription = session.api.addEvent(session.api.Event.CommandExecuted, (event) => {
-        if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === entry.id)) markDirty();
-        refresh();
+      unwatch = session.watch({
+        edited: markDirty,
+        acted: refresh,
+        // An editor registers many of its commands only once it has rendered or settled.
+        grew: () => { if (alive) setStage((stage) => stage + 1); },
       });
-      // Feature plugins register many commands only once the editor has rendered or settled.
-      lifecycle = session.api.addEvent(session.api.Event.LifeCycleChanged, ({ stage }) => { if (alive) setStage(stage); });
       setLoaded({ session, product });
       // A new file is saved once so it has content; a converted one so its card gets a preview.
       if (!snapshot || converted) markDirty();
@@ -230,8 +233,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; b
       } finally {
         // Leaving the editor is when the cover is redrawn: the content is settled and nobody is waiting for it.
         coverAfterEditing(entry.id);
-        subscription?.dispose();
-        lifecycle?.dispose();
+        unwatch?.();
         window.clearTimeout(timer);
         cancelAnimationFrame(frame);
         queueMicrotask(() => { active?.dispose(); container.remove(); });
@@ -239,7 +241,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; b
     };
   }, [attempt, kind]);
 
-  // Built per session and again at each lifecycle stage: availability depends on which commands are registered by then.
+  // Built per session and again each time the editor has grown: availability depends on what it has loaded by then.
   const view = useMemo(() => loaded && {
     menus: loaded.product.menus(loaded.session),
     tools: loaded.product.toolbar(loaded.session),
@@ -392,7 +394,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: OfficeKind; b
     </header>
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
     {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("Editing toolbar")}
-      modes={kind === "doc" || kind === "smartdoc"} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
+      modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
     {actionError && <p className="editor-error" role="alert">{actionError}</p>}
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>

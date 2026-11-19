@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import type { CoverUnit } from "../../shared/api";
+import type { EditorModule } from "./editor/session";
 import { containers, isContainer, type Kind, type WorkspaceFile } from "./model";
 
 /*
@@ -35,10 +36,13 @@ export interface FileKind {
   title: string;
   color: string;
   icon: LucideIcon;
-  /** The page that opens a file of this kind. */
-  View: ComponentType<FileViewProps>;
-  /** What to say while `View` loads. */
-  opening?: string;
+  /**
+   * What opens a file of this kind: one of the two. `editor` loads a module for the platform's editor shell,
+   * which gives the file its title bar, menus, toolbar and saving (src/platform/editor/session.ts). `View` is
+   * a whole page of the app's own, for a kind that is shown rather than edited.
+   */
+  editor?: () => Promise<EditorModule>;
+  View?: ComponentType<FileViewProps>;
   /** False for a kind that people do not start from nothing, as an upload. */
   creatable?: boolean;
   /**

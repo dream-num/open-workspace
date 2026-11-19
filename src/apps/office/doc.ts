@@ -12,6 +12,8 @@ import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 
 export { menus, toolbar } from "./doc.menus";
+/** Documents have the switch between editing, suggesting and viewing at the end of the toolbar. */
+export const modes = true;
 
 type Document = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createDocument"]>;
 

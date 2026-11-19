@@ -1,5 +1,4 @@
 import { FileText, FileType, Presentation, ScrollText, Shapes, Sheet, TableProperties } from "lucide-react";
-import { lazy } from "react";
 import type { AppManifest, FileKind } from "../../platform/apps";
 import { FileAppHome } from "../../platform/home";
 import { officeKinds, type OfficeKind } from "./kinds";
@@ -8,11 +7,9 @@ import { Thumbnail } from "./Thumbnail";
 
 /*
  * The editors built on the Univer SDK. Each is an app of its own in the launcher, with one kind of file under
- * the same id. They share the editor shell (editor.tsx), which loads the SDK and the product's module
- * (registry.ts) when a file opens, and the platform's home page for apps that make files.
+ * the same id. A file opens in the platform's editor shell, which loads the SDK and the product's module
+ * (registry.ts) at that moment; the home pages are the platform's page for apps that make files.
  */
-
-const View = lazy(() => import("./editor"));
 
 type Product = { name: string } & Pick<FileKind, "label" | "plural" | "title" | "color" | "icon" | "frame" | "margins" | "cover" | "converts" | "convertsOnUpload">;
 
@@ -55,7 +52,8 @@ export const office: AppManifest[] = officeKinds.map((id) => {
   return {
     id, name, color: kind.color, icon: kind.icon, Page: FileAppHome,
     kinds: [{
-      ...kind, id, View, opening: "Loading editor…", Miniature: Thumbnail,
+      // The registry imports the SDK: it loads when a file opens, not with the manifest.
+      ...kind, id, editor: async () => (await import("./registry")).load(id), Miniature: Thumbnail,
       templates: templates.filter((template) => template.kind === id),
     }],
   };

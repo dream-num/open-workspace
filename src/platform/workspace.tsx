@@ -1,10 +1,12 @@
-import { Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { appById, appOfKind, homeApp, kindById } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
 import { listFiles, subscribe } from "./storage";
 
+// The editor shell loads with the first file that needs it.
+const EditorShell = lazy(() => import("./editor/Editor"));
 const getRoute = () => window.location.hash.slice(1) || "/";
 
 /**
@@ -53,8 +55,9 @@ export function Workspace() {
     if (!kind) return <main className="message"><h1>{t("The app that opens this file is not installed")}</h1><a href="#/files">{t("Back to files")}</a></main>;
     const parents = ancestry(all, file);
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
-    return <Suspense fallback={<main className="message" role="status">{kind.opening && t(kind.opening)}</main>}>
-      <kind.View key={file.id} file={file} files={all} back={back}/>
+    const View = kind.View ?? EditorShell;
+    return <Suspense fallback={<main className="message" role="status">{kind.editor && t("Loading editor…")}</main>}>
+      <View key={file.id} file={file} files={all} back={back}/>
     </Suspense>;
   }
   const shown = app ?? homeApp();

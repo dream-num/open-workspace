@@ -374,7 +374,10 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
                 : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
           </span>}
         </div>
-        {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}/>}
+        {/* While a menu is open the editor is inert: an editor that is still settling after it opened would
+            otherwise take the focus for its canvas, which closes the submenu someone has just opened. */}
+        {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}
+          onActive={(active) => { if (host.current) host.current.inert = active; }}/>}
       </div>
       <div className="editor-header-actions">
         <button type="button" className="editor-round" disabled aria-label={t("Version history")}

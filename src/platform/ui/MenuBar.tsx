@@ -44,12 +44,17 @@ function Entries<C>({ entries, context, run, locale }: { entries: MenuEntry<C>[]
 }
 
 /** A menu bar in the Google editors' arrangement: click or arrow keys open, hover switches, Escape closes. */
-export function MenuBar<C>({ groups, context, run, label }: { groups: MenuGroup<C>[]; context: C; run: Run; label: string }) {
+export function MenuBar<C>({ groups, context, run, label, onActive }: {
+  groups: MenuGroup<C>[]; context: C; run: Run; label: string;
+  /** Told when the first menu opens and when the last one has closed. */
+  onActive?: (active: boolean) => void;
+}) {
   const locale = useLocale();
   const { remember, back } = useEditorFocus();
   // Why the last menu closed. Moving along the bar closes one menu to open the next, and focus must stay in the bar
   // for that; an entry that ran, Escape or a click elsewhere ends the visit, and focus goes back to the editor.
   const closed = useRef("");
+  const opened = useRef(0);
   function done() {
     const reason = closed.current;
     if (reason === "item-press" || reason === "escape-key" || reason === "outside-press") return back();
@@ -57,7 +62,12 @@ export function MenuBar<C>({ groups, context, run, label }: { groups: MenuGroup<
     return reason === "sibling-open" || reason === "list-navigation" || reason === "trigger-hover" ? false : true;
   }
   return <Menubar className="ow-menubar" aria-label={label} onPointerDownCapture={remember} onFocusCapture={remember}>
-    {groups.map((group) => <Menu.Root key={group.id} onOpenChange={(open, details) => { if (!open) closed.current = details.reason; }}>
+    {groups.map((group) => <Menu.Root key={group.id} onOpenChange={(open, details) => {
+      if (!open) closed.current = details.reason;
+      // Moving along the bar opens the next menu before the last one reports closed, so the count never dips to zero.
+      opened.current += open ? 1 : -1;
+      onActive?.(opened.current > 0);
+    }}>
       <Menu.Trigger className="ow-menubar-button" data-group={group.id}>{translate(group.label, locale)}</Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="ow-layer" side="bottom" align="start" sideOffset={0}>

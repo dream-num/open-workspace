@@ -523,15 +523,18 @@ test("draws a file's cover on the server once the file is left, not when it is o
   const name = page.getByLabel("File name");
   await name.fill("Cover check");
   await name.press("Enter");
+  // The tab title follows the catalog, so it changes once the new name is stored.
+  await expect(page).toHaveTitle(/Cover check/);
   await saved(page);
   expect(drawn).toEqual([]);
 
   // Leaving the editor asks for the cover; Drive shows it in place of the drawn miniature when it arrives.
   await page.goto("/");
   const cover = cell(page, "Cover check").locator("img.file-cover");
-  // The first cover also starts the server's browser, which takes a few seconds.
-  await expect(cover).toBeVisible({ timeout: 30_000 });
-  expect(drawn).toEqual(["/workspace-api/cover/sheet"]);
+  // The first cover also starts the server's browser, which takes a few seconds; a busy server is asked once more.
+  await expect(cover).toBeVisible({ timeout: 60_000 });
+  expect(new Set(drawn)).toEqual(new Set(["/workspace-api/cover/sheet"]));
+  const requests = drawn.length;
   // The stored cover is the top-left block of the sheet at the width covers are kept at.
   expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(640);
 
@@ -541,7 +544,7 @@ test("draws a file's cover on the server once the file is left, not when it is o
   await page.goto("/");
   await expect(cover).toBeVisible();
   await page.waitForTimeout(2500);
-  expect(drawn).toHaveLength(1);
+  expect(drawn).toHaveLength(requests);
 });
 
 test("runs a menu entry from the toolbar's search box and hides the menus", async ({ page }) => {

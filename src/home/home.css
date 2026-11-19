@@ -176,6 +176,19 @@
 .ph-thumb-slide.styled { background: var(--tint); color: var(--accent); }
 .ph-thumb-slide strong { font: 400 8.6cqw/1.15 var(--ph-heading); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ph-thumb-slide span { font-size: 4.2cqw; line-height: 1.3; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* On a file card the miniature stands in for a cover that has not been drawn yet, so it is drawn at the cover's
+   scale: a sheet as 640 px of grid (24 px rows, about 119 px columns, 11 pt text), a document as a page 794 px
+   wide (11 pt text, a 28 pt title), a slide as a 16:9 frame. The template strip keeps the larger drawing. */
+.ph-card .ph-thumb-sheet, .dr-card-thumb .ph-thumb-sheet { width: 111cqw; font-size: 2.3cqw; }
+.ph-card .ph-thumb-sheet td, .dr-card-thumb .ph-thumb-sheet td { height: 3.75cqw; padding: 0 .5cqw; }
+/* Only the cells with a heading carry the header fill, as in the sheet itself. */
+.ph-card .ph-thumb-sheet.styled tr:first-child td:empty, .dr-card-thumb .ph-thumb-sheet.styled tr:first-child td:empty { background: transparent; border-color: #e1e3e1; }
+.ph-card .ph-thumb-doc, .dr-card-thumb .ph-thumb-doc { padding: 11.5cqw 11.3cqw; }
+.ph-card .ph-thumb-doc strong, .dr-card-thumb .ph-thumb-doc strong { margin-bottom: 1cqw; font: 700 4.7cqw/1.3 Arial, Helvetica, sans-serif; }
+.ph-card .ph-thumb-doc b, .dr-card-thumb .ph-thumb-doc b { margin-top: 0; font: 400 1.85cqw/1.35 Arial, Helvetica, sans-serif; }
+.ph-card .ph-thumb-doc span, .dr-card-thumb .ph-thumb-doc span { font: 400 1.85cqw/1.35 Arial, Helvetica, sans-serif; color: #000; }
+.dr-card-thumb .ph-thumb:has(.ph-thumb-slide) { display: grid; align-content: center; }
+.dr-card-thumb .ph-thumb-slide { height: auto; aspect-ratio: 16 / 9; }
 .ph-thumb-plain { position: relative; display: grid; place-items: center; height: 100%; color: color-mix(in srgb, var(--product) 55%, #fff); }
 .ph-thumb-plain svg { width: 30cqw; height: 30cqw; }
 .ph-thumb-tabs { position: absolute; inset: auto 0 0; display: flex; gap: 1.5cqw; padding: 0 4cqw; border-top: 1px solid #e1e3e1; background: #f8fafd; }

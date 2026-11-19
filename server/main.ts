@@ -21,7 +21,7 @@ import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node"
 import { ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
-import { coverKinds, createCoverRenderer, type CoverKind } from "./covers.ts";
+import { coverKinds, createCoverRenderer, isContentError, type CoverKind } from "./covers.ts";
 
 // One person uses a local workspace. Accounts replace this fixed user when sharing is added.
 const USER_ID = "local-user";
@@ -78,7 +78,9 @@ app.post("/workspace-api/cover/:kind", express.json({ limit: "64mb" }), async (r
     if (image.crop) response.setHeader("X-Cover-Crop", [image.crop.left, image.crop.top, image.crop.width, image.crop.height].join(","));
     response.type("image/png").send(Buffer.from(image.bytes));
   } catch (error) {
-    response.status(422).json({ message: error instanceof Error ? error.message : String(error) });
+    // 422: this content cannot be drawn, so asking again is pointless. 503: the renderer had trouble (it timed
+    // out or lost its browser) and the next request starts a fresh one.
+    response.status(isContentError(error) ? 422 : 503).json({ message: error instanceof Error ? error.message : String(error) });
   }
 });
 

@@ -16,7 +16,8 @@ type Snapshot = Record<string, unknown>;
 
 /** How long the browser stays up after the last cover, so a batch of covers shares one launch. */
 const IDLE = 90_000;
-const RENDER_TIMEOUT = 30_000;
+/** A cover that takes longer than this is given up, so one stuck render cannot hold up the ones waiting behind it. */
+const RENDER_TIMEOUT = 15_000;
 
 const columnName = (index: number) => {
   let name = "";
@@ -89,6 +90,9 @@ const recoverable = (error: unknown) =>
   (isUnitScreenshotError(error) && error.code !== "SCREENSHOT_ABORTED")
   || (isUniverRenderError(error) && (error.code === "RENDER_FAILED" || error.code === "RENDER_TARGET_INVALID"));
 
+/** Whether a failed cover is the file's own doing (nothing to draw, too large) and not worth asking for again. */
+export const isContentError = recoverable;
+
 export function createCoverRenderer(options: { pageRoot: string; license?: string }) {
   const pageRoot = resolve(options.pageRoot);
   let runtime: Promise<Runtime> | undefined;
@@ -136,7 +140,9 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
       throw error;
     } finally {
       clearTimeout(idle);
-      idle = setTimeout(() => void stop(), IDLE);
+      // The browser closes in its turn, like a cover: a request that arrives while it is closing must not start
+      // the next browser on top of it.
+      idle = setTimeout(() => { queue = queue.then(stop, stop); }, IDLE);
       idle.unref();
     }
   }

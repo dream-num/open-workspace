@@ -49,7 +49,7 @@ export function Thumbnail({ kind, templateId, preview }: { kind: OfficeKind; tem
     const rows: Cell[][] = preview ? preview.split("\n").map((line) => line.split("\t")) : template?.rows ?? [];
     const columns = Math.max(5, ...rows.map((row) => row.length));
     // Empty rows continue the grid to the bottom edge, as a spreadsheet does.
-    const grid = Array.from({ length: 14 }, (_, row) => Array.from({ length: columns }, (_, column) => rows[row]?.[column] ?? ""));
+    const grid = Array.from({ length: 24 }, (_, row) => Array.from({ length: columns }, (_, column) => rows[row]?.[column] ?? ""));
     return <span className="ph-thumb" style={style} aria-hidden><table className={`ph-thumb-sheet ${template ? "styled" : ""}`}><tbody>
       {grid.map((row, index) => <tr key={index}>{row.slice(0, 6).map((cell, column) =>
         <td key={column}>{display(rows, cell)}</td>)}</tr>)}

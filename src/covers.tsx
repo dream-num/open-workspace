@@ -29,6 +29,8 @@ const WIDTH = 640;
 const TALLEST = 1.5;
 /** A cover that is out of date is redrawn once its file has gone this long without another save. */
 const SETTLE = 4000;
+/** How long to wait before asking again for a cover the server could not draw because it was busy. */
+const RETRY = 5000;
 
 interface Shown { url: string; revision: number; edge: string }
 const shown = new Map<string, Shown>();
@@ -36,6 +38,7 @@ const listeners = new Map<string, Set<() => void>>();
 const queued = new Map<string, number>();
 // A revision that could not be drawn (an empty board, say) is not tried again until the content changes.
 const failed = new Map<string, number>();
+const retried = new Set<string>();
 let working = false;
 
 // Another tab may draw a cover; this one then reads it from storage instead of asking the server again.
@@ -99,10 +102,9 @@ async function draw(id: string) {
   const response = await fetch(`${window.location.origin}/workspace-api/cover/${unit}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(content),
   });
-  if (!response.ok) {
-    failed.set(id, revision);
-    return;
-  }
+  // 422 says this content cannot be drawn. Anything else is the renderer's trouble, and is worth another try.
+  if (response.status === 422) return void failed.set(id, revision);
+  if (!response.ok) throw new Error(`The cover could not be drawn (${response.status}).`);
   await saveCover(id, { ...await shrink(await response.blob(), response.headers.get("X-Cover-Crop")), revision });
   await load(id, true);
   channel.postMessage(id);
@@ -116,8 +118,15 @@ async function work() {
       // Without the server, or before its render page is built, files keep their drawn miniatures.
       if (!(await serverStatus())?.covers?.ready) { queued.clear(); break; }
       const [id] = queued.keys();
+      const revision = queued.get(id)!;
       queued.delete(id);
-      await draw(id).catch(() => {});
+      await draw(id).catch(() => {
+        // The server was busy or restarting its browser: one more try a little later, then leave it until the
+        // page is loaded again.
+        if (retried.has(id)) return;
+        retried.add(id);
+        window.setTimeout(() => { queued.set(id, revision); void work(); }, RETRY);
+      });
     }
   } finally {
     working = false;

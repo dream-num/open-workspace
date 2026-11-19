@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the URL printed by Vite. The first visit creates example files in browser storage. The workspace provides folder navigation, search, starred and recent files, grid and list views, uploads, and Trash. Each editor has its own home; documents, spreadsheets and presentations also have starter templates.
+Open the URL printed by Vite. The first visit creates example files in browser storage. The workspace provides folder navigation, search, starred and recent files, grid and list views, uploads, and Trash. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/home.md](docs/home.md) records the comparison.
 
 Every Univer capability that runs without a server is registered: charts, pivot tables, filters, data validation, comments, printing and more. Sharing, Office import and export, version history and multi-user comments need the server stage and are disabled in the menus until then.
 

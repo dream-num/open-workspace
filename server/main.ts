@@ -100,12 +100,14 @@ transport.attach(server);
 // Without this a busy port ends in a stack trace. The usual cause is a second start while one is running.
 server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(error.code === "EADDRINUSE"
-    ? `Workspace server did not start: ${host}:${port} is in use. One is probably running already; stop it, or set PORT.`
+    ? `Workspace server did not start: ${host}:${port} is in use. If a workspace server is already running (pnpm dev starts one), nothing more is needed; otherwise free the port or set PORT.`
     : `Workspace server did not start: ${error.message}`);
   process.exit(1);
 });
 server.listen(port, host, async () => {
   console.info(`Workspace server is running at http://${host}:${port}; data in ${directory}`);
+  // `pnpm dev` waits for this before it starts the page.
+  process.send?.("ready");
   const { ready, reason } = await covers.status();
   if (!ready) console.info(reason === "page" ? "File covers are off: run `pnpm build:render` once to build the render page."
     : "File covers are off: no Chrome, Chromium or Edge was found. Set UNIVER_RENDER_BROWSER to a browser executable.");

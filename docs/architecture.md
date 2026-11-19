@@ -244,7 +244,7 @@ Transport (HTTP/WS) -> Endpoint (协议、会话、房间) -> Service (生命周
 
 | 项目 | 说明 |
 | --- | --- |
-| 启动 | `pnpm dev` 会一起启动；单独启动用 `pnpm serve`（脚本不叫 `server`：`pnpm server` 是 pnpm 自带的命令，不会运行脚本，也没有任何输出）。监听 `127.0.0.1:3010`，端口被占用时直接说明原因并退出。开发服务和预览服务把 `/universer-api` 和 `/workspace-api` 代理过去，浏览器只访问页面自己的源 |
+| 启动 | `pnpm dev` 先启动它，等它开始监听再启动页面；单独启动用 `pnpm serve`，`pnpm dev` 运行期间不需要再开（脚本不叫 `server`：`pnpm server` 是 pnpm 自带的命令，不会运行脚本，也没有任何输出）。监听 `127.0.0.1:3010`，端口被占用时直接说明原因并退出。开发服务和预览服务把 `/universer-api` 和 `/workspace-api` 代理过去，浏览器只访问页面自己的源 |
 | 客户端 | Sheets 和 Docs 的 Advanced preset 自带转换客户端，配置 `universerEndpoint` 即可。Slides、Base、PDF 注册 `UniverExchangeClientPlugin` 和各自的转换客户端。菜单调用 Facade 的 `import…ToSnapshotAsync` 和 `export…BySnapshotAsync` |
 | 文件怎么存 | 导入得到的快照作为新文件存进浏览器的 IndexedDB，导出时把当前快照发给服务转换。服务端只保留转换用的临时文件，协作数据库目前是空的 |
 | 支持的格式 | 导入：xlsx、xls、csv、tsv（Sheets、Base），docx、doc（Docs 按传统文档导入，Smart Docs 按现代文档导入），pptx、ppt（Slides），pdf（PDF）。导出：xlsx、docx、pptx、pdf |

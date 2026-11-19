@@ -17,7 +17,7 @@ Every Univer capability that runs without a server is registered: charts, pivot 
 
 ### Office import and export
 
-The workspace server is a Node process that assembles the Univer Server SDK and converts Office and PDF files; `pnpm dev` starts it, and `pnpm serve` starts it on its own. (The script is not called `server` because `pnpm server` is pnpm's own store command: it would run that instead and print nothing.) With it running, **File › Import** opens `.xlsx`, `.docx`, `.pptx` and `.pdf` files as new files, and **File › Download** writes them. Drive keeps an uploaded Office file as it is; **Open with** converts a copy for an editor, and the **Convert uploads** setting converts Word, Excel and PowerPoint files as they arrive. A board downloads as PowerPoint, PNG or JPEG. Without the server those entries are disabled and everything else works. The server keeps its data in `.data/`.
+The workspace server is a Node process that assembles the Univer Server SDK and converts Office and PDF files; `pnpm dev` starts it before the page, and `pnpm serve` starts it on its own (not needed while `pnpm dev` runs). (The script is not called `server` because `pnpm server` is pnpm's own store command: it would run that instead and print nothing.) With it running, **File › Import** opens `.xlsx`, `.docx`, `.pptx` and `.pdf` files as new files, and **File › Download** writes them. Drive keeps an uploaded Office file as it is; **Open with** converts a copy for an editor, and the **Convert uploads** setting converts Word, Excel and PowerPoint files as they arrive. A board downloads as PowerPoint, PNG or JPEG. Without the server those entries are disabled and everything else works. The server keeps its data in `.data/`.
 
 ### File covers
 

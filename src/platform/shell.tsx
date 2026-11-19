@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 import { appFor, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
@@ -30,13 +30,20 @@ export const filePath = (file: WorkspaceFile) =>
   `#/${file.kind === "folder" ? "folder" : file.kind === "project" ? "project" : "file"}/${file.id}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/** The "new" plus of this workspace: four capsules around an open center, in the colors of the Univer mark. */
+/**
+ * The "new" plus of this workspace: one rounded plus, running from the teal of the Univer mark through its
+ * blue to its indigo. One shape and one blend, so it stays a plus at 16 pixels.
+ */
 export function NewMark({ size }: { size: number }) {
+  // Each drawing names its own blend: one in a drawing that is not shown paints nothing for the others.
+  const blend = useId();
   return <svg className="new-mark" width={size} height={size} viewBox="0 0 72 72" aria-hidden>
-    <rect x="31" y="11" width="10" height="22" rx="5" fill="#0492ED"/>
-    <rect x="39" y="31" width="22" height="10" rx="5" fill="#00B197"/>
-    <rect x="31" y="39" width="10" height="22" rx="5" fill="#0B00D0"/>
-    <rect x="11" y="31" width="22" height="10" rx="5" fill="#029DCE"/>
+    <defs>
+      <linearGradient id={blend} x1="14" y1="14" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#00B197"/><stop offset=".5" stopColor="#0492ED"/><stop offset="1" stopColor="#0B00D0"/>
+      </linearGradient>
+    </defs>
+    <path fill={`url(#${blend})`} d="M36 12a5.5 5.5 0 0 1 5.5 5.5v13h13a5.5 5.5 0 0 1 0 11h-13v13a5.5 5.5 0 0 1-11 0v-13h-13a5.5 5.5 0 0 1 0-11h13v-13A5.5 5.5 0 0 1 36 12z"/>
   </svg>;
 }
 

@@ -1,6 +1,7 @@
-import { FileText, FileType, Presentation, ScrollText, Shapes, Sheet, TableProperties } from "lucide-react";
+import { FileText, FileType, Presentation, Sheet, TableProperties } from "lucide-react";
 import type { AppManifest, FileKind } from "../../platform/apps";
 import { FileAppHome } from "../../platform/home";
+import { SmartDoc, Whiteboard } from "./glyphs";
 import { officeKinds, type OfficeKind } from "./kinds";
 import { templates } from "./templates";
 import { Thumbnail } from "./Thumbnail";
@@ -23,7 +24,7 @@ const products: Record<OfficeKind, Product> = {
   },
   // Smart Docs are documents without pages: one flowing page of blocks, the SDK's modern document format.
   smartdoc: {
-    name: "Smart Docs", label: "Smart doc", plural: "Smart docs", title: "Untitled smart doc", color: "#129eaf", icon: ScrollText,
+    name: "Smart Docs", label: "Smart doc", plural: "Smart docs", title: "Untitled smart doc", color: "#129eaf", icon: SmartDoc,
     cover: { unit: "doc" }, converts: ["docx", "doc"],
   },
   sheet: {
@@ -41,7 +42,7 @@ const products: Record<OfficeKind, Product> = {
   },
   // A board's background carries on around its cover; a slide sits on paper, with the frame's white above and below.
   board: {
-    name: "Whiteboard", label: "Whiteboard", plural: "Whiteboards", title: "Untitled whiteboard", color: "#e8710a", icon: Shapes,
+    name: "Whiteboard", label: "Whiteboard", plural: "Whiteboards", title: "Untitled whiteboard", color: "#e8710a", icon: Whiteboard,
     frame: "sheet", cover: { unit: "board", whole: true, ownBackground: true },
   },
   pdf: { name: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025", icon: FileType, converts: ["pdf"] },

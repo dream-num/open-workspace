@@ -1,20 +1,28 @@
-import { lazy } from "react";
+import { lazy, useId } from "react";
 import type { AppManifest } from "../../platform/apps";
 import { isContainer, isTrashed } from "../../platform/model";
 import { File, HardDrive } from "../../platform/ui/icons";
 import { Drive, drivePages } from "./Drive";
 
-/** Drive's own mark: a folder in a blue-to-violet blend with a cloud on its front. Drawn for this application. */
+/**
+ * Drive's own mark: an open folder in the blues of this workspace, its front leaning forward with a cloud on
+ * it. Drawn for this application.
+ */
 function DriveMark({ size }: { size: number }) {
+  // Each drawing names its own blends: one in a drawing that is not shown paints nothing for the others.
+  const id = useId();
   return <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden>
     <defs>
-      <linearGradient id="ow-drive-front" x1="6" y1="16" x2="42" y2="42" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#4ea1ff"/><stop offset="1" stopColor="#7a5cff"/>
+      <linearGradient id={`${id}-back`} x1="8" y1="8" x2="40" y2="30" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#0b57d0"/><stop offset="1" stopColor="#0842a0"/>
+      </linearGradient>
+      <linearGradient id={`${id}-front`} x1="8" y1="18" x2="40" y2="42" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#3db4ff"/><stop offset="1" stopColor="#0b6fe0"/>
       </linearGradient>
     </defs>
-    <path d="M6 13a5 5 0 0 1 5-5h8.4a5 5 0 0 1 3.7 1.6l1.9 2.1a3.5 3.5 0 0 0 2.6 1.1H37a5 5 0 0 1 5 5V24H6z" fill="#2b5fe3"/>
-    <rect x="4" y="16.5" width="40" height="24.5" rx="6.5" fill="url(#ow-drive-front)"/>
-    <path d="M18.6 34.5a4.6 4.6 0 0 1-.5-9.17 6.6 6.6 0 0 1 12.6-1.1 5.2 5.2 0 0 1-.9 10.27z" fill="#fff" fillOpacity=".96"/>
+    <path fill={`url(#${id}-back)`} d="M5 12.5A4.5 4.5 0 0 1 9.5 8h9.1c1.3 0 2.5.5 3.4 1.5l2.2 2.4c.5.5 1.1.8 1.8.8h12.5a4.5 4.5 0 0 1 4.5 4.5V34H5z"/>
+    <path fill={`url(#${id}-front)`} d="M3.6 21.7A4.2 4.2 0 0 1 7.8 17h32.4a4.2 4.2 0 0 1 4.2 4.7l-1.7 15a4.8 4.8 0 0 1-4.8 4.3H10.1a4.8 4.8 0 0 1-4.8-4.3z"/>
+    <path fill="#fff" d="M19.3 34.2a4 4 0 0 1-.4-7.98 5.7 5.7 0 0 1 10.9-.95 4.5 4.5 0 0 1-.8 8.93z"/>
   </svg>;
 }
 

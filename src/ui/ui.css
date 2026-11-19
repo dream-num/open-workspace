@@ -75,23 +75,44 @@
 
 .ow-toolbar { flex: 0 0 auto; display: flex; align-items: center; height: 40px; margin: 6px 16px 8px; padding: 0 8px; background: var(--g-tonal); border-radius: 28px; overflow-x: auto; scrollbar-width: none; }
 .ow-toolbar-separator { flex: 0 0 auto; width: 0; height: 20px; margin: 0 3px; border-left: 1px solid var(--g-line); }
-.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 28px; height: 28px; margin: 0 1px; padding: 0 5px; font: inherit; font-size: 14px; color: var(--g-ink-variant); white-space: nowrap; background: transparent; border: 0; border-radius: 4px; }
-.ow-tool:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
-.ow-tool[aria-pressed="true"] { background: var(--g-primary-container); }
-.ow-tool:disabled { color: var(--g-ink-disabled); }
-.ow-tool.labeled { padding: 0 9px; font-weight: 500; }
-/* A native select is as wide as its longest option, which leaves the arrow far from a short value.
-   field-sizing makes it as wide as the value it shows; browsers without it keep the full width. */
-.ow-tool-select { flex: 0 0 auto; field-sizing: content; height: 28px; max-width: 132px; margin: 0 1px; padding: 0 4px; font: inherit; font-size: 14px; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; }
-.ow-tool-select:hover { background: rgb(68 71 70 / 8%); }
+/* Toolbar controls, with the sizes measured on the Google editors: a 30 px box every 32 px, 14 px / 500 words. */
+.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 30px; height: 30px; margin: 0 1px; padding: 0; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); white-space: nowrap; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.ow-tool:hover:not(:disabled), .ow-tool[data-popup-open] { background: rgb(68 71 70 / 8%); }
+.ow-tool[aria-pressed="true"] { background: #d3e3fd; }
+.ow-tool:disabled { color: var(--g-ink-disabled); cursor: default; }
+.ow-tool.labeled { padding: 0 12px; }
+.ow-tool[aria-haspopup] { min-width: 32px; }
+.ow-tool.with-arrow { min-width: 39px; padding: 0 3px 0 5px; }
+.ow-tool-caret { flex: 0 0 auto; fill: currentColor; }
+/* A dropdown: the value at a fixed width where Google fixes it, then the triangle 5 px after it. */
+.ow-tool-select { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: 30px; margin: 0 1px; padding: 0 13px 0 11px; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.ow-tool-select:hover, .ow-tool-select[data-popup-open] { background: rgb(68 71 70 / 8%); }
+.ow-tool-value { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ow-tool-arrow { display: grid; place-items: center; flex: 0 0 13px; }
+/* The font size: a 24 px button on each side of a 34 px field, 3 px apart. */
+.ow-stepper { flex: 0 0 auto; margin: 0 1px; }
+.ow-stepper-group { display: flex; align-items: center; gap: 3px; }
+.ow-step { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.ow-step:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
+.ow-step:disabled { color: var(--g-ink-disabled); cursor: default; }
+.ow-step-value { width: 34px; height: 24px; padding: 0; font: 500 14px/22px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); text-align: center; background: transparent; border: 1px solid transparent; border-radius: 4px; }
+.ow-step-value:hover { border-color: var(--g-line); }
+.ow-step-value:focus { border-color: var(--g-primary); outline: 0; background: var(--g-surface); }
+
+/* What a toolbar control opens. Base UI positions the layer; the popup is a Google menu. */
+.ow-layer { z-index: 1001; outline: 0; }
+.ow-popup { background: var(--g-surface); border-radius: 4px; box-shadow: var(--g-elevation-menu); outline: 0; }
+.ow-list { min-width: max(120px, var(--anchor-width)); max-height: min(420px, var(--available-height)); padding: 6px 0; overflow-y: auto; }
+.ow-list-item { display: flex; align-items: center; height: 32px; padding: 0 24px 0 13px; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink); white-space: nowrap; outline: 0; cursor: default; }
+.ow-list-item[data-highlighted] { background: rgb(68 71 70 / 8%); }
+.ow-list-mark { display: inline-flex; flex: 0 0 25px; color: var(--g-ink-variant); }
+.ow-colors { padding: 8px; }
 
 @media (max-width: 670px) {
   .ow-menubar { flex-wrap: wrap; }
   .ow-toolbar { border-radius: 12px; }
 }
 
-.ow-popover { position: fixed; z-index: 1001; padding: 8px; background: var(--g-surface); border-radius: 4px; box-shadow: var(--g-elevation-menu); }
-.ow-popover-menu { min-width: 200px; padding: 6px 0; }
 .ow-popover-reset { display: block; width: 100%; height: 32px; margin-bottom: 6px; padding: 0 8px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; background: transparent; border: 0; border-radius: 4px; }
 .ow-popover-reset:hover { background: rgb(31 31 31 / 10%); }
 .ow-swatches { display: grid; grid-template-columns: repeat(10, 18px); gap: 3px; }

@@ -262,7 +262,9 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
   await grid.click({ position: { x: 76, y: 58 } });
   // Underline is not on the Sheets toolbar, as in Google Sheets.
   await menu(page, "Format", "Text", "Underline");
-  await page.getByRole("combobox", { name: "Font size", exact: true }).selectOption("16");
+  const size = page.getByLabel("Font size", { exact: true });
+  await size.fill("16");
+  await size.press("Enter");
   const exported = await downloadSnapshot(page);
   expect(exported.sdk).toBe("1.5.2");
   const sheet = exported.data.sheets[exported.data.sheetOrder[0]];

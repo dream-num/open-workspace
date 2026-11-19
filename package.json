@@ -18,6 +18,7 @@
     "license:sync": "node scripts/sync-license.mjs"
   },
   "dependencies": {
+    "@base-ui/react": "1.9.0",
     "@fontsource-variable/dm-sans": "5.2.8",
     "@fontsource-variable/manrope": "5.2.8",
     "@univer-cli/unit-screenshot": "1.5.2",

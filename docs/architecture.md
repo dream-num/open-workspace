@@ -124,7 +124,7 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | [文件封面](../src/covers.tsx) | 决定什么时候向服务要封面，缩小、保存并显示。服务端的渲染在 [server/covers.ts](../server/covers.ts)，渲染页面在 [render-page](../render-page)。见 [covers.md](covers.md) |
 | [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
 | [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
-| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、中英文文案 |
+| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、中英文文案。工具栏的弹层用 Base UI 的无样式组件，样式自己写，见 [editor.md](editor.md) |
 | [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
 | [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/editors/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
 | [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化 |

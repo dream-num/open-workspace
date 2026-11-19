@@ -3,13 +3,14 @@
 对照对象是 Google Docs，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [doc.menus.ts](../../src/editors/doc.menus.ts)，插件装配在 [doc.plugins.ts](../../src/editors/doc.plugins.ts)。文件菜单与 [Sheets](sheets.md) 相同。
 
 - **验证方式**：2026-11-19 用无头 Chrome 对开发服务逐项执行，并从文档快照读回结果。打开面板或对话框的条目核对了界面内容。标 ⚠ 的条目还没有验证。
-- **新文档默认分页。** 与 Google Docs 一致，新建文档使用 A4 分页格式。SDK 自己的默认值是无页面格式。两种格式能用的功能不同：脚注、尾注、分隔符、页眉页脚只在分页格式下可用，分栏块只在无页面格式下可用。菜单按当前格式置灰对应条目，悬停说明原因。
+- **Docs 和 Smart Docs 共用这张表。** Docs 是分页文档（SDK 的传统文档，A4），Smart Docs 是不分页的智能文档（SDK 的现代文档），两者是同一个编辑器模块按不同格式挂载。两种格式能用的功能不同：页面设置、目录、脚注、尾注、分隔符、页眉页脚、页码只在分页格式下可用，分栏只在不分页的格式下可用。菜单不置灰这些条目，而是直接不显示另一种格式的条目：Docs 里没有两栏、三栏，Smart Docs 里没有上面那些分页条目。
+- **格式之间不切换。** Google 的「Switch to pageless format」没有对应条目。此前在 Docs 里切到无页面格式的文档，下次打开时自动归到 Smart Docs。
 
 | 菜单 | Google 条目 | 判定 | 实现或原因 | 验证 |
 | --- | --- | --- | --- | --- |
 | 文件 | Page setup | 可用 | `docs.operation.open-page-setting` | 页面设置对话框含纸张和页边距 |
 | 文件 | Print | 可用 | `docs.operation.print`，调用浏览器的打印 | ⚠ 无头环境看不到系统打印对话框 |
-| 文件 | Import | 可用（需运行 `pnpm server`） | `importDocToSnapshotAsync`，接受 docx、doc，按分页格式导入，作为新文档打开 | docx 往返后文字一致，格式为分页 |
+| 文件 | Import | 可用（需运行 `pnpm server`） | `importDocToSnapshotAsync`，接受 docx、doc，作为新文档打开。Docs 按传统文档导入，Smart Docs 按现代文档导入 | docx 往返后文字一致，Docs 里格式为分页 |
 | 文件 | Download › Microsoft Word (.docx) | 可用（需运行 `pnpm server`） | `exportDocBySnapshotAsync` | 下载得到 zip 结构的 `.docx` |
 | 文件 | Download › PDF Document (.pdf) | 可用 | 打开打印对话框，由浏览器另存为 PDF。Google 是直接下载 | |
 | 文件 | Download › Plain Text (.txt) | 可用 | 应用实现：每段一行 | 下载内容与正文一致 |
@@ -46,12 +47,12 @@
 | 格式 | Align & indent › 四种对齐 | 可用 | `Align*Command` | 已验证 |
 | 格式 | Align & indent › 增加、减少缩进 | 可用 | `doc.command.change-list-nesting-level`，作用于列表项 | 列表层级 0 → 1 → 0 |
 | 格式 | Line & paragraph spacing | 可用 | `sidebar.operation.doc-paragraph-setting-panel` | 段落设置面板含缩进和间距 |
-| 格式 | Columns › 两栏、三栏 | 可用 | `doc.command.menu-insert-column-group`，仅无页面格式 | ⚠ 只验证了分页格式下置灰 |
-| 格式 | Columns › More options | 可用 | `sidebar.operation.doc-section-setting-panel`，仅分页格式 | ⚠ |
+| 格式 | Columns › 两栏、三栏 | 可用（仅 Smart Docs） | `doc.command.menu-insert-column-group` | Smart Docs 里执行成功，无报错。Docs 里不显示 |
+| 格式 | Columns › More options | 可用（仅 Docs） | `sidebar.operation.doc-section-setting-panel` | ⚠ |
 | 格式 | Bullets & numbering | 可用 | `OrderListCommand`、`BulletListCommand`、`CheckListCommand` | 已验证 |
 | 格式 | Headers & footers | 可用 | 同「Page elements › Header」 | |
 | 格式 | Page orientation | 可用 | 打开页面设置对话框 | |
-| 格式 | Switch to pageless format | 可用 | `SwitchDocModeCommand`。文字随当前格式在「切换到无页面格式」和「切换到分页格式」之间变化 | `documentFlavor` 1 → 2 → 1 |
+| 格式 | Switch to pageless format | 不提供 | 两种格式拆成了 Docs 和 Smart Docs 两个产品。SDK 的切换命令会丢掉页眉页脚等分页内容 | Smart Docs 新建文件的 `documentFlavor` 为 2，Docs 为 1 |
 | 格式 | Table › 插入行列、删除行列、删除表格 | 可用 | `DocTable*Command` | 已验证 |
 | 格式 | Image | 可用 | `sidebar.operation.doc-image` | 图片编辑面板打开 |
 | 格式 | Clear formatting | 可用 | `ui.command.clear-formatting` | 命令成功 ⚠ 没有读回格式 |

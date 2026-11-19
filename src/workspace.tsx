@@ -1,24 +1,28 @@
 import { ArrowDownToLine, ArrowLeft, ArrowUpRight, Check, ChevronRight, Clock3, Ellipsis, FileText, Folder, FolderClosed,
-  FolderInput, Grid2X2, HardDrive, House, List, Menu, Pencil, Plus, Presentation, Search, Star, Table2, Trash2, Upload,
-  X } from "lucide-react";
+  FolderInput, FolderKanban, Grid2X2, HardDrive, House, List, Menu, Pencil, Plus, Presentation, Search, Settings, Star, Table2,
+  Trash2, Upload, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { usePreference, writePreference } from "./home/preferences";
-import { ProductHome } from "./home/ProductHome";
+import { convertsOnUpload, editorsFor, extension, imageThumbnail, uploadIcon, uploadTone, viewerFor } from "./drive/files";
+import { Preview } from "./drive/Preview";
+import { readPreference, usePreference, writePreference } from "./home/preferences";
+import { ProductHome, SettingsDialog } from "./home/ProductHome";
 import { setLocale, useLocale, useT } from "./i18n";
-import { ancestry, formatBytes, formatDate, isOffice, isTrashed, kinds, officeKinds,
+import { ancestry, formatDate, isContainer, isOffice, isTrashed, kinds, officeKinds,
   type Kind, type OfficeKind, type WorkspaceFile } from "./model";
-import { download, errorText, FileDialog, filePath, KindIcon, kindIcons, phrase, Popover, ProductIcon, type Action } from "./shell";
-import { createFile, deleteFile, listFiles, readContent, subscribe, updateFile } from "./storage";
+import { serverStatus } from "./server";
+import { download, errorText, FileDialog, filePath, format, KindIcon, kindIcons, phrase, Popover, ProductIcon, type Action } from "./shell";
+import { createFile, createFromUpload, deleteFile, listFiles, readContent, subscribe, updateFile } from "./storage";
 import { templateById } from "./templates";
 
 const Editor = lazy(() => import("./editors/editor"));
 const quickHints: Record<OfficeKind, string> = {
-  doc: "Write and format", sheet: "Organize and calculate", slide: "Design and present",
+  doc: "Write and format", smartdoc: "Write without pages", sheet: "Organize and calculate", slide: "Design and present",
   base: "Track records and views", board: "Sketch and brainstorm", pdf: "Annotate and assemble",
 };
 const sections = [
   { path: "/", name: "Home", icon: House },
   { path: "/files", name: "My files", icon: FolderClosed },
+  { path: "/projects", name: "Projects", icon: FolderKanban },
   { path: "/recent", name: "Recent", icon: Clock3 },
   { path: "/starred", name: "Starred", icon: Star },
   { path: "/trash", name: "Trash", icon: Trash2 },
@@ -26,12 +30,29 @@ const sections = [
 
 const getRoute = () => window.location.hash.slice(1) || "/";
 
-function FileArt({ kind, templateId, title, preview }: { kind: Kind; templateId?: string; title: string; preview?: string }) {
+/** The small icon of a file: its product for an editor file, its type for an uploaded one. */
+function FileIcon({ file }: { file: WorkspaceFile }) {
+  if (file.kind !== "upload") return <KindIcon kind={file.kind}/>;
+  const Icon = uploadIcon(file);
+  return <span className={`kind-icon upload tone-${uploadTone(file)}`}><Icon size={18} strokeWidth={1.8} aria-hidden/></span>;
+}
+
+/** "PNG" for an uploaded picture, the product's file name otherwise. */
+const typeLabel = (file: WorkspaceFile, t: (text: string) => string) =>
+  file.kind === "upload" && extension(file.name) ? extension(file.name).toUpperCase() : t(kinds[file.kind].label);
+
+function FileArt({ file }: { file: WorkspaceFile }) {
+  const { kind, templateId, name: title, preview } = file;
   const template = templateById(templateId);
+  // An uploaded picture shows itself; the thumbnail was drawn when it arrived.
+  if (kind === "upload" && preview?.startsWith("data:image/")) {
+    return <div className="file-art art-image" aria-hidden><img src={preview} alt="" loading="lazy"/></div>;
+  }
   // Base, Board and PDF have no miniature preview yet; they show their product icon instead.
   if (kind !== "doc" && kind !== "sheet" && kind !== "slide") {
-    const Illustration = kind === "folder" ? Folder : kindIcons[kind];
-    return <div className={`file-art art-${kind}`} aria-hidden><Illustration size={49} strokeWidth={1.2}/></div>;
+    const Illustration = kind === "folder" ? Folder : kind === "upload" ? uploadIcon(file) : kindIcons[kind];
+    return <div className={`file-art art-${kind} ${kind === "upload" ? `tone-${uploadTone(file)}` : ""}`} aria-hidden>
+      <Illustration size={49} strokeWidth={1.2}/></div>;
   }
   return <div className={`file-art art-${kind} art-${template?.style ?? "fern"}`} aria-hidden>
     {kind === "doc" && <div className="mini-doc">
@@ -48,35 +69,6 @@ function FileArt({ kind, templateId, title, preview }: { kind: Kind; templateId?
   </div>;
 }
 
-function UploadPreview({ file, back }: { file: WorkspaceFile; back: string }) {
-  const t = useT();
-  const [blob, setBlob] = useState<Blob>();
-  const [url, setUrl] = useState<string>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    let objectUrl: string | undefined;
-    void Promise.all([readContent(file.id), updateFile(file.id, { openedAt: Date.now() })]).then(([stored]) => {
-      if (!live) return;
-      if (!(stored instanceof Blob)) throw new Error("The uploaded file is unavailable.");
-      setBlob(stored);
-      if (/^image\/(?!svg\+xml)/.test(stored.type)) {
-        objectUrl = URL.createObjectURL(stored);
-        setUrl(objectUrl);
-      }
-    }).catch((error: unknown) => { if (live) setError(errorText(error)); });
-    return () => { live = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [file.id]);
-  return <main className="message upload-page">
-    <a className="secondary" href={back}><ArrowLeft size={16}/> {t("Back to files")}</a>
-    <KindIcon kind="upload" size={24}/><h1>{file.name}</h1>
-    {error && <p className="error" role="alert">{error}</p>}
-    {url && <img src={url} alt={file.name} />}
-    <p>{formatBytes(file.size ?? 0)}</p>
-    <button type="button" className="primary" disabled={!blob} onClick={() => { if (blob) download(blob, file.name); }}><ArrowDownToLine size={16}/> {t("Download")}</button>
-  </main>;
-}
-
 export function App() {
   const locale = useLocale();
   const t = useT();
@@ -89,6 +81,7 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [action, setAction] = useState<Action>();
+  const [settings, setSettings] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -133,14 +126,22 @@ export function App() {
 
   const [, page, id] = route.split("/");
   const all = files ?? [];
-  const selected = page === "file" || page === "folder" ? all.find((file) => file.id === id && !isTrashed(all, file)) : undefined;
+  // A folder or a project page lists what the container holds; both are addressed by the container's ID.
+  const inside = page === "folder" || page === "project";
+  const selected = page === "file" || inside
+    ? all.find((file) => file.id === id && !isTrashed(all, file) && (page === "file" || isContainer(file.kind))) : undefined;
   const parents = selected ? ancestry(all, selected) : [];
-  const parentId = page === "folder" ? selected?.id ?? null : null;
+  const parentId = inside ? selected?.id ?? null : null;
+  // The project the open folder belongs to, or the open project itself.
+  const project = inside && selected ? [...parents, selected].find((file) => file.kind === "project") : undefined;
+  const projects = all.filter((file) => file.kind === "project" && !isTrashed(all, file))
+    .sort((left, right) => left.name.localeCompare(right.name));
   const product = officeKinds.find((kind) => page === kind);
   const trash = page === "trash";
   // The tab title names the product, and the open file before it, as the Google editors do.
   const titleProduct = product ?? (page === "file" && selected && isOffice(selected.kind) ? selected.kind : undefined);
-  const tabTitle = titleProduct ? `${page === "file" ? `${selected?.name} - ` : ""}Open ${t(kinds[titleProduct].product)}` : "Open Workspace";
+  const tabTitle = titleProduct ? `${page === "file" ? `${selected?.name} - ` : ""}Open ${t(kinds[titleProduct].product)}`
+    : `${selected?.name ?? t(sections.find((section) => section.path === route)?.name ?? "Home")} - Open ${t("Drive")}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
   async function perform(operation: () => Promise<unknown>, message?: string) {
@@ -160,6 +161,9 @@ export function App() {
     if (action.type === "folder") {
       await createFile("folder", parentId, { name: value });
       setNotice("Folder created");
+    } else if (action.type === "project") {
+      window.location.hash = filePath(await createFile("project", null, { name: value }));
+      setNotice("Project created");
     } else if (action.type === "name") {
       await updateFile(action.file.id, { name: value });
       setNotice("Name saved");
@@ -172,15 +176,37 @@ export function App() {
     }
   }
 
+  /** Opens an uploaded Office or PDF file with an editor. The upload stays; a converted copy appears next to it. */
+  function openWith(file: WorkspaceFile, kind: OfficeKind) {
+    return perform(async () => {
+      if (!(await serverStatus(true))?.ok) throw new Error(t("Start the workspace server (pnpm server) to use this"));
+      window.location.hash = filePath(await createFromUpload(file.id, kind));
+    });
+  }
+
+  async function upload(uploads: File[]) {
+    // Converting needs the workspace server when the file opens, so without it the files are kept as they are.
+    const convert = readPreference("convert-uploads") === "on" && uploads.some((blob) => convertsOnUpload(blob.name))
+      && Boolean((await serverStatus(true))?.ok);
+    for (const blob of uploads) {
+      const editor = convert ? convertsOnUpload(blob.name) : undefined;
+      if (editor) await createFile(editor, parentId, { name: blob.name.replace(/\.[^.]+$/, "") || blob.name, blob, importName: blob.name });
+      else await createFile("upload", parentId, { name: blob.name, blob,
+        preview: viewerFor({ name: blob.name, mediaType: blob.type }) === "image" ? await imageThumbnail(blob) : undefined });
+    }
+  }
+
   function fileMenu(file: WorkspaceFile) {
-    return <Popover label={`Actions for ${file.name}`} icon={<Ellipsis size={19}/>}>
+    return <Popover label={t("Actions for {0}").replace("{0}", file.name)} icon={<Ellipsis size={19}/>}>
       {trash ? <>
         <button onClick={() => void perform(() => updateFile(file.id, { trashedAt: undefined }), "File restored")}><ArrowLeft size={16}/> {t("Restore")}</button>
         <button className="destructive" onClick={() => setAction({ type: "delete", file })}><Trash2 size={16}/> {t("Delete permanently")}</button>
       </> : <>
         <a href={filePath(file)}><ArrowUpRight size={16}/> {t("Open")}</a>
+        {file.kind === "upload" && editorsFor(file).map((kind) => <button key={kind} onClick={() => void openWith(file, kind)}>
+          <ProductIcon kind={kind} size={16}/> {format(t, "Open with {0}", kinds[kind].product, true)}</button>)}
         <button onClick={() => setAction({ type: "name", file })}><Pencil size={16}/> {t("Rename")}</button>
-        <button onClick={() => setAction({ type: "move", file })}><FolderInput size={16}/> {t("Move to folder")}</button>
+        {file.kind !== "project" && <button onClick={() => setAction({ type: "move", file })}><FolderInput size={16}/> {t("Move to folder")}</button>}
         <button onClick={() => void perform(() => updateFile(file.id, { starred: !file.starred }), file.starred ? "Star removed" : "File starred")}><Star size={16}/> {file.starred ? t("Remove star") : t("Add star")}</button>
         {file.kind === "upload" && <button onClick={() => void perform(async () => {
           const blob = await readContent(file.id);
@@ -195,8 +221,8 @@ export function App() {
   if (!files) return <main className="message" role={error ? "alert" : "status"}>{error || "Opening your workspace…"}</main>;
   if (page === "file") {
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
-    if (!selected || selected.kind === "folder") return <main className="message"><h1>{t("File unavailable")}</h1><a href="#/files">{t("Back to files")}</a></main>;
-    if (selected.kind === "upload") return <UploadPreview key={selected.id} file={selected} back={back} />;
+    if (!selected || isContainer(selected.kind)) return <main className="message"><h1>{t("File unavailable")}</h1><a href="#/files">{t("Back to files")}</a></main>;
+    if (selected.kind === "upload") return <Preview key={selected.id} file={selected} files={all} back={back}/>;
     if (isOffice(selected.kind)) return <Suspense fallback={<main className="message" role="status">{t("Loading editor…")}</main>}>
       {/* Remounting on a language change lets the editor load the SDK locale pack for that language. */}
       <Editor key={`${selected.id}:${locale}`} file={selected} kind={selected.kind} back={back}/>
@@ -216,15 +242,19 @@ export function App() {
     if (searching) return file.name.toLowerCase().includes(query.trim().toLowerCase());
     if (route === "/recent") return !!file.openedAt;
     if (route === "/starred") return !!file.starred;
-    return !["files", "folder"].includes(page) || file.parentId === parentId;
+    if (page === "projects") return file.kind === "project";
+    // Projects have their own page; My files lists everything else at the top level.
+    return !["files", "folder", "project"].includes(page) || file.parentId === parentId && (inside || file.kind !== "project");
   }).sort((left, right) => sort === "name" ? left.name.localeCompare(right.name)
     : sort === "oldest" ? left.modifiedAt - right.modifiedAt
       : page === "recent" ? (right.openedAt ?? 0) - (left.openedAt ?? 0)
         : trash ? (right.trashedAt ?? 0) - (left.trashedAt ?? 0)
-          : page === "files" || page === "folder" ? Number(right.kind === "folder") - Number(left.kind === "folder") || right.modifiedAt - left.modifiedAt
+          : page === "files" || inside ? Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || right.modifiedAt - left.modifiedAt
             : right.modifiedAt - left.modifiedAt);
   const fileHeading = searching ? heading : home ? t("Your files") : selected ? t("Contents") : heading;
   const makeView = (next: "grid" | "list") => writePreference("view", next);
+  // These pages name themselves in the page title, so the file section shows a count instead of a second heading.
+  const counted = ["files", "projects", "trash", "recent", "starred"].includes(page) && !searching;
 
   return <div className="workspace">
     <aside className={`sidebar ${navOpen ? "nav-open" : ""}`}>
@@ -232,8 +262,10 @@ export function App() {
       <nav aria-label={t("Workspace")}>
         <span className="nav-label">{t("Workspace")}</span>
         {sections.map(({ path, name, icon: Icon }) => {
-          const active = route === path || path === "/files" && page === "folder";
-          return <a key={path} aria-current={active ? "page" : undefined} href={`#${path}`}><Icon size={17}/>{t(name)}</a>;
+          const active = route === path || path === "/files" && page === "folder" && !project;
+          return [<a key={path} aria-current={active ? "page" : undefined} href={`#${path}`}><Icon size={17}/>{t(name)}</a>,
+            ...path === "/projects" ? projects.map((entry) => <a key={entry.id} className="nav-sub" href={filePath(entry)}
+              aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}><span>{entry.name}</span></a>) : []];
         })}
         <span className="nav-label product-label">{t("Editors")}</span>
         {officeKinds.map((kind) => {
@@ -249,17 +281,18 @@ export function App() {
         <label className="search"><Search size={19}/><input ref={search} type="search" placeholder={t("Search files")} aria-label={t("Search files")} value={query} onChange={(event) => setQuery(event.target.value)}/><kbd aria-hidden>{/Mac/.test(navigator.platform) ? "⌘" : "Ctrl"} K</kbd></label>
         <button type="button" className="icon-button language-toggle" aria-label={t("Language")} title={t("Language")}
           onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
+        <button type="button" className="icon-button" aria-label={t("Settings")} title={t("Settings")} onClick={() => setSettings(true)}><Settings size={19}/></button>
         <Popover className="new-menu" label={t("Create or upload")} icon={<><Plus size={17}/> {t("New")}</>}>
           <button onClick={() => setAction({ type: "folder" })}><FolderClosed size={16}/> {t("New folder")}</button>
+          <button onClick={() => setAction({ type: "project" })}><FolderKanban size={16}/> {t("New project")}</button>
           <button onClick={() => fileInput.current?.click()}><Upload size={16}/> {t("Upload files")}</button>
           {officeKinds.map((kind) => { const Icon = kindIcons[kind]; return <button key={kind} onClick={() => void create(kind)}><Icon size={16}/> {phrase(t, "New", kinds[kind].label)}</button>; })}
         </Popover>
         <input ref={fileInput} type="file" multiple hidden aria-label={t("Upload files")} onChange={(event) => {
           const uploads = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
-          if (uploads.length) void perform(async () => {
-            for (const blob of uploads) await createFile("upload", parentId, { name: blob.name, blob });
-          }, uploads.length === 1 ? "File uploaded" : `${uploads.length} files uploaded`);
+          if (uploads.length) void perform(() => upload(uploads),
+            uploads.length === 1 ? "File uploaded" : t("{0} files uploaded").replace("{0}", String(uploads.length)));
         }}/>
       </header>
       <main className="workspace-main">
@@ -276,43 +309,47 @@ export function App() {
           </section>
         </>}
         {!home && !searching && <div className="page-title">
-          {page === "folder" && <div className="breadcrumbs"><a href="#/files">{t("My files")}</a>{parents.map((folder) => <span key={folder.id}><ChevronRight size={14}/><a href={filePath(folder)}>{folder.name}</a></span>)}</div>}
+          {inside && <div className="breadcrumbs"><a href={project ? "#/projects" : "#/files"}>{t(project ? "Projects" : "My files")}</a>{parents.map((folder) => <span key={folder.id}><ChevronRight size={14}/><a href={filePath(folder)}>{folder.name}</a></span>)}</div>}
           <h1>{t(heading)}</h1>
         </div>}
         {error && <p className="error" role="alert">{error} <button className="icon-button" aria-label={t("Dismiss error")} onClick={() => setError("")}><X size={16}/></button></p>}
         <section className="file-section" aria-labelledby="files-title">
-          <div className="section-head"><div>{(page !== "files" && !trash && route !== "/recent" && route !== "/starred" || selected || searching) && <h2 id="files-title">{fileHeading}</h2>}
-            {(page === "files" || trash || route === "/recent" || route === "/starred") && !searching && <span id="files-title" className="file-count">{displayed.length} {displayed.length === 1 ? t("item") : t("items")}</span>}
+          <div className="section-head"><div>{!counted && <h2 id="files-title">{fileHeading}</h2>}
+            {counted && <span id="files-title" className="file-count">{displayed.length} {displayed.length === 1 ? t("item") : t("items")}</span>}
           </div><div className="file-tools">
             <label className="sort"><span className="sr-only">{t("Sort files")}</span><select value={sort} onChange={(event) => setSort(event.target.value)}><option value="activity">{page === "recent" ? t("Last opened") : trash ? t("Recently trashed") : t("Last modified")}</option><option value="name">{t("Name A–Z")}</option><option value="oldest">{t("Oldest modified")}</option></select></label>
             <div className="view-toggle" aria-label={t("File layout")} role="group"><button aria-label={t("Grid view")} aria-pressed={view === "grid"} onClick={() => makeView("grid")}><Grid2X2 size={16}/></button><button aria-label={t("List view")} aria-pressed={view === "list"} onClick={() => makeView("list")}><List size={18}/></button></div>
           </div></div>
-          {!trash && <div className="filters" role="group" aria-label={t("Filter by file type")}>{(["all", ...officeKinds, "folder", "upload"] as const).map((kind) =>
+          {!trash && page !== "projects" && <div className="filters" role="group" aria-label={t("Filter by file type")}>{(["all", ...officeKinds, "folder", "upload"] as const).map((kind) =>
             <button key={kind} aria-pressed={filter === kind} onClick={() => setFilter(kind)}>{kind === "all" ? t("All files") : t(kinds[kind].plural)}</button>)}</div>}
           {displayed.length === 0 && <div className="empty">
-            {page === "folder" && !selected ? <><FolderClosed size={32}/><p>{t("Folder unavailable.")}</p><a href="#/files">{t("Back to files")}</a></> : <>
-              {trash ? <Trash2 size={30}/> : <FolderClosed size={32}/>}
-              <strong>{searching ? t("No matching files") : trash ? t("Trash is empty") : t("No files here yet")}</strong>
+            {inside && !selected ? <><FolderClosed size={32}/><p>{t(page === "project" ? "Project unavailable." : "Folder unavailable.")}</p>
+              <a href={page === "project" ? "#/projects" : "#/files"}>{t(page === "project" ? "Back to projects" : "Back to files")}</a></> : <>
+              {trash ? <Trash2 size={30}/> : page === "projects" ? <FolderKanban size={32}/> : <FolderClosed size={32}/>}
+              <strong>{searching ? t("No matching files") : trash ? t("Trash is empty") : page === "projects" ? t("No projects yet") : t("No files here yet")}</strong>
+              {page === "projects" && !searching && <><p>{t("A project keeps the files of one piece of work together, apart from My files.")}</p>
+                <button className="primary" onClick={() => setAction({ type: "project" })}><Plus size={16}/> {t("New project")}</button></>}
               {searching && <button className="secondary" onClick={() => setQuery("")}>{t("Clear search")}</button>}
             </>}
           </div>}
           {displayed.length > 0 && (view === "grid" ? <div className="file-grid">
             {displayed.map((file) => <article className="file-card" key={file.id}>
-              {trash ? <FileArt kind={file.kind} templateId={file.templateId} title={file.name} preview={file.preview}/> : <a className="file-art-link" href={filePath(file)} aria-label={`Open ${file.name}`}><FileArt kind={file.kind} templateId={file.templateId} title={file.name} preview={file.preview}/></a>}
-              <div className="file-caption"><KindIcon kind={file.kind}/>
-                <div><strong title={file.name}>{trash ? file.name : <a href={filePath(file)}>{file.name}</a>}</strong><small>{t(kinds[file.kind].label)} <span>·</span> {formatDate(file.modifiedAt)}</small></div>
+              {trash ? <FileArt file={file}/> : <a className="file-art-link" href={filePath(file)} aria-label={`Open ${file.name}`}><FileArt file={file}/></a>}
+              <div className="file-caption"><FileIcon file={file}/>
+                <div><strong title={file.name}>{trash ? file.name : <a href={filePath(file)}>{file.name}</a>}</strong><small>{typeLabel(file, t)} <span>·</span> {formatDate(file.modifiedAt)}</small></div>
                 {file.starred && <Star className="starred" size={15} aria-label={t("Starred")}/>}
                 {fileMenu(file)}
               </div>
             </article>)}
           </div> : <div className="list-wrap"><table className="file-list"><thead><tr><th scope="col">{t("Name")}</th><th scope="col">{t("Type")}</th><th scope="col">{route === "/recent" ? t("Opened") : trash ? t("Trashed") : t("Modified")}</th><th scope="col"><span className="sr-only">{t("Actions")}</span></th></tr></thead><tbody>
-            {displayed.map((file) => <tr key={file.id}><td><div className="list-name"><KindIcon kind={file.kind}/>{trash ? file.name : <a href={filePath(file)}>{file.name}</a>}{file.starred && <Star className="starred" size={14} aria-label={t("Starred")}/>}</div></td>
-              <td>{t(kinds[file.kind].label)}</td><td>{formatDate((route === "/recent" ? file.openedAt : trash ? file.trashedAt : file.modifiedAt) ?? file.modifiedAt)}</td><td>{fileMenu(file)}</td></tr>)}
+            {displayed.map((file) => <tr key={file.id}><td><div className="list-name"><FileIcon file={file}/>{trash ? file.name : <a href={filePath(file)}>{file.name}</a>}{file.starred && <Star className="starred" size={14} aria-label={t("Starred")}/>}</div></td>
+              <td>{typeLabel(file, t)}</td><td>{formatDate((route === "/recent" ? file.openedAt : trash ? file.trashedAt : file.modifiedAt) ?? file.modifiedAt)}</td><td>{fileMenu(file)}</td></tr>)}
           </tbody></table></div>)}
         </section>
       </main>
     </div>
     {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
     {action && <FileDialog action={action} files={all} onSubmit={saveAction} onClose={() => setAction(undefined)} />}
+    {settings && <SettingsDialog onClose={() => setSettings(false)}/>}
   </div>;
 }

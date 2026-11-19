@@ -23,6 +23,7 @@
 .product-icon { display: inline-grid; place-items: center; flex: 0 0 auto; }
 .product-icon > span { display: grid; place-items: center; background: var(--product, #5f6368); color: #fff; }
 .product-doc { --product: #4285f4; }
+.product-smartdoc { --product: #129eaf; }
 .product-sheet { --product: #0f9d58; }
 .product-slide { --product: #f4b400; }
 .product-base { --product: #9334e6; }
@@ -96,7 +97,7 @@
 .ph-template:hover .ph-template-preview, .ph-template:focus-visible .ph-template-preview { border-color: var(--ph-hover-line); }
 .ph-template-blank { display: grid; place-items: center; }
 .ph-template-blank svg { width: 72px; height: 72px; fill: var(--product); }
-.ph-doc { --product: #4285f4; } .ph-sheet { --product: #0f9d58; } .ph-slide { --product: #f4b400; }
+.ph-doc { --product: #4285f4; } .ph-smartdoc { --product: #129eaf; } .ph-sheet { --product: #0f9d58; } .ph-slide { --product: #f4b400; }
 .ph-base { --product: #9334e6; } .ph-board { --product: #e8710a; } .ph-pdf { --product: #d93025; }
 .ph-template-caption { display: block; margin: 0 4px; font-size: 14px; line-height: 19px; }
 .ph-template-caption strong, .ph-template-caption small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -205,8 +206,10 @@
 .ph-picker-list small { font-size: 12px; color: var(--ph-variant); white-space: nowrap; }
 .ph-picker-list svg { flex: 0 0 auto; color: var(--ph-variant); }
 .ph-settings label + label { margin-top: 16px; }
-.ph dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; color: var(--ph-ink); }
-.ph dialog label.ph-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; padding: 0; accent-color: #0b57d0; }
+/* The settings dialog also opens from Drive, outside `.ph`. */
+.workspace dialog.ph-settings { --ph-ink: #1f1f1f; --ph-variant: #444746; }
+:is(.ph, .workspace) dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; color: var(--ph-ink); }
+:is(.ph, .workspace) dialog label.ph-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; padding: 0; accent-color: #0b57d0; }
 .ph-check small { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--ph-variant); }
 .ph-help dl { margin: 0; }
 .ph-help dt { margin-top: 14px; font-weight: 500; color: var(--ph-ink); }

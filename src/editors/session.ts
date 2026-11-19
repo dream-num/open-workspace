@@ -37,6 +37,11 @@ export interface EditorSession {
   selectionFormat?: () => SelectionFormat;
   /** Shows a text watermark over the canvas, or removes it. Absent without the watermark plugin. */
   watermark?: (text: string | undefined) => unknown;
+  /**
+   * Set when the content belongs to another product than the file is filed under, for example a document
+   * that was switched to the pageless format before Smart Docs existed. The shell then moves the file there.
+   */
+  belongsTo?: OfficeKind;
   /** Office and PDF conversion through the workspace server. Absent when the product has no exchange client. */
   exchange?: Exchange;
 }

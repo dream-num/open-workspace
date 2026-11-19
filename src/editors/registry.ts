@@ -9,6 +9,7 @@ import type { ProductModule } from "./session";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const products: Record<OfficeKind, () => Promise<ProductModule<any>>> = {
   doc: () => import("./doc"),
+  smartdoc: () => import("./smartdoc"),
   sheet: () => import("./sheet"),
   slide: () => import("./slide"),
   base: () => import("./base"),

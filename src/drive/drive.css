@@ -1,0 +1,58 @@
+/*
+ * The Drive file viewer (class prefix `dv-`): a dark stage with the file in the middle and its actions in a bar
+ * on top, the arrangement of Google Drive's preview. Sizes here were not measured from Google.
+ */
+.dv { display: flex; flex-direction: column; height: 100dvh; background: #1f1f1f; color: #e3e3e3; font: 14px Roboto, "DM Sans Variable", system-ui, sans-serif; }
+.dv *, .dv *::before { box-sizing: border-box; }
+.dv button { font: inherit; cursor: pointer; }
+.dv button:disabled { cursor: default; opacity: .5; }
+.dv :focus-visible { outline: 2px solid #a8c7fa; outline-offset: 2px; }
+.dv-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; height: 64px; padding: 8px 12px; }
+.dv-bar h1 { min-width: 0; margin: 0 16px 0 2px; font: 400 18px/24px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; letter-spacing: 0; color: #e3e3e3; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dv-kind { flex: 0 0 auto; color: #c4c7c5; }
+.dv-space { flex: 1; }
+.dv-button, .dv-menu > summary { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: #e3e3e3; text-decoration: none; }
+.dv-button:hover, .dv-menu > summary:hover { background: rgb(227 227 227 / 12%); }
+.dv-open { display: flex; flex: 0 0 auto; gap: 8px; }
+.dv-open button { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 10px; border: 1px solid #5f6368; border-radius: 18px; background: #2d2f31; color: #e3e3e3; font-weight: 500; white-space: nowrap; }
+.dv-open button:hover { background: #3c4043; }
+.dv .popover-items { color: #1f1f1f; }
+.dv-error { flex: 0 0 auto; align-self: center; margin: 0 16px 8px; }
+.dv-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px 24px 24px; overflow: auto; }
+.dv-stage img, .dv-stage video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; background: #fff; }
+.dv-stage video { background: #000; }
+.dv-stage iframe { width: min(1100px, 100%); height: 100%; border: 0; border-radius: 4px; background: #fff; }
+.dv-pdf, .dv-markdown, .dv-text { place-items: stretch center; }
+.dv-paper { width: min(880px, 100%); min-height: 100%; height: max-content; padding: 48px 56px; border-radius: 4px; background: #fff; color: #1f1f1f; }
+.dv-paper pre { margin: 0; font: 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dv-note { margin: 24px 0 0; padding-top: 12px; border-top: 1px solid #e3e3e3; color: #444746; }
+.dv-card { display: grid; justify-items: center; gap: 12px; padding: 40px 48px; border-radius: 16px; background: #2d2f31; color: #c4c7c5; text-align: center; }
+.dv-card strong { font: 400 18px/24px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: #e3e3e3; }
+.dv-card > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.dv-card audio { width: min(420px, 70vw); }
+
+/* Markdown, set like a document page. */
+.dv-prose { font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.dv-prose > :first-child { margin-top: 0; }
+.dv-prose h1, .dv-prose h2, .dv-prose h3, .dv-prose h4 { margin: 1.6em 0 .5em; font-family: "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; font-weight: 500; line-height: 1.3; letter-spacing: 0; color: #1f1f1f; }
+.dv-prose h1 { font-size: 30px; } .dv-prose h2 { font-size: 23px; } .dv-prose h3 { font-size: 18px; } .dv-prose h4 { font-size: 15px; }
+.dv-prose p, .dv-prose ul, .dv-prose ol, .dv-prose blockquote, .dv-prose table, .dv-prose pre { margin: 0 0 1em; }
+.dv-prose ul, .dv-prose ol { padding-left: 1.6em; }
+.dv-prose li > input { margin: 0 .5em 0 -1.4em; }
+.dv-prose li:has(> input) { list-style: none; }
+.dv-prose a { color: #0b57d0; text-decoration: underline; }
+.dv-prose code { padding: .1em .35em; border-radius: 4px; background: #f0f4f9; font: .9em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.dv-prose pre { padding: 14px 16px; border-radius: 8px; background: #f0f4f9; overflow: auto; }
+.dv-prose pre code { padding: 0; background: none; white-space: pre; }
+.dv-prose blockquote { padding-left: 16px; border-left: 3px solid #c4c7c5; color: #444746; }
+.dv-prose table { border-collapse: collapse; display: block; max-width: 100%; overflow: auto; }
+.dv-prose th, .dv-prose td { padding: 6px 12px; border: 1px solid #c4c7c5; text-align: left; }
+.dv-prose th { background: #f0f4f9; font-weight: 500; }
+.dv-prose img { max-width: 100%; }
+.dv-prose hr { margin: 2em 0; border: 0; border-top: 1px solid #c4c7c5; }
+@media (max-width: 670px) {
+  .dv-bar h1 { font-size: 15px; margin-right: 4px; }
+  .dv-open button:not(:first-child) { display: none; }
+  .dv-paper { padding: 24px 20px; }
+  .dv-stage { padding: 4px 8px 12px; }
+}

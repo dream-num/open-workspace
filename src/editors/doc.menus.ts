@@ -11,11 +11,11 @@ import {
   OrderListCommand, ResetInlineFormatTextBackgroundColorCommand, ResetInlineFormatTextColorCommand, SetInlineFormatBoldCommand, SetInlineFormatFontFamilyCommand, SetInlineFormatFontSizeCommand,
   SetInlineFormatItalicCommand, SetInlineFormatStrikethroughCommand, SetInlineFormatSubscriptCommand,
   SetInlineFormatSuperscriptCommand, SetInlineFormatTextBackgroundColorCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand,
-  SetParagraphNamedStyleCommand, SwitchDocModeCommand,
+  SetParagraphNamedStyleCommand,
 } from "@univerjs/docs-ui";
 import { DocumentEditArea } from "@univerjs/engine-render";
 import { translate } from "../i18n";
-import type { MenuGroup } from "../ui/menu";
+import type { MenuEntry, MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
 import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
@@ -97,7 +97,29 @@ function wordCount({ session, locale }: Context) {
   });
 }
 
+/**
+ * Leaves out the entries the document's format rules out. Docs and Smart Docs each keep one format, so an entry
+ * of the other format could never run and would only sit there disabled.
+ */
+function forFormat(session: DocSession, entries: MenuEntry<Context>[]): MenuEntry<Context>[] {
+  const kept = entries.flatMap((entry): MenuEntry<Context>[] => {
+    if (entry === "separator") return [entry];
+    const reason = entry.blocked?.({ session } as Context);
+    if (reason === "pages" || reason === "pageless") return [];
+    if (!entry.children) return [entry];
+    const children = forFormat(session, entry.children);
+    return children.length ? [{ ...entry, children }] : [];
+  });
+  // Removing entries can leave separators at the edges or next to each other.
+  return kept.filter((entry, index) => entry !== "separator"
+    || (index > 0 && index < kept.length - 1 && kept[index - 1] !== "separator"));
+}
+
 export function menus(session: DocSession): MenuGroup<Context>[] {
+  return allMenus(session).map((group) => ({ ...group, entries: forFormat(session, group.entries) }));
+}
+
+function allMenus(session: DocSession): MenuGroup<Context>[] {
   const command = (id: string, label: string, target: CommandRef, extra?: Parameters<typeof commandEntry<DocSession>>[4]) =>
     commandEntry(session, id, label, target, extra);
 
@@ -115,7 +137,7 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
         noExport("EPUB Publication (.epub)", "epub"),
         noExport("Markdown (.md)", "md"),
       ],
-      extras: [command("file.page-setup", "Page setup", commands.pageSetup)],
+      extras: [command("file.page-setup", "Page setup", commands.pageSetup, needsPages)],
       print: commandRun(session, commands.print),
     }),
     { id: "edit", label: "Edit", entries: [
@@ -164,7 +186,7 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
       "separator",
       command("insert.line", "Horizontal line", HorizontalLineCommand),
       { id: "insert.break", label: "Break", children: [
-        unavailable("insert.break.page", "Page break", "unsupported", "Mod+Enter"),
+        { ...unavailable<Context>("insert.break.page", "Page break", "unsupported", "Mod+Enter"), ...needsPages },
         command("insert.break.column", "Column break", commands.columnBreak, needsPages),
         command("insert.break.next-page", "Section break (next page)", commands.sectionBreak, { params: { sectionType: SectionType.NEXT_PAGE }, ...needsPages }),
         command("insert.break.continuous", "Section break (continuous)", commands.sectionBreak, { params: { sectionType: SectionType.CONTINUOUS }, ...needsPages }),
@@ -173,9 +195,9 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
       { id: "insert.page-elements", label: "Page elements", children: [
         command("insert.page-elements.header", "Header", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
         command("insert.page-elements.footer", "Footer", commands.headerFooter, { params: { editArea: DocumentEditArea.FOOTER }, ...needsPages }),
-        unavailable("insert.page-elements.number", "Page number", "unsupported"),
+        { ...unavailable<Context>("insert.page-elements.number", "Page number", "unsupported"), ...needsPages },
       ] },
-      command("insert.toc", "Table of contents", commands.tableOfContents, { params: { mode: "automatic" } }),
+      command("insert.toc", "Table of contents", commands.tableOfContents, { params: { mode: "automatic" }, ...needsPages }),
       command("insert.footnote", "Footnote", commands.footnote, { shortcut: "Mod+Alt+F", ...needsPages }),
       command("insert.endnote", "Endnote", commands.endnote, needsPages),
       "separator",
@@ -216,10 +238,8 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
       ] },
       "separator",
       command("format.headers", "Headers & footers", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
-      unavailable("format.page-numbers", "Page numbers", "unsupported"),
-      command("format.orientation", "Page orientation", commands.pageSetup),
-      command("format.pageless", "Switch to pageless format", SwitchDocModeCommand,
-        { labelFor: ({ session }) => session.pageless() ? "Switch to pages format" : "Switch to pageless format" }),
+      { ...unavailable<Context>("format.page-numbers", "Page numbers", "unsupported"), ...needsPages },
+      command("format.orientation", "Page orientation", commands.pageSetup, needsPages),
       "separator",
       { id: "format.table", label: "Table", children: [
         command("format.table.row-above", "Insert row above", DocTableInsertRowAboveCommand),

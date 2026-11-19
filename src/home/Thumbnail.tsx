@@ -38,7 +38,7 @@ export function Thumbnail({ kind, templateId, preview }: { kind: OfficeKind; tem
   const colors = template && templateStyles[template.style];
   const style = colors && { "--accent": colors.accent, "--tint": colors.tint } as CSSProperties;
 
-  if (kind === "doc") {
+  if (kind === "doc" || kind === "smartdoc") {
     const [title, ...lines] = preview !== undefined ? preview.split("\n") : template?.lines ?? [];
     return <span className="ph-thumb" style={style} aria-hidden><span className="ph-thumb-doc">
       {title && <strong>{title}</strong>}

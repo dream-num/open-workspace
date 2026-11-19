@@ -47,6 +47,11 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   const [busy, setBusy] = useState("");
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
+  // Content that belongs to another product moves there: the file changes kind and reopens in that editor.
+  const belongsTo = loaded?.session.belongsTo;
+  useEffect(() => {
+    if (belongsTo && belongsTo !== kind) void updateFile(file.id, { kind: belongsTo }).catch(handleError);
+  }, [belongsTo, kind, file.id]);
   useEffect(() => {
     let live = true;
     void serverStatus().then((status) => { if (live) setServer(Boolean(status?.ok)); });
@@ -122,8 +127,26 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     }
 
     flushRef.current = () => flush(true);
-    void Promise.all([products[kind](), readContent(entry.id)]).then(async ([product, snapshot]) => {
+    void Promise.all([products[kind](), readContent(entry.id)]).then(async ([product, stored]) => {
       if (!alive) return;
+      let snapshot = stored;
+      const converted = stored instanceof Blob;
+      if (stored instanceof Blob) {
+        // An uploaded Office or PDF file opened with this editor. The exchange client belongs to an editor
+        // instance, so a short-lived one converts the bytes; the result then replaces them as the content.
+        const converter = await product.mount(container, entry, undefined, { locale: getLocale() });
+        try {
+          snapshot = await converter.exchange?.importFile?.(new File([stored], entry.importName ?? entry.name));
+        } finally {
+          converter.dispose();
+          container.replaceChildren();
+        }
+        if (!alive) return;
+        if (!snapshot) throw new Error(translate("The file could not be imported. Check its format and that the workspace server is running.", getLocale()));
+        await saveContent(entry.id, snapshot, "");
+        await updateFile(entry.id, { importName: undefined });
+        if (!alive) return;
+      }
       const session: EditorSession = await product.mount(container, entry, snapshot, { locale: getLocale() });
       if (!alive) {
         session.dispose();
@@ -140,7 +163,8 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       // Feature plugins register many commands only once the editor has rendered or settled.
       lifecycle = session.api.addEvent(session.api.Event.LifeCycleChanged, ({ stage }) => { if (alive) setStage(stage); });
       setLoaded({ session, product });
-      if (!snapshot) markDirty();
+      // A new file is saved once so it has content; a converted one so its card gets a preview.
+      if (!snapshot || converted) markDirty();
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
         if (alive) setActionError(error instanceof Error ? error.message : String(error));
       });

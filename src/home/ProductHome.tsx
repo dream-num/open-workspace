@@ -1,9 +1,9 @@
 import { ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp,
-  EllipsisVertical, ExternalLink, Folder, FolderClosed, Grip, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
+  EllipsisVertical, ExternalLink, Folder, FolderClosed, FolderKanban, Grip, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
   X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
-import { ancestry, formatActivity, isTrashed, kinds, officeKinds, type OfficeKind, type WorkspaceFile } from "../model";
+import { ancestry, formatActivity, isContainer, isTrashed, kinds, officeKinds, type OfficeKind, type WorkspaceFile } from "../model";
 import { errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon } from "../shell";
 import { createFile, updateFile } from "../storage";
 import { templates } from "../templates";
@@ -49,10 +49,10 @@ function FilePicker({ kind, files, onClose }: { kind: OfficeKind; files: Workspa
   const locale = useLocale();
   const [folderId, setFolderId] = useState<string | null>(null);
   const live = files.filter((file) => !isTrashed(files, file));
-  const folder = live.find((file) => file.id === folderId && file.kind === "folder");
+  const folder = live.find((file) => file.id === folderId && isContainer(file.kind));
   const path = folder ? [...ancestry(live, folder), folder] : [];
-  const entries = live.filter((file) => file.parentId === (folder?.id ?? null) && (file.kind === "folder" || file.kind === kind))
-    .sort((left, right) => Number(right.kind === "folder") - Number(left.kind === "folder") || left.name.localeCompare(right.name));
+  const entries = live.filter((file) => file.parentId === (folder?.id ?? null) && (isContainer(file.kind) || file.kind === kind))
+    .sort((left, right) => Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || left.name.localeCompare(right.name));
   return <Dialog title={t("Open a file")} className="ph-picker" onClose={onClose}>
     <nav className="ph-picker-path" aria-label={t("Folder")}>
       <button type="button" onClick={() => setFolderId(null)}>{t("My files")}</button>
@@ -61,17 +61,19 @@ function FilePicker({ kind, files, onClose }: { kind: OfficeKind; files: Workspa
     </nav>
     <div className="ph-picker-list">
       {entries.length === 0 && <p>{format(t, "No {0} in this folder", kinds[kind].plural)}</p>}
-      {entries.map((entry) => entry.kind === "folder"
-        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}><FolderClosed size={20}/><span>{entry.name}</span><ChevronRight size={18}/></button>
+      {entries.map((entry) => isContainer(entry.kind)
+        ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span>{entry.name}</span><ChevronRight size={18}/></button>
         : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span>{entry.name}</span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
     </div>
   </Dialog>;
 }
 
-function SettingsDialog({ onClose }: { onClose: () => void }) {
+/** The settings every page of the workspace shares, kept in this browser. */
+export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const t = useT();
   const locale = useLocale();
   const templatesHidden = usePreference("templates") === "hidden";
+  const convertUploads = usePreference("convert-uploads") === "on";
   return <Dialog title={t("Settings")} className="ph-settings" onClose={onClose}>
     <label>{t("Language")}<select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
       {locales.map((entry) => <option key={entry} value={entry}>{localeNames[entry]}</option>)}
@@ -79,6 +81,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     <label className="ph-check"><input type="checkbox" checked={!templatesHidden}
       onChange={(event) => writePreference("templates", event.target.checked ? null : "hidden")}/>
       <span>{t("Display recent templates on home screens")}</span></label>
+    <label className="ph-check"><input type="checkbox" checked={convertUploads}
+      onChange={(event) => writePreference("convert-uploads", event.target.checked ? "on" : null)}/>
+      <span>{t("Convert uploads")}<small>{t("Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.")}</small></span></label>
     <label className="ph-check"><input type="checkbox" checked disabled readOnly/>
       <span>{t("Offline")}<small>{t("Files in this workspace are stored on this device and open without a connection.")}</small></span></label>
     <div className="dialog-actions"><button type="button" className="primary" onClick={onClose}>{t("OK")}</button></div>

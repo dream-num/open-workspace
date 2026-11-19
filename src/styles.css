@@ -165,16 +165,15 @@ body { margin: 0; }
 .empty { min-height: 175px; background: #fdfefc; border: 1px dashed #dce5d9; border-radius: 12px; }
 .message { min-height: 85dvh; }
 .message a:not(.secondary), .empty a { color: #28634e; text-decoration: underline; }
-.upload-page img { max-width: min(840px, 90vw); max-height: 58vh; object-fit: contain; }
 .error { color: #923b3b; background: #fff0ef; border: 1px solid #f0d7d3; border-radius: 8px; padding: 9px 12px; font-size: 13px; }
 .toast { position: fixed; bottom: 20px; right: 24px; z-index: 12; background: #203f36; color: #f5faf4; border-radius: 8px; padding: 11px 15px; display: flex; align-items: center; gap: 8px; font-size: 13px; box-shadow: 0 4px 15px #0002; }
 
-:is(.workspace, .ph) dialog { width: min(410px, calc(100vw - 34px)); padding: 19px; border-radius: 15px; border: 1px solid var(--line); color: var(--ink); box-shadow: 0 15px 45px #0003; }
-:is(.workspace, .ph) dialog::backdrop { background: #132d28a0; }
+:is(.workspace, .ph, .dv) dialog { width: min(410px, calc(100vw - 34px)); padding: 19px; border-radius: 15px; border: 1px solid var(--line); color: var(--ink); box-shadow: 0 15px 45px #0003; }
+:is(.workspace, .ph, .dv) dialog::backdrop { background: #132d28a0; }
 .dialog-head, .dialog-actions { display: flex; align-items: center; justify-content: space-between; }
 .dialog-head { margin-bottom: 17px; }
-:is(.workspace, .ph) dialog label { display: grid; gap: 5px; font-size: 13px; }
-:is(.workspace, .ph) dialog :is(input, select) { width: 100%; padding: 9px; font: inherit; border: 1px solid #cddcd1; border-radius: 6px; }
+:is(.workspace, .ph, .dv) dialog label { display: grid; gap: 5px; font-size: 13px; }
+:is(.workspace, .ph, .dv) dialog :is(input, select) { width: 100%; padding: 9px; font: inherit; border: 1px solid #cddcd1; border-radius: 6px; }
 .dialog-actions { margin-top: 18px; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 890px) {

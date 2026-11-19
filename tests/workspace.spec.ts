@@ -35,12 +35,15 @@ test("organizes local files across folders, search, recent, and trash", async ({
   await page.locator("input[type=file]").setInputFiles({
     name: "workspace-test.txt", mimeType: "text/plain", buffer: Buffer.from("Test upload"),
   });
+  // An upload opens in the Drive viewer, which shows text files and returns to the folder it was opened from.
   await page.getByRole("link", { name: "Open workspace-test.txt" }).click();
   await expect(page.getByRole("heading", { name: "workspace-test.txt" })).toBeVisible();
+  await expect(page.locator(".dv-paper pre")).toHaveText("Test upload");
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download", exact: true }).click();
   expect(await readFile(await (await pending).path(), "utf8")).toBe("Test upload");
-  await page.getByRole("link", { name: "Back to files" }).click();
+  await page.getByRole("link", { name: "Close" }).click();
+  await expect(page.getByRole("heading", { name: "QA Archive" })).toBeVisible();
 
   await actions(page, "workspace-test.txt").click();
   await page.getByRole("button", { name: "Rename", exact: true }).click();
@@ -79,6 +82,72 @@ test("organizes local files across folders, search, recent, and trash", async ({
   await page.getByRole("button", { name: "Delete permanently" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete permanently" }).click();
   await expect(page.getByText("Trash is empty")).toBeVisible();
+});
+
+// A 2 × 2 PNG, enough for the browser to decode and draw a thumbnail from.
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4XmN0av3CwMDAxAAGABQ8Ab/CZoIlAAAAAElFTkSuQmCC", "base64");
+
+test("previews uploaded files and groups files in projects", async ({ page }) => {
+  await page.goto("/#/files");
+  await page.locator("input[type=file]").setInputFiles([
+    { name: "notes.md", mimeType: "", buffer: Buffer.from("# Release notes\n\n- [x] Import\n\n| Format | Export |\n| --- | --- |\n| xlsx | yes |\n") },
+    { name: "pixel.png", mimeType: "image/png", buffer: png },
+    { name: "archive.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) },
+  ]);
+  await expect(page.getByRole("status")).toContainText("3 files uploaded");
+  // The picture is its own thumbnail; the other cards name the type of the file.
+  await expect(page.locator(".file-card", { hasText: "pixel.png" }).locator(".art-image img")).toBeVisible();
+  await expect(page.locator(".file-card", { hasText: "notes.md" }).locator("small")).toContainText("MD");
+
+  // Markdown is rendered with tables and task lists; a file without a viewer offers its download.
+  await page.getByRole("link", { name: "Open notes.md" }).click();
+  await expect(page.locator(".dv-prose h1")).toHaveText("Release notes");
+  await expect(page.locator(".dv-prose td").first()).toHaveText("xlsx");
+  await expect(page.locator(".dv-prose input[type=checkbox]")).toBeChecked();
+  await expect(page).toHaveTitle("notes.md - Open Drive");
+  await page.getByRole("link", { name: "Close" }).click();
+  await page.getByRole("link", { name: "Open pixel.png" }).click();
+  await expect(page.locator(".dv-stage img")).toBeVisible();
+  await page.getByRole("link", { name: "Close" }).click();
+  await page.getByRole("link", { name: "Open archive.bin" }).click();
+  await expect(page.getByText("No preview available")).toBeVisible();
+  await page.getByRole("link", { name: "Close" }).click();
+
+  // A project is a top-level container next to My files, with its own folders.
+  await navigation(page, "Projects").click();
+  await expect(page.getByText("No projects yet")).toBeVisible();
+  await page.getByLabel("Create or upload").click();
+  await page.getByRole("banner").getByRole("button", { name: "New project" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Website relaunch");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Website relaunch", level: 1 })).toBeVisible();
+  await page.getByLabel("Create or upload").click();
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Assets");
+  await page.getByRole("button", { name: "Create folder" }).click();
+  await page.getByRole("link", { name: "Open Assets", exact: true }).click();
+  await expect(page.locator(".breadcrumbs")).toHaveText("ProjectsWebsite relaunch");
+  await expect(navigation(page, "Website relaunch")).toHaveAttribute("aria-current", "page");
+
+  // Files move into a project or one of its folders; My files does not list the project itself.
+  await navigation(page, "My files").click();
+  await expect(page.getByRole("link", { name: "Open Website relaunch" })).toHaveCount(0);
+  await actions(page, "notes.md").click();
+  await page.getByRole("button", { name: "Move to folder" }).click();
+  await page.getByLabel("Destination").selectOption({ label: "Website relaunch / Assets" });
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await navigation(page, "Website relaunch").click();
+  await page.getByRole("link", { name: "Open Assets", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open notes.md" })).toBeVisible();
+
+  // A project cannot be moved; trashing it takes its files along.
+  await navigation(page, "Projects").click();
+  await actions(page, "Website relaunch").click();
+  await expect(page.getByRole("button", { name: "Move to folder" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Move to Trash" }).click();
+  await expect(page.getByText("No projects yet")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search files" }).fill("notes.md");
+  await expect(page.getByText("No matching files")).toBeVisible();
 });
 
 test("starts, finds and manages files from a product home page", async ({ page }) => {
@@ -269,6 +338,83 @@ test("builds a paged document with a table, a code block and a word count", asyn
   expect(exported.data.body.blockRanges).toHaveLength(1);
   await menu(page, "Insert", "Footnote");
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("writes a smart doc on one page without page-only entries", async ({ page }) => {
+  await page.goto("/");
+  await navigation(page, "Smart Docs").click();
+  await expect(page).toHaveTitle("Open Smart Docs");
+  await page.getByRole("button", { name: /Blank smart doc/ }).click();
+  await saved(page);
+  await page.locator(".univer-host canvas").last().click({ position: { x: 600, y: 200 } });
+  await page.keyboard.type("Notes that flow without page breaks");
+  // Columns need a document without pages; footnotes and breaks need pages and are left out here.
+  await menu(page, "Format", "Columns", "Two columns");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("menubar").getByRole("menuitem", { name: "Insert", exact: true }).click();
+  await expect(page.getByRole("menu").locator(".ow-menu-label").getByText("Image", { exact: true })).toBeVisible();
+  for (const absent of ["Footnote", "Break", "Table of contents"]) {
+    await expect(page.getByRole("menu").locator(".ow-menu-label").getByText(absent, { exact: true })).toHaveCount(0);
+  }
+  await page.keyboard.press("Escape");
+  const exported = await downloadSnapshot(page);
+  expect(exported.kind).toBe("smartdoc");
+  expect(exported.data.documentStyle.documentFlavor).toBe(2);
+});
+
+test("opens an uploaded file with an editor and exports a board as PowerPoint", async ({ page, request }) => {
+  const status = await request.get("/workspace-api/server").then((response) => response.json());
+  expect(status.ok).toBe(true);
+  await page.goto("/#/files");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from("Item,Quantity\nPens,82\nCards,42\n"),
+  });
+  // The upload stays as it is; opening it with Sheets converts a copy on the server.
+  await page.getByRole("link", { name: "Open stock.csv" }).click();
+  await expect(page.locator(".dv-paper pre")).toContainText("Pens,82");
+  await page.getByRole("button", { name: "Open with Sheets" }).click();
+  await expect(page.getByLabel("File name")).toHaveValue("stock");
+  await saved(page);
+  const converted = await downloadSnapshot(page);
+  const sheet = converted.data.sheets[converted.data.sheetOrder[0]];
+  expect(sheet.cellData[2][0].v).toBe("Cards");
+  await page.goto("/#/files");
+  await expect(page.getByRole("link", { name: "Open stock.csv" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open stock", exact: true })).toBeVisible();
+
+  // With "Convert uploads" on, an Office file becomes an editor file as it arrives.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel(/Convert uploads/).check();
+  await page.getByRole("button", { name: "OK" }).click();
+  await page.locator("input[type=file]").setInputFiles("tests/fixtures/prices.xlsx");
+  await expect(page.getByRole("link", { name: "Open prices", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open prices.xlsx" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Open prices", exact: true }).click();
+  await saved(page);
+  const prices = await downloadSnapshot(page);
+  expect(prices.kind).toBe("sheet");
+  expect(prices.data.sheets[prices.data.sheetOrder[0]].cellData[1][0].v).toBe("Pens");
+
+  // A board is converted by the workspace server itself; an empty one has nothing to convert.
+  await page.goto("/#/board");
+  await page.getByRole("button", { name: /Blank board/ }).click();
+  await saved(page);
+  await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
+  await expect(page.getByRole("alert")).toContainText("nothing to export");
+  await page.locator(".univer-host").getByRole("button", { name: "Text", exact: true }).click();
+  await page.mouse.click(700, 450);
+  await page.keyboard.type("Launch plan");
+  await page.keyboard.press("Escape");
+  await page.mouse.click(1000, 700);
+  await saved(page);
+  // Without a server license the SDK allows ten exports a month; the export is checked while quota remains.
+  if (status.exportQuota?.remaining !== 0) {
+    const pending = page.waitForEvent("download");
+    await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
+    const deck = await pending;
+    expect(deck.suggestedFilename()).toBe("Untitled board.pptx");
+    expect((await readFile(await deck.path())).subarray(0, 2).toString()).toBe("PK");
+  }
 });
 
 test("imports and exports Office files through the workspace server", async ({ page, request }) => {

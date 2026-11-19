@@ -184,6 +184,23 @@ const messages: Record<string, string> = {
   "JPEG image (.jpg, current slide)": "JPEG 图片（.jpg，当前幻灯片）",
   "PNG image (.png, current slide)": "PNG 图片（.png，当前幻灯片）",
   "Scalable Vector Graphics (.svg, current slide)": "可缩放矢量图形（.svg，当前幻灯片）",
+  "Smart Docs": "智能文档", "Smart doc": "智能文档", "Smart docs": "智能文档", "Untitled smart doc": "无标题智能文档",
+  "Write without pages": "不分页，按块书写", "Project": "项目", "Projects": "项目", "Untitled project": "无标题项目",
+  "The board has nothing to export yet.": "白板上还没有可导出的内容。",
+  "Weekly update": "周报", "Share progress": "同步进展", "Project wiki": "项目知识库", "Collect what the team knows": "汇集团队知识",
+  "One-pager": "一页纸方案", "Explain an idea": "讲清一个想法",
+  // Drive: projects, previews and opening uploads with an editor
+  "New project": "新建项目", "Create project": "创建项目", "Project created": "项目已创建", "No projects yet": "还没有项目",
+  "A project keeps the files of one piece of work together, apart from My files.": "项目把一件事相关的文件放在一起，独立于“我的文件”。",
+  "Project unavailable.": "项目不可用。", "Back to projects": "返回项目列表",
+  "Open with {0}": "用{0}打开", "No preview available": "无法预览", "More actions": "更多操作",
+  "The preview shows the beginning of this file. Download it to see the rest.": "预览只显示文件开头的部分，下载后可查看全部内容。",
+  "Convert uploads": "转换上传的文件",
+  "Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.":
+    "上传 Word、Excel 和 PowerPoint 文件时直接转换为可编辑的文件。不开启时按原样保存，之后可以随时用编辑器打开。",
+  "{0} files uploaded": "已上传 {0} 个文件", "Actions for {0}": "{0} 的操作",
+  "This permanently deletes {0} from this workspace.": "将从此工作区永久删除{0}。",
+  "This permanently deletes {0} and everything in it from this workspace.": "将从此工作区永久删除{0}及其中的所有内容。",
   // Templates
   "Project brief": "项目简报", "Plan the work": "规划工作", "Meeting notes": "会议记录", "Capture decisions": "记录决定",
   "Team handbook": "团队手册", "Share how you work": "分享协作方式", "Resume": "简历", "Introduce yourself": "介绍自己",

@@ -1,6 +1,6 @@
 # 单品首页对照表
 
-六款产品的首页（`#/doc`、`#/sheet`、`#/slide`、`#/base`、`#/board`、`#/pdf`）共用一个组件 [ProductHome](../src/home/ProductHome.tsx)，布局对照 Google Docs、Sheets、Slides 的首页。尺寸和颜色于 2026-11-19 从线上页面读取计算样式得到，写在 [home.css](../src/home/home.css) 里。Base、Board、PDF 在 Google 没有对应首页，沿用同一布局。
+七款产品的首页（`#/doc`、`#/smartdoc`、`#/sheet`、`#/slide`、`#/base`、`#/board`、`#/pdf`）共用一个组件 [ProductHome](../src/home/ProductHome.tsx)，布局对照 Google Docs、Sheets、Slides 的首页。尺寸和颜色于 2026-11-19 从线上页面读取计算样式得到，写在 [home.css](../src/home/home.css) 里。Base、Board、PDF 在 Google 没有对应首页，沿用同一布局。
 
 ## 布局与实测值
 
@@ -21,18 +21,18 @@
 | --- | --- | --- |
 | 主菜单按钮 | 打开抽屉 | 点击抽屉外或按 Esc 关闭 |
 | 搜索 | 按名称筛选本产品的文件 | 输入时隐藏模板带，标题变为「搜索结果」。`/` 或 `Cmd/Ctrl+K` 聚焦 |
-| Start a new document | 空白文件和模板 | Docs 7 个入口，Sheets 和 Slides 各 6 个，和 Google 首行的数量一致。Base、Board、PDF 只有空白文件 |
+| Start a new document | 空白文件和模板 | Docs 7 个入口，Sheets 和 Slides 各 6 个，和 Google 首行的数量一致。Smart Docs 4 个。Base、Board、PDF 只有空白文件 |
 | Template gallery | 展开或收起全部模板 | Google 会进入分类模板库。这里模板少，直接在原处展开 |
 | ⋮ › Hide all templates | 隐藏模板带 | 隐藏后右下角出现新建按钮，在 Settings 里恢复，和 Google 一致 |
 | Owned by anyone / Owned by me / Not owned by me | 所有者筛选 | 本地版的文件都属于当前用户，「Not owned by me」为空并说明原因。接入服务端后按真实所有者筛选 |
 | List view / Grid view | 切换布局 | 列表按今天、昨天、过去 7 天、过去 30 天、更早分组。偏好保存在浏览器中，和 Drive 页面共用 |
 | 排序 | Last opened by me、Last modified by me、Last modified、Title | 本地版里前两个「by me」和不带「by me」的结果相同。卡片上的时间随排序显示「Opened」或「Modified」，没打开过的文件显示「—」 |
-| Open file picker | 文件选择器 | 逐级浏览文件夹，只列出本产品的文件 |
+| Open file picker | 文件选择器 | 逐级浏览文件夹和项目，只列出本产品的文件 |
 | 卡片 ⋮ › Rename | 重命名 | |
 | 卡片 ⋮ › Remove | 移至回收站 | 可在 Drive 的回收站恢复 |
 | 卡片 ⋮ › Open in new tab | 在新标签页打开 | |
 | 卡片 ⋮ › Available offline | 置灰，开关显示为开 | 本地版的文件本来就保存在设备上 |
-| 抽屉 › Settings | 语言、是否显示模板、离线说明 | Google 的设置项相同，语言在这里可以直接切换 |
+| 抽屉 › Settings | 语言、是否显示模板、是否转换上传的文件、离线说明 | 和 Drive 页面共用一个设置对话框。「转换上传的文件」对应 Google Drive 设置里的 Convert uploads |
 | 抽屉 › Help & Feedback | 快捷键、文件保存位置、Univer 文档链接 | 没有反馈通道 |
 | 抽屉 › Drive | 回到文件管理首页 `#/` | 文件管理页的品牌名同步改为 Drive |
 | 编辑器左上角的产品图标 | 回到该产品的首页 | 和 Google 编辑器的「Docs home」一致，离开前先保存 |

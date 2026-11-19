@@ -1,5 +1,5 @@
 import { openDB, type DBSchema } from "idb";
-import { ancestry, isTrashed, kinds, type Kind, type WorkspaceFile } from "./model";
+import { ancestry, isContainer, isTrashed, kinds, type Kind, type OfficeKind, type WorkspaceFile } from "./model";
 import { starterFiles } from "./templates";
 
 interface WorkspaceDB extends DBSchema {
@@ -34,18 +34,24 @@ export const readContent = async (id: string) => (await database).get("content",
 
 function requireFolder(files: WorkspaceFile[], parentId: string | null) {
   if (parentId === null) return;
-  const folder = files.find((file) => file.id === parentId && file.kind === "folder");
+  const folder = files.find((file) => file.id === parentId && isContainer(file.kind));
   if (!folder || isTrashed(files, folder)) throw new Error("The destination folder is unavailable.");
 }
 
 export async function createFile(kind: Kind, parentId: string | null, options: {
-  name?: string; templateId?: string; blob?: File;
+  name?: string; templateId?: string; blob?: File; preview?: string;
+  /** With `blob` for an editor file: the Office file's name; the editor converts the bytes on first open. */
+  importName?: string;
 } = {}) {
+  // Projects sit next to My files; they are never inside a folder or another project.
+  if (kind === "project" && parentId !== null) throw new Error("A project stays at the top level.");
   const now = Date.now();
   const file: WorkspaceFile = {
     id: crypto.randomUUID(), kind, parentId, name: options.name?.trim() || kinds[kind].title,
     templateId: options.templateId, createdAt: now, modifiedAt: now,
-    mediaType: options.blob?.type, size: options.blob?.size,
+    // Only an upload describes its bytes; an editor file holding bytes is waiting to be converted.
+    ...(kind === "upload" ? { mediaType: options.blob?.type, size: options.blob?.size } : { importName: options.importName }),
+    preview: options.preview,
   };
   const tx = (await database).transaction(["files", "content"], "readwrite");
   const files = tx.objectStore("files");
@@ -58,12 +64,13 @@ export async function createFile(kind: Kind, parentId: string | null, options: {
 }
 
 export async function updateFile(id: string, patch: Partial<Pick<WorkspaceFile,
-  "name" | "parentId" | "starred" | "openedAt" | "trashedAt" | "watermark">>) {
+  "name" | "parentId" | "starred" | "openedAt" | "trashedAt" | "watermark" | "kind" | "importName">>) {
   const tx = (await database).transaction("files", "readwrite");
   const files = await tx.store.getAll();
   const file = files.find((candidate) => candidate.id === id);
   if (!file) throw new Error("The file is unavailable.");
   if ("parentId" in patch && patch.parentId !== undefined) {
+    if (file.kind === "project" && patch.parentId !== null) throw new Error("A project stays at the top level.");
     requireFolder(files, patch.parentId);
     const destination = files.find((candidate) => candidate.id === patch.parentId);
     if (destination && (destination.id === id || ancestry(files, destination).some((parent) => parent.id === id))) {
@@ -107,6 +114,31 @@ export async function duplicateFile(id: string, name: string) {
   await tx.done;
   notify();
   return copy;
+}
+
+/**
+ * Opens an uploaded Office or PDF file with an editor: a new file of that product appears next to the upload,
+ * holding the upload's bytes until the editor converts them on first open. The upload itself stays as it is.
+ */
+export async function createFromUpload(id: string, kind: OfficeKind) {
+  const tx = (await database).transaction(["files", "content"], "readwrite");
+  const files = tx.objectStore("files");
+  const entries = await files.getAll();
+  const source = entries.find((entry) => entry.id === id);
+  const content = await tx.objectStore("content").get(id);
+  if (!source || source.kind !== "upload" || isTrashed(entries, source) || !(content instanceof Blob)) {
+    throw new Error("The uploaded file is unavailable.");
+  }
+  const now = Date.now();
+  const converted: WorkspaceFile = {
+    id: crypto.randomUUID(), kind, parentId: source.parentId, name: source.name.replace(/\.[^.]+$/, "") || source.name,
+    importName: source.name, createdAt: now, modifiedAt: now,
+  };
+  await files.add(converted);
+  await tx.objectStore("content").add(content, converted.id);
+  await tx.done;
+  notify();
+  return converted;
 }
 
 export async function deleteFile(id: string) {

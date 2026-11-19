@@ -1,16 +1,20 @@
-export const officeKinds = ["doc", "sheet", "slide", "base", "board", "pdf"] as const;
+export const officeKinds = ["doc", "smartdoc", "sheet", "slide", "base", "board", "pdf"] as const;
 export type OfficeKind = (typeof officeKinds)[number];
-export type Kind = OfficeKind | "folder" | "upload";
+export type Kind = OfficeKind | "folder" | "project" | "upload";
 
 export const kinds = {
   // `product` is the name of the editor, as in "Docs home"; `label` and `plural` name its files.
   doc: { product: "Docs", label: "Document", plural: "Documents", title: "Untitled document", color: "#4285f4" },
+  // Smart Docs are documents without pages: one flowing page of blocks, the SDK's modern document format.
+  smartdoc: { product: "Smart Docs", label: "Smart doc", plural: "Smart docs", title: "Untitled smart doc", color: "#129eaf" },
   sheet: { product: "Sheets", label: "Spreadsheet", plural: "Spreadsheets", title: "Untitled spreadsheet", color: "#0f9d58" },
   slide: { product: "Slides", label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#f4b400" },
   base: { product: "Base", label: "Base", plural: "Bases", title: "Untitled base", color: "#9334e6" },
   board: { product: "Board", label: "Board", plural: "Boards", title: "Untitled board", color: "#e8710a" },
   pdf: { product: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025" },
   folder: { label: "Folder", plural: "Folders", title: "Untitled folder", color: "#826429" },
+  // A project is a top-level container next to My files, like a shared drive in Google Drive.
+  project: { label: "Project", plural: "Projects", title: "Untitled project", color: "#5f6368" },
   upload: { label: "File", plural: "Uploads", title: "Untitled file", color: "#6e617f" },
 } as const;
 
@@ -27,12 +31,19 @@ export interface WorkspaceFile {
   templateId?: string;
   /** Text of the display watermark, for editors that support one. */
   watermark?: string;
+  /**
+   * The name of the Office or PDF file this file is converted from. While it is set, the stored content is
+   * that file's bytes; the editor converts them the first time the file opens.
+   */
+  importName?: string;
   preview?: string;
   mediaType?: string;
   size?: number;
 }
 
-export const isOffice = (kind: Kind): kind is OfficeKind => kind !== "folder" && kind !== "upload";
+export const isOffice = (kind: Kind): kind is OfficeKind => kind !== "folder" && kind !== "project" && kind !== "upload";
+/** Folders and projects hold other files. */
+export const isContainer = (kind: Kind) => kind === "folder" || kind === "project";
 
 export function ancestry(files: WorkspaceFile[], file: WorkspaceFile) {
   const parents: WorkspaceFile[] = [];

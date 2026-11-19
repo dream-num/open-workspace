@@ -1,6 +1,6 @@
 # Open Workspace
 
-A browser workspace for organizing local files and working with documents, smart docs, spreadsheets, presentations, bases, boards and PDFs. The seven editors use Univer Office SDK **1.5.2** and the same workspace catalog. Their menus follow Google Workspace; [docs/menus](docs/menus) records each entry.
+A browser workspace for organizing local files and working with documents, smart docs, spreadsheets, presentations, smart tables, whiteboards and PDFs. The seven editors use Univer Office SDK **1.5.2** and the same workspace catalog. Their menus follow Google Workspace; [docs/menus](docs/menus) records each entry.
 
 ## Run locally
 

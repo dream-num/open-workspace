@@ -1,5 +1,4 @@
-import { ArrowLeft, ChevronRight, Database, File, FileText, FileType, FolderClosed, FolderKanban, HardDrive, Presentation, ScrollText, Shapes,
-  Table2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, File, FileText, FileType, FolderClosed, FolderKanban, HardDrive, Presentation, ScrollText, Shapes, Sheet, TableProperties } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type Kind, type OfficeKind, type WorkspaceFile } from "./model";
@@ -7,7 +6,7 @@ import { ancestry, isContainer, isTrashed, type Kind, type OfficeKind, type Work
 /** Pieces shared by the file manager, the product home pages and the editor shell. */
 
 export const kindIcons = {
-  doc: FileText, smartdoc: ScrollText, sheet: Table2, slide: Presentation, base: Database, board: Shapes, pdf: FileType,
+  doc: FileText, smartdoc: ScrollText, sheet: Sheet, slide: Presentation, base: TableProperties, board: Shapes, pdf: FileType,
   folder: FolderClosed, project: FolderKanban, upload: File,
 };
 
@@ -58,13 +57,15 @@ function DriveMark({ size }: { size: number }) {
   </svg>;
 }
 
-/** The solid product mark: a sheet-shaped tile in the product color with a white glyph. */
+/** A product's mark: a soft tile in a tint of the product color with the glyph in a deeper shade of it. */
 export function ProductIcon({ kind, size = 24 }: { kind: OfficeKind | "drive"; size?: number }) {
   if (kind === "drive") return <span className="product-icon product-drive" style={{ width: size, height: size }} aria-hidden><DriveMark size={size}/></span>;
   const Icon = kindIcons[kind];
-  return <span className={`product-icon product-${kind}`} style={{ width: size, height: size }} aria-hidden>
-    <span style={{ width: Math.round(size * .8), height: size, borderRadius: Math.max(2, Math.round(size * .13)) }}>
-      <Icon size={Math.round(size * .56)} strokeWidth={2}/>
+  // In a list or a menu the mark is too small for a tile: there the glyph stands alone, in the product color.
+  const bare = size < 22;
+  return <span className={`product-icon product-${kind} ${bare ? "bare" : ""}`} style={{ width: size, height: size }} aria-hidden>
+    <span style={{ borderRadius: Math.max(3, Math.round(size * .28)) }}>
+      <Icon size={bare ? size : Math.round(size * .58)} strokeWidth={2}/>
     </span>
   </span>;
 }

@@ -9,8 +9,9 @@ export const kinds = {
   smartdoc: { product: "Smart Docs", label: "Smart doc", plural: "Smart docs", title: "Untitled smart doc", color: "#129eaf" },
   sheet: { product: "Sheets", label: "Spreadsheet", plural: "Spreadsheets", title: "Untitled spreadsheet", color: "#0f9d58" },
   slide: { product: "Slides", label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#f4b400" },
-  base: { product: "Base", label: "Base", plural: "Bases", title: "Untitled base", color: "#9334e6" },
-  board: { product: "Board", label: "Board", plural: "Boards", title: "Untitled board", color: "#e8710a" },
+  // The SDK calls these Bases and Boards; the names people see say what they are.
+  base: { product: "Smart Tables", label: "Smart table", plural: "Smart tables", title: "Untitled smart table", color: "#9334e6" },
+  board: { product: "Whiteboard", label: "Whiteboard", plural: "Whiteboards", title: "Untitled whiteboard", color: "#e8710a" },
   pdf: { product: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025" },
   folder: { label: "Folder", plural: "Folders", title: "Untitled folder", color: "#826429" },
   // A project is a top-level container next to My files, like a shared drive in Google Drive.

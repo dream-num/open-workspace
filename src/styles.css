@@ -31,9 +31,10 @@
 body { margin: 0; }
 .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
 
-/* Product marks: a sheet-shaped tile in the product color with a white glyph. */
+/* Product marks: a soft tile in a tint of the product color, with the glyph in a deeper shade of the same color. */
 .product-icon { display: inline-grid; place-items: center; flex: 0 0 auto; }
-.product-icon > span { display: grid; place-items: center; background: var(--product, #5f6368); color: #fff; }
+.product-icon > span { display: grid; place-items: center; width: 100%; height: 100%; background: color-mix(in srgb, var(--product, #5f6368) 15%, #fff); color: color-mix(in srgb, var(--product, #5f6368) 74%, #000); }
+.product-icon.bare > span { background: transparent; color: color-mix(in srgb, var(--product, #5f6368) 88%, #000); }
 .product-doc { --product: #4285f4; }
 .product-smartdoc { --product: #129eaf; }
 .product-sheet { --product: #0f9d58; }

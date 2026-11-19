@@ -437,7 +437,7 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
 
   // A board is converted by the workspace server itself; an empty one has nothing to convert.
   await page.goto("/#/board");
-  await page.getByRole("button", { name: /Blank board/ }).click();
+  await page.getByRole("button", { name: /Blank whiteboard/ }).click();
   await saved(page);
   await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
   await expect(page.getByRole("alert")).toContainText("nothing to export");
@@ -452,7 +452,7 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
     const pending = page.waitForEvent("download");
     await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
     const deck = await pending;
-    expect(deck.suggestedFilename()).toBe("Untitled board.pptx");
+    expect(deck.suggestedFilename()).toBe("Untitled whiteboard.pptx");
     expect((await readFile(await deck.path())).subarray(0, 2).toString()).toBe("PK");
   }
 });
@@ -489,7 +489,7 @@ test("imports and exports Office files through the workspace server", async ({ p
 });
 
 test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
-  for (const [section, blank, kind] of [["Base", /Blank base/, "base"], ["Board", /Blank board/, "board"], ["PDF", /Blank PDF/, "pdf"]] as const) {
+  for (const [section, blank, kind] of [["Smart Tables", /Blank smart table/, "base"], ["Whiteboard", /Blank whiteboard/, "board"], ["PDF", /Blank PDF/, "pdf"]] as const) {
     await openProduct(page, section);
     await page.getByRole("button", { name: blank }).click();
     await saved(page);

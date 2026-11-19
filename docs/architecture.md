@@ -127,7 +127,7 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件，样式自己写；Drive 和首页的菜单、对话框留在原生实现，原因和实测数字见 [editor.md](editor.md) |
 | [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
 | [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/editors/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
-| [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化 |
+| [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化。界面上 Base 叫 Smart Tables（智能表格），Board 叫 Whiteboard（白板）；文件类型、路由和 SDK 的包名仍是 `base` 和 `board`，本文档沿用这两个名字 |
 | [模板](../src/templates.ts) | 模板数据和示例目录 |
 
 ### 2.2 Univer 1.5.2 集成

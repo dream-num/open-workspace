@@ -107,7 +107,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
         });
         if (!response.ok) {
           const message: string = (await response.json().catch(() => undefined))?.message ?? `HTTP ${response.status}`;
-          throw new Error(/no exportable elements/.test(message) ? translate("The board has nothing to export yet.", locale) : message);
+          throw new Error(/no exportable elements/.test(message) ? translate("The whiteboard has nothing to export yet.", locale) : message);
         }
         return response.blob();
       } } },

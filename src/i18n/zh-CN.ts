@@ -78,7 +78,7 @@ const messages: Record<string, string> = {
   "Move slide to beginning": "将幻灯片移至开头", "Move slide up": "上移幻灯片", "Move slide down": "下移幻灯片",
   "Move slide to end": "将幻灯片移至末尾", "Change background": "更改背景", "Transition": "切换效果",
   "Change theme": "更改主题", "Duplicate": "创建副本",
-  "Base": "多维表格", "Board": "白板", "PDF": "PDF", "List": "列表", "Page": "页面",
+  "Smart Tables": "智能表格", "Smart table": "智能表格", "Smart tables": "智能表格", "Whiteboard": "白板", "Whiteboards": "白板", "PDF": "PDF", "List": "列表", "Page": "页面",
   "Borders": "边框", "Inner borders": "内部边框", "Horizontal borders": "水平边框", "Vertical borders": "垂直边框",
   "Outer borders": "外侧边框", "Left border": "左边框", "Top border": "上边框", "Right border": "右边框",
   "Bottom border": "下边框", "Clear borders": "清除边框", "Reset": "重置", "Highlight color": "突出显示颜色",
@@ -122,8 +122,8 @@ const messages: Record<string, string> = {
   "Draw": "手绘", "Clear drawings on this page": "清除本页的手绘内容",
   // Workspace home
   "Home": "首页", "My files": "我的文件", "Recent": "最近", "Starred": "已加星标", "Trash": "回收站", "Workspace": "工作区",
-  "Editors": "编辑器", "Documents": "文档", "Spreadsheets": "表格", "Presentations": "演示文稿", "Bases": "多维表格",
-  "Boards": "白板", "PDFs": "PDF", "Folders": "文件夹", "Uploads": "上传的文件", "Folder": "文件夹", 
+  "Editors": "编辑器", "Documents": "文档", "Spreadsheets": "表格", "Presentations": "演示文稿", 
+  "PDFs": "PDF", "Folders": "文件夹", "Uploads": "上传的文件", "Folder": "文件夹", 
   "Local workspace": "本地工作区", "Saved on this device": "保存在此设备上", "Search files": "搜索文件",
   "Toggle navigation": "切换导航", "Create or upload": "新建或上传", "New folder": "新建文件夹", "Upload files": "上传文件",
   "Your workspace": "你的工作区", "All your documents, spreadsheets, and presentations in one place.": "文档、表格和演示文稿都在这里。",
@@ -162,7 +162,7 @@ const messages: Record<string, string> = {
   "Where files are saved": "文件保存位置", "Editor documentation": "编辑器文档",
   "Your browser blocked access to the clipboard. Use the keyboard shortcuts to cut, copy and paste.": "浏览器阻止了对剪贴板的访问。请使用键盘快捷键进行剪切、复制和粘贴。",
   "Untitled document": "无标题文档", "Untitled spreadsheet": "无标题电子表格", "Untitled presentation": "无标题演示文稿",
-  "Untitled base": "无标题多维表格", "Untitled board": "无标题白板", "Untitled PDF": "无标题 PDF",
+  "Untitled smart table": "无标题智能表格", "Untitled whiteboard": "无标题白板", "Untitled PDF": "无标题 PDF",
   // Import and export through the workspace server
   "Start the workspace server (pnpm server) to use this": "运行 pnpm server 启动工作区服务后可用",
   "Importing…": "正在导入…",
@@ -186,7 +186,7 @@ const messages: Record<string, string> = {
   "Scalable Vector Graphics (.svg, current slide)": "可缩放矢量图形（.svg，当前幻灯片）",
   "Smart Docs": "智能文档", "Smart doc": "智能文档", "Smart docs": "智能文档", "Untitled smart doc": "无标题智能文档",
   "Write without pages": "不分页，按块书写", "Project": "项目", "Projects": "项目", "Untitled project": "无标题项目",
-  "The board has nothing to export yet.": "白板上还没有可导出的内容。",
+  "The whiteboard has nothing to export yet.": "白板上还没有可导出的内容。",
   "Weekly update": "周报", "Share progress": "同步进展", "Project wiki": "项目知识库", "Collect what the team knows": "汇集团队知识",
   "One-pager": "一页纸方案", "Explain an idea": "讲清一个想法",
   // Editor title bar and File menu

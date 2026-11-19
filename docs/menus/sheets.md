@@ -1,116 +1,120 @@
 # Sheets 菜单对照表
 
-对照对象是 Google Sheets，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [sheet.menus.ts](../../src/editors/sheet.menus.ts)。
+对照对象是 Google Sheets，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [sheet.menus.ts](../../src/editors/sheet.menus.ts)，插件装配在 [sheet.plugins.ts](../../src/editors/sheet.plugins.ts)。
 
 - **可用**：已接到公开命令或 Facade 方法。命令类条目在运行时用 `hasCommand` 确认已注册，未注册时自动置灰。
-- **置灰**：保留位置，悬停显示原因。原因分为缺插件、等服务端、SDK 不支持、在文件列表中操作。
+- **置灰**：保留位置，悬停显示原因。现在只剩两类：等服务端，或 SDK 不支持。
 - **不出现**：Google 专属能力。
-- 2026-11-19 在浏览器里逐项执行并从编辑模型读回了结果：格式菜单的文本、对齐、换行、数字、字号、旋转、合并、清除格式，插入行、列、工作表，删除值，网格线，冻结，缩放，撤消。
-- 标 ⚠ 的条目还没有在浏览器里验证。
+- **验证方式**：2026-11-19 用无头 Chrome 对开发服务逐项执行，并从编辑模型读回结果。下表「验证」一列写的是读回的内容。打开面板或对话框的条目核对了界面截图。
+- 标 ⚠ 的条目还没有验证。
 
 ## 文件
 
-| Google 条目 | 判定 | 实现或原因 |
-| --- | --- | --- |
-| New | 可用 | 子项为表格、文档、演示文稿，在当前目录新建并打开 |
-| Open | 可用 | 保存后回到文件列表 |
-| Import | 置灰 | 等服务端 |
-| Make a copy | 可用 | 复制目录记录和快照，打开副本 |
-| Share | 置灰 | 等服务端 |
-| Email、Record video、Add shortcut to Drive、Make available offline、Details、Security limitations | 不出现 | Google 专属 |
-| Download | 可用 | Univer 快照。xlsx、pdf、csv 置灰，等服务端 |
-| Rename | 可用 | 聚焦标题输入框 |
-| Move | 置灰 | 目前在文件列表中操作 |
-| Move to trash | 可用 | 保存后移入回收站并返回 |
-| Version history | 置灰 | 等服务端 |
-| Settings | 调整 | 改为「Language」子菜单，切换中英文 |
-| Print | 置灰 | 需要 `sheets-print` 插件 |
+| Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- |
+| New、Open、Make a copy、Rename、Move to trash | 可用 | 应用自己的文件操作 | 端到端测试 |
+| Import、Share、Version history | 置灰 | 等服务端 | |
+| Download › Univer snapshot | 可用 | 导出 `.univer.json` | 端到端测试 |
+| Download › Comma-separated values (.csv) | 可用 | 活动工作表的已用范围，取显示值，按 CSV 规则加引号 | 下载内容含 `"g,h"` |
+| Download › Tab-separated values (.tsv) | 可用 | 同上，单元格内的换行和制表符换成空格 | 下载内容正确 |
+| Download › Microsoft Excel (.xlsx)、PDF (.pdf) | 置灰 | 等服务端的转换服务 | |
+| Move | 置灰 | 在文件列表中操作 | |
+| Settings | 调整 | 改为「Language」子菜单 | |
+| Print | 可用 | `sheet.operation.print-open` | 打印预览显示 2 页，含纸张、边距、方向、页眉页脚设置 |
+| Email、Add shortcut to Drive、Make available offline、Details | 不出现 | Google 专属 | |
 
 ## 编辑
 
-| Google 条目 | 判定 | 实现或原因 |
-| --- | --- | --- |
-| Undo、Redo | 可用 | Facade `undo`、`redo` |
-| Cut | 可用 | `CutCommand` |
-| Copy、Paste | 可用 | Facade `copy`、`paste` |
-| Paste special › Values only、Format only | 可用 ⚠ | `SheetPasteValueCommand`、`SheetPasteFormatCommand` |
-| Move | 不出现 | Google 里此项本身为禁用状态 |
-| Delete › Values | 可用 | `ClearSelectionContentCommand` |
-| Delete › 行、列 | 可用 | `RemoveRowConfirmCommand`、`RemoveColConfirmCommand` |
-| Delete › Cells and shift up、left | 可用 | `DeleteRangeMoveUpConfirmCommand`、`DeleteRangeMoveLeftConfirmCommand` |
-| Delete › Notes | 置灰 | 需要批注插件 |
-| Find and replace | 置灰 | 需要 `sheets-find-replace` 插件 |
+| Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- |
+| Undo、Redo | 可用 | Facade `undo`、`redo` | 已验证 |
+| Cut、Copy、Paste | 可用 | `CutCommand`，Facade `copy`、`paste` | ⚠ 无头环境没有剪贴板权限 |
+| Paste special › Values only、Format only | 可用 | `SheetPasteValueCommand`、`SheetPasteFormatCommand` | ⚠ 同上 |
+| Delete › Values、行、列、Cells and shift up/left | 可用 | `ClearSelectionContentCommand` 等五个命令 | 已验证 |
+| Delete › Notes | 可用 | `sheet.command.delete-note` | 备注数 1 → 0 |
+| Find and replace | 可用 | `ui.operation.open-replace-dialog` | 对话框含查找和替换输入框 |
+| Move | 不出现 | Google 里此项本身为禁用状态 | |
 
 ## 查看
 
-| Google 条目 | 判定 | 实现或原因 |
-| --- | --- | --- |
-| Show › Gridlines | 可用 | `ToggleGridlinesCommand`，勾选状态来自 `hasHiddenGridLines` |
-| Show › Formula bar、Formulas | 置灰 | SDK 没有运行时开关 |
-| Show › Protected ranges | 置灰 | 需要权限插件 |
-| Freeze › 行、列 | 可用 | Facade `setFrozenRows`、`setFrozenColumns`，各有 0、1、2 |
-| Freeze › Up to current cell | 可用 | `SetSelectionFrozenCommand` |
-| Group | 置灰 | 需要 `sheets-outline` 插件 |
-| Comments | 置灰 | 等服务端 |
-| Hidden sheets | 不出现 | Google 里无隐藏工作表时为禁用状态，后续随工作表管理补 |
-| Zoom | 可用 | 50% 到 200%，勾选当前比例 |
-| Full screen | 可用 | 浏览器全屏 |
+| Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- |
+| Show › Gridlines | 可用 | `ToggleGridlinesCommand` | 已验证 |
+| Show › Protected ranges | 可用 | `sheet-permission.operation.openPanel` | 保护面板打开 |
+| Show › Crosshair highlight | 新增 | `sheet.operation.toggle-crosshair-highlight`。Google 没有，参照 WPS 的阅读模式 | `getCrosshairHighlightEnabled()` 为 true |
+| Show › Formula bar、Formulas | 置灰 | SDK 没有运行时开关 | |
+| Freeze | 可用 | Facade `setFrozenRows`、`setFrozenColumns`，`SetSelectionFrozenCommand` | 已验证 |
+| Group › 行和列的分组、取消分组 | 可用 | `sheet.command.outline-selected-rows` 等四个命令 | 行号左侧出现分组线，取消后消失 |
+| Comments | 可用 | `sheet.operation.toggle-comment-panel` | 评论面板打开和关闭 |
+| Watermark | 新增 | Univer 水印插件。按文件保存，提供机密、草稿、请勿复制、文件名四种 | 画布出现水印，选「无水印」后消失 |
+| Zoom、Full screen | 可用 | | 已验证 |
+| Hidden sheets | 不出现 | 在工作表标签的右键菜单里操作 | |
 
 ## 插入
 
-| Google 条目 | 判定 | 实现或原因 |
-| --- | --- | --- |
-| Cells › shift right、down | 可用 | `InsertRangeMoveRightConfirmCommand`、`InsertRangeMoveDownConfirmCommand` |
-| Rows › above、below | 可用 | `InsertRowBeforeCommand`、`InsertRowAfterCommand`，参数 `value` 为行数 |
-| Columns › left、right | 可用 | `InsertColBeforeCommand`、`InsertColAfterCommand`，参数 `value` 为列数 |
-| Sheet | 可用 | `InsertSheetCommand` |
-| Generate a table、Pre-built tables | 置灰 | 合并为「Tables」，需要 `sheets-table` 插件 |
-| Create a canvas、Kanban board、Dashboard、Emoji、Smart chips | 不出现 | Google 专属 |
-| Chart、Pivot table | 置灰 | 需要对应的 Pro 插件 |
-| Image | 置灰 | 需要 `sheets-drawing` 插件 |
-| Drawing | 置灰 | SDK 不支持 |
-| Function › SUM、AVERAGE、COUNT、MAX、MIN | 可用 | 通过 Facade 写入公式，参数取活动单元格正上方连续的数字。关闭 SDK 工具栏后它自带的函数操作没有注册 |
-| Function › More functions | 置灰 | 计划实现 |
-| Link | 置灰 | 需要 `sheets-hyper-link-ui` 插件 |
-| Checkbox、Dropdown | 置灰 | 需要数据验证插件 |
-| Comment | 置灰 | 等服务端 |
-| Note | 置灰 | 需要批注插件 |
+| Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- |
+| Cells、Rows、Columns、Sheet | 可用 | `InsertRangeMove*ConfirmCommand`、`InsertRow*Command`、`InsertCol*Command`、`InsertSheetCommand` | 已验证 |
+| Tables | 可用 | `sheet.operation.open-table-selector` | 弹出「选择表格范围」 |
+| Chart | 可用 | `sheet.command.menu-insert-chart`，子菜单提供柱形、条形、折线、面积、饼图、散点、雷达、组合 | `getCharts()` 为 1，画布出现柱形图 |
+| Pivot table | 可用 | `sheet.operation.open-pivot-table-range-selector-panel` | 弹出「插入数据透视表」 |
+| Sparkline | 新增 | `sheet.operation.open-sparkline-selector`。Google 用 `SPARKLINE` 函数，这里参照 Excel 的入口 | 弹出迷你图范围选择 |
+| Image › 单元格内、单元格上方 | 可用 | `sheet.command.insert-cell-image`、`sheet.command.insert-float-image` | 选择文件后 `getImages()` 为 1，单元格数据含图片 |
+| Drawing | 调整 | Google 的绘图编辑器没有对应能力，改为形状子菜单，`sheet.command.menu-insert-shape` | 画布出现矩形 |
+| Function › SUM、AVERAGE、COUNT、MAX、MIN | 可用 | 通过 Facade 写入公式，参数取活动单元格正上方连续的数字，按原始值判断 | 带百分比格式的列得到 `=SUM(B2:B5)` |
+| Function › More functions | 可用 | `formula-ui.operation.more-functions` | 函数列表面板打开 |
+| Link | 可用 | `sheet.operation.insert-hyper-link-toolbar` | 链接编辑面板打开 |
+| Checkbox | 可用 | `data-validation.command.insert-quick-rule` | 规则类型为 `checkbox`，单元格显示复选框 |
+| Dropdown | 可用 | `data-validation.command.addRuleAndOpen` | 规则类型为 `list`，规则面板打开 |
+| Comment | 可用 | `sheet.operation.show-comment-modal` | 评论输入框出现 |
+| Note | 可用 | `sheet.operation.add-note-popup` | 备注数为 1 |
+| Create a canvas、Emoji、Smart chips | 不出现 | Google 专属 | |
 
 ## 格式
 
+| Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- |
+| Number › 9 种常用格式 | 可用 | Facade `setNumberFormat` | 已验证 |
+| Number › Custom number format | 可用 | `sheet.operation.open.numfmt.panel` | 数字格式面板打开 |
+| Text、Alignment、Wrapping、Rotation、Font size、Merge cells | 可用 | Facade 方法。垂直对齐现在也回显勾选状态 | 已验证 |
+| Convert to table | 可用 | `sheet.operation.open-table-selector` | 同「Tables」 |
+| Conditional formatting | 可用 | `sheet.operation.open.conditional.formatting.panel` | 规则管理面板打开 |
+| Alternating colors | 可用 | Facade `useThemeStyle`，提供默认和 10 种浅色方案 | `getUsedThemeStyle()` 为 `light-blue`，移除后为空 |
+| Clear formatting | 可用 | `ClearSelectionFormatCommand` | 已验证 |
+| Theme | 置灰 | SDK 不支持 | |
+
+## 数据
+
+| Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- |
+| Sort sheet › A to Z、Z to A | 可用 | `sheet.command.sort-range-asc-ext`、`-desc-ext`，自动扩展到相邻数据 | B 列变为 10、7、3、1 |
+| Sort range › A to Z、Z to A | 可用 | `sheet.command.sort-range-asc`、`-desc` | A 列变为 apple、fig、kiwi、pear |
+| Sort range › Advanced range sorting options | 可用 | `sheet.command.sort-range-custom` | 自定义排序对话框 ⚠ 只确认命令成功 |
+| Create a filter | 可用 | `sheet.command.smart-toggle-filter`。已有过滤器时文字变为「Remove filter」 | 过滤范围为 `A1:C5`，再次执行后移除 |
+| Add a slicer | 可用 | `sheet.operation.open-slicer-insert-dialog`。选区不在表格或透视表内时 SDK 拒绝，应用提示当前选区不可用 | ⚠ 只验证了拒绝的情况 |
+| Protect sheets and ranges | 可用 | `sheet-permission.operation.openPanel` | 保护面板打开 |
+| Named ranges | 可用 | `sidebar.operation.defined-name` | 定义名称面板打开 |
+| Data validation | 可用 | `data-validation.operation.open-validation-panel` | 规则列表面板打开 |
+| Split text to columns | 可用 | 应用实现：自动识别逗号、分号、制表符、竖线或空格，写入右侧单元格。SDK 的 `splitTextToColumns` 在范围不从第 1 行开始时会漏掉最后一行 | 四行全部拆成两列 |
+| Create filter view | 置灰 | SDK 不支持 | |
+| Analyze data、Named functions、Data cleanup、Data connectors 等 | 不出现 | Google 专属或无对应能力 | |
+
+## 工具、帮助
+
 | Google 条目 | 判定 | 实现或原因 |
 | --- | --- | --- |
-| Theme | 置灰 | SDK 不支持 |
-| Number | 可用 | Facade `setNumberFormat`，9 种常用格式 |
-| Text › 粗体、斜体、下划线、删除线 | 可用 | Facade `setFontWeight`、`setFontStyle`、`setFontLine`，勾选状态来自活动单元格 |
-| Alignment › 左、中、右、上、中、下 | 可用 | Facade `setHorizontalAlignment`、`setVerticalAlignment` |
-| Wrapping › Overflow、Wrap、Clip | 可用 | Facade `setWrapStrategy` |
-| Rotation | 可用 | Facade `setTextRotation`。Stack vertically 未提供 |
-| Smart chips | 不出现 | Google 专属 |
-| Font size | 可用 | Facade `setFontSize` |
-| Merge cells | 可用 | Facade `merge`、`mergeVertically`、`mergeAcross`、`breakApart` |
-| Convert to table | 置灰 | 需要 `sheets-table` 插件 |
-| Conditional formatting | 置灰 | 需要条件格式的界面插件 |
-| Alternating colors | 置灰 | SDK 不支持 |
-| Clear formatting | 可用 | `ClearSelectionFormatCommand` |
-
-## 数据、工具、帮助
-
-| Google 条目 | 判定 | 实现或原因 |
-| --- | --- | --- |
-| Sort sheet、Sort range | 置灰 | 需要 `sheets-sort` 插件 |
-| Create a filter、Add a slicer | 置灰 | 需要筛选和切片器插件 |
-| Create filter view、Named ranges、Split text to columns | 置灰 | SDK 不支持或未核实 |
-| Protect sheets and ranges、Data validation | 置灰 | 需要对应插件 |
-| Analyze data、Solve an optimization problem、Create group by view、Named functions、Randomize range、Column stats、Data cleanup、Data extraction、Data connectors | 不出现 | Google 专属或无对应能力 |
-| Tools › Spelling、Accessibility | 置灰 | SDK 不支持 |
-| Tools › Notification settings | 置灰 | 等服务端 |
-| Tools › Create a new form、Suggestion controls、Calculation controls | 不出现 | Google 专属 |
-| Gemini、Extensions 顶层菜单 | 不出现 | Google 专属 |
-| Help | 调整 | 提供 Univer 文档链接。Keyboard shortcuts 置灰 |
+| Spelling、Accessibility | 置灰 | SDK 不支持 |
+| Notification settings | 置灰 | 等服务端 |
+| Help › Univer documentation | 调整 | 打开 docs.univer.ai |
+| Help › Keyboard shortcuts | 置灰 | 命令 `base-ui.operation.toggle-shortcut-panel` 在当前装配下没有注册，注册后自动可用 |
+| Gemini、Extensions | 不出现 | Google 专属 |
 
 ## 工具栏
 
-撤消、重做、缩放、数字格式、字体、字号、粗体、斜体、下划线、删除线、文字颜色、填充颜色、边框、合并单元格、左中右对齐、自动换行。文字颜色和填充颜色使用 Google 的 10×8 色板并可重置，边框提供 10 种选择，这三项都在浏览器里验证过。粗体、斜体、下划线、删除线、对齐、换行、字体和字号会回显活动单元格的格式。
+顺序与 Google Sheets 一致：撤消、重做、打印、格式刷｜缩放｜货币、百分比、减少小数位、增加小数位、数字格式｜字体｜字号｜粗体、斜体、下划线、删除线、文字颜色｜填充颜色、边框、合并单元格｜水平对齐、垂直对齐、文字换行、文字旋转｜链接、评论、图表、过滤器、函数。
 
-与 Google 的差距：打印、格式刷、货币和百分比快捷按钮、小数位增减、垂直对齐、文字旋转、链接、评论、图表、筛选、函数这些按钮还没有。色板没有自定义颜色，边框不能选线型和颜色。
+- 已验证：货币得到 `"$"#,##0.00_)…`，百分比得到 `0%`，增减小数位得到 `0.0%` 和 `0%`。垂直对齐、旋转、水平对齐、换行读回 `vt:1, tr:45°, ht:2, tb:3`。合并得到 `A8:B9`。过滤器按钮在有过滤器时显示为选中。
+- 两个色板在 Google 的 10×8 色格下方加了「自定义」，调用系统取色器。
+- 下划线按钮是比 Google 多出来的一项，Google 只在菜单里提供。
+
+与 Google 的差距：边框不能选线型和颜色。格式刷只确认了命令成功，没有验证刷到另一个单元格的结果 ⚠。

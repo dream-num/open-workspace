@@ -1,48 +1,68 @@
 # Docs 菜单对照表
 
-对照对象是 Google Docs，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [doc.menus.ts](../../src/editors/doc.menus.ts)。文件菜单与 [Sheets](sheets.md) 相同，Google Docs 的文件菜单里本来就有 Language 子菜单。
+对照对象是 Google Docs，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [doc.menus.ts](../../src/editors/doc.menus.ts)，插件装配在 [doc.plugins.ts](../../src/editors/doc.plugins.ts)。文件菜单与 [Sheets](sheets.md) 相同。
 
-2026-11-19 在浏览器里执行并从编辑模型读回了结果：全选、粗体、删除线、居中、项目符号、标题样式、水平线、插入表格、切换无页面格式、撤消。标 ⚠ 的条目还没有在浏览器里验证。
+- **验证方式**：2026-11-19 用无头 Chrome 对开发服务逐项执行，并从文档快照读回结果。打开面板或对话框的条目核对了界面内容。标 ⚠ 的条目还没有验证。
+- **新文档默认分页。** 与 Google Docs 一致，新建文档使用 A4 分页格式。SDK 自己的默认值是无页面格式。两种格式能用的功能不同：脚注、尾注、分隔符、页眉页脚只在分页格式下可用，分栏块只在无页面格式下可用。菜单按当前格式置灰对应条目，悬停说明原因。
 
-| 菜单 | Google 条目 | 判定 | 实现或原因 |
-| --- | --- | --- | --- |
-| 编辑 | Undo、Redo | 可用 | Facade `undo`、`redo` |
-| 编辑 | Cut、Copy、Paste | 可用 | `DocCutCommand`、`DocCopyCommand`、`DocPasteCommand` |
-| 编辑 | Paste without formatting | 置灰 | SDK 不支持 |
-| 编辑 | Select all | 可用 | `DocSelectAllCommand` |
-| 编辑 | Delete | 可用 ⚠ | `DeleteLeftCommand` |
-| 编辑 | Find and replace | 置灰 | 需要查找替换插件 |
-| 查看 | Mode、Show print layout、Show ruler、Show non-printing characters | 置灰 | SDK 不支持 |
-| 查看 | Comments | 置灰 | 等服务端 |
-| 查看 | Collapse tabs & outlines sidebar、Show equation toolbar | 不出现 | 无对应能力 |
-| 查看 | Full screen | 可用 | 浏览器全屏 |
-| 插入 | Image | 置灰 | 需要 `docs-drawing` 插件 |
-| 插入 | Table | 可用 | `CreateDocTableCommand`，提供 2×2 到 5×5 |
-| 插入 | Link | 置灰 | 需要 `docs-hyper-link` 插件 |
-| 插入 | Drawing | 置灰 | SDK 不支持 |
-| 插入 | Chart、Equation | 置灰 | 需要对应的 Pro 插件 |
-| 插入 | Horizontal line | 可用 | `HorizontalLineCommand` |
-| 插入 | Break、Bookmark | 置灰 | SDK 不支持 |
-| 插入 | Comment | 置灰 | 等服务端 |
-| 插入 | Building blocks、Smart chips、Audio buttons、eSignature、Symbols、Tab、Page elements | 不出现 | Google 专属或无对应能力 |
-| 格式 | Text › 粗体、斜体、下划线、删除线、上标、下标 | 可用 | `SetInlineFormat*Command` |
-| 格式 | Paragraph styles | 可用 | `SetParagraphNamedStyleCommand`，普通文本、标题、标题 1 到 3 |
-| 格式 | Align & indent › 左、中、右、两端 | 可用 | `AlignLeftCommand` 等四个命令。缩进增减未提供 |
-| 格式 | Line & paragraph spacing、Columns | 置灰 | SDK 不支持 |
-| 格式 | Bullets & numbering | 可用 | `OrderListCommand`、`BulletListCommand`、`CheckListCommand` |
-| 格式 | Headers & footers、Page numbers、Page orientation | 置灰 | SDK 不支持 |
-| 格式 | Switch to Pageless format | 可用 | `SwitchDocModeCommand` |
-| 格式 | Table › 插入行列、删除行列、删除表格 | 可用 | `DocTableInsert*Command`、`DocTableDelete*Command` |
-| 格式 | Image | 置灰 | 需要 `docs-drawing` 插件 |
-| 格式 | Borders & lines、Clear formatting | 置灰 | SDK 不支持 |
-| 工具 | Spelling and grammar、Accessibility | 置灰 | SDK 不支持 |
-| 工具 | Word count | 置灰 | 计划实现，可由正文文本计算 |
-| 工具 | Notification settings | 置灰 | 等服务端 |
-| 工具 | Review suggested edits、Compare documents、Citations、Line numbers、Linked objects、Dictionary、Translate document、Voice typing、Preferences | 不出现 | Google 专属或无对应能力 |
-| 顶层 | Extensions | 不出现 | Google 专属 |
+| 菜单 | Google 条目 | 判定 | 实现或原因 | 验证 |
+| --- | --- | --- | --- | --- |
+| 文件 | Page setup | 可用 | `docs.operation.open-page-setting` | 页面设置对话框含纸张和页边距 |
+| 文件 | Print | 可用 | `docs.operation.print`，调用浏览器的打印 | ⚠ 无头环境看不到系统打印对话框 |
+| 文件 | Download › docx、pdf | 置灰 | 等服务端的转换服务 | |
+| 编辑 | Undo、Redo、Cut、Copy、Paste、Select all、Delete | 可用 | Facade 与 `Doc*Command` | 已验证全选和撤消 |
+| 编辑 | Find and replace | 可用 | `ui.operation.open-replace-dialog` | 命令成功 ⚠ 没有核对对话框内容 |
+| 编辑 | Paste without formatting | 置灰 | SDK 不支持 | |
+| 查看 | Comments | 可用 | `docs.operation.toggle-comment-panel` | 评论管理面板打开 |
+| 查看 | Watermark | 新增 | Univer 水印插件，按文件保存 | 命令成功 |
+| 查看 | Mode、Show print layout、Show ruler、Show non-printing characters | 置灰 | SDK 不支持 | |
+| 查看 | Full screen | 可用 | 浏览器全屏 | |
+| 插入 | Image | 可用 | `doc.command.insert-float-image` | 选择文件后图片对象数为 2（含先插入的形状） |
+| 插入 | Table | 可用 | `CreateDocTableCommand`，2×2 到 5×5 | `tables` 为 1 |
+| 插入 | Building blocks | 调整 | 用 Univer 的三种块代替 Google 的模板：高亮块、代码块、引用 | `blockRanges` 依次为 1、2、3 |
+| 插入 | Smart chips | 调整 | 改为「Content controls」：纯文本、富文本、复选框、下拉列表、日期、图片，`doc.command.insert-sdt` | 四种已验证，`customRanges` 依次增加。富文本和图片 ⚠ |
+| 插入 | Link | 可用 | `doc.operation.show-hyper-link-edit-popup`。需要先选中文字，SDK 不支持在光标处直接插入 | 选中 5 个字符后写入 `url: https://example.com` |
+| 插入 | Drawing | 调整 | 改为形状子菜单，`doc.command.menu-insert-shape` | 图片对象数为 1 |
+| 插入 | Chart | 可用 | `doc.operation.open-doc-chart-insert-dialog` | 图表编辑器对话框打开 |
+| 插入 | Equation | 可用 | `docs-latex.operation.open-formula-popup` | LaTeX 输入框打开 |
+| 插入 | Formula | 新增 | `docs-formula.operation.open-editor`，可引用表格或多维表格的数据 | 公式编辑器打开 |
+| 插入 | Horizontal line | 可用 | `HorizontalLineCommand` | 段落数加 1 |
+| 插入 | Break › Column break | 可用 | `docs.operation.insert-column-break`，仅分页格式 | 已写入 |
+| 插入 | Break › Section break（下一页、连续） | 可用 | `docs.operation.insert-section-break`，仅分页格式 | `sectionBreaks` 由 1 增至 3 |
+| 插入 | Break › Page break | 置灰 | SDK 不支持 | |
+| 插入 | Page elements › Header、Footer | 可用 | `doc.command.open-header-footer-panel`，仅分页格式 | `headers` 和 `footers` 各为 1 |
+| 插入 | Page elements › Page number | 置灰 | SDK 不支持 | |
+| 插入 | Table of contents | 可用 | `doc.operation.insert-table-of-contents`。文档里没有标题时 SDK 不插入 | 有一级标题时写入目录 |
+| 插入 | Footnote、Endnote | 可用 | `docs.operation.insert-footnote`、`insert-endnote`，仅分页格式 | `customRanges` 各加 1 |
+| 插入 | Comment | 可用 | `docs.operation.start-add-comment`，需要先选中文字 | 评论「Looks good」写入评论资源 |
+| 插入 | Bookmark | 置灰 | SDK 不支持 | |
+| 插入 | Audio buttons、eSignature、Symbols、Tab | 不出现 | Google 专属或无对应能力 | |
+| 格式 | Text › 粗体、斜体、下划线、删除线、上标、下标 | 可用 | `SetInlineFormat*Command` | 已验证粗体 |
+| 格式 | Paragraph styles | 可用 | `SetParagraphNamedStyleCommand`，普通文本、标题、副标题、标题 1 到 5 | 已验证 |
+| 格式 | Align & indent › 四种对齐 | 可用 | `Align*Command` | 已验证 |
+| 格式 | Align & indent › 增加、减少缩进 | 可用 | `doc.command.change-list-nesting-level`，作用于列表项 | 列表层级 0 → 1 → 0 |
+| 格式 | Line & paragraph spacing | 可用 | `sidebar.operation.doc-paragraph-setting-panel` | 段落设置面板含缩进和间距 |
+| 格式 | Columns › 两栏、三栏 | 可用 | `doc.command.menu-insert-column-group`，仅无页面格式 | ⚠ 只验证了分页格式下置灰 |
+| 格式 | Columns › More options | 可用 | `sidebar.operation.doc-section-setting-panel`，仅分页格式 | ⚠ |
+| 格式 | Bullets & numbering | 可用 | `OrderListCommand`、`BulletListCommand`、`CheckListCommand` | 已验证 |
+| 格式 | Headers & footers | 可用 | 同「Page elements › Header」 | |
+| 格式 | Page orientation | 可用 | 打开页面设置对话框 | |
+| 格式 | Switch to pageless format | 可用 | `SwitchDocModeCommand`。文字随当前格式在「切换到无页面格式」和「切换到分页格式」之间变化 | `documentFlavor` 1 → 2 → 1 |
+| 格式 | Table › 插入行列、删除行列、删除表格 | 可用 | `DocTable*Command` | 已验证 |
+| 格式 | Image | 可用 | `sidebar.operation.doc-image` | 图片编辑面板打开 |
+| 格式 | Clear formatting | 可用 | `ui.command.clear-formatting` | 命令成功 ⚠ 没有读回格式 |
+| 格式 | Page numbers、Borders & lines | 置灰 | SDK 不支持 | |
+| 工具 | Word count | 可用 | 应用实现：按空白分词，中日韩文字每个字算一个词 | 提示「Words: 5 · Characters: 26」 |
+| 工具 | Spelling and grammar、Accessibility | 置灰 | SDK 不支持 | |
+| 工具 | Notification settings | 置灰 | 等服务端 | |
+| 工具 | Compare documents、Citations、Translate document、Voice typing 等 | 不出现 | Google 专属或无对应能力 | |
 
 ## 工具栏
 
-撤消、重做、缩放、段落样式、字体、字号、粗体、斜体、下划线、删除线、文字颜色、突出显示颜色、四种对齐、核对清单、项目符号、编号。顺序与 Google Docs 一致，两种颜色使用 Google 的 10×8 色板。
+顺序与 Google Docs 一致：撤消、重做、打印、格式刷｜缩放｜段落样式｜字体｜字号｜粗体、斜体、下划线、删除线、文字颜色、突出显示颜色｜链接、评论、图片｜四种对齐、行间距和段落间距｜核对清单、项目符号、编号、减少缩进、增加缩进｜清除格式。
 
-与 Google 的差距：格式按钮还不回显光标处的格式，SDK 没有提供读取光标格式的 Facade。打印、格式刷、链接、评论、图片、行间距、缩进增减这些按钮还没有。
+与 Google 的差距：格式按钮还不回显光标处的格式，SDK 没有提供读取光标格式的 Facade。格式刷只确认了命令成功 ⚠。
+
+## 评论说明
+
+评论在没有服务端时保存在文档快照里，只有本机这一位作者，没有通知和 @ 提及的人员列表。服务端阶段接入评论服务后才有多人评论。

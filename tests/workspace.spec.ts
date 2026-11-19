@@ -5,6 +5,16 @@ const navigation = (page: Page, name: string) => page.getByRole("navigation").ge
 const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${name}`, { exact: true });
 const saved = (page: Page) => expect(page.getByRole("status")).toContainText("Saved locally");
 
+/** Runs a menu entry by its visible path, for example `menu(page, "Insert", "Chart", "Column chart")`. */
+async function menu(page: Page, ...path: string[]) {
+  const [top, ...rest] = path;
+  await page.getByRole("menubar").getByRole("menuitem", { name: top, exact: true }).click();
+  // Entries are matched by their label alone: the accessible name of some also carries the shortcut.
+  for (const name of rest) await page.getByRole("menu").locator(".ow-menu-label").getByText(name, { exact: true }).last().click();
+}
+const resource = (snapshot: { data: { resources?: { name: string; data: string }[] } }, name: string) =>
+  snapshot.data.resources?.find((entry) => entry.name === name)?.data ?? "";
+
 async function downloadSnapshot(page: Page) {
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download snapshot" }).click();
@@ -140,4 +150,81 @@ test("adds slides and editable text in a Pro presentation", async ({ page }) => 
   await expect(exit).toBeVisible();
   await exit.click();
   await expect(exit).toHaveCount(0);
+});
+
+test("sorts, filters and charts a spreadsheet through the application menus", async ({ page }) => {
+  await page.goto("/");
+  await navigation(page, "Spreadsheets").click();
+  await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
+  await saved(page);
+  const grid = page.locator(".univer-host canvas").last();
+  await grid.click({ position: { x: 76, y: 35 } });
+  for (const row of [["Name", "Qty"], ["pear", "3"], ["apple", "10"], ["fig", "7"]]) {
+    await page.keyboard.type(row[0]);
+    await page.keyboard.press("Tab");
+    await page.keyboard.type(row[1]);
+    await page.keyboard.press("Enter");
+  }
+  // Select A2:B4, sort it, then put a filter and a chart on the same data.
+  await grid.click({ position: { x: 76, y: 58 } });
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await menu(page, "Data", "Sort range", "Sort range A to Z");
+  await menu(page, "Insert", "Chart", "Column chart");
+  await menu(page, "Data", "Create a filter");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const exported = await downloadSnapshot(page);
+  const cells = exported.data.sheets[exported.data.sheetOrder[0]].cellData;
+  expect([cells[1][0].v, cells[2][0].v, cells[3][0].v]).toEqual(["apple", "fig", "pear"]);
+  expect(resource(exported, "SHEET_CHART_PLUGIN").length).toBeGreaterThan(20);
+  expect(resource(exported, "SHEET_FILTER_PLUGIN").length).toBeGreaterThan(4);
+  await page.getByRole("menubar").getByRole("menuitem", { name: "Data", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Remove filter", exact: true })).toBeVisible();
+});
+
+test("builds a paged document with a table, a code block and a word count", async ({ page }) => {
+  await page.goto("/");
+  await navigation(page, "Documents").click();
+  await page.getByRole("button", { name: /Blank document/ }).click();
+  await saved(page);
+  await page.locator(".univer-host canvas").last().click({ position: { x: 600, y: 200 } });
+  await page.keyboard.type("Launch plan for the workspace");
+  await page.keyboard.press("Enter");
+  await menu(page, "Insert", "Table", "2 × 2");
+  await page.keyboard.press("Control+End");
+  await menu(page, "Insert", "Building blocks", "Code block");
+  await page.keyboard.type("x = 1");
+  await menu(page, "Tools", "Word count");
+  await expect(page.getByText(/Words: \d+ · Characters: \d+/)).toBeVisible();
+  const exported = await downloadSnapshot(page);
+  // New documents have pages, which footnotes, breaks and headers depend on.
+  expect(exported.data.documentStyle.documentFlavor).toBe(1);
+  expect(exported.data.body.tables).toHaveLength(1);
+  expect(exported.data.body.blockRanges).toHaveLength(1);
+  await menu(page, "Insert", "Footnote");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
+  for (const [section, blank, kind] of [["Bases", /Blank base/, "base"], ["Boards", /Blank board/, "board"], ["PDFs", /Blank PDF/, "pdf"]] as const) {
+    await page.goto("/");
+    await navigation(page, section).click();
+    await page.getByRole("button", { name: blank }).click();
+    await saved(page);
+    if (kind === "pdf") {
+      await menu(page, "Insert", "Page");
+      await page.getByRole("button", { name: "Text box", exact: true }).click();
+      await saved(page);
+    }
+    const exported = await downloadSnapshot(page);
+    expect(exported.kind).toBe(kind);
+    await page.reload();
+    await saved(page);
+    const restored = await downloadSnapshot(page);
+    expect(restored.kind).toBe(kind);
+    // The inserted page and text box roughly double the size of an empty PDF snapshot.
+    if (kind === "pdf") expect(JSON.stringify(restored.data).length).toBeGreaterThan(2000);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
 });

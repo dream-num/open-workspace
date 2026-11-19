@@ -2,7 +2,7 @@
 
 Open Workspace 为个人和团队试用者提供一个统一的文件入口，可以整理文件，并用 Univer 打开和编辑文档、表格、演示文稿、多维表格、白板和 PDF。文件首页参考 Google Drive 的管理流程。六款产品各有单品首页和编辑器，菜单与工具栏对照 Google 的同类产品，界面由应用自建。
 
-**当前版本**是浏览器本地单用户版，六款产品都能完成「创建 → 整理 → 编辑 → 保存 → 再次打开」，Docs、Sheets、Slides 另有模板。**后续分三步交付**：自建界面层，并按 Google 菜单补齐已有的三款编辑器；接入 Base、Board、PDF；用 Univer Server SDK 提供账号、跨设备文件、协作、评论、版本历史与文件转换。
+**当前版本**是浏览器本地单用户版，六款产品都能完成「创建 → 整理 → 编辑 → 保存 → 再次打开」，Docs、Sheets、Slides 另有模板。Univer 1.5.2 里不依赖服务端的能力已全部装配，菜单对照见 [docs/menus](menus)。**还剩一步**：用 Univer Server SDK 提供账号、跨设备文件、协作、多人评论、版本历史与文件转换。
 
 ## 1. 产品需求
 
@@ -54,14 +54,14 @@ Open Workspace 为个人和团队试用者提供一个统一的文件入口，�
 
 六款编辑器共用标题栏（返回、文件名、星标、保存状态）、菜单栏和工具栏。撤销重做、缩放和下载沿用现有实现。格式命令作用于当前选区，控件反映当前内容状态，动作不可用时说明原因。
 
-| 产品 | 当前已实现 | 交付目标 |
+| 产品 | 当前已实现 | 还没有的 |
 | --- | --- | --- |
-| **Sheets** | 单元格编辑和公式计算、公式栏、工作表标签。工具栏有字体、字号、粗体、斜体、下划线、文字颜色、对齐和数字格式 | 按 Google Sheets 菜单组织入口。已确认 SDK 有接口的先做：填充色、边框、换行、垂直对齐、选区格式回显。其余逐项按 **1.6** 判定 |
-| **Docs** | 文档输入与模板、段落样式、字体、字号、粗体、斜体、下划线和文字颜色 | 按 Google Docs 菜单组织入口。已确认有命令的先做：四种对齐、项目符号、编号和任务列表。链接需要新增文档超链接插件。验证光标、跨段选区、中文输入和工具栏之间的焦点行为 |
-| **Slides** | 模板、缩略图、新增幻灯片、文本框、形状和放映 | 按 Google Slides 菜单组织入口。已确认有接口的先做：8 种预置版式、插入图片、形状和 SmartArt、文本格式。放映、页面和对象三个上下文各自显示合适的操作 |
-| **Base** | 新建、编辑、保存和再次打开。表、视图、字段、筛选、分组、排序使用 SDK 的 Base 界面 | 新建和打开多维表格。表、字段、记录和视图的编辑使用 SDK 的 Base 界面。应用提供标题栏、文件菜单和首页 |
-| **Board** | 新建、编辑、保存和再次打开。画布工具条使用 SDK 的 Board 界面 | 新建和打开白板。画布工具使用 SDK 的 Board 界面，包含形状与文本、思维导图、表格、图表和手写。应用提供标题栏、文件菜单和首页 |
-| **PDF** | 新建空白 PDF，使用应用的菜单栏和工具栏插入文本框、段落、列表、表格、分隔线、图片和页面。上传的 PDF 仍按原始文件管理 | 新建空白 PDF 并插入文本框和图片。打开已有 PDF 文件需要服务端转换，随 **3.3** 交付 |
+| **Sheets** | 单元格编辑和公式、排序、过滤器、数据验证、条件格式、查找替换、链接、图片、评论、备注、表格、图表、数据透视表、迷你图、行列分组、形状、切片器、保护范围、命名范围、交替颜色、打印、CSV 和 TSV 下载 | Excel 导入导出等服务端。边框线型。详见 [对照表](menus/sheets.md) |
+| **Docs** | 分页和无页面两种格式、段落样式、列表、表格、图片、链接、形状、图表、LaTeX 公式、计算公式、高亮块、代码块、引用、内容控件、目录、脚注和尾注、分隔符、页眉页脚、页面设置、评论、查找替换、字数统计、打印 | Word 导入导出等服务端。工具栏不回显光标处格式。详见 [对照表](menus/docs.md) |
+| **Slides** | 版式、文本框、形状、图片、表格、图表、主题、背景、切换效果、演讲者备注、评论、对象对齐分布旋转翻转和层级、复制和删除页面（可撤消）、放映、打印 | PowerPoint 导入导出等服务端。演示者视图、SmartArt、行间距。详见 [对照表](menus/slides.md) |
+| **Base** | SDK 的 Base 界面：表、视图、字段、筛选、分组、排序、仪表盘。应用提供标题栏、菜单、评论和水印入口 | 导入导出、版本历史等服务端。SDK 没有打印 |
+| **Board** | SDK 的 Board 界面：形状与文本、思维导图、表格、图表、手写。应用提供标题栏、菜单、评论、PNG 和 JPEG 导出、打印 | 版本历史等服务端。素材库需要应用提供素材 |
+| **PDF** | 新建空白 PDF，插入文本框、段落、列表、表格、分隔线、图片和页面，批注工具（突出显示、下划线、删除线、手绘），属性面板，缩放，打印。详见 [对照表](menus/pdf.md) | 打开已有 PDF 需要服务端转换。SDK 没有评论和版本历史 |
 
 ### 1.6 菜单对照规则
 
@@ -78,7 +78,9 @@ Open Workspace 为个人和团队试用者提供一个统一的文件入口，�
 | Docs | 文件、编辑、查看、插入、格式、工具、帮助 |
 | Sheets | 文件、编辑、查看、插入、格式、数据、工具、帮助 |
 | Slides | 文件、编辑、查看、插入、格式、幻灯片、排列、工具、帮助 |
-| Base、Board、PDF | 文件、编辑、查看、帮助，其余操作留在 SDK 自带的产品工具条里 |
+| PDF | 文件、编辑、查看、插入、排列、工具、帮助 |
+| Base | 文件、编辑、查看、帮助，其余操作留在 SDK 自带的界面里 |
+| Board | 文件、编辑、查看、插入、帮助，其余操作留在 SDK 自带的画布工具条里 |
 
 判定「可用」的依据是安装包的类型声明和运行时的命令注册结果，不凭记忆。一个 Facade 方法存在不代表功能插件已注册，对照表里要同时记录命令 ID 和所需插件。
 
@@ -115,24 +117,30 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
 | [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、中英文文案 |
 | [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
-| [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | SDK 装配、按产品打开与保存。各自的菜单与工具栏定义在同名的 `.menus.ts` 文件中 |
+| [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | 按产品打开与保存。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
+| [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化 |
 | [模板](../src/templates.ts) 和 [现有样式](../src/styles.css) | 模板数据、示例目录、应用视觉样式 |
 
 ### 2.2 Univer 1.5.2 集成
 
 `@univerjs/*` 与 `@univerjs-pro/*` 固定同一个精确版本 **1.5.2**，独立发版的包（如 `@univerjs/icons`）随依赖解析。装配方式照搬 [`all-unit` 示例](https://github.com/dream-num/univer-collaboration-examples/tree/52d0b5b/examples/all-unit)，它与本项目同为 1.5.2，覆盖全部六种 Unit。
 
-| 产品 | 装配方式 | 当前安装情况 |
+| 产品 | 装配方式 | 已注册的能力 |
 | --- | --- | --- |
-| Sheets | 保留现有 `UniverSheetsCorePreset`，启用公式栏，关闭 SDK 工具栏 | 已安装 |
-| Docs | 保留现有 `UniverDocsCorePreset`，关闭 SDK 头部、工具栏和页脚 | 已安装。链接需要新增 `@univerjs/preset-docs-hyper-link` |
-| Slides | 插件模式，License、UI、渲染、Docs、Drawing、Slides | 已安装 |
-| Base | 插件模式，`bases`、`bases-ui`、`bases-dashboard-ui`、Pro 公式引擎、RPC 主线程与 Worker | 已安装并接入 |
-| Board | 插件模式，`boards`、`boards-ui`，以及思维导图、表格、图表、手写、公式插件 | 已安装并接入 |
-| PDF | 插件模式，`pdfs`、`pdfs-editor`、`pdfs-ui`。`pdfs-editor` 依赖协作核心插件，需先注册 | 已安装并接入 |
+| Sheets | preset 模式。核心 preset 启用公式栏、关闭 SDK 工具栏，再加 10 个功能 preset 和 Pro 的 Advanced preset | 绘图、条件格式、过滤、链接、数据验证、查找替换、备注、排序、表格、评论；Pro：透视表、切片器、打印、图表、透视图、分组、形状、迷你图。另注册十字高亮和水印插件 |
+| Docs | preset 模式。核心 preset 关闭 SDK 头部、工具栏和页脚，再加绘图、链接、评论 preset 和 Pro 的 Advanced preset | Pro preset：打印、脚注尾注、计算公式。另注册查找替换、目录、分栏、高亮块、图表、代码块、LaTeX、列表、引用、内容控件、形状、表格、水印插件 |
+| Slides | 插件模式 | 图表、表格、评论、打印、水印 |
+| Base | 插件模式，Pro 公式引擎、RPC 主线程与 Worker | 仪表盘、评论、水印 |
+| Board | 插件模式 | 思维导图、表格、图表、手写、LaTeX、评论、打印和图片导出 |
+| PDF | 插件模式。`pdfs-editor` 依赖协作核心插件，需先注册 | 编辑、打印 |
+
+Advanced preset 会同时注册 Office 转换的客户端插件，没有服务端时它不发请求。依赖服务端的客户端包（协作、版本历史、各产品的转换客户端、评论数据源）已经安装，在服务端阶段注册。完整清单以 [package.json](../package.json) 为准。
 
 - **插件模式的四件事相互独立。** 插件注册、`/facade` 副作用导入、样式和语言包要分别到位。`UniverLicensePlugin` 在所有 Pro 插件之前注册。
-- **新产品用插件模式。** 现有 Sheets、Docs 的 preset 装配保持不变，同一个插件不重复注册。
+- **Sheets 和 Docs 用 preset，其余用插件模式。** 没有 preset 的插件通过 `createUniver` 的 `plugins` 选项追加，同一个插件不重复注册。
+- **命令按 ID 引用。** 功能插件的许多命令没有从包里导出，菜单用命令 ID 调用，并在运行时确认已注册。
+- **命令注册有先后。** 不少功能插件在编辑器渲染完成或进入稳定阶段后才注册命令，菜单在每个生命周期阶段重新生成一次，否则这些条目会被误判为不可用。
+- **新文档默认分页。** SDK 新建文档的默认值是无页面格式，应用改用分页格式的空白快照，与 Google Docs 一致。
 - **空白内容。** Base、Board、PDF、Slides 的空白快照分别来自 `getBasesEmptySnapshot`、`getBoardsEmptySnapshot`、`getPdfsEmptySnapshot`、`getSlidesEmptySnapshot`。
 - **资料优先级。** 安装包的类型声明，其次 docs.univer.ai，其次示例仓库 `main`，最后是各包 README。早于当前发布线的资料只作迁移参考。
 
@@ -150,6 +158,8 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 | 快捷键 | `IShortcutService` | 只注册应用外壳的操作。编辑快捷键仍由 SDK 处理 |
 | 图标 | 图标注册 | 应用按钮使用 `lucide-react` |
 | 语言 | 语言包与 `setLocale` | 应用文案提供 en-US 和 zh-CN 两套，切换时同步切换 SDK 语言。默认跟随浏览器语言，无法识别时用英文，选择保存在浏览器中。SDK 的中文语言包随编辑器按需加载 |
+
+菜单条目的定义见 [menu.ts](../src/ui/menu.ts)。除了名称、快捷键和执行函数，条目还可以声明两种随状态变化的行为：`labelFor` 让文字跟随状态（「创建过滤器」与「移除过滤器」），`blocked` 让条目在当前状态下置灰并说明原因（无页面格式下的脚注）。
 
 界面层目前用带 `ow-` 前缀的普通 CSS 和 CSS 变量实现，见 [ui.css](../src/ui/ui.css)，不依赖 Tailwind。安装 Tailwind CSS v4 后再决定是否迁移，迁移时只加载 `theme` 和 `utilities`，省略 Preflight 全局重置。Univer 的类名带 `univer-` 前缀、变量带 `--univer-tw-` 前缀，不会与应用侧撞名。[Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight)
 
@@ -169,7 +179,7 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 
 | 存储 | 键 | 内容 |
 | --- | --- | --- |
-| IndexedDB `files` | 文件 ID | 类型、名称、父目录 ID、创建及修改时间、最近打开时间、星标、回收站时间、模板、轻量预览与上传件元信息 |
+| IndexedDB `files` | 文件 ID | 类型、名称、父目录 ID、创建及修改时间、最近打开时间、星标、回收站时间、模板、水印文字、轻量预览与上传件元信息 |
 | IndexedDB `content` | 同一文件 ID | 六款产品保存各自的 SDK 快照。上传文件保存原始 Blob |
 | localStorage | 用户界面偏好键 | 当前文件列表的网格或列表偏好 |
 
@@ -202,7 +212,7 @@ Transport (HTTP/WS) -> Endpoint (协议、会话、房间) -> Service (生命周
 | 转换 | SDK | Exchange Service 与 `exchange-node`。PDF 转换需要显式导入 `@univerjs-pro/exchange-node/pdf` 并安装对应的原生绑定 |
 | 评论与版本历史 | SDK | 各自独立的 Service、Endpoint 和适配器，读写权限要单独配置 |
 
-各产品在服务端阶段能拿到的能力不同，界面按此决定入口显示还是置灰。
+各产品在服务端阶段能拿到的能力不同，界面按此决定入口显示还是置灰。其中评论和打印不依赖服务端，本地版已经可用：评论保存在文件快照里，只有本机一位作者，多人评论、通知和 @ 提及要等评论服务。
 
 | 能力 | Sheets | Docs | Slides | Base | Board | PDF |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -220,7 +230,7 @@ Transport (HTTP/WS) -> Endpoint (协议、会话、房间) -> Service (生命周
 
 ## 4. 授权
 
-Slides、Base、Board、PDF 属于 Univer Pro。没有授权时功能仍可运行，界面带水印，部分操作受限。本项目在本地开发时沿用 [univer-workspace](https://github.com/dream-num/univer-workspace/tree/5b1641b) 内置的运行时开发授权。
+Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册了 Pro 的 Advanced preset，所以六款编辑器都需要授权。没有授权时功能仍可运行，界面带水印，部分操作受限。本项目在本地开发时沿用 [univer-workspace](https://github.com/dream-num/univer-workspace/tree/5b1641b) 内置的运行时开发授权。
 
 | 项目 | 现状 |
 | --- | --- |
@@ -253,7 +263,7 @@ Slides、Base、Board、PDF 属于 Univer Pro。没有授权时功能仍可运�
 | 导入导出（服务端阶段） | 上传 `.xlsx`、`.docx`、`.pptx`、`.pdf` 并转换为在线文件，内容可编辑。导出后用对应工具打开 |
 | 视觉和无障碍 | 在桌面和窄屏核对导航与菜单。用键盘完成打开文件、切换工具、选择菜单和关闭弹窗。按钮名称、焦点和选中状态清楚 |
 | 语言切换 | 在中文和英文之间切换，工作区、菜单栏、工具栏和 SDK 自带界面同步变化，刷新后保持所选语言 |
-| 授权 | 通过 `localhost` 打开四款 Pro 编辑器，画面无水印 |
+| 授权 | 通过 `localhost` 打开六款编辑器，画面无水印 |
 
 ### 5.2 验收方式
 
@@ -268,52 +278,36 @@ Slides、Base、Board、PDF 属于 Univer Pro。没有授权时功能仍可运�
 | 两个独立的浏览器上下文 | 验证协作同步和权限 |
 
 - **输入法的边界。** 合成事件能覆盖输入结果，覆盖不了真实输入法的候选窗位置和手感，这一项保留为人工抽查。
-- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行现有 4 条 Chrome 测试，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
+- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 7 条 Chrome 测试，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
+- **构建内存。** 六款编辑器全量装配后，生产构建的内存峰值约 5 GB，超过 Node 默认的堆上限，构建脚本因此指定了 `--max-old-space-size=8192`。
+- **2026-11-19 的结果。** 在 Linux 上用未注入授权的生产构建运行，7 条测试全部通过。菜单逐项验证用的是同一环境的开发服务，结果记在各产品的对照表里。带授权的画面和真实剪贴板、系统打印对话框要在本机浏览器里复查。
 - **真实依赖。** 逐项验收使用真实 SDK 与编辑器。测试替身仅用于网络、时间、文件系统或不可用的原生平台边界。
 
 ### 5.3 性能预算
 
 以下为建议值，确认后作为回归门槛。基线取自现有生产构建。
 
-| 指标 | 当前 | 预算 |
+| 指标 | 当前（2026-11-19，全量装配后） | 预算 |
 | --- | --- | --- |
-| 首页入口脚本（gzip） | 73 KB | 不超过 100 KB |
+| 首页入口脚本（gzip） | 80 KB | 不超过 100 KB |
 | 进入文件列表时加载的编辑器模块 | 0 | 保持 0，编辑器与语言包随文件打开按需加载 |
-| Slides 模块（gzip） | 2.6 MB | 增幅不超过 10% |
-| Base、Board、PDF 模块 | 未接入 | 各自独立分块，互不拖累，接入时记录基线 |
+| 编辑器公共模块（gzip） | 2.9 MB，打开任一编辑器时加载 | 待定。这个模块混入了不是每款产品都需要的代码，拆分后再定预算 |
+| 各产品自己的模块（gzip） | Sheets 466 KB、Docs 311 KB、Slides 50 KB、Base 59 KB、Board 435 KB、PDF 213 KB | 各自独立分块，互不拖累 |
 | 首次可编辑时间 | 未记录 | 六款产品各记录一次冷启动基线，后续回归不超过 20% |
 
 ## 6. 实施顺序
 
-| 步骤 | 工作内容 | 完成条件 |
+| 步骤 | 工作内容 | 状态 |
 | --- | --- | --- |
-| 0. 准备 | 安装新增依赖，接入开发授权，启动开发服务 | 四款 Pro 编辑器在 `localhost` 无水印，类型检查通过 |
-| 1. 界面层 | 实现 **2.3** 的工作台、菜单、工具栏和浮层。先在 Sheets 上跑通，再用于 Docs 和 Slides | 三款编辑器使用同一套外壳，旧工具栏移除，现有 4 条测试通过 |
-| 2. 菜单对照 | 为 Docs、Sheets、Slides 填写菜单对照表并逐项实现 | 对照表中每一项都有判定和验收结果，可用项可撤销、重开后保留 |
-| 3. 新产品 | 接入 Base、Board、PDF 的本地编辑、单品首页和文件类型 | 六款产品都能完成创建、编辑、保存、再次打开 |
-| 4. 服务端 | 按 **3.3** 实现身份、产品库、协作、文件、转换、评论和版本历史，前端切换到服务端数据 | 协作、权限、导入导出三组验收场景通过，本地数据可迁移 |
-| 5. 验收 | 按 **5.2** 走完全部场景，核对性能预算，同步 README | 关键场景通过，产品范围与已知限制写入 README |
+| 0. 准备 | 安装依赖，接入开发授权，启动开发服务 | 完成 |
+| 1. 界面层 | 实现 **2.3** 的工作台、菜单、工具栏和浮层 | 完成 |
+| 2. 菜单对照 | 为六款产品填写菜单对照表并逐项实现 | 完成，未验证的条目在对照表里标了 ⚠ |
+| 3. 新产品 | 接入 Base、Board、PDF 的本地编辑、单品首页和文件类型 | 完成 |
+| 3a. 全量能力 | 装配 Univer 1.5.2 里不依赖服务端的全部插件 | 完成 |
+| 4. 服务端 | 按 **3.3** 实现身份、产品库、协作、文件、转换、评论和版本历史，前端切换到服务端数据 | 未开始。客户端包已安装 |
+| 5. 验收 | 按 **5.2** 走完全部场景，核对性能预算，同步 README | 本地部分已做，带授权的复查和服务端场景未做 |
 
-步骤 0 需要的依赖，版本与 `all-unit` 示例一致：
-
-```sh
-pnpm add -E @univerjs/themes@1.5.2 @univerjs/protocol@1.5.2 @univerjs/rpc@1.5.2 \
-  @univerjs/engine-formula@1.5.2 @univerjs/preset-docs-hyper-link@1.5.2 \
-  @univerjs-pro/collaboration@1.5.2 @univerjs-pro/engine-formula@1.5.2 \
-  @univerjs-pro/engine-chart@1.5.2 @univerjs-pro/chart-ui@1.5.2 @univerjs-pro/shape-editor-ui@1.5.2 \
-  @univerjs-pro/bases@1.5.2 @univerjs-pro/bases-ui@1.5.2 \
-  @univerjs-pro/bases-dashboard@1.5.2 @univerjs-pro/bases-dashboard-ui@1.5.2 \
-  @univerjs-pro/boards@1.5.2 @univerjs-pro/boards-ui@1.5.2 \
-  @univerjs-pro/boards-mind@1.5.2 @univerjs-pro/boards-mind-ui@1.5.2 \
-  @univerjs-pro/boards-table@1.5.2 @univerjs-pro/boards-table-ui@1.5.2 \
-  @univerjs-pro/boards-chart@1.5.2 @univerjs-pro/boards-chart-ui@1.5.2 \
-  @univerjs-pro/ink@1.5.2 @univerjs-pro/ink-ui@1.5.2 \
-  @univerjs-pro/docs-latex@1.5.2 @univerjs-pro/docs-latex-ui@1.5.2 \
-  @univerjs-pro/pdfs@1.5.2 @univerjs-pro/pdfs-editor@1.5.2 @univerjs-pro/pdfs-ui@1.5.2
-pnpm add -D tailwindcss @tailwindcss/vite
-```
-
-安装后检查 lockfile 中每个发布组只有一个版本。服务端依赖在步骤 4 开始时另行安装。
+依赖清单以 [package.json](../package.json) 为准，全部 `@univerjs/*` 和 `@univerjs-pro/*` 固定在 1.5.2。改动依赖后运行 `pnpm install`。服务端依赖在步骤 4 开始时另行安装。
 
 ## 7. 待确认与已知限制
 
@@ -321,8 +315,12 @@ pnpm add -D tailwindcss @tailwindcss/vite
 | --- | --- |
 | 本地源码参考 | 使用 `~/Documents/GitHub/univer-pro`（dev 分支，2026-11-11，包版本标为 1.4.0），包含全部六款产品。`~/repos` 下的 0.6.x 检出不作参考。源码与安装包不一致时以安装包的类型声明为准 |
 | Base、Board、PDF 脱离协作运行 | 已验证。三款产品只注册协作核心插件、不接协作客户端，可以在本地新建、编辑和保存 |
-| 打开已有 PDF | 依赖服务端转换，步骤 3 只交付空白 PDF 的编辑 |
-| Board 导入导出、PDF 评论与版本历史 | SDK 未提供，对应入口置灰 |
+| 打开已有 PDF | 依赖服务端转换，现在只能编辑新建的空白 PDF |
+| Board 的 Office 导入导出、PDF 评论与版本历史、Base 打印 | SDK 未提供 |
+| Docs 的两种格式 | 脚注、尾注、分隔符、页眉页脚只在分页格式下可用，分栏块只在无页面格式下可用。新文档默认分页，此前建的文档保持无页面格式，可在「格式」菜单切换 |
+| Slides 演示者视图 | SDK 在第二个窗口打开观众视图，这个窗口的页面要由应用提供，还没有做 |
+| Board 素材库 | 插件已安装，需要应用提供素材包，没有接入 |
+| 公共模块偏大 | 见 **5.3**，待拆分 |
 | 服务端授权校验 | 两份资料说法不一致，以安装的包为准，见 **4** |
 | 右键菜单 | 先沿用 SDK 的右键菜单，是否按 Google 重做在步骤 2 完成后评估 |
 | 多窗口同时编辑同一文件 | 本地版以最后提交为准，不提示冲突。服务端阶段由协作解决 |

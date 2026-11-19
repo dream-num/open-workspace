@@ -5,7 +5,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { setLocale, useLocale, useT } from "../i18n";
 import { Cover } from "../covers";
 import { ancestry, formatActivity, isContainer, isTrashed, kinds, officeKinds, type OfficeKind, type WorkspaceFile } from "../model";
-import { errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon } from "../shell";
+import { errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, updateFile } from "../storage";
 import { templates } from "../templates";
 import { Dialog, HelpDialog, SettingsDialog } from "./dialogs";
@@ -187,7 +187,7 @@ export function ProductHome({ kind, files }: { kind: OfficeKind; files: Workspac
           </div>
           <div className={`ph-template-row ${gallery ? "expanded" : ""}`}>
             <button type="button" className="ph-template" onClick={() => void create()}>
-              <span className="ph-template-preview ph-template-blank"><svg viewBox="0 0 72 72" aria-hidden><path d="M31 12h10v19h19v10H41v19H31V41H12V31h19z"/></svg></span>
+              <span className="ph-template-preview ph-template-blank"><NewMark size={72}/></span>
               <span className="ph-template-caption"><strong>{phrase(t, "Blank", label)}</strong></span>
             </button>
             {productTemplates.map((template) => <button type="button" className="ph-template" key={template.id} onClick={() => void create(template.id)}>

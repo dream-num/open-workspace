@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download, EllipsisVertical,
   ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban, FolderPlus, FolderUp, Grip, HardDrive, House, Info, LayoutGrid, List,
-  Menu as MenuIcon, Pencil, Plus, RotateCcw, Search, Settings, Star, Trash2, X } from "lucide-react";
+  Menu as MenuIcon, Pencil, RotateCcw, Search, Settings, Star, Trash2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Cover } from "../covers";
@@ -11,7 +11,7 @@ import { useLocale, useT } from "../i18n";
 import { ancestry, formatBytes, formatWhen, isContainer, isOffice, isTrashed, kinds, officeKinds, type OfficeKind,
   type WorkspaceFile } from "../model";
 import { serverStatus } from "../server";
-import { download, errorText, FileDialog, filePath, format, ProductIcon, type Action } from "../shell";
+import { download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "../shell";
 import { createFile, createFromUpload, deleteFile, duplicateFile, readContent, updateFile } from "../storage";
 import { convertsOnUpload, editorsFor, extension, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "./files";
 import "./drive.css";
@@ -637,7 +637,7 @@ export function Drive({ route, files }: { route: string; files: WorkspaceFile[] 
       <button type="button" className="dr-new" aria-haspopup="menu" aria-label={t("New")} onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         setMenu({ x: box.left, y: box.top - 1, entries: newEntries(), label: t("New"), wide: true });
-      }}><Plus size={24}/><span>{t("New")}</span></button>
+      }}><NewMark size={24}/><span>{t("New")}</span></button>
       <nav aria-label={t("Drive")}>
         {navigation.map((group, index) => <div key={index} className="dr-nav-group">
           {group.map(({ page: target, icon: Icon }) => {

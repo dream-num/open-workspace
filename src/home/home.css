@@ -84,7 +84,7 @@
 .ph-template-preview { display: block; flex: 0 0 auto; height: var(--ph-preview); margin-bottom: 10px; border: 1px solid var(--ph-line); border-radius: 4px; background: #fff; overflow: hidden; }
 .ph-template:hover .ph-template-preview, .ph-template:focus-visible .ph-template-preview { border-color: var(--ph-hover-line); }
 .ph-template-blank { display: grid; place-items: center; }
-.ph-template-blank svg { width: 72px; height: 72px; fill: var(--product); }
+.ph-template-blank svg { width: 72px; height: 72px; }
 .ph-doc { --product: #4285f4; } .ph-smartdoc { --product: #129eaf; } .ph-sheet { --product: #0f9d58; } .ph-slide { --product: #f4b400; }
 .ph-base { --product: #9334e6; } .ph-board { --product: #e8710a; } .ph-pdf { --product: #d93025; }
 .ph-template-caption { display: block; margin: 0 4px; font-size: 14px; line-height: 19px; }

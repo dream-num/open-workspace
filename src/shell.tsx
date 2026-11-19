@@ -34,6 +34,16 @@ export const filePath = (file: WorkspaceFile) =>
   `#/${file.kind === "folder" ? "folder" : file.kind === "project" ? "project" : "file"}/${file.id}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** The "new" plus of this workspace: four capsules around an open center, in the colors of the Univer mark. */
+export function NewMark({ size }: { size: number }) {
+  return <svg className="new-mark" width={size} height={size} viewBox="0 0 72 72" aria-hidden>
+    <rect x="31" y="11" width="10" height="22" rx="5" fill="#0492ED"/>
+    <rect x="39" y="31" width="22" height="10" rx="5" fill="#00B197"/>
+    <rect x="31" y="39" width="10" height="22" rx="5" fill="#0B00D0"/>
+    <rect x="11" y="31" width="22" height="10" rx="5" fill="#029DCE"/>
+  </svg>;
+}
+
 /** Drive's own mark: a folder in a blue-to-violet blend with a cloud on its front. Drawn for this application. */
 function DriveMark({ size }: { size: number }) {
   return <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden>

@@ -45,8 +45,23 @@ export function commandRun<S extends EditorSession>(session: S, command: Command
   return session.commands.has(target) ? () => session.commands.execute(target, params) : undefined;
 }
 
+/**
+ * A Download entry the workspace server converts. It is disabled while the server is not running, and when the
+ * product's exchange client has no such format.
+ */
+export function exportEntry<S extends EditorSession>(label: string, extension: string): MenuAction<Context<S>> {
+  return {
+    id: `file.download.${extension}`, label, run: ({ app }) => app.exportAs(extension),
+    blocked: ({ session, server }) => !session.exchange?.exports[extension] ? "unsupported" : server ? false : "offline",
+  };
+}
+
+/** A Download entry for a format Google offers and the Univer SDK cannot write. */
+export const noExport = <S extends EditorSession>(label: string, extension: string) =>
+  unavailable<Context<S>>(`file.download.${extension}`, label, "unsupported");
+
 export interface FileMenuOptions<S extends EditorSession> {
-  /** Download formats listed after the Univer snapshot. */
+  /** Download formats in the order of the reference product; the Univer snapshot follows them. */
   downloads?: MenuEntry<Context<S>>[];
   /** Product entries placed above Print, such as page setup. */
   extras?: MenuEntry<Context<S>>[];
@@ -60,13 +75,15 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       { id: "file.new", label: "New", children: officeKinds.map((kind) => (
         { id: `file.new.${kind}`, label: kinds[kind].label, run: ({ app }) => app.newFile(kind) })) },
       { id: "file.open", label: "Open", shortcut: "Mod+O", run: ({ app }) => app.openFiles() },
-      unavailable("file.import", "Import", "server"),
+      { id: "file.import", label: "Import", run: ({ app }) => app.importFile(),
+        blocked: ({ session, server }) => !session.exchange?.importFile ? "unsupported" : server ? false : "offline" },
       { id: "file.copy", label: "Make a copy", run: ({ app }) => app.makeCopy() },
       "separator",
       unavailable("file.share", "Share", "server"),
       { id: "file.download", label: "Download", children: [
-        { id: "file.download.snapshot", label: "Univer snapshot (.univer.json)", run: ({ app }) => app.download() },
         ...downloads,
+        ...(downloads.length ? ["separator" as const] : []),
+        { id: "file.download.snapshot", label: "Univer snapshot (.univer.json)", run: ({ app }) => app.download() },
       ] },
       "separator",
       { id: "file.rename", label: "Rename", run: ({ app }) => app.rename() },

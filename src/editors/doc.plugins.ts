@@ -63,13 +63,13 @@ import "@univerjs/ui/facade";
 
 // Every Docs capability Univer 1.5.2 ships that runs without a server. The presets come first, in the order
 // of the Univer `all-unit` example; the Pro block plugins that have no preset follow, each runtime before its UI.
-// The Pro preset also registers the Office exchange client; it stays idle until the server stage gives it an endpoint.
+// The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
 export const docPresets = (container: HTMLElement) => [
   UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false }),
   UniverDocsDrawingPreset(),
   UniverDocsHyperLinkPreset(),
-  UniverDocsAdvancedPreset({ license: import.meta.env.VITE_UNIVER_LICENSE }),
+  UniverDocsAdvancedPreset({ license: import.meta.env.VITE_UNIVER_LICENSE, universerEndpoint: window.location.origin }),
   UniverDocsThreadCommentPreset(),
 ];
 

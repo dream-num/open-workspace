@@ -2,6 +2,7 @@ import {
   DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
 import { SetDocZoomRatioCommand } from "@univerjs/docs-ui";
+import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { templateById } from "../templates";
 import { commandBridge, univerLocale, watermarkControl } from "./commands";
@@ -49,6 +50,12 @@ export const mount: MountEditor<DocSession> = async (container, file, data, { lo
     return {
       api: univerAPI, document, commands: commandBridge(univer),
       save: () => document.save(), dispose: () => univer.dispose(),
+      exchange: {
+        imports: ["docx", "doc"],
+        // A Word file has pages, so it is imported in the paged format rather than the SDK's pageless default.
+        importFile: (source) => univerAPI.importDocToSnapshotAsync(source, { docType: ExchangeDocType.TRADITIONAL }),
+        exports: { docx: () => univerAPI.exportDocBySnapshotAsync(document.save()) },
+      },
       preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").split("\n")
         .map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n"),
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),

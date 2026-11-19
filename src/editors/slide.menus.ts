@@ -10,7 +10,7 @@ import type { ToolEntry } from "../ui/Toolbar";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {
-  commandEntry, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
+  commandEntry, exportEntry, noExport, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
   watermarkMenu, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 import { SlidePageLayoutTypeEnum, type PageEdge, type SlideSession, type TextFormat } from "./slide";
@@ -71,13 +71,21 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
   const command = (id: string, label: string, target: CommandRef, extra?: Parameters<typeof commandEntry<SlideSession>>[4]) =>
     commandEntry(session, id, label, target, extra);
 
+  const print = commandRun(session, commands.print, { unitId: session.api.getActivePresentation()?.getId() });
   return [
     fileMenu<SlideSession>({
+      // The list and its order are Google Slides' File › Download.
       downloads: [
-        unavailable("file.download.pptx", "Microsoft PowerPoint (.pptx)", "server"),
-        unavailable("file.download.pdf", "PDF (.pdf)", "server"),
+        exportEntry("Microsoft PowerPoint (.pptx)", "pptx"),
+        noExport("ODP Document (.odp)", "odp"),
+        // The SDK writes a PDF through the print dialog, where the browser saves the slides as a file.
+        { id: "file.download.pdf", label: "PDF Document (.pdf)", reason: "unsupported", run: print },
+        { id: "file.download.txt", label: "Plain Text (.txt)", run: ({ app }) => app.saveAs(new Blob([session.text()], { type: "text/plain" }), "txt") },
+        noExport("JPEG image (.jpg, current slide)", "jpg"),
+        noExport("PNG image (.png, current slide)", "png"),
+        noExport("Scalable Vector Graphics (.svg, current slide)", "svg"),
       ],
-      print: commandRun(session, commands.print, { unitId: session.api.getActivePresentation()?.getId() }),
+      print,
     }),
     { id: "edit", label: "Edit", entries: [
       ...undoRedo<SlideSession>(),

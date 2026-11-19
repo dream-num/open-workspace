@@ -37,6 +37,18 @@ export interface EditorSession {
   selectionFormat?: () => SelectionFormat;
   /** Shows a text watermark over the canvas, or removes it. Absent without the watermark plugin. */
   watermark?: (text: string | undefined) => unknown;
+  /** Office and PDF conversion through the workspace server. Absent when the product has no exchange client. */
+  exchange?: Exchange;
+}
+
+/** One product's conversions. Each call is a task on the server; a failed task resolves to `undefined`. */
+export interface Exchange {
+  /** File extensions the product imports, without the dot. */
+  imports: string[];
+  /** Converts a file into a snapshot that can be stored as a new file of this product. */
+  importFile?: (file: File) => Promise<unknown>;
+  /** Converts the open file. Keys are the extensions the product exports. */
+  exports: Record<string, () => Promise<Blob | undefined>>;
 }
 
 export interface MountOptions {
@@ -61,6 +73,10 @@ export interface AppActions {
   saveAs(content: Blob, extension: string): unknown;
   /** Sets or clears the file's watermark and remembers it with the file. */
   watermark(text: string | undefined): unknown;
+  /** Lets the person pick an Office or PDF file and opens it as a new file of this product. */
+  importFile(): unknown;
+  /** Converts the open file on the server and downloads the result. */
+  exportAs(extension: string): unknown;
 }
 
 /** Passed to every menu and toolbar entry when it runs or reports its state. */
@@ -72,6 +88,8 @@ export interface EditorContext<S extends EditorSession = EditorSession> {
   zoom: number;
   /** Computed once per render from `session.selectionFormat`. */
   format: SelectionFormat;
+  /** Whether the workspace server answered; import and export need it. */
+  server: boolean;
   app: AppActions;
 }
 

@@ -1,16 +1,27 @@
 import { mergeLocales, Univer, type ILocales } from "@univerjs/core";
 import { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
+import { UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
 import { UniverDrawingPlugin } from "@univerjs/drawing";
 import { UniverRenderEnginePlugin } from "@univerjs/engine-render";
 import "@univerjs/design/lib/index.css";
 import "@univerjs/ui/lib/index.css";
+import "@univerjs-pro/exchange-client/facade";
 import type { Locale } from "../i18n";
+import { exchangeEndpoints } from "../server";
 import { univerLocale } from "./commands";
 import { googleTheme } from "./theme";
 
 type LocalePack = { default: ILocales[string] };
+
+/**
+ * The shared half of Office import and export in plugin mode; each product adds its own exchange client after it.
+ * The routes are the workspace server's, so nothing happens until an import or export is asked for.
+ */
+export function registerExchangeClient(univer: Univer) {
+  univer.registerPlugin(UniverExchangeClientPlugin, exchangeEndpoints());
+}
 
 /**
  * Creates the Univer instance every Pro product (Base, Board, PDF) starts from, in plugin mode.
@@ -28,5 +39,6 @@ export async function createProUniver(locale: Locale, packs: Promise<LocalePack[
   univer.registerPlugin(UniverCollaborationPlugin);
   univer.registerPlugin(UniverRenderEnginePlugin);
   univer.registerPlugin(UniverDrawingPlugin);
+  registerExchangeClient(univer);
   return { univer, newAPI: () => FUniver.newAPI(univer) };
 }

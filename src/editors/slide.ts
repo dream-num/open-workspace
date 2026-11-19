@@ -40,7 +40,10 @@ import "@univerjs-pro/slides/facade";
 import "@univerjs-pro/slides-chart/facade";
 import "@univerjs-pro/slides-table/facade";
 import "@univerjs-pro/slides-print/facade";
+import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
+import "@univerjs-pro/slides-exchange-client/facade";
 import { templateById, templateStyles } from "../templates";
+import { registerExchangeClient } from "./pro";
 import { commandBridge, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
@@ -72,6 +75,8 @@ const localePacks = {
 export { SlidePageLayoutTypeEnum };
 
 export interface SlideSession extends EditorSession {
+  /** The text of every slide, a blank line between slides. */
+  text: () => string;
   /** Appends a slide, optionally built from one of the SDK's preset layouts, and makes it active. */
   addSlide: (layout?: SlidePageLayoutTypeEnum) => unknown;
   /** Inserts a copy of the active slide after it and makes the copy active. */
@@ -145,6 +150,8 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
     univer.registerPlugin(UniverSlidesThreadCommentUIPlugin);
     univer.registerPlugin(UniverSlidesPrintPlugin);
     univer.registerPlugin(UniverWatermarkPlugin);
+    registerExchangeClient(univer);
+    univer.registerPlugin(UniverSlidesExchangeClientPlugin);
 
     const api = FUniver.newAPI(univer);
     const template = templateById(file.templateId);
@@ -230,6 +237,13 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
     return {
       api, commands: commandBridge(univer),
       save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
+      exchange: {
+        imports: ["pptx", "ppt"],
+        importFile: (source) => api.importSlideToSnapshotAsync(source),
+        exports: { pptx: () => { prepareSave(); return api.exportSlideBySnapshotAsync(deck.save()); } },
+      },
+      text: () => deck.getSlides().map((slide) => slide.getElements().flatMap((element) =>
+        "getText" in element ? [element.getText().getPlainText() ?? ""] : []).filter(Boolean).join("\n")).join("\n\n") + "\n",
       watermark: watermarkControl(api),
       preview: () => (deck.getSlideByIndex(0)?.getElements().flatMap((element) =>
         "getText" in element ? [element.getText().getPlainText() ?? ""] : []) ?? []).filter(Boolean).join("\n").slice(0, 300),

@@ -1,4 +1,5 @@
 import { HorizontalAlign, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
+import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { templateById, templateStyles } from "../templates";
 import { commandBridge, univerLocale, watermarkControl } from "./commands";
@@ -39,7 +40,13 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
     return {
       api: univerAPI, workbook, commands: commandBridge(univer),
       save: () => workbook.save(), dispose: () => univer.dispose(),
-      preview: () => sheet.getRange("A1:E6").getDisplayValues()
+      exchange: {
+        imports: ["xlsx", "xls", "csv", "tsv"],
+        importFile: (source) => univerAPI.importSheetToSnapshotAsync(source),
+        exports: { xlsx: () => univerAPI.exportSheetBySnapshotAsync(workbook.save(), ExchangeFormat.XLSX) },
+      },
+      // The first rows and columns, within the sheet's own size: an imported sheet can be smaller than the preview.
+      preview: () => sheet.getRange(0, 0, Math.min(6, sheet.getMaxRows()), Math.min(5, sheet.getMaxColumns())).getDisplayValues()
         .map((row) => row.map((value) => value.replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t")).join("\n"),
       zoom: (ratio) => workbook.getActiveSheet().zoom(ratio),
       watermark: watermarkControl(univerAPI),

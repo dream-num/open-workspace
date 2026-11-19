@@ -8,6 +8,7 @@ import { MenuBar } from "../ui/MenuBar";
 import { Toolbar } from "../ui/Toolbar";
 import "../ui/ui.css";
 import { download, format, KindIcon } from "../shell";
+import { serverStatus } from "../server";
 import { products } from "./registry";
 import type { AppActions, EditorContext, EditorSession, ProductModule, SelectionFormat } from "./session";
 
@@ -42,8 +43,15 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [title, setTitle] = useState(file.name);
   const [attempt, setAttempt] = useState(0);
+  const [server, setServer] = useState(false);
+  const [busy, setBusy] = useState("");
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
+  useEffect(() => {
+    let live = true;
+    void serverStatus().then((status) => { if (live) setServer(Boolean(status?.ok)); });
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     const entry = initial.current;
@@ -225,9 +233,43 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       loaded?.session.watermark?.(text);
       await updateFile(file.id, { watermark: text });
     },
+    importFile: () => {
+      const exchange = loaded?.session.exchange;
+      if (!exchange?.importFile) return false;
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = exchange.imports.map((extension) => `.${extension}`).join(",");
+      input.onchange = () => {
+        const source = input.files?.[0];
+        if (source) run(() => working("Importing…", async () => {
+          const data = await exchange.importFile!(source);
+          if (!data) throw new Error(t("The file could not be imported. Check its format and that the workspace server is running."));
+          // The imported snapshot becomes a new file next to this one; the editor gives it the new file's ID when it opens.
+          const created = await createFile(kind, file.parentId, { name: source.name.replace(/\.[^.]+$/, "") });
+          await saveContent(created.id, data, "");
+          await leave(() => `#/file/${created.id}`);
+        }));
+      };
+      input.click();
+    },
+    exportAs: (extension) => working("Exporting…", async () => {
+      const convert = loaded?.session.exchange?.exports[extension];
+      if (!convert) return false;
+      await flushRef.current();
+      const result = await convert();
+      // Each export counts against the server's monthly quota, so the next check reads it again.
+      void serverStatus(true);
+      if (!result) throw new Error(t("The file could not be exported. Check that the workspace server is running and has export quota left."));
+      download(result, `${file.name}.${extension}`);
+    }),
   };
+  /** Shows a status while a conversion runs on the server, which can take a few seconds. */
+  async function working<T>(label: string, task: () => Promise<T>) {
+    setBusy(label);
+    try { return await task(); } finally { setBusy(""); }
+  }
   const context: EditorContext | undefined = loaded && {
-    session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), app,
+    session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), server, app,
   };
   const kindLabel = t(kinds[kind].label);
   const home = `#/${kind}`;
@@ -253,7 +295,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
             aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
             onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}><Star size={18}/></button>
             {loaded && <span className="save-status" role="status">
-              {saveState === "saved" ? <><Check size={15}/> {t("Saved locally")}</> : saveState === "saving" ? t("Saving…") :
+              {busy ? t(busy) : saveState === "saved" ? <><Check size={15}/> {t("Saved locally")}</> : saveState === "saving" ? t("Saving…") :
                 <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
             </span>}
         </div>

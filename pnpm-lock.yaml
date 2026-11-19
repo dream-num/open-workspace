@@ -92,6 +92,36 @@ importers:
       '@univerjs-pro/collaboration-client-ui':
         specifier: 1.5.2
         version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-database-sqlite':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-endpoint':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)
+      '@univerjs-pro/collaboration-exchange-endpoint':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/collaboration-exchange-service@1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/exchange-node@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/collaboration-transport-node@1.5.2)(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-exchange-service':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/exchange-node@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-file-blob-local':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))
+      '@univerjs-pro/collaboration-file-database-sqlite':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))
+      '@univerjs-pro/collaboration-file-endpoint':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-transport-node@1.5.2)(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-file-service':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-service':
+        specifier: 1.5.2
+        version: 1.5.2(react@19.2.4)
+      '@univerjs-pro/collaboration-transport-node':
+        specifier: 1.5.2
+        version: 1.5.2
       '@univerjs-pro/docs-callout':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -170,6 +200,12 @@ importers:
       '@univerjs-pro/exchange-client':
         specifier: 1.5.2
         version: 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/exchange-node':
+        specifier: 1.5.2
+        version: 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/exchange-pdf-node-binding':
+        specifier: 1.2.0
+        version: 1.2.0
       '@univerjs-pro/ink':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -359,6 +395,9 @@ importers:
       '@univerjs/watermark':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      express:
+        specifier: 5.1.0
+        version: 5.1.0
       idb:
         specifier: 8.0.3
         version: 8.0.3
@@ -641,6 +680,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@fastify/busboy@3.2.6':
+    resolution: {integrity: sha512-UPXdyAMbz/gNvjS8HONpJR2TDaHM3wQKMtSRPFkoh2LTeRRtnm+ICVYKgBYkTwlPOVzDNynOd34EH8qapwfelQ==}
+
   '@flatten-js/interval-tree@1.1.3':
     resolution: {integrity: sha512-xhFWUBoHJFF77cJO1D6REjdgJEMRf2Y2Z+eKEPav8evGKcLSnj1ud5pLXQSbGuxF3VSvT1rWhMfVpXEKJLTL+A==}
 
@@ -692,6 +734,58 @@ packages:
 
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
+
+  '@libsql/darwin-arm64@0.5.29':
+    resolution: {integrity: sha512-K+2RIB1OGFPYQbfay48GakLhqf3ArcbHqPFu7EZiaUcRgFcdw8RoltsMyvbj5ix2fY0HV3Q3Ioa/ByvQdaSM0A==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@libsql/darwin-x64@0.5.29':
+    resolution: {integrity: sha512-OtT+KFHsKFy1R5FVadr8FJ2Bb1mghtXTyJkxv0trocq7NuHntSki1eUbxpO5ezJesDvBlqFjnWaYYY516QNLhQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@libsql/linux-arm-gnueabihf@0.5.29':
+    resolution: {integrity: sha512-CD4n4zj7SJTHso4nf5cuMoWoMSS7asn5hHygsDuhRl8jjjCTT3yE+xdUvI4J7zsyb53VO5ISh4cwwOtf6k2UhQ==}
+    cpu: [arm]
+    os: [linux]
+
+  '@libsql/linux-arm-musleabihf@0.5.29':
+    resolution: {integrity: sha512-2Z9qBVpEJV7OeflzIR3+l5yAd4uTOLxklScYTwpZnkm2vDSGlC1PRlueLaufc4EFITkLKXK2MWBpexuNJfMVcg==}
+    cpu: [arm]
+    os: [linux]
+
+  '@libsql/linux-arm64-gnu@0.5.29':
+    resolution: {integrity: sha512-gURBqaiXIGGwFNEaUj8Ldk7Hps4STtG+31aEidCk5evMMdtsdfL3HPCpvys+ZF/tkOs2MWlRWoSq7SOuCE9k3w==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@libsql/linux-arm64-musl@0.5.29':
+    resolution: {integrity: sha512-fwgYZ0H8mUkyVqXZHF3mT/92iIh1N94Owi/f66cPVNsk9BdGKq5gVpoKO+7UxaNzuEH1roJp2QEwsCZMvBLpqg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@libsql/linux-x64-gnu@0.5.29':
+    resolution: {integrity: sha512-y14V0vY0nmMC6G0pHeJcEarcnGU2H6cm21ZceRkacWHvQAEhAG0latQkCtoS2njFOXiYIg+JYPfAoWKbi82rkg==}
+    cpu: [x64]
+    os: [linux]
+
+  '@libsql/linux-x64-musl@0.5.29':
+    resolution: {integrity: sha512-gquqwA/39tH4pFl+J9n3SOMSymjX+6kZ3kWgY3b94nXFTwac9bnFNMffIomgvlFaC4ArVqMnOZD3nuJ3H3VO1w==}
+    cpu: [x64]
+    os: [linux]
+
+  '@libsql/win32-x64-msvc@0.5.29':
+    resolution: {integrity: sha512-4/0CvEdhi6+KjMxMaVbFM2n2Z44escBRoEYpR+gZg64DdetzGnYm8mcNLcoySaDJZNaBd6wz5DNdgRmcI4hXcg==}
+    cpu: [x64]
+    os: [win32]
+
+  '@msgpack/msgpack@3.1.3':
+    resolution: {integrity: sha512-47XIizs9XZXvuJgoaJUIE2lFoID8ugvc0jzSHP+Ptfk8nTbnR8g788wv48N03Kx0UkAv559HWRQ3yzOgzlRNUA==}
+    engines: {node: '>= 18'}
+
+  '@neon-rs/load@0.0.4':
+    resolution: {integrity: sha512-kTPhdZyTQxB+2wpiRcFWrDcejc4JI6tkPuS7UZCG4l6Zvc5kU/gGQ/ozvHTh1XR5tS+UlfAfGuPajjzQjCiHCw==}
 
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
@@ -1470,6 +1564,67 @@ packages:
     peerDependencies:
       rxjs: '>=7.0.0'
 
+  '@univerjs-pro/collaboration-database-sqlite@1.5.2':
+    resolution: {integrity: sha512-58hEn45SJtqM2ioqjW0XhAtilqkJQy/RCMwoNDQXYR0fdbOI+5zgaLJRsHmJ9Lv3lkBbVzUoEV6rQOEcW0EbcA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-service': 1.5.2
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-endpoint@1.5.2':
+    resolution: {integrity: sha512-J7WQAQF970NFnbzk/Mb7TI//wJXS668U1JOWkBDQCGGQhGm6KtINPPODtYD+rTZTdTAZGtyLIKoVskN96yKbbw==}
+
+  '@univerjs-pro/collaboration-exchange-endpoint@1.5.2':
+    resolution: {integrity: sha512-ol7mdSx1Ctn6yD8z11rRdZn3Aq0RoWhLriRZ8hiZ9rdxwAqO7yZQ+YDv9UORog1Jgsk19gFzWOJ7NI9AKFmy5Q==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-exchange-service': 1.5.2
+      '@univerjs-pro/collaboration-file-service': 1.5.2
+      '@univerjs-pro/collaboration-service': 1.5.2
+      '@univerjs-pro/collaboration-transport-node': 1.5.2
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-exchange-service@1.5.2':
+    resolution: {integrity: sha512-3D+xbEK00N1DumPAA2C4/WKU2FS1eBT/5C5y50TR0nYJwq8Hb7+fIeD7fieOCCSJxcmTcZtngKhaUoXSmq/9xw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2
+      '@univerjs-pro/collaboration-service': 1.5.2
+      '@univerjs-pro/exchange-node': 1.5.2
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-file-blob-local@1.5.2':
+    resolution: {integrity: sha512-VIoAuBz5+X5f+tB9pxpNi9d6fjJitYULryg2r6hORICBOfAWXBHf/5/ODR9JBSPq5Pg3i3JGPQFUf+sm0OcBhA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2
+
+  '@univerjs-pro/collaboration-file-database-sqlite@1.5.2':
+    resolution: {integrity: sha512-MkKwIFw1seXbf6p5iZ+33xrkTsqE3QplCLl/NaUOrB/AUw1FeaJZCnrUXbCcW0PCAUkDH45sVzsfpXv7/5mS2A==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2
+
+  '@univerjs-pro/collaboration-file-endpoint@1.5.2':
+    resolution: {integrity: sha512-KXRrmHwc4NTazainTYIgTzHfbE5CvWd/RlRPdxuDuM0wZJxQvsV11wkRKYtpAMa9XywVM8QEJ3ZJ8wcCBynghw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2
+      '@univerjs-pro/collaboration-transport-node': 1.5.2
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-file-service@1.5.2':
+    resolution: {integrity: sha512-Hrm21UkI0Ou5HQKYfbQVpi0MAn5PQnXikcWN9n99Up2PF2affxuA/Ruf+qvkgcB87nbFIIcUxDddInrg0rOE0Q==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-service@1.5.2':
+    resolution: {integrity: sha512-aIMAza/UBtPwkX800SECpauGDkyL9GtvXxA6VVExp3BSh28jVqTCzlTWixLr5Wo9J7c+zU82+Ga+KzRLJQAeTQ==}
+
+  '@univerjs-pro/collaboration-transport-node@1.5.2':
+    resolution: {integrity: sha512-LbHC0Qcwc6Du4kYRKOSRzbycvza1WRp7+kZ6GLVuhb0pkzJD8WeOxzvT9RP9qSjAUa1KX04qStGWzGaL7vA55w==}
+
   '@univerjs-pro/collaboration@1.5.2':
     resolution: {integrity: sha512-AlnUcJ7Wd6lJLKYad1iDiRVDhEQM6ipUqub5k5Srmf1XA9R902WVHt2DWS2EEsKQ+cD1FJ7MoPkOV/472fk4jg==}
     peerDependencies:
@@ -1641,6 +1796,53 @@ packages:
     peerDependencies:
       rxjs: '>=7.0.0'
 
+  '@univerjs-pro/engine-formula-rust-binding-darwin-arm64@1.2.0':
+    resolution: {integrity: sha512-+GCnvPg2RtSs8oPEYElgO8yootCXTYLwzRwrahctwk7k3JilmxS2A3vF78Cxf97rr+kMln+ZVfT6n0SQfx9dcQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@univerjs-pro/engine-formula-rust-binding-darwin-x64@1.2.0':
+    resolution: {integrity: sha512-nkkRj8pqx8swi8xHA1vjffPrcy5hk7Kc8GQom5nC8n38/qci4wmmRp/6ONipqKNpuUkq+2XADMSkhJL+5Vl5HQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-arm64-gnu@1.2.0':
+    resolution: {integrity: sha512-pfVKelFEfZKMcGiwa4t7mF/g0V2eCYLad5WTvtAS4oYL/A09rlATbZ0nKlrHkAKXMXUvYzGTnC71x52M87Zdrw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-arm64-musl@1.2.0':
+    resolution: {integrity: sha512-XmdVrgyWvn13MP703u0M6kFSsNfq464eWWphYlutYT7rEVQJpPNmN9ytBUoYpVN3Ozdr3iVSs4+XZFwYeFmIpQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu@1.2.0':
+    resolution: {integrity: sha512-p/9FW8wEhRH/COub1vlkOumkDFfqBkp70G1Y40D5tV+bNEZh6mUkH060UJnGlsb9cFTV2nCwD2+ZUtO2NymCXw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-x64-musl@1.2.0':
+    resolution: {integrity: sha512-m8lcQ3USCwJ0En7yB24S6WI6/93o2/LqIjlppS17m1d8MGxhVPe4ibyegW7/QOnWyBeKN2W0PaYP2Pl2Nov2aA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@univerjs-pro/engine-formula-rust-binding-win32-x64-msvc@1.2.0':
+    resolution: {integrity: sha512-BguNM0QTICE8R5B/rBU4YzibI5+eM8pdZCPzPaonIE0ALCKm8hZn06fWd8rXkDJlQxq6Tm/2yRjmnaZkNNTC5w==}
+    cpu: [x64]
+    os: [win32]
+
+  '@univerjs-pro/engine-formula-rust-binding@1.2.0':
+    resolution: {integrity: sha512-beY9sXGrXXDSXZPoPizn5mhvgrIbQ+NSDqMurHIDokfJj+jC6eAljeYnnCa51NS2tQGlCpLOkZZWiS/DBxc2Zw==}
+
+  '@univerjs-pro/engine-formula-rust@1.5.2':
+    resolution: {integrity: sha512-ZVQ59+mCcXCV0O0KW99iMkPYFCgaSnE6WuvmqC4iiSU5HeLsgsAxzQrXpCrhqBOu6EbGF9Y+MoKwZnsYPxpMrg==}
+    peerDependencies:
+      rxjs: '>=7.0.0'
+
   '@univerjs-pro/engine-formula@1.5.2':
     resolution: {integrity: sha512-ekMrzIe8dSzMBklWvopKBL0vepbPWfXgikPIejTnG7OCPxMR7etGuDr3VIg68ck8M7F3JcYYATFgpz8qtWQwWA==}
 
@@ -1655,6 +1857,106 @@ packages:
     peerDependencies:
       react: ^16.9.0 || ^17.0.0 || ^18.0.0 || ^19.0.0 || ^19.0.0-rc
       rxjs: '>=7.0.0'
+
+  '@univerjs-pro/exchange-node-binding-darwin-arm64@1.2.0':
+    resolution: {integrity: sha512-ojOwSEkvwH8JCmy7d/LUHg80V/sb6kA9wc8Jd/MNyAEjd8nWkAMmBUBTip6+UX5ZV+7kap7ErvrZ8vCCKUvrYg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@univerjs-pro/exchange-node-binding-darwin-x64@1.2.0':
+    resolution: {integrity: sha512-sfx0LPVDyO6lwLLMI5joIN7oqUh5HgvY/srMQGDTl03JYAy4oLsvcks0486eqgk9o3BSV6Rk1usaVsDj6mQNCw==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@univerjs-pro/exchange-node-binding-linux-arm64-gnu@1.2.0':
+    resolution: {integrity: sha512-tcRKxdQLZsn3GQ4Wr/nT6HmtVI4B6n0hRKBFySKN5R4Us3g7zemvTHo6e8zZ0BVpARJiV4Q0vlZAXgC8OFjCkg==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@univerjs-pro/exchange-node-binding-linux-arm64-musl@1.2.0':
+    resolution: {integrity: sha512-u+utk5qVugyzgtvoj0GVPfWdVS4JwpF4usnKqqSOZBALA3FxQsCodhiPokHheEz8ZsmAWywMGXuuRlb+M09cwg==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@univerjs-pro/exchange-node-binding-linux-x64-gnu@1.2.0':
+    resolution: {integrity: sha512-6sbcIYCCtsQHs1W4MlVVeb0O/zt8weZTVCIcfg2HfhF8IXC/RzWGCWJFyJ1hT4aM/vjHKB/vA1HWkP0Liy1QSw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@univerjs-pro/exchange-node-binding-linux-x64-musl@1.2.0':
+    resolution: {integrity: sha512-N6FZXLqCBQiApge4SGkydfqyGJygw7Iytu/MK/BAgv/CJXvqvplSySZ6lQVkiJMZasasuFKuEY4/G9ds54etDA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@univerjs-pro/exchange-node-binding-win32-x64-msvc@1.2.0':
+    resolution: {integrity: sha512-G8NW6WYugKfkWH8JajQ5OGRU3u+FxhcV5H2hJXmoyAAtpfRJEjIx7vlVYHlRspj4HWPiIj/KErGxBaSICG8rVg==}
+    cpu: [x64]
+    os: [win32]
+
+  '@univerjs-pro/exchange-node-binding@1.2.0':
+    resolution: {integrity: sha512-YuAwZDlsBrrPAqh7WISumLPyUjPtzCe9J17aWukKH81gtT4OKdHG7O7180tzbedJg55QcjFeyG1w2G/jalJFww==}
+
+  '@univerjs-pro/exchange-node@1.5.2':
+    resolution: {integrity: sha512-EJRVU+4VNENC95rg/DwH8hIF/+nI5Lecs1Bx031pZoLtXIC4T86+fpUxZVnQY6nbntz2pWMl/8yKul+a/of7uw==}
+    peerDependencies:
+      '@univerjs-pro/exchange-pdf-node-binding': ~1.2.0
+    peerDependenciesMeta:
+      '@univerjs-pro/exchange-pdf-node-binding':
+        optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-darwin-arm64@1.2.0':
+    resolution: {integrity: sha512-pkfixrmcouu4b9XWE4qLHpNwx4VzbUmfiNTAH+/ePyAktpVWZQLZ235p3GBRNe9h7SMjSQk6tl1DTyKFuIo2Rw==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@univerjs-pro/exchange-pdf-node-binding-darwin-x64@1.2.0':
+    resolution: {integrity: sha512-A8qI+IDO9g/49Wx4cyvYJZ9ijiK8Zjk/ZQrY3QgKkvR12la15Xd8UyurMjGHhoXAXUHWPv5e14oBMM5WFsYMyA==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-arm64-gnu@1.2.0':
+    resolution: {integrity: sha512-XPxLBloV1g6e4gmtl6dfCcVY1oUmEcvdUWY13R6t84DVGKa303eUxf/XgMmYEnM7w8MgIOeUbqpByLC5I/7RhA==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-arm64-musl@1.2.0':
+    resolution: {integrity: sha512-3m3Y3i2QzlfmB3IjrCXCva4xc2c6xSBUUMmi7TK1GwlSn7v5n42te4Lq+HAR1mJZ2kB9GHcZLQlUh3ZFOpSEjQ==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-x64-gnu@1.2.0':
+    resolution: {integrity: sha512-GgjzIlqWel8VQmJBqAZuQYE7keyUJ8fhU8i+a00tZX91dFaA/E++a5pIOJwBJZj+L5FFJxBJ5aiLUDOlHj6/4A==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-x64-musl@1.2.0':
+    resolution: {integrity: sha512-DmSlWs7BXfHch4C9gD03U0VVHePOaeh0LDeFOAFjOetzS+Gtn3NSNs/ag7aPK0mP3gWaME//aSpK0Hdgw6N+8A==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@univerjs-pro/exchange-pdf-node-binding-win32-x64-gnu@1.2.0':
+    resolution: {integrity: sha512-d/J2A3JrfJ22+AFJAjoQ8zMp+fA32IHpREyCFSmClo9NDG7baCJ+2qJQPlx0z/j7EQZySfu3T2Hc8idx3EsTRA==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [win32]
+
+  '@univerjs-pro/exchange-pdf-node-binding@1.2.0':
+    resolution: {integrity: sha512-mUBlKL2Z2R7PNo88/JQDeC6BAsLVJvLkrPn2rU7bNl4L85r10KJ5A8WekeLKco35jLfOlTjD8ZkEpbRnH5yTsA==}
+    engines: {node: '>=20'}
 
   '@univerjs-pro/ink-ui@1.5.2':
     resolution: {integrity: sha512-V5tRTnfigLJG2vpVXSpNKv0Cciyx6FxkuHV+Y+cYJ2qPyBqRumxwOKO5ttx8IvQ7W0+95SfKNXbGaryqbmXnlQ==}
@@ -1886,6 +2188,9 @@ packages:
     resolution: {integrity: sha512-EaSOCOoefK2+aDhLuCWLalngINnyNigJbCri3+Sfhbn66T8SvCM04dDd0WWVz3kwG0M19uPvwzaSRhlw8mlY6g==}
     peerDependencies:
       rxjs: '>=7.0.0'
+
+  '@univerjs-pro/thread-comment-resource@1.5.2':
+    resolution: {integrity: sha512-LEls03CJmYsBaWAhgSv5XQpdrVyz3GlFTlVt48CvKZ3iq/4v3q3o/mUg/bsGOoKNxoZbDPD68dj8XKX+0TGzbg==}
 
   '@univerjs/core@1.5.2':
     resolution: {integrity: sha512-BDwnoFJbh1RBXcNphcDoEOXITpKzUYj0nb+h/zsu3sBd2QYx81PSHik4F1RXJ/sjl03nVDXK1RX/b6QcHdDf3g==}
@@ -2324,6 +2629,10 @@ packages:
       react:
         optional: true
 
+  accepts@2.0.0:
+    resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
+    engines: {node: '>= 0.6'}
+
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
     engines: {node: '>=8'}
@@ -2344,10 +2653,26 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
+  body-parser@2.4.0:
+    resolution: {integrity: sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==}
+    engines: {node: '>=18'}
+
   browserslist@4.29.6:
     resolution: {integrity: sha512-CmVVIQ3RVc5HxYEc9X84GvxK/C8C1wH8TlKAiO7uTxF8PDwt7r8t9Qk3J9NkMOVzX5O/HbLv3yzxZg9HPrnI9w==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
     hasBin: true
+
+  bytes@3.1.2:
+    resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
+    engines: {node: '>= 0.8'}
+
+  call-bind-apply-helpers@1.0.2:
+    resolution: {integrity: sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==}
+    engines: {node: '>= 0.4'}
+
+  call-bound@1.0.4:
+    resolution: {integrity: sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==}
+    engines: {node: '>= 0.4'}
 
   caniuse-lite@1.0.30001826:
     resolution: {integrity: sha512-wTB+9tIbLro/BCXwLuNV1meHE4L9dS6dArMDwgYfNBPMYScqClHyGunhkCSDtHhe/69Xl0sHlKgBVZ+fNsYtWA==}
@@ -2379,8 +2704,32 @@ packages:
   color-name@1.1.4:
     resolution: {integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==}
 
+  content-disposition@1.1.0:
+    resolution: {integrity: sha512-5jRCH9Z/+DRP7rkvY83B+yGIGX96OYdJmzngqnw2SBSxqCFPd0w2km3s5iawpGX8krnwSGmF0FW5Nhr0Hfai3g==}
+    engines: {node: '>=18'}
+
+  content-disposition@3.1.0:
+    resolution: {integrity: sha512-6lwVDK9bsenmMu7hxcLuUiu+FzFBDAdfQR1LKbE+SCo7/Qfpm2NG8X9f8AJgumfoVID/4r1stSxcmCeiT7pfkQ==}
+    engines: {node: '>=22'}
+
+  content-type@1.0.5:
+    resolution: {integrity: sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==}
+    engines: {node: '>= 0.6'}
+
+  content-type@2.1.0:
+    resolution: {integrity: sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==}
+    engines: {node: '>=18'}
+
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
+
+  cookie-signature@1.2.2:
+    resolution: {integrity: sha512-D76uU73ulSXrD1UXF4KE2TMxVVwhsnCgfAyTg9k8P6KGZjlXKrOLe4dJQKI3Bxi5wjesZoFXJWElNWBjPZMbhg==}
+    engines: {node: '>=6.6.0'}
+
+  cookie@0.7.2:
+    resolution: {integrity: sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==}
+    engines: {node: '>= 0.6'}
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
@@ -2397,6 +2746,14 @@ packages:
   decimal.js@10.6.0:
     resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
 
+  depd@2.0.0:
+    resolution: {integrity: sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==}
+    engines: {node: '>= 0.8'}
+
+  detect-libc@2.0.2:
+    resolution: {integrity: sha512-UX6sGumvvqSaXgdKGUsgZWqcUyIXZ/vZTrlRT/iobiKhGL0zL4d3osHj3uqllWJK+i+sixDS/3COVEOFbupFyw==}
+    engines: {node: '>=8'}
+
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
@@ -2404,15 +2761,38 @@ packages:
   detect-node-es@1.1.0:
     resolution: {integrity: sha512-ypdmJU/TbBby2Dxibuv7ZLW3Bs1QEmM7nHjEANfohJLvE0XVujisn1qPJcZxg+qDucsr+bP6fLD1rPS3AhJ7EQ==}
 
+  dunder-proto@1.0.1:
+    resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
+    engines: {node: '>= 0.4'}
+
+  ee-first@1.1.1:
+    resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
+
   electron-to-chromium@1.5.490:
     resolution: {integrity: sha512-I0dPyEsiaYAlbGJlr0SdRRGSWk9BpOz8AIo/4f93A6bAGuN3YafmT71rpss72SA05isaAkcAOYcW0F0H48om4Q==}
 
   emoji-regex@8.0.0:
     resolution: {integrity: sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==}
 
+  encodeurl@2.0.3:
+    resolution: {integrity: sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w==}
+    engines: {node: '>= 0.8'}
+
   enhanced-resolve@5.27.0:
     resolution: {integrity: sha512-Do6BB2xzlcc/odFg+XEYyneAx4T/WfywO71yw9ePS2tVfRsf7JVR4mUeELadIeHzixkzbG5DpluiEFPi2WGfYQ==}
     engines: {node: '>=10.13.0'}
+
+  es-define-property@1.0.1:
+    resolution: {integrity: sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==}
+    engines: {node: '>= 0.4'}
+
+  es-errors@1.3.0:
+    resolution: {integrity: sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==}
+    engines: {node: '>= 0.4'}
+
+  es-object-atoms@1.1.2:
+    resolution: {integrity: sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==}
+    engines: {node: '>= 0.4'}
 
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
@@ -2422,6 +2802,17 @@ packages:
   escalade@3.2.0:
     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
     engines: {node: '>=6'}
+
+  escape-html@1.0.3:
+    resolution: {integrity: sha512-NiSupZ4OeuGwr68lGIeym/ksIZMJodUGOSCZ/FSnTxcrekbvqrgdUxlJOMpijaKZVjAJrWrGs/6Jy8OMuyj9ow==}
+
+  etag@1.8.1:
+    resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
+    engines: {node: '>= 0.6'}
+
+  express@5.1.0:
+    resolution: {integrity: sha512-DT9ck5YIRU+8GYzzU5kT3eHGA5iL+1Zd0EutOmTE9Dtk+Tvuzd23VBU+ec7HPNSTxXYO55gPV/hq4pSBJDjFpA==}
+    engines: {node: '>= 18'}
 
   fast-diff@1.3.0:
     resolution: {integrity: sha512-VxPP4NqbUjj6MaAOafWeUn2cXWLcCtljklUtZf0Ind4XQ+QPtmA0b18zZy0jIQx+ExRVCR/ZQpBmik5lXshNsw==}
@@ -2438,8 +2829,20 @@ packages:
   fflate@0.8.3:
     resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
 
+  finalhandler@2.1.1:
+    resolution: {integrity: sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==}
+    engines: {node: '>= 18.0.0'}
+
+  forwarded@0.2.0:
+    resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
+    engines: {node: '>= 0.6'}
+
   franc-min@6.2.0:
     resolution: {integrity: sha512-1uDIEUSlUZgvJa2AKYR/dmJC66v/PvGQ9mWfI9nOr/kPpMFyvswK0gPXOwpYJYiYD008PpHLkGfG58SPjQJFxw==}
+
+  fresh@2.0.0:
+    resolution: {integrity: sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==}
+    engines: {node: '>= 0.8'}
 
   fsevents@2.3.2:
     resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==}
@@ -2451,6 +2854,9 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
+  function-bind@1.1.2:
+    resolution: {integrity: sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==}
+
   gensync@1.0.0-beta.2:
     resolution: {integrity: sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==}
     engines: {node: '>=6.9.0'}
@@ -2459,19 +2865,57 @@ packages:
     resolution: {integrity: sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==}
     engines: {node: 6.* || 8.* || >= 10.*}
 
+  get-intrinsic@1.3.0:
+    resolution: {integrity: sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==}
+    engines: {node: '>= 0.4'}
+
   get-nonce@1.0.1:
     resolution: {integrity: sha512-FJhYRoDaiatfEkUK8HKlicmu/3SGFD51q3itKDGoSTysQJBnfOcxU5GxnhE1E6soB76MbT0MBtnKJuXyAx+96Q==}
     engines: {node: '>=6'}
 
+  get-proto@1.0.1:
+    resolution: {integrity: sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==}
+    engines: {node: '>= 0.4'}
+
+  gopd@1.2.0:
+    resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
+    engines: {node: '>= 0.4'}
+
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
+
+  has-symbols@1.1.0:
+    resolution: {integrity: sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==}
+    engines: {node: '>= 0.4'}
+
+  hasown@2.0.4:
+    resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
+    engines: {node: '>= 0.4'}
+
+  http-errors@2.0.1:
+    resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
+    engines: {node: '>= 0.8'}
+
+  iconv-lite@0.7.3:
+    resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
+    engines: {node: '>=0.10.0'}
 
   idb@8.0.3:
     resolution: {integrity: sha512-LtwtVyVYO5BqRvcsKuB2iUMnHwPVByPCXFXOpuU96IZPPoPN6xjOGxZQ74pgSVVLQWtUOYgyeL4GE98BY5D3wg==}
 
+  inherits@2.0.4:
+    resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
+
+  ipaddr.js@1.9.1:
+    resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
+    engines: {node: '>= 0.10'}
+
   is-fullwidth-code-point@3.0.0:
     resolution: {integrity: sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==}
     engines: {node: '>=8'}
+
+  is-promise@4.0.0:
+    resolution: {integrity: sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==}
 
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
@@ -2492,6 +2936,11 @@ packages:
 
   kdbush@4.1.0:
     resolution: {integrity: sha512-e9vurzrXJQrFX6ckpHP3bvj5l+9CnYzkxDNnNQ1h2QTqdWsUAJgXiKdGNcOa1EY85dU8KbQ+z/FdQdB7P+9yfQ==}
+
+  libsql@0.5.29:
+    resolution: {integrity: sha512-8lMP8iMgiBzzoNbAPQ59qdVcj6UaE/Vnm+fiwX4doX4Narook0a4GPKWBEv+CR8a1OwbfkgL18uBfBjWdF0Fzg==}
+    cpu: [x64, arm64, wasm32, arm]
+    os: [darwin, linux, win32]
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -2587,6 +3036,26 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
+  math-intrinsics@1.1.0:
+    resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
+    engines: {node: '>= 0.4'}
+
+  media-typer@1.1.1:
+    resolution: {integrity: sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==}
+    engines: {node: '>= 0.8'}
+
+  merge-descriptors@2.0.0:
+    resolution: {integrity: sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==}
+    engines: {node: '>=18'}
+
+  mime-db@1.54.0:
+    resolution: {integrity: sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==}
+    engines: {node: '>= 0.6'}
+
+  mime-types@3.0.2:
+    resolution: {integrity: sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==}
+    engines: {node: '>=18'}
+
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
 
@@ -2598,9 +3067,24 @@ packages:
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
 
+  negotiator@1.1.0:
+    resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
+    engines: {node: '>=18'}
+
   node-releases@2.0.65:
     resolution: {integrity: sha512-PfvofsGQ+MiOQIPkX9fU8ELUWmy5zL74CdQaph/ismKszfFkfwXaw0cGiwbwym2hT9k5+mdyl8O5WQ1MD8EHmA==}
     engines: {node: '>=18'}
+
+  object-inspect@1.14.0:
+    resolution: {integrity: sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ==}
+    engines: {node: '>= 0.4'}
+
+  on-finished@2.4.2:
+    resolution: {integrity: sha512-ATWUv387i+nLD49EiDoOft5scf32Vsdz3ktrQJG9bi7jRFmaXTssvyvj1EmeKVVgvesbqUtvQQvaS2TpTukAZQ==}
+    engines: {node: '>= 0.8'}
+
+  once@1.4.0:
+    resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
 
   opentype.js@2.0.0:
     resolution: {integrity: sha512-kCyjv6xdDY1W/jLWZ/L3QhhTlKUqDZMQ5+Jdlw12b3dXkKNpYBqqlMMj0YDQPShWFTMwgZI1hG14kN3XUDSg/A==}
@@ -2611,6 +3095,13 @@ packages:
 
   ot-text-unicode@4.0.0:
     resolution: {integrity: sha512-W7ZLU8QXesY2wagYFv47zErXud3E93FGImmSGJsQnBzE+idcPPyo2u2KMilIrTwBh4pbCizy71qRjmmV6aDhcQ==}
+
+  parseurl@1.3.3:
+    resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
+    engines: {node: '>= 0.8'}
+
+  path-to-regexp@8.4.2:
+    resolution: {integrity: sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -2641,8 +3132,24 @@ packages:
     resolution: {integrity: sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg==}
     engines: {node: '>=12.0.0'}
 
+  proxy-addr@2.0.8:
+    resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
+    engines: {node: '>= 0.10'}
+
+  qs@6.17.1:
+    resolution: {integrity: sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==}
+    engines: {node: '>=0.6'}
+
   quickselect@3.0.0:
     resolution: {integrity: sha512-XdjUArbK4Bm5fLLvlm5KpTFOiOThgfWWI4axAZDWg4E/0mKdZyI9tNEfds27qCi1ze/vwTR16kvmmGhRra3c2g==}
+
+  range-parser@1.3.0:
+    resolution: {integrity: sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==}
+    engines: {node: '>= 0.6'}
+
+  raw-body@3.0.2:
+    resolution: {integrity: sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==}
+    engines: {node: '>= 0.10'}
 
   rbush@4.0.1:
     resolution: {integrity: sha512-IP0UpfeWQujYC8Jg162rMNc01Rf0gWMMAb2Uxus/Q0qOFw4lCcq6ZnQEZwUoJqWyUGJ9th7JjwI4yIWo+uvoAQ==}
@@ -2699,8 +3206,15 @@ packages:
     engines: {node: '>=18.0.0', npm: '>=8.0.0'}
     hasBin: true
 
+  router@2.3.0:
+    resolution: {integrity: sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==}
+    engines: {node: '>= 18'}
+
   rxjs@7.8.2:
     resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
+
+  safer-buffer@2.1.2:
+    resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
   scheduler@0.27.0:
     resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
@@ -2708,6 +3222,33 @@ packages:
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
     hasBin: true
+
+  send@1.2.1:
+    resolution: {integrity: sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==}
+    engines: {node: '>= 18'}
+
+  serve-static@2.2.1:
+    resolution: {integrity: sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==}
+    engines: {node: '>= 18'}
+
+  setprototypeof@1.2.0:
+    resolution: {integrity: sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==}
+
+  side-channel-list@1.0.1:
+    resolution: {integrity: sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==}
+    engines: {node: '>= 0.4'}
+
+  side-channel-map@1.0.1:
+    resolution: {integrity: sha512-VCjCNfgMsby3tTdo02nbjtM/ewra6jPHmpThenkTYh8pG9ucZ/1P8So4u4FGBek/BjpOVsDCMoLA/iuBKIFXRA==}
+    engines: {node: '>= 0.4'}
+
+  side-channel-weakmap@1.0.2:
+    resolution: {integrity: sha512-WPS/HvHQTYnHisLo9McqBHOJk2FkHO/tlpvldyrnem4aeQp4hai3gythswg6p01oSoTl58rcpiFAjF2br2Ak2A==}
+    engines: {node: '>= 0.4'}
+
+  side-channel@1.1.1:
+    resolution: {integrity: sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==}
+    engines: {node: '>= 0.4'}
 
   sonner@2.0.8:
     resolution: {integrity: sha512-UM/ByIoFra8yzV75n1o0Puu0bw5U/9UNnDacrJNspekBewIfsQ3D6ez1nvlWpt7aTsO6rujQtifBpycwIivqlg==}
@@ -2722,6 +3263,10 @@ packages:
   source-map-js@1.2.2:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
+
+  statuses@2.0.2:
+    resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
+    engines: {node: '>= 0.8'}
 
   string-width@4.2.3:
     resolution: {integrity: sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==}
@@ -2742,11 +3287,19 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
+  toidentifier@1.0.1:
+    resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
+    engines: {node: '>=0.6'}
+
   trigram-utils@2.0.1:
     resolution: {integrity: sha512-nfWIXHEaB+HdyslAfMxSqWKDdmqY9I32jS7GnqpdWQnLH89r6A5sdk3fDVYqGAZ0CrT8ovAFSAo6HRiWcWNIGQ==}
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
+  type-is@2.1.0:
+    resolution: {integrity: sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==}
+    engines: {node: '>= 18'}
 
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
@@ -2758,6 +3311,10 @@ packages:
 
   unicount@1.1.0:
     resolution: {integrity: sha512-RlwWt1ywVW4WErPGAVHw/rIuJ2+MxvTME0siJ6lk9zBhpDfExDbspe6SRlWT3qU6AucNjotPl9qAJRVjP7guCQ==}
+
+  unpipe@1.0.0:
+    resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
+    engines: {node: '>= 0.8'}
 
   update-browserslist-db@1.4.0:
     resolution: {integrity: sha512-WPJuOnjI9FWDct4fB+ej4Mz8opLaw5CDcZ2t44tFZ0vIQVYWzBhWR3mkixuUj/A7+vY4V9+ApOZ2YYLwdgq46w==}
@@ -2788,6 +3345,10 @@ packages:
   uuid@14.0.3:
     resolution: {integrity: sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw==}
     hasBin: true
+
+  vary@1.1.2:
+    resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
+    engines: {node: '>= 0.8'}
 
   vite@7.3.8:
     resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
@@ -2832,6 +3393,21 @@ packages:
   wrap-ansi@7.0.0:
     resolution: {integrity: sha512-YVGIj2kamLSTxw6NsZjoBxfSwsn0ycdesmc4p+Q21c5zPuZ1pl+NfxVdxPtdHvmNVOQ6XSYG4AUtyt/Fi7D16Q==}
     engines: {node: '>=10'}
+
+  wrappy@1.0.2:
+    resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
+
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
 
   y18n@5.0.8:
     resolution: {integrity: sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA==}
@@ -3040,6 +3616,8 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
+  '@fastify/busboy@3.2.6': {}
+
   '@flatten-js/interval-tree@1.1.3': {}
 
   '@floating-ui/core@1.8.0':
@@ -3095,6 +3673,37 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   '@js-sdsl/ordered-map@4.4.2': {}
+
+  '@libsql/darwin-arm64@0.5.29':
+    optional: true
+
+  '@libsql/darwin-x64@0.5.29':
+    optional: true
+
+  '@libsql/linux-arm-gnueabihf@0.5.29':
+    optional: true
+
+  '@libsql/linux-arm-musleabihf@0.5.29':
+    optional: true
+
+  '@libsql/linux-arm64-gnu@0.5.29':
+    optional: true
+
+  '@libsql/linux-arm64-musl@0.5.29':
+    optional: true
+
+  '@libsql/linux-x64-gnu@0.5.29':
+    optional: true
+
+  '@libsql/linux-x64-musl@0.5.29':
+    optional: true
+
+  '@libsql/win32-x64-msvc@0.5.29':
+    optional: true
+
+  '@msgpack/msgpack@3.1.3': {}
+
+  '@neon-rs/load@0.0.4': {}
 
   '@noble/ciphers@2.4.0': {}
 
@@ -4157,6 +4766,124 @@ snapshots:
       - '@univerjs-pro/embed'
       - react
 
+  '@univerjs-pro/collaboration-database-sqlite@1.5.2(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs/protocol@1.5.2)':
+    dependencies:
+      '@msgpack/msgpack': 3.1.3
+      '@univerjs-pro/collaboration-service': 1.5.2(react@19.2.4)
+      '@univerjs/protocol': 1.5.2
+      libsql: 0.5.29
+
+  '@univerjs-pro/collaboration-endpoint@1.5.2(react@19.2.4)':
+    dependencies:
+      '@univerjs-pro/collaboration-service': 1.5.2(react@19.2.4)
+      '@univerjs-pro/collaboration-transport-node': 1.5.2
+      '@univerjs/protocol': 1.5.2
+    transitivePeerDependencies:
+      - bufferutil
+      - react
+      - utf-8-validate
+
+  '@univerjs-pro/collaboration-exchange-endpoint@1.5.2(@univerjs-pro/collaboration-exchange-service@1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/exchange-node@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/collaboration-transport-node@1.5.2)(@univerjs/protocol@1.5.2)':
+    dependencies:
+      '@univerjs-pro/collaboration-exchange-service': 1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/exchange-node@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-file-service': 1.5.2(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-service': 1.5.2(react@19.2.4)
+      '@univerjs-pro/collaboration-transport-node': 1.5.2
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-exchange-service@1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-service@1.5.2(react@19.2.4))(@univerjs-pro/exchange-node@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.5.2)':
+    dependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-service': 1.5.2(react@19.2.4)
+      '@univerjs-pro/exchange-node': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-file-blob-local@1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))':
+    dependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2(@univerjs/protocol@1.5.2)
+
+  '@univerjs-pro/collaboration-file-database-sqlite@1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))':
+    dependencies:
+      '@univerjs-pro/collaboration-file-service': 1.5.2(@univerjs/protocol@1.5.2)
+      libsql: 0.5.29
+
+  '@univerjs-pro/collaboration-file-endpoint@1.5.2(@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2))(@univerjs-pro/collaboration-transport-node@1.5.2)(@univerjs/protocol@1.5.2)':
+    dependencies:
+      '@fastify/busboy': 3.2.6
+      '@univerjs-pro/collaboration-file-service': 1.5.2(@univerjs/protocol@1.5.2)
+      '@univerjs-pro/collaboration-transport-node': 1.5.2
+      '@univerjs/protocol': 1.5.2
+      content-disposition: 3.1.0
+
+  '@univerjs-pro/collaboration-file-service@1.5.2(@univerjs/protocol@1.5.2)':
+    dependencies:
+      '@univerjs/protocol': 1.5.2
+
+  '@univerjs-pro/collaboration-service@1.5.2(react@19.2.4)':
+    dependencies:
+      '@univerjs-pro/bases': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/bases-dashboard': 1.5.2(react@19.2.4)
+      '@univerjs-pro/bases-thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-mind': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/boards-thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-callout': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-code': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-latex': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/docs-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/embed': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-formula': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-formula-rust': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/pdfs': 1.5.2(react@19.2.4)
+      '@univerjs-pro/sheets-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-outline': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-pivot': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-pivot-chart': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-shape': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-slicer': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/sheets-sparkline': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/slides': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/slides-chart': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/slides-table': 1.5.2(react@19.2.4)
+      '@univerjs-pro/slides-thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/thread-comment-resource': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/data-validation': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-drawing': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-hyper-link': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/docs-thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/drawing': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-formula': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/sheets': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-conditional-formatting': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-drawing': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-filter': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-formula': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-hyper-link': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-note': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-sort': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/sheets-thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react
+
+  '@univerjs-pro/collaboration-transport-node@1.5.2':
+    dependencies:
+      ws: 8.23.0
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@univerjs-pro/collaboration@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
       '@univerjs-pro/bases': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -4722,6 +5449,49 @@ snapshots:
     transitivePeerDependencies:
       - react
 
+  '@univerjs-pro/engine-formula-rust-binding-darwin-arm64@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding-darwin-x64@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-arm64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-arm64-musl@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding-linux-x64-musl@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding-win32-x64-msvc@1.2.0':
+    optional: true
+
+  '@univerjs-pro/engine-formula-rust-binding@1.2.0':
+    optionalDependencies:
+      '@univerjs-pro/engine-formula-rust-binding-darwin-arm64': 1.2.0
+      '@univerjs-pro/engine-formula-rust-binding-darwin-x64': 1.2.0
+      '@univerjs-pro/engine-formula-rust-binding-linux-arm64-gnu': 1.2.0
+      '@univerjs-pro/engine-formula-rust-binding-linux-arm64-musl': 1.2.0
+      '@univerjs-pro/engine-formula-rust-binding-linux-x64-gnu': 1.2.0
+      '@univerjs-pro/engine-formula-rust-binding-linux-x64-musl': 1.2.0
+      '@univerjs-pro/engine-formula-rust-binding-win32-x64-msvc': 1.2.0
+
+  '@univerjs-pro/engine-formula-rust@1.5.2(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/engine-formula': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/engine-formula-rust-binding': 1.2.0
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/engine-formula': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.5.2
+      '@univerjs/sheets': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react
+
   '@univerjs-pro/engine-formula@1.5.2(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
       '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
@@ -4764,6 +5534,84 @@ snapshots:
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
       - react-dom
+
+  '@univerjs-pro/exchange-node-binding-darwin-arm64@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding-darwin-x64@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding-linux-arm64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding-linux-arm64-musl@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding-linux-x64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding-linux-x64-musl@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding-win32-x64-msvc@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-node-binding@1.2.0':
+    optionalDependencies:
+      '@univerjs-pro/exchange-node-binding-darwin-arm64': 1.2.0
+      '@univerjs-pro/exchange-node-binding-darwin-x64': 1.2.0
+      '@univerjs-pro/exchange-node-binding-linux-arm64-gnu': 1.2.0
+      '@univerjs-pro/exchange-node-binding-linux-arm64-musl': 1.2.0
+      '@univerjs-pro/exchange-node-binding-linux-x64-gnu': 1.2.0
+      '@univerjs-pro/exchange-node-binding-linux-x64-musl': 1.2.0
+      '@univerjs-pro/exchange-node-binding-win32-x64-msvc': 1.2.0
+
+  '@univerjs-pro/exchange-node@1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(@univerjs-pro/exchange-pdf-node-binding@1.2.0)(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/boards': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration': 1.5.2(@univerjs-pro/embed@1.5.2(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/exchange-node-binding': 1.2.0
+      '@univerjs-pro/pdfs': 1.5.2(react@19.2.4)
+      '@univerjs-pro/slides': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.5.2
+    optionalDependencies:
+      '@univerjs-pro/exchange-pdf-node-binding': 1.2.0
+    transitivePeerDependencies:
+      - '@univerjs-pro/embed'
+      - react
+      - rxjs
+
+  '@univerjs-pro/exchange-pdf-node-binding-darwin-arm64@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-darwin-x64@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-arm64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-arm64-musl@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-x64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-linux-x64-musl@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding-win32-x64-gnu@1.2.0':
+    optional: true
+
+  '@univerjs-pro/exchange-pdf-node-binding@1.2.0':
+    optionalDependencies:
+      '@univerjs-pro/exchange-pdf-node-binding-darwin-arm64': 1.2.0
+      '@univerjs-pro/exchange-pdf-node-binding-darwin-x64': 1.2.0
+      '@univerjs-pro/exchange-pdf-node-binding-linux-arm64-gnu': 1.2.0
+      '@univerjs-pro/exchange-pdf-node-binding-linux-arm64-musl': 1.2.0
+      '@univerjs-pro/exchange-pdf-node-binding-linux-x64-gnu': 1.2.0
+      '@univerjs-pro/exchange-pdf-node-binding-linux-x64-musl': 1.2.0
+      '@univerjs-pro/exchange-pdf-node-binding-win32-x64-gnu': 1.2.0
 
   '@univerjs-pro/ink-ui@1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
@@ -5559,6 +6407,15 @@ snapshots:
       - '@univerjs-pro/embed'
       - react
       - react-dom
+
+  '@univerjs-pro/thread-comment-resource@1.5.2(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/license': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
+    transitivePeerDependencies:
+      - react
+      - rxjs
 
   '@univerjs/core@1.5.2(react@19.2.4)(rxjs@7.8.2)':
     dependencies:
@@ -6586,6 +7443,11 @@ snapshots:
     optionalDependencies:
       react: 19.2.4
 
+  accepts@2.0.0:
+    dependencies:
+      mime-types: 3.0.2
+      negotiator: 1.1.0
+
   ansi-regex@5.0.1: {}
 
   ansi-styles@4.3.0:
@@ -6600,6 +7462,20 @@ snapshots:
 
   baseline-browser-mapping@2.11.38: {}
 
+  body-parser@2.4.0:
+    dependencies:
+      bytes: 3.1.2
+      content-type: 2.1.0
+      debug: 4.4.3
+      http-errors: 2.0.1
+      iconv-lite: 0.7.3
+      on-finished: 2.4.2
+      qs: 6.17.1
+      raw-body: 3.0.2
+      type-is: 2.1.0
+    transitivePeerDependencies:
+      - supports-color
+
   browserslist@4.29.6:
     dependencies:
       baseline-browser-mapping: 2.11.38
@@ -6607,6 +7483,18 @@ snapshots:
       electron-to-chromium: 1.5.490
       node-releases: 2.0.65
       update-browserslist-db: 1.4.0(browserslist@4.29.6)
+
+  bytes@3.1.2: {}
+
+  call-bind-apply-helpers@1.0.2:
+    dependencies:
+      es-errors: 1.3.0
+      function-bind: 1.1.2
+
+  call-bound@1.0.4:
+    dependencies:
+      call-bind-apply-helpers: 1.0.2
+      get-intrinsic: 1.3.0
 
   caniuse-lite@1.0.30001826: {}
 
@@ -6642,7 +7530,19 @@ snapshots:
 
   color-name@1.1.4: {}
 
+  content-disposition@1.1.0: {}
+
+  content-disposition@3.1.0: {}
+
+  content-type@1.0.5: {}
+
+  content-type@2.1.0: {}
+
   convert-source-map@2.0.0: {}
+
+  cookie-signature@1.2.2: {}
+
+  cookie@0.7.2: {}
 
   csstype@3.2.4: {}
 
@@ -6652,18 +7552,40 @@ snapshots:
 
   decimal.js@10.6.0: {}
 
+  depd@2.0.0: {}
+
+  detect-libc@2.0.2: {}
+
   detect-libc@2.1.2: {}
 
   detect-node-es@1.1.0: {}
+
+  dunder-proto@1.0.1:
+    dependencies:
+      call-bind-apply-helpers: 1.0.2
+      es-errors: 1.3.0
+      gopd: 1.2.0
+
+  ee-first@1.1.1: {}
 
   electron-to-chromium@1.5.490: {}
 
   emoji-regex@8.0.0: {}
 
+  encodeurl@2.0.3: {}
+
   enhanced-resolve@5.27.0:
     dependencies:
       graceful-fs: 4.2.12
       tapable: 2.3.4
+
+  es-define-property@1.0.1: {}
+
+  es-errors@1.3.0: {}
+
+  es-object-atoms@1.1.2:
+    dependencies:
+      es-errors: 1.3.0
 
   esbuild@0.28.2:
     optionalDependencies:
@@ -6696,6 +7618,42 @@ snapshots:
 
   escalade@3.2.0: {}
 
+  escape-html@1.0.3: {}
+
+  etag@1.8.1: {}
+
+  express@5.1.0:
+    dependencies:
+      accepts: 2.0.0
+      body-parser: 2.4.0
+      content-disposition: 1.1.0
+      content-type: 1.0.5
+      cookie: 0.7.2
+      cookie-signature: 1.2.2
+      debug: 4.4.3
+      encodeurl: 2.0.3
+      escape-html: 1.0.3
+      etag: 1.8.1
+      finalhandler: 2.1.1
+      fresh: 2.0.0
+      http-errors: 2.0.1
+      merge-descriptors: 2.0.0
+      mime-types: 3.0.2
+      on-finished: 2.4.2
+      once: 1.4.0
+      parseurl: 1.3.3
+      proxy-addr: 2.0.8
+      qs: 6.17.1
+      range-parser: 1.3.0
+      router: 2.3.0
+      send: 1.2.1
+      serve-static: 2.2.1
+      statuses: 2.0.2
+      type-is: 2.1.0
+      vary: 1.1.2
+    transitivePeerDependencies:
+      - supports-color
+
   fast-diff@1.3.0: {}
 
   fdir@6.5.0(picomatch@4.0.7):
@@ -6704,9 +7662,24 @@ snapshots:
 
   fflate@0.8.3: {}
 
+  finalhandler@2.1.1:
+    dependencies:
+      debug: 4.4.3
+      encodeurl: 2.0.3
+      escape-html: 1.0.3
+      on-finished: 2.4.2
+      parseurl: 1.3.3
+      statuses: 2.0.2
+    transitivePeerDependencies:
+      - supports-color
+
+  forwarded@0.2.0: {}
+
   franc-min@6.2.0:
     dependencies:
       trigram-utils: 2.0.1
+
+  fresh@2.0.0: {}
 
   fsevents@2.3.2:
     optional: true
@@ -6714,17 +7687,63 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
+  function-bind@1.1.2: {}
+
   gensync@1.0.0-beta.2: {}
 
   get-caller-file@2.0.5: {}
 
+  get-intrinsic@1.3.0:
+    dependencies:
+      call-bind-apply-helpers: 1.0.2
+      es-define-property: 1.0.1
+      es-errors: 1.3.0
+      es-object-atoms: 1.1.2
+      function-bind: 1.1.2
+      get-proto: 1.0.1
+      gopd: 1.2.0
+      has-symbols: 1.1.0
+      hasown: 2.0.4
+      math-intrinsics: 1.1.0
+
   get-nonce@1.0.1: {}
+
+  get-proto@1.0.1:
+    dependencies:
+      dunder-proto: 1.0.1
+      es-object-atoms: 1.1.2
+
+  gopd@1.2.0: {}
 
   graceful-fs@4.2.12: {}
 
+  has-symbols@1.1.0: {}
+
+  hasown@2.0.4:
+    dependencies:
+      function-bind: 1.1.2
+
+  http-errors@2.0.1:
+    dependencies:
+      depd: 2.0.0
+      inherits: 2.0.4
+      setprototypeof: 1.2.0
+      statuses: 2.0.2
+      toidentifier: 1.0.1
+
+  iconv-lite@0.7.3:
+    dependencies:
+      safer-buffer: 2.1.2
+
   idb@8.0.3: {}
 
+  inherits@2.0.4: {}
+
+  ipaddr.js@1.9.1: {}
+
   is-fullwidth-code-point@3.0.0: {}
+
+  is-promise@4.0.0: {}
 
   jiti@2.7.0: {}
 
@@ -6735,6 +7754,21 @@ snapshots:
   json5@2.2.3: {}
 
   kdbush@4.1.0: {}
+
+  libsql@0.5.29:
+    dependencies:
+      '@neon-rs/load': 0.0.4
+      detect-libc: 2.0.2
+    optionalDependencies:
+      '@libsql/darwin-arm64': 0.5.29
+      '@libsql/darwin-x64': 0.5.29
+      '@libsql/linux-arm-gnueabihf': 0.5.29
+      '@libsql/linux-arm-musleabihf': 0.5.29
+      '@libsql/linux-arm64-gnu': 0.5.29
+      '@libsql/linux-arm64-musl': 0.5.29
+      '@libsql/linux-x64-gnu': 0.5.29
+      '@libsql/linux-x64-musl': 0.5.29
+      '@libsql/win32-x64-msvc': 0.5.29
 
   lightningcss-android-arm64@1.33.0:
     optional: true
@@ -6803,13 +7837,39 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  math-intrinsics@1.1.0: {}
+
+  media-typer@1.1.1: {}
+
+  merge-descriptors@2.0.0: {}
+
+  mime-db@1.54.0: {}
+
+  mime-types@3.0.2:
+    dependencies:
+      mime-db: 1.54.0
+
   ms@2.1.3: {}
 
   n-gram@2.0.2: {}
 
   nanoid@3.3.20: {}
 
+  negotiator@1.1.0:
+    dependencies:
+      content-type: 2.1.0
+
   node-releases@2.0.65: {}
+
+  object-inspect@1.14.0: {}
+
+  on-finished@2.4.2:
+    dependencies:
+      ee-first: 1.1.1
+
+  once@1.4.0:
+    dependencies:
+      wrappy: 1.0.2
 
   opentype.js@2.0.0: {}
 
@@ -6820,6 +7880,10 @@ snapshots:
   ot-text-unicode@4.0.0:
     dependencies:
       unicount: 1.1.0
+
+  parseurl@1.3.3: {}
+
+  path-to-regexp@8.4.2: {}
 
   picocolors@1.1.1: {}
 
@@ -6855,7 +7919,26 @@ snapshots:
       '@types/node': 26.6.6
       long: 5.3.2
 
+  proxy-addr@2.0.8:
+    dependencies:
+      forwarded: 0.2.0
+      ipaddr.js: 1.9.1
+
+  qs@6.17.1:
+    dependencies:
+      es-define-property: 1.0.1
+      side-channel: 1.1.1
+
   quickselect@3.0.0: {}
+
+  range-parser@1.3.0: {}
+
+  raw-body@3.0.2:
+    dependencies:
+      bytes: 3.1.2
+      http-errors: 2.0.1
+      iconv-lite: 0.7.3
+      unpipe: 1.0.0
 
   rbush@4.0.1:
     dependencies:
@@ -6931,13 +8014,80 @@ snapshots:
       '@rollup/rollup-win32-x64-msvc': 4.68.6
       fsevents: 2.3.3
 
+  router@2.3.0:
+    dependencies:
+      debug: 4.4.3
+      depd: 2.0.0
+      is-promise: 4.0.0
+      parseurl: 1.3.3
+      path-to-regexp: 8.4.2
+    transitivePeerDependencies:
+      - supports-color
+
   rxjs@7.8.2:
     dependencies:
       tslib: 2.9.1
 
+  safer-buffer@2.1.2: {}
+
   scheduler@0.27.0: {}
 
   semver@6.3.2: {}
+
+  send@1.2.1:
+    dependencies:
+      debug: 4.4.3
+      encodeurl: 2.0.3
+      escape-html: 1.0.3
+      etag: 1.8.1
+      fresh: 2.0.0
+      http-errors: 2.0.1
+      mime-types: 3.0.2
+      ms: 2.1.3
+      on-finished: 2.4.2
+      range-parser: 1.3.0
+      statuses: 2.0.2
+    transitivePeerDependencies:
+      - supports-color
+
+  serve-static@2.2.1:
+    dependencies:
+      encodeurl: 2.0.3
+      escape-html: 1.0.3
+      parseurl: 1.3.3
+      send: 1.2.1
+    transitivePeerDependencies:
+      - supports-color
+
+  setprototypeof@1.2.0: {}
+
+  side-channel-list@1.0.1:
+    dependencies:
+      es-errors: 1.3.0
+      object-inspect: 1.14.0
+
+  side-channel-map@1.0.1:
+    dependencies:
+      call-bound: 1.0.4
+      es-errors: 1.3.0
+      get-intrinsic: 1.3.0
+      object-inspect: 1.14.0
+
+  side-channel-weakmap@1.0.2:
+    dependencies:
+      call-bound: 1.0.4
+      es-errors: 1.3.0
+      get-intrinsic: 1.3.0
+      object-inspect: 1.14.0
+      side-channel-map: 1.0.1
+
+  side-channel@1.1.1:
+    dependencies:
+      es-errors: 1.3.0
+      object-inspect: 1.14.0
+      side-channel-list: 1.0.1
+      side-channel-map: 1.0.1
+      side-channel-weakmap: 1.0.2
 
   sonner@2.0.8(@types/react@19.3.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4):
     dependencies:
@@ -6947,6 +8097,8 @@ snapshots:
       '@types/react': 19.3.0
 
   source-map-js@1.2.2: {}
+
+  statuses@2.0.2: {}
 
   string-width@4.2.3:
     dependencies:
@@ -6967,6 +8119,8 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
 
+  toidentifier@1.0.1: {}
+
   trigram-utils@2.0.1:
     dependencies:
       collapse-white-space: 2.1.0
@@ -6974,11 +8128,19 @@ snapshots:
 
   tslib@2.9.1: {}
 
+  type-is@2.1.0:
+    dependencies:
+      content-type: 2.1.0
+      media-typer: 1.1.1
+      mime-types: 3.0.2
+
   typescript@5.9.3: {}
 
   undici-types@8.9.0: {}
 
   unicount@1.1.0: {}
+
+  unpipe@1.0.0: {}
 
   update-browserslist-db@1.4.0(browserslist@4.29.6):
     dependencies:
@@ -7003,6 +8165,8 @@ snapshots:
 
   uuid@14.0.3: {}
 
+  vary@1.1.2: {}
+
   vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(lightningcss@1.33.0):
     dependencies:
       esbuild: 0.28.2
@@ -7022,6 +8186,10 @@ snapshots:
       ansi-styles: 4.3.0
       string-width: 4.2.3
       strip-ansi: 6.0.1
+
+  wrappy@1.0.2: {}
+
+  ws@8.23.0: {}
 
   y18n@5.0.8: {}
 

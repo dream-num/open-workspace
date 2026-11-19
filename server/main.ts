@@ -1,0 +1,80 @@
+// The local server of the workspace. It assembles the Univer Server SDK the way the official exchange example
+// does (dream-num/univer-collaboration-examples, examples/exchange): a collaboration Service, a File Service that
+// keeps uploads and export results, and an Exchange Service that converts Office and PDF files in this process.
+// The browser reaches it through the routes under /universer-api, which Vite proxies in development.
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import { resolve } from "node:path";
+import express from "express";
+import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
+import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+import { UniverCollabService } from "@univerjs-pro/collaboration-service";
+import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
+import { getExportQuota } from "@univerjs-pro/exchange-node";
+// Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
+import "@univerjs-pro/exchange-node/pdf";
+
+// One person uses a local workspace. Accounts replace this fixed user when sharing is added.
+const USER_ID = "local-user";
+const directory = resolve(process.env.WORKSPACE_DATA ?? ".data");
+const filename = resolve(directory, "collaboration.sqlite");
+const host = process.env.HOST ?? "127.0.0.1";
+const port = Number(process.env.PORT ?? 3010);
+
+await mkdir(directory, { recursive: true });
+// A database written by an older SDK is migrated in place; the SDK backs it up first.
+if (existsSync(filename)) await migrateSQLiteCore({ filename });
+
+const database = new SQLiteDatabaseAdapter({ filename });
+const service = new UniverCollabService({ dbAdapter: database });
+const fileService = new UniverFileService({
+  database: new SQLiteFileDatabaseAdapter({ filename }),
+  blobStore: new LocalFileBlobStore({ directory: resolve(directory, "files") }),
+});
+const exchangeService = new UniverExchangeService({ collabService: service, fileService });
+const transport = createNodeTransport();
+
+transport.use(async (context, next) => {
+  context.userID = USER_ID;
+  await next();
+});
+transport.register(new UniverCollabEndpoint(service));
+// Exchange stores its source files and results through File: register File first.
+transport.register(new UniverFileEndpoint(fileService));
+transport.register(new UniverExchangeEndpoint(exchangeService));
+
+const app = express();
+// The editors ask this before they offer import and export. The license itself never leaves the server.
+app.get("/workspace-api/server", async (_request, response) => {
+  const licensed = Boolean(process.env.UNIVER_LICENSE?.trim() && process.env.UNIVER_LICENSE_KEY?.trim());
+  const quota = await getExportQuota().catch(() => undefined);
+  response.setHeader("Cache-Control", "no-store");
+  response.json({ ok: true, licensed, exportQuota: quota ?? null });
+});
+
+const server = createServer(app);
+transport.attach(server);
+server.listen(port, host, () => {
+  console.info(`Workspace server is running at http://${host}:${port}; data in ${directory}`);
+});
+
+let closing = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, async () => {
+    if (closing) return;
+    closing = true;
+    server.close();
+    // Disposed in reverse order of assembly, as the Server SDK asks.
+    await transport.dispose();
+    await service.dispose();
+    await database.dispose();
+    process.exit(0);
+  });
+}

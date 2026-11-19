@@ -1,3 +1,6 @@
+import { UniverBasesExchangeClientPlugin } from "@univerjs-pro/bases-exchange-client";
+import "@univerjs-pro/bases-exchange-client/facade";
+import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { getBasesEmptySnapshot } from "@univerjs/core";
 import { UniverBasesPlugin } from "@univerjs-pro/bases";
 import { UniverBaseDashboardUIPlugin } from "@univerjs-pro/bases-dashboard-ui";
@@ -17,7 +20,7 @@ import "@univerjs-pro/bases-ui/facade";
 import { commandBridge, watermarkControl } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
-import { commandEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
+import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import type { MenuGroup } from "../ui/menu";
 
 const localePacks = {
@@ -49,6 +52,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, { l
     univer.registerPlugin(UniverBaseDashboardUIPlugin);
     univer.registerPlugin(UniverBasesThreadCommentUIPlugin);
     univer.registerPlugin(UniverWatermarkPlugin);
+    univer.registerPlugin(UniverBasesExchangeClientPlugin);
 
     const api = newAPI();
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
@@ -56,6 +60,11 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, { l
     return {
       api, commands: commandBridge(univer),
       save: () => base.save(),
+      exchange: {
+        imports: ["xlsx", "xls", "csv", "tsv"],
+        importFile: (source) => api.importBaseToSnapshotAsync(source),
+        exports: { xlsx: () => api.exportBaseBySnapshotAsync(base.save(), ExchangeFormat.XLSX) },
+      },
       dispose: () => {
         univer.dispose();
         // The Base interface records the open table and view in the query string; drop it when leaving.
@@ -75,7 +84,7 @@ type Context = EditorContext<BaseSession>;
 
 export function menus(session: BaseSession): MenuGroup<Context>[] {
   return [
-    fileMenu<BaseSession>(),
+    fileMenu<BaseSession>({ downloads: [exportEntry("Microsoft Excel (.xlsx)", "xlsx")] }),
     { id: "edit", label: "Edit", entries: undoRedo<BaseSession>() },
     { id: "view", label: "View", entries: [
       commandEntry(session, "view.comments", "Comments", "base.operation.open-comment-panel"),

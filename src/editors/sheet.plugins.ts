@@ -30,7 +30,7 @@ import "@univerjs/watermark/facade";
 
 // Every Sheets capability Univer 1.5.2 ships that runs without a server. The order follows the Univer
 // `all-unit` example: the open-source features first, then the Pro preset, then comments.
-// The Pro preset also registers the Office exchange client; it stays idle until the server stage gives it an endpoint.
+// The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
 export const sheetPresets = (container: HTMLElement) => [
   UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true }),
@@ -43,7 +43,11 @@ export const sheetPresets = (container: HTMLElement) => [
   UniverSheetsNotePreset(),
   UniverSheetsSortPreset(),
   UniverSheetsTablePreset(),
-  UniverSheetsAdvancedPreset({ license: import.meta.env.VITE_UNIVER_LICENSE }),
+  UniverSheetsAdvancedPreset({
+    license: import.meta.env.VITE_UNIVER_LICENSE, universerEndpoint: window.location.origin,
+    // An imported file gets at least the grid of a new Google spreadsheet, however small its data is.
+    exchangeClientOptions: { minSheetRowCount: 1000, minSheetColumnCount: 26 },
+  }),
   UniverSheetsThreadCommentPreset(),
 ];
 

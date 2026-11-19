@@ -17,7 +17,7 @@ import type { ToolEntry } from "../ui/Toolbar";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {
-  commandEntry, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  commandEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, watermarkMenu, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 import type { SheetSession } from "./sheet";
@@ -372,10 +372,14 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
   ] };
 
   const downloads: Action[] = [
-    unavailable("file.download.xlsx", "Microsoft Excel (.xlsx)", "server"),
-    unavailable("file.download.pdf", "PDF (.pdf)", "server"),
-    { id: "file.download.csv", label: "Comma-separated values (.csv)", run: delimited(",", "csv", "text/csv") },
-    { id: "file.download.tsv", label: "Tab-separated values (.tsv)", run: delimited("\t", "tsv", "text/tab-separated-values") },
+    // The list and its order are Google Sheets' File › Download.
+    exportEntry("Microsoft Excel (.xlsx)", "xlsx"),
+    noExport("OpenDocument (.ods)", "ods"),
+    // The SDK writes a PDF through the print dialog, where the browser saves the pages as a file.
+    { id: "file.download.pdf", label: "PDF (.pdf)", reason: "unsupported", run: commandRun(session, commands.print) },
+    noExport("Web Page (.html)", "html"),
+    { id: "file.download.csv", label: "Comma Separated Values (.csv)", run: delimited(",", "csv", "text/csv") },
+    { id: "file.download.tsv", label: "Tab Separated Values (.tsv)", run: delimited("\t", "tsv", "text/tab-separated-values") },
   ];
   return [fileMenu<SheetSession>({ downloads, print: commandRun(session, commands.print) }), edit, view, insert, format, data, tools, helpMenu(session)];
 }

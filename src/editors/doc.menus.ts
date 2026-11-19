@@ -21,7 +21,7 @@ import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {
-  commandEntry, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  commandEntry, exportEntry, noExport, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
   undoRedo, watermarkMenu, zoomTool, type CommandRef,
 } from "./shared";
 
@@ -80,6 +80,11 @@ const execute = (command: { id: string }, params?: object) => ({ session }: Cont
 const needsPages = { blocked: ({ session }: Context) => session.pageless() && "pages" as const };
 const needsPageless = { blocked: ({ session }: Context) => !session.pageless() && "pageless" as const };
 
+/** The document as text: one line per paragraph, without the control characters that mark tables and embedded objects. */
+function plainText(session: DocSession) {
+  return (session.document.getBody().dataStream ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f]/g, "").trimEnd() + "\n";
+}
+
 /** Counts like Google Docs: words are separated by white space, and each CJK character is a word. */
 function wordCount({ session, locale }: Context) {
   // Control characters mark paragraphs, tables and embedded objects in the stream.
@@ -98,9 +103,17 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
 
   return [
     fileMenu<DocSession>({
+      // The list and its order are Google Docs' File › Download.
       downloads: [
-        unavailable("file.download.docx", "Microsoft Word (.docx)", "server"),
-        unavailable("file.download.pdf", "PDF (.pdf)", "server"),
+        exportEntry("Microsoft Word (.docx)", "docx"),
+        // The SDK writes a PDF through the print dialog, where the browser saves the pages as a file.
+        { id: "file.download.pdf", label: "PDF Document (.pdf)", reason: "unsupported", run: commandRun(session, commands.print) },
+        noExport("OpenDocument Format (.odt)", "odt"),
+        { id: "file.download.txt", label: "Plain Text (.txt)", run: ({ app }) => app.saveAs(new Blob([plainText(session)], { type: "text/plain" }), "txt") },
+        noExport("Rich Text Format (.rtf)", "rtf"),
+        noExport("Web Page (.html, zipped)", "html"),
+        noExport("EPUB Publication (.epub)", "epub"),
+        noExport("Markdown (.md)", "md"),
       ],
       extras: [command("file.page-setup", "Page setup", commands.pageSetup)],
       print: commandRun(session, commands.print),

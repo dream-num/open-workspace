@@ -4,13 +4,14 @@ import { translate, type Locale } from "../i18n";
 /**
  * Why an entry that exists in the reference product cannot run here:
  * - `plugin`: Univer has the feature, but its plugin is not installed in this build.
- * - `server`: it depends on the backend stage (sharing, history, Office conversion).
+ * - `server`: it depends on a backend stage that is not built yet (sharing, version history).
+ * - `offline`: the workspace server does it and is not running, as for Office import and export.
  * - `files`: the action lives in the file list for now.
  * - `planned`: the SDK supports it and this application has not wired it up yet.
  * - `unsupported`: the installed SDK has no public command or Facade method for it.
  * - `pages`, `pageless`: the SDK offers it only in the other document format.
  */
-export type UnavailableReason = "plugin" | "server" | "files" | "planned" | "unsupported" | "pages" | "pageless";
+export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless";
 
 export interface MenuAction<C> {
   id: string;
@@ -46,6 +47,7 @@ export function isAvailable<C>(entry: MenuAction<C>, context: C): boolean {
 const reasons: Record<UnavailableReason, string> = {
   plugin: "Needs a Univer plugin that is not installed yet",
   server: "Available once the server is connected",
+  offline: "Start the workspace server (pnpm server) to use this",
   files: "Available from the file list",
   planned: "Planned for a later step",
   unsupported: "Not supported by the Univer SDK yet",

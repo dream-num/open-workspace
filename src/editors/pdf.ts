@@ -1,3 +1,5 @@
+import { UniverPdfsExchangeClientPlugin } from "@univerjs-pro/pdfs-exchange-client";
+import "@univerjs-pro/pdfs-exchange-client/facade";
 import { FilePlus2, Highlighter, ImagePlus, MousePointer2, Pencil, Printer, Strikethrough, Type, Underline } from "lucide-react";
 import { getPdfsEmptySnapshot, PdfEditorToolMode, UniverPdfsPlugin } from "@univerjs-pro/pdfs";
 import { UniverPdfEditorPlugin } from "@univerjs-pro/pdfs-editor";
@@ -19,7 +21,7 @@ import { commandBridge } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import {
-  commandEntry, commandRun, fileMenu, fullScreen, helpMenu, historyTools, pickImage, unavailable, undoRedo, zoomMenu, zoomTool, type CommandRef,
+  commandEntry, exportEntry, commandRun, fileMenu, fullScreen, helpMenu, historyTools, pickImage, unavailable, undoRedo, zoomMenu, zoomTool, type CommandRef,
 } from "./shared";
 
 const localePacks = {
@@ -49,6 +51,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, { lo
     univer.registerPlugin(UniverPdfEditorPlugin);
     univer.registerPlugin(UniverPdfsUIPlugin);
     univer.registerPlugin(UniverPdfsPrintPlugin);
+    univer.registerPlugin(UniverPdfsExchangeClientPlugin);
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
@@ -56,6 +59,11 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, { lo
     return {
       api, commands: commandBridge(univer),
       save: () => pdf.save(), dispose: () => univer.dispose(),
+      exchange: {
+        imports: ["pdf"],
+        importFile: (source) => api.importPdfToSnapshotAsync(source),
+        exports: { pdf: () => api.exportPdfBySnapshotAsync(pdf.save()) },
+      },
       preview: () => `${pdf.getPages().length}`,
       zoom: (ratio) => api.executeCommand("pdf.operation.set-zoom-ratio", { zoomRatio: ratio }),
       addImage: async (source) => await pdf.getPageByIndex(0)?.insertImageAsync(source) ?? false,
@@ -101,7 +109,7 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
     commandEntry(session, id, label, target, { params });
   return [
     fileMenu<PdfSession>({
-      downloads: [unavailable("file.download.pdf", "PDF (.pdf)", "server")],
+      downloads: [exportEntry("PDF Document (.pdf)", "pdf")],
       print: commandRun(session, commands.print),
     }),
     { id: "edit", label: "Edit", entries: [

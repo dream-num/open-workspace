@@ -1,6 +1,6 @@
 # 编辑器界面对照表
 
-七款编辑器共用一个外壳 [editor.tsx](../src/apps/office/editor.tsx)，样式在 [ui.css](../src/platform/ui/ui.css)。对照对象是 Google 的编辑器外壳（Docs、Sheets、Slides 相同），2026-11-19 在 2152px 宽的窗口里从 Google Slides 读取尺寸。菜单内容的对照见 [menus](menus)。
+七款编辑器共用一个外壳 [Editor.tsx](../src/platform/editor/Editor.tsx)，样式在 [ui.css](../src/platform/ui/ui.css)。对照对象是 Google 的编辑器外壳（Docs、Sheets、Slides 相同），2026-11-19 在 2152px 宽的窗口里从 Google Slides 读取尺寸。菜单内容的对照见 [menus](menus)。
 
 ## 标题栏实测值
 

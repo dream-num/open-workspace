@@ -100,7 +100,7 @@ sequenceDiagram
 | `GET /workspace-api/server` | 返回里多了 `covers: { ready, reason? }`。`reason` 为 `page` 表示渲染页面还没构建，`browser` 表示找不到浏览器 |
 | `POST /workspace-api/cover/:kind` | `kind` 是 `sheet`、`doc`、`slide`、`board`、`base`。请求体是快照 JSON，上限 64 MB。返回 `image/png`。只需要其中一块时带响应头 `X-Cover-Crop: left,top,width,height`。内容本身画不出来（空白的白板、超出尺寸）返回 422，浏览器端在内容变化之前不再请求。渲染器自己出了问题（超时、浏览器丢失）返回 503，浏览器端 5 秒后再试一次。未知类型返回 404 |
 
-实现在 [server/covers.ts](../server/covers.ts)：一个共用的渲染运行时、一条串行队列、单张 15 秒超时、单张不超过 1200 万像素。画不出某个文件不影响下一张；浏览器丢失或超时后，下一张会重新启动浏览器。封面不走 Exchange Service，不占导出额度。
+实现在 [server/modules/covers](../server/modules/covers)：一个共用的渲染运行时、一条串行队列、单张 15 秒超时、单张不超过 1200 万像素。画不出某个文件不影响下一张；浏览器丢失或超时后，下一张会重新启动浏览器。封面不走 Exchange Service，不占导出额度。
 
 ## 运行条件
 

@@ -1,0 +1,148 @@
+# 新增应用和服务端模块
+
+工作区的结构见 [architecture.md](architecture.md) 的 **2.1**。这一篇说怎么往里加东西，以及计划中的视频编辑、图片裁剪、会议、聊天、邮件各自还缺什么。
+
+## 三种扩展
+
+| 要加的东西 | 做什么 | 例子 |
+| --- | --- | --- |
+| 创建文件的应用 | `src/apps/<名字>/` 下一份清单和一个编辑器模块，再在 [src/apps/index.ts](../src/apps/index.ts) 里加一行 | 视频编辑、图片裁剪 |
+| 没有文件的应用 | 一份清单和它自己的页面，同样加一行 | 会议、聊天、邮件 |
+| 服务端能力 | `server/modules/<名字>` 一个模块，在 [server/main.ts](../server/main.ts) 的列表里加一行，在 [shared/api.ts](../shared/api.ts) 里写它的状态和路由 | 会议信令、消息存储、邮件收发、视频转码 |
+
+加完后跑 `pnpm check`：它做页面和服务端的类型检查，并检查依赖方向（平台不引用应用，应用之间、模块之间互不引用）。两个应用都要用的东西放进 `src/platform`，两个模块都要用的放进 `server/core`。
+
+## 创建文件的应用
+
+清单声明应用和它的文件类型。平台根据清单把它放进启动器、Drive 的新建菜单和类型筛选，给它一个首页，并在打开文件时加载它的编辑器。
+
+```tsx
+// src/apps/video/manifest.tsx
+import type { AppManifest } from "../../platform/apps";
+import { FileAppHome } from "../../platform/home";
+import { Clapperboard } from "../../platform/ui/icons";
+
+export const video: AppManifest = {
+  id: "video",                 // 地址是 #/video
+  name: "Video",
+  color: "#c5221f",
+  icon: Clapperboard,
+  Page: FileAppHome,           // 平台的首页：模板、最近文件、搜索
+  kinds: [{
+    id: "video",               // 写进每个文件，定下来就不能改
+    label: "Video", plural: "Videos", title: "Untitled video",
+    color: "#c5221f", icon: Clapperboard,
+    frame: "slide",            // 卡片上的画面比例：page、sheet 或 slide
+    // 编辑器在打开文件时才加载，不要在清单里直接 import 它
+    editor: async () => (await import("./editor")).editor,
+  }],
+};
+```
+
+编辑器模块实现 [src/platform/editor/session.ts](../src/platform/editor/session.ts) 里的接口，其余的（标题栏、重命名、星标、移动、保存状态、菜单栏、工具栏、离开时保存、封面刷新）由平台的编辑器外壳提供：
+
+```ts
+// src/apps/video/editor.ts
+import type { EditorModule } from "../../platform/editor/session";
+
+export const editor: EditorModule = {
+  async mount(container, file, data, { locale }) {
+    // 在 container 里建起编辑界面，data 是上次 save() 返回的内容，新文件时为 undefined
+    return {
+      save: () => project,                 // 要保存的内容，结构由编辑器自己定
+      preview: () => "",                    // 给文件列表用的文字预览
+      watch: ({ edited, acted, grew }) => stop,   // 内容变了调 edited()，外壳负责保存
+      zoom: (ratio) => {},
+      dispose: () => {},
+    };
+  },
+  menus: (session) => [/* 菜单栏，数据驱动，见 src/platform/ui/menu.ts */],
+  toolbar: (session) => [/* 工具栏条目，见 src/platform/ui/Toolbar.tsx */],
+};
+```
+
+文件类型还能声明这些，都是可选的：
+
+| 字段 | 作用 |
+| --- | --- |
+| `View` | 代替 `editor`：一整页自己的界面，用于只看不编辑的类型（Drive 的上传件预览就是这样） |
+| `Miniature` | 没有封面时在卡片上画的示意图。不声明就显示图标 |
+| `cover` | 让服务端从保存的内容画封面，`unit` 是 [shared/api.ts](../shared/api.ts) 里列出的类型 |
+| `templates` | 首页模板条里的模板 |
+| `converts`、`convertsOnUpload` | 哪些扩展名的上传文件可以用它打开；哪些在上传时直接转成它 |
+| `creatable: false` | 不出现在新建菜单里 |
+
+图片裁剪编辑的是上传的图片。给它的文件类型声明 `converts: ["png", "jpg", …]`，Drive 的「打开方式」里就会出现它：选中后在原图旁边生成一个这种类型的新文件，第一次打开时外壳把原图的字节交给编辑器的 `exchange.importFile`，转成编辑器自己的内容，原图不动。直接改写上传件本身（不另存文件）现在不支持。
+
+图标来自 Material Symbols，要用的图标先加到 [scripts/icons.mjs](../scripts/icons.mjs) 的表里再运行一次。界面文字用英文原文作键，中文加在 [zh-CN.ts](../src/platform/i18n/zh-CN.ts)。
+
+## 没有文件的应用
+
+会议、聊天、邮件没有文件类型，只有页面。地址 `#/<id>` 和它下面的一切都交给应用的页面，`route` 是 `#` 后面的完整地址。
+
+```tsx
+// src/apps/meet/manifest.tsx
+import { lazy } from "react";
+import type { AppManifest } from "../../platform/apps";
+import { Videocam } from "../../platform/ui/icons";
+
+export const meet: AppManifest = {
+  id: "meet",
+  name: "Meet",
+  color: "#00832d",
+  icon: Videocam,
+  Page: lazy(() => import("./Meet")),           // 收到 { app, route, files }
+  title: (route) => route.split("/")[2],        // 标签页标题里应用名前面的部分
+};
+```
+
+页面里可以用平台的启动器（`AppsLauncher`）、图标（`ProductIcon`）、弹出菜单和对话框，保持和其他应用一致的顶栏。
+
+## 服务端模块
+
+模块在启动时拿到上下文：配置、Express 应用、HTTP 服务（WebSocket 升级用它）、请求的身份、自己的数据目录。
+
+```ts
+// server/modules/meet.ts（示意。ws 需要先加进依赖）
+import { WebSocketServer } from "ws";
+import { API } from "../../shared/api.ts";
+import type { ServerModule } from "../core/module.ts";
+
+export const meet: ServerModule = {
+  name: "meet",
+  async start({ app, http, identify, directory }) {
+    const rooms = new Map();
+    const sockets = new WebSocketServer({ noServer: true });
+    http.on("upgrade", (request, socket, head) => {
+      if (!request.url?.startsWith(`${API}/meet/`)) return;
+      const user = identify(request);           // 现在是固定的本地用户，账号接入后是登录的人
+      sockets.handleUpgrade(request, socket, head, (peer) => { /* 信令 */ });
+    });
+    app.post(`${API}/meet/rooms`, (request, response) => { /* 建房间 */ });
+    return {
+      status: () => ({ rooms: rooms.size }),    // 页面通过 serverStatus() 的 modules.meet 读到
+      close: () => sockets.close(),
+    };
+  },
+};
+```
+
+然后在 [server/main.ts](../server/main.ts) 的 `modules` 里加上它，在 [shared/api.ts](../shared/api.ts) 的 `ModuleStatus` 和 `routes` 里写上它的状态和路由。页面这边用 `serverStatus()` 判断模块在不在：服务端没开或者没装这个模块时，应用照常显示，只把依赖它的入口置灰并说明原因。
+
+服务端代码由 Node 直接运行 TypeScript（`--experimental-strip-types`），所以只能用可以直接擦除的语法：不用 `enum`、参数属性和命名空间，类型导入写 `import type`，相对路径带 `.ts` 后缀。`tsconfig.server.json` 会检查这些。
+
+## 计划中的应用还缺什么
+
+结构上的位置已经留好，但下面这些平台能力还没有，其中账号和服务端存储是会议、聊天、邮件的前提。
+
+| 能力 | 现状 | 谁需要 |
+| --- | --- | --- |
+| 账号与身份 | 服务端的 `identify()` 返回固定的本地用户，页面上没有登录、头像和成员 | 会议、聊天、邮件；Share、多人评论、版本历史 |
+| 服务端存储与同步 | 文件目录和内容在浏览器的 IndexedDB 里，换一个浏览器就看不到。设计见 [architecture.md](architecture.md) 的 **3.3** | 所有多人功能；聊天记录、邮件、会议记录 |
+| 实时通道 | 只有 Univer 自己的协作通道。模块可以用 `http` 自己接 WebSocket，但没有共用的订阅和在线状态 | 会议信令、聊天、通知 |
+| 通知与未读数 | 没有。启动器和标签页标题不显示未读 | 聊天、邮件、会议邀请 |
+| 媒体处理 | 服务端没有转码和合成。浏览器能做预览，导出成片需要服务端 | 视频编辑 |
+| 应用自己的浏览器数据 | 一个数据库、三张表（文件、内容、封面），都在 [storage.ts](../src/platform/storage.ts) 里。应用要存别的东西时再开放按应用建表 | 聊天和邮件的离线缓存、视频的素材索引 |
+| 按应用拆分的语言包 | 中文是一个文件，随语言加载。应用多了以后按应用拆开，各自随应用加载 | 所有新应用 |
+
+建议的顺序：先做视频编辑和图片裁剪（只用现有的平台能力，顺便检验编辑器外壳的接口），再做账号和服务端存储，然后是聊天和会议（共用实时通道），最后是邮件。

@@ -99,36 +99,60 @@ Open Workspace 为个人和团队试用者提供一个统一的文件入口，�
 
 ### 2.1 应用结构
 
+工作区是一个平台加上装在上面的应用。平台不认识任何一个应用，应用之间也互不引用，新增功能时只在自己的目录里加东西。怎么加见 [extending.md](extending.md)。
+
 ```mermaid
-flowchart LR
-    Routes["工作区与单品首页"] --> Catalog["文件目录与预览"]
-    Routes --> Shell["应用界面层"]
-    Shell --> Menus["菜单栏、工具栏与浮层"]
-    Menus --> Bridge["命令与状态桥"]
-    Bridge --> Adapters["按产品加载的 SDK 适配"]
-    Adapters --> Univer["Univer 1.5.2 画布与编辑模型"]
-    Univer --> Saving["变更监听与保存"]
-    Saving --> Store["IndexedDB，服务端阶段改为 Server SDK"]
-    Catalog --> Store
+flowchart TB
+    subgraph Page["页面 src/"]
+        Apps["应用 src/apps/*：Drive、七款编辑器，以后的视频、图片、会议、聊天、邮件"]
+        List["应用清单 src/apps/index.ts"]
+        Platform["平台 src/platform：文件模型与存储、路由、外壳、编辑器外壳、封面、界面组件"]
+        List --> Apps --> Platform
+    end
+    Shared["接口定义 shared/api.ts"]
+    subgraph Server["服务端 server/"]
+        Main["入口 server/main.ts"]
+        Modules["模块 server/modules/*：exchange、covers，以后的 meet、chat、mail"]
+        Core["核心 server/core：配置、上下文、身份"]
+        Main --> Modules --> Core
+    end
+    Platform --> Shared
+    Modules --> Shared
 ```
 
-Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首页与单品首页只读目录元数据和轻量预览。打开文件才加载对应编辑器 SDK 与样式。一个打开的文件拥有一个 Univer 实例，切换文件时释放订阅、定时器、SDK 实例和挂载节点。
+| 层 | 位置 | 职责 |
+| --- | --- | --- |
+| 应用清单 | [src/apps/index.ts](../src/apps/index.ts) | 唯一列出全部应用的地方，顺序就是启动器里的顺序。新工作区的示例文件在 [samples.ts](../src/apps/samples.ts) |
+| 应用 | `src/apps/<应用>/` | 每个应用一份清单（manifest）：名称、颜色、图标、页面，以及它创建的文件类型。文件类型声明怎么打开、缩略图、封面怎么画、能从哪些上传文件转换 |
+| 平台 | [src/platform](../src/platform) | 应用共用的一切。启动器、地址、新建菜单、类型筛选、「打开方式」都由清单生成，不写死任何应用 |
+| 接口定义 | [shared/api.ts](../shared/api.ts) | 页面和服务端之间的路由、状态和数据类型，只写一份，两边都引用 |
+| 服务端 | [server](../server) | 入口只负责启动模块、汇总状态、监听端口。每个模块自己注册路由、报告状态、释放资源 |
 
-| 现有模块 | 职责 |
+依赖方向由 [scripts/boundaries.mjs](../scripts/boundaries.mjs) 检查，在 `pnpm check` 里运行：平台引用了应用、应用引用了另一个应用、服务端模块引用了另一个模块，都会失败。
+
+Vite 负责开发和静态构建，React 负责外壳与界面。首页与单品首页只读目录元数据和轻量预览，打开文件才加载对应的编辑器和样式。清单随首页加载，所以只放名称、颜色和组件；重的东西（编辑器、SDK）由应用用 `import()` 延迟加载。构建结束时 [scripts/budget.mjs](../scripts/budget.mjs) 检查入口脚本的体积，超出预算（见 **5.3**）构建失败。
+
+平台里的模块：
+
+| 模块 | 职责 |
 | --- | --- |
-| [应用外壳](../src/platform/workspace.tsx) | 读取文件目录，按地址显示 Drive、单品首页、编辑器或预览 |
-| [Drive](../src/apps/drive) | 文件管理页：导航、筛选、网格和列表、选择、菜单、上传。另有上传件的类型判断、预览页和 Markdown 渲染。对照表见 [drive.md](drive.md) |
-| [单品首页](../src/platform/home) | 七款产品共用的首页组件、缩略图、样式和浏览器偏好。对照表见 [home.md](home.md) |
-| [共用外壳](../src/platform/shell.tsx) 和 [共用样式](../src/platform/styles.css) | 产品图标、弹出菜单、文件对话框（新建、重命名、移动、永久删除）、下载，以及配色变量、按钮和对话框样式 |
-| [文件模型](../src/platform/model.ts) 和 [本地存储](../src/platform/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
-| [文件封面](../src/platform/covers.tsx) | 决定什么时候向服务要封面，缩小、保存并显示。服务端的渲染在 [server/covers.ts](../server/covers.ts)，渲染页面在 [render-page](../render-page)。见 [covers.md](covers.md) |
-| [编辑器外壳](../src/apps/office/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
-| [会话与产品接口](../src/apps/office/session.ts) 和 [产品注册表](../src/apps/office/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
-| [界面层](../src/platform/ui) 和 [语言包](../src/platform/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、Material Symbols 图标（由 `scripts/icons.mjs` 生成）、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件，样式自己写；Drive 和首页的菜单、对话框留在原生实现，原因和实测数字见 [editor.md](editor.md) |
-| [共用条目](../src/apps/office/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
-| [Sheets](../src/apps/office/sheet.ts)、[Docs](../src/apps/office/doc.ts) 和 [Slides](../src/apps/office/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/apps/office/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
-| [Base](../src/apps/office/base.ts)、[Board](../src/apps/office/board.ts) 和 [PDF](../src/apps/office/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/apps/office/pro.ts) 的初始化。界面上 Base 叫 Smart Tables（智能表格），Board 叫 Whiteboard（白板）；文件类型、路由和 SDK 的包名仍是 `base` 和 `board`，本文档沿用这两个名字 |
-| [模板](../src/apps/office/templates.ts) | 模板数据和示例目录 |
+| [应用与文件类型](../src/platform/apps.ts) | 清单的类型定义和已安装应用的查询：按地址找应用，按文件类型找打开它的应用 |
+| [工作区外壳](../src/platform/workspace.tsx) | 读取文件目录，按地址显示应用页面或打开文件。`#/file/:id` 交给文件类型所属的应用，`#/<应用>` 是应用自己的页面，其余地址归主应用（Drive）。应用没有安装的文件留在目录里，打开时说明原因 |
+| [文件模型](../src/platform/model.ts) 和 [本地存储](../src/platform/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知。文件夹和项目是目录自身的类型，其他类型都来自应用 |
+| [编辑器外壳](../src/platform/editor/Editor.tsx) 和 [编辑器接口](../src/platform/editor/session.ts) | 一个打开的文件周围的一切：标题栏、菜单栏、工具栏、保存、重命名、移动、星标、详情、导入导出入口。编辑器是一个模块，只要实现接口里的挂载、菜单和工具，外壳不关心它用什么做成。对照表见 [editor.md](editor.md) |
+| [应用首页](../src/platform/home) | 创建文件的应用共用的首页：模板、最近文件、搜索、设置。对照表见 [home.md](home.md) |
+| [共用外壳](../src/platform/shell.tsx) 和 [共用样式](../src/platform/styles.css) | 应用图标、启动器、弹出菜单、文件对话框（新建、重命名、移动、永久删除）、下载，以及配色变量、按钮和对话框样式 |
+| [文件封面](../src/platform/covers.tsx) 和 [缩略图](../src/platform/Miniature.tsx) | 决定什么时候向服务要封面，缩小、保存并显示；没有封面时显示应用提供的示意图。见 [covers.md](covers.md) |
+| [上传文件](../src/platform/uploads.ts) 和 [文件详情](../src/platform/FileDetails.tsx) | 上传件的类型判断、图标和缩略图，哪些应用能打开它；文件信息对话框 |
+| [界面组件](../src/platform/ui) 和 [语言包](../src/platform/i18n) | 菜单栏与工具栏组件、菜单定义的类型、Material Symbols 图标（由 `scripts/icons.mjs` 生成）、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件 |
+| [服务端客户端](../src/platform/server.ts) | 询问服务端有哪些模块在运行。没有服务端时应用照常工作，依赖某个模块的入口在它出现后才可用 |
+
+现有的应用：
+
+| 应用 | 职责 |
+| --- | --- |
+| [Drive](../src/apps/drive) | 主应用。文件管理页（导航、筛选、网格和列表、选择、菜单、上传）和上传件的预览页。它拥有 `upload` 这个文件类型。对照表见 [drive.md](drive.md) |
+| [Office](../src/apps/office) | 基于 Univer 的七款编辑器，在 [manifest.tsx](../src/apps/office/manifest.tsx) 里各声明为一个应用。[registry.ts](../src/apps/office/registry.ts) 按产品加载模块并把 SDK 的事件翻译给编辑器外壳；[session.ts](../src/apps/office/session.ts) 是 Univer 会话比平台接口多出来的部分（Facade 和命令）。菜单与工具栏在各产品的 `*.menus.ts` 里，[shared.ts](../src/apps/office/shared.ts) 是共用条目，[templates.ts](../src/apps/office/templates.ts) 是模板，[Thumbnail.tsx](../src/apps/office/Thumbnail.tsx) 画示意图 |
 
 ### 2.2 Univer 1.5.2 集成
 
@@ -205,6 +229,8 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 6. 需要改存储结构时使用版本化升级，并用已有快照验证打开、编辑和重新保存。
 
 ### 3.3 服务端
+
+现在的服务端是 [server/main.ts](../server/main.ts) 启动的两个模块：`exchange`（Office 和 PDF 转换，见 **3.4**）和 `covers`（文件封面，见 **3.5**）。身份是 [server/core/module.ts](../server/core/module.ts) 里固定的一位本地用户，数据在 `.data/` 下。下面是多人协作阶段的设计，届时身份、产品库、鉴权各是一个模块，接在同一套机制上。
 
 服务端用 Univer Server SDK 在自己的 Node 后端里组装，不部署独立的 Univer 服务。应用拥有用户、权限、目录、存储和部署，SDK 负责 OT、修订、快照、会话和房间。装配以 [`all-unit` 示例](https://github.com/dream-num/univer-collaboration-examples/tree/52d0b5b/examples/all-unit)的 `server/main.ts` 为起点，再把示例里的固定用户、全部放行和进程内任务换成真实实现。
 
@@ -320,7 +346,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 
 | 指标 | 当前（2026-11-19，全量装配后） | 预算 |
 | --- | --- | --- |
-| 首页入口脚本（gzip） | 91 KB。单品首页和预览页按需加载；中文词典改为用到时才取（约 11 KB），中文用户在首帧之前多取这一个文件；图标每个一个模块，入口只带 Drive 用到的那些。Base UI 只在编辑器的模块里 | 不超过 100 KB |
+| 首页入口脚本（gzip） | 90 KB，构建时由 `scripts/budget.mjs` 检查。单品首页和预览页按需加载；中文词典改为用到时才取（约 11 KB），中文用户在首帧之前多取这一个文件；图标每个一个模块，入口只带 Drive 用到的那些。Base UI 只在编辑器的模块里 | 不超过 100 KB |
 | 进入文件列表时加载的编辑器模块 | 0 | 保持 0，编辑器与语言包随文件打开按需加载 |
 | 编辑器公共模块（gzip） | 2.9 MB，打开任一编辑器时加载 | 待定。这个模块混入了不是每款产品都需要的代码，拆分后再定预算 |
 | 各产品自己的模块（gzip） | Sheets 466 KB、Docs 311 KB、Slides 50 KB、Base 59 KB、Board 435 KB、PDF 213 KB | 各自独立分块，互不拖累 |

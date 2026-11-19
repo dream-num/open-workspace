@@ -2,7 +2,7 @@
 
 Drive 是文件管理页（`#/`、`#/files`、`#/projects` 等），对照对象是 Google Drive。各产品的文件、上传的图片、视频、Markdown 和其他附件都放在这里。
 
-代码在 [Drive.tsx](../src/apps/drive/Drive.tsx)（页面）、[drive.css](../src/apps/drive/drive.css)（样式）、[files.ts](../src/apps/drive/files.ts)（类型判断）和 [Preview.tsx](../src/apps/drive/Preview.tsx)（预览页）。
+代码在 [Drive.tsx](../src/apps/drive/Drive.tsx)（页面）、[drive.css](../src/apps/drive/drive.css)（样式）、[uploads.ts](../src/platform/uploads.ts)（类型判断）和 [Preview.tsx](../src/apps/drive/Preview.tsx)（预览页）。
 
 ## 布局与实测值
 

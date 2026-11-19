@@ -127,6 +127,9 @@
 .ph-card-thumb::after, .ph-list-row > a::after { content: ""; position: absolute; inset: 0; z-index: 1; }
 .ph-sheet .ph-card-thumb, .ph-base .ph-card-thumb, .ph-board .ph-card-thumb { aspect-ratio: 208 / 157; }
 .ph-slide .ph-card-thumb { aspect-ratio: 208 / 119; }
+/* Google draws a spreadsheet's thumbnail as the top of a printed page: 0.7 in of margin at the sides and 0.75 in
+   above, on a page 8.5 in wide. The picture sits inside those margins and is cut off at the bottom. */
+.ph-sheet .ph-card-thumb, .ph-base .ph-card-thumb { box-sizing: border-box; padding: 8.8% 8.3% 0; background: #fff; }
 .ph-card-meta { position: relative; padding: 16px 8px 14px 16px; border-top: 1px solid var(--ph-line); }
 .ph-card-title { display: block; margin-left: 2px; font: 500 14px/18px Roboto, "DM Sans Variable", system-ui, sans-serif; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ph .ph-card-title { color: var(--ph-variant); }

@@ -538,3 +538,27 @@ test("draws a file's cover on the server once the file is left, not when it is o
   await page.waitForTimeout(2500);
   expect(drawn).toHaveLength(1);
 });
+
+test("runs a menu entry from the toolbar's search box and hides the menus", async ({ page }) => {
+  await openProduct(page, "Docs");
+  await page.getByRole("button", { name: /Project brief/ }).click();
+  await saved(page);
+  // Typing in "Menus" lists the matching entries with the menu they sit in; Enter runs the first one.
+  const search = page.getByRole("combobox", { name: "Search the menus" });
+  await search.fill("word count");
+  await expect(page.getByRole("option", { name: /Word count/ })).toContainText("Tools");
+  await search.press("Enter");
+  await expect(page.getByText(/Words: \d+ · Characters: \d+/)).toBeVisible();
+  await expect(search).toHaveValue("");
+
+  // Docs has an editing mode at the end of its toolbar; only editing is available.
+  await page.getByRole("button", { name: "Editing mode" }).click();
+  await expect(page.getByRole("menuitem", { name: /Suggesting/ })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Hide the menus" }).click();
+  await expect(page.getByRole("menubar")).toBeHidden();
+  await expect(page.getByRole("toolbar", { name: "Editing toolbar" })).toBeVisible();
+  await page.keyboard.press("Control+Shift+F");
+  await expect(page.getByRole("menubar")).toBeVisible();
+});

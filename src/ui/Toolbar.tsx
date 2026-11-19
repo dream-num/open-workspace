@@ -2,9 +2,10 @@ import { Menu } from "@base-ui/react/menu";
 import { NumberField } from "@base-ui/react/number-field";
 import { Popover } from "@base-ui/react/popover";
 import { Select } from "@base-ui/react/select";
-import { Check, Minus, Plus, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { translate, useLocale } from "../i18n";
+import { isAvailable, reasonText, type MenuAction, type MenuGroup } from "./menu";
 import { palette } from "./palette";
 
 /*
@@ -62,8 +63,12 @@ interface Shared<C> {
 /** The small filled triangle of the Google toolbars. */
 const Caret = () => <svg className="ow-tool-caret" viewBox="0 0 10 5" width="10" height="5" aria-hidden="true"><path d="M0 0h10L5 5z"/></svg>;
 
-export function Toolbar<C>({ entries, context, run, label }: {
-  entries: ToolEntry<C>[]; context: C; run: (action: () => unknown) => void; label: string;
+export function Toolbar<C>({ entries, menus, context, run, label, modes, collapsed, onCollapse }: {
+  entries: ToolEntry<C>[]; menus: MenuGroup<C>[]; context: C; run: (action: () => unknown) => void; label: string;
+  /** Docs has an editing mode at the right end of its toolbar; Sheets and Slides do not. */
+  modes?: boolean;
+  /** Whether the title and the menu bar above the toolbar are hidden, and the control that hides them. */
+  collapsed: boolean; onCollapse: (collapsed: boolean) => void;
 }) {
   const locale = useLocale();
   // What had focus before the toolbar was used: the editor's own input, or nothing, as in a sheet with no cell
@@ -82,17 +87,124 @@ export function Toolbar<C>({ entries, context, run, label }: {
     else all[all.length - 1].push(entry);
     return all;
   }, [[]]).filter((group) => group.length);
+  const hide = shared.t(collapsed ? "Show the menus" : "Hide the menus");
 
-  return <div className="ow-toolbar" role="toolbar" aria-label={label} onPointerDownCapture={remember}>
-    {groups.map((group, index) => <Fragment key={group[0].id}>
-      {index > 0 && <span className="ow-toolbar-separator" role="separator"/>}
-      {group.map((entry) => entry.type === "button" ? <Button key={entry.id} entry={entry} {...shared}/>
-        : entry.type === "select" ? <Choice key={entry.id} entry={entry} {...shared}/>
-        : entry.type === "stepper" ? <Stepper key={entry.id} entry={entry} {...shared}/>
-        : entry.type === "color" ? <Color key={entry.id} entry={entry} {...shared}/>
-        : <Actions key={entry.id} entry={entry} {...shared}/>)}
-    </Fragment>)}
+  return <div className="ow-toolbar-bar" onPointerDownCapture={remember} onFocusCapture={remember}>
+    <MenuSearch menus={menus} locale={locale} {...shared}/>
+    <div className="ow-toolbar" role="toolbar" aria-label={label}>
+      {groups.map((group, index) => <Fragment key={group[0].id}>
+        {index > 0 && <span className="ow-toolbar-separator" role="separator"/>}
+        {group.map((entry) => entry.type === "button" ? <Button key={entry.id} entry={entry} {...shared}/>
+          : entry.type === "select" ? <Choice key={entry.id} entry={entry} {...shared}/>
+          : entry.type === "stepper" ? <Stepper key={entry.id} entry={entry} {...shared}/>
+          : entry.type === "color" ? <Color key={entry.id} entry={entry} {...shared}/>
+          : <Actions key={entry.id} entry={entry} {...shared}/>)}
+      </Fragment>)}
+    </div>
+    <div className="ow-toolbar-side">
+      {modes && <><Modes {...shared}/><span className="ow-toolbar-separator" role="separator"/></>}
+      <button type="button" className="ow-tool" aria-label={hide} title={`${hide} (Ctrl+Shift+F)`} aria-pressed={collapsed}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => onCollapse(!collapsed)}>
+        {collapsed ? <ChevronDown size={18}/> : <ChevronUp size={18}/>}
+      </button>
+    </div>
   </div>;
+}
+
+interface Found<C> { action: MenuAction<C>; label: string; path: string }
+
+/** Every entry of the menus that runs something, with the menus it sits under. */
+function flatten<C>(menus: MenuGroup<C>[], context: C, t: (text: string) => string) {
+  const found: Found<C>[] = [];
+  const walk = (entries: MenuGroup<C>["entries"], path: string) => {
+    for (const entry of entries) {
+      if (entry === "separator") continue;
+      const label = t(entry.labelFor?.(context) ?? entry.label);
+      if (entry.children) walk(entry.children, `${path} › ${label}`);
+      else found.push({ action: entry, label, path });
+    }
+  };
+  for (const group of menus) walk(group.entries, t(group.label));
+  return found;
+}
+
+/** The "Menus" box at the left end of Google's toolbars: type a few letters and run the entry (Alt+/). */
+function MenuSearch<C>({ menus, locale, context, run, t, back }: Shared<C> & { menus: MenuGroup<C>[]; locale: Parameters<typeof reasonText>[1] }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const words = query.trim().toLowerCase();
+  const results = words ? flatten(menus, context, t).filter((entry) => entry.label.toLowerCase().includes(words)).slice(0, 8) : [];
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.altKey && event.code === "Slash") { event.preventDefault(); input.current?.focus(); }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  function leave() {
+    setQuery("");
+    const target = back();
+    if (target) target.focus();
+    else input.current?.blur();
+  }
+  function choose(entry: Found<C> | undefined) {
+    if (!entry || !isAvailable(entry.action, context)) return;
+    leave();
+    run(() => entry.action.run!(context));
+  }
+  return <div className={`ow-search ${focused ? "open" : ""}`}>
+    <Search size={18} aria-hidden/>
+    <input ref={input} type="text" role="combobox" aria-label={t("Search the menus")} aria-expanded={results.length > 0} aria-controls="ow-search-results"
+      aria-autocomplete="list" placeholder={focused ? t("Search the menus") : t("Menus")} title={`${t("Search the menus")} (Alt+/)`} value={query}
+      onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setQuery(""); }}
+      onChange={(event) => { setQuery(event.target.value); setActive(0); }}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(index + 1, results.length - 1)); }
+        else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
+        else if (event.key === "Enter") choose(results[active]);
+        else if (event.key === "Escape") leave();
+      }}/>
+    {/* The list must not take focus from the field: a blur would close it before the click lands. */}
+    {results.length > 0 && <div id="ow-search-results" role="listbox" className="ow-popup ow-list ow-search-results" onMouseDown={(event) => event.preventDefault()}>
+      {results.map((entry, index) => {
+        const available = isAvailable(entry.action, context);
+        return <div key={entry.action.id} role="option" aria-selected={index === active} aria-disabled={!available}
+          className="ow-list-item" data-highlighted={index === active ? "" : undefined}
+          title={available ? undefined : reasonText(entry.action, locale, context)}
+          onMouseEnter={() => setActive(index)} onClick={() => choose(entry)}>
+          <span className="ow-list-mark">{entry.action.icon && <entry.action.icon size={18}/>}</span>
+          <span>{entry.label}</span><span className="ow-search-path">{entry.path}</span>
+        </div>;
+      })}
+    </div>}
+  </div>;
+}
+
+/** The editing mode of Google Docs. Only editing exists here: suggestions and a read-only view need more than the SDK has. */
+function Modes<C>({ t, back }: Shared<C>) {
+  const name = t("Editing mode");
+  const modes = [
+    { id: "editing", label: "Editing", note: "Edit document directly", icon: Pencil },
+    { id: "suggesting", label: "Suggesting", note: "Edits become suggestions", icon: MessageSquareDiff },
+    { id: "viewing", label: "Viewing", note: "Read or print final document", icon: Eye },
+  ];
+  return <Menu.Root modal={false}>
+    <Menu.Trigger className="ow-tool ow-mode" aria-label={name} title={name}><Pencil size={18}/>{t("Editing")}<Caret/></Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Positioner className="ow-layer" side="bottom" align="end" sideOffset={2}>
+        <Menu.Popup className="ow-popup ow-list" aria-label={name} finalFocus={back}>
+          {modes.map((mode) => <Menu.Item key={mode.id} className="ow-list-item ow-mode-item" disabled={mode.id !== "editing"}
+            title={mode.id === "editing" ? undefined : t("Not supported by the installed editor yet")}>
+            <span className="ow-list-mark"><mode.icon size={18}/></span>
+            <span><b>{t(mode.label)}</b><small>{t(mode.note)}</small></span>
+            {mode.id === "editing" && <Check size={18}/>}
+          </Menu.Item>)}
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.Root>;
 }
 
 function Button<C>({ entry, context, run, t }: Shared<C> & { entry: Of<C, "button"> }) {

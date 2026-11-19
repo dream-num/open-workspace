@@ -53,6 +53,15 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   const [zoom, setZoom] = useState(1);
   const [initializationError, setInitializationError] = useState("");
   const [actionError, setActionError] = useState("");
+  // Google's "Hide the menus": the title and the menu bar go away and the toolbar stays (Ctrl+Shift+F).
+  const [menusHidden, setMenusHidden] = useState(false);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyF") { event.preventDefault(); setMenusHidden((hidden) => !hidden); }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [title, setTitle] = useState(file.name);
   const [attempt, setAttempt] = useState(0);
@@ -328,7 +337,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   const home = `#/${kind}`;
   const homeLabel = format(t, "{0} home", kinds[kind].product, true);
 
-  return <main ref={shell} className={`editor-shell editor-${kind}`}>
+  return <main ref={shell} className={`editor-shell editor-${kind} ${menusHidden ? "menus-hidden" : ""}`}>
     <header className="editor-header">
       {/* As in the Google editors, the product icon leads to that product's home page. */}
       <a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {
@@ -373,7 +382,8 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       </div>
     </header>
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
-    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} context={context} run={run} label={t("Editing toolbar")}/>}
+    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("Editing toolbar")}
+      modes={kind === "doc" || kind === "smartdoc"} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
     {actionError && <p className="editor-error" role="alert">{actionError}</p>}
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>

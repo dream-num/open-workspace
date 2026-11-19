@@ -73,7 +73,30 @@
 .ow-menu-arrow { color: var(--g-ink-variant); margin: 0 -8px 0 16px; }
 .ow-menu-separator { height: 0; margin: 8px 0; border-top: 1px solid var(--g-line); }
 
-.ow-toolbar { flex: 0 0 auto; display: flex; align-items: center; height: 40px; margin: 6px 16px 8px; padding: 0 8px; background: var(--g-tonal); border-radius: 28px; overflow-x: auto; scrollbar-width: none; }
+/* The toolbar pill: the menu search, the tools (which scroll sideways when they do not fit), then the mode and the
+   control that hides the menus. */
+.ow-toolbar-bar { flex: 0 0 auto; display: flex; align-items: center; height: 40px; margin: 6px 16px 8px; padding: 0 8px; background: var(--g-tonal); border-radius: 28px; }
+.ow-toolbar { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; height: 40px; overflow-x: auto; scrollbar-width: none; }
+.ow-toolbar-side { flex: 0 0 auto; display: flex; align-items: center; margin-left: 4px; }
+.ow-search { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 6px; width: 100px; height: 28px; margin-right: 3px; padding: 0 8px; color: var(--g-ink-variant); border-radius: 14px; }
+.ow-search:hover, .ow-search.open { background: var(--g-surface); }
+.ow-search.open { width: 220px; box-shadow: inset 0 0 0 1px var(--g-line); }
+.ow-search input { flex: 1; min-width: 0; height: 28px; padding: 0; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink); background: transparent; border: 0; outline: 0; }
+.ow-toolbar-bar .ow-search input:focus, .ow-toolbar-bar .ow-search input:focus-visible { outline: 0; box-shadow: none; }
+.ow-search input::placeholder { color: var(--g-ink-variant); }
+.ow-search-results { position: absolute; top: 34px; left: 0; z-index: 1001; min-width: 320px; }
+.ow-search-results .ow-list-item { cursor: pointer; }
+.ow-search-results [aria-disabled="true"] { color: var(--g-ink-disabled); cursor: default; }
+.ow-search-path { margin-left: auto; padding-left: 24px; font-size: 12px; color: var(--g-ink-variant); }
+.ow-mode { gap: 8px; padding: 0 10px 0 12px; }
+.ow-mode-item { height: auto; padding-top: 6px; padding-bottom: 6px; gap: 4px; }
+.ow-mode-item b { display: block; font-weight: 500; }
+.ow-mode-item small { display: block; font-size: 12px; line-height: 16px; color: var(--g-ink-variant); }
+.ow-mode-item > svg { margin-left: 24px; color: var(--g-ink-variant); }
+.ow-list-item[data-disabled] { color: var(--g-ink-disabled); }
+.ow-list-item[data-disabled] small, .ow-list-item[data-disabled] .ow-list-mark { color: var(--g-ink-disabled); }
+/* With the menus hidden only the toolbar is left above the document. */
+.editor-shell.menus-hidden .editor-header { display: none; }
 .ow-toolbar-separator { flex: 0 0 auto; width: 0; height: 20px; margin: 0 3px; border-left: 1px solid var(--g-line); }
 /* Toolbar controls, with the sizes measured on the Google editors: a 30 px box every 32 px, 14 px / 500 words. */
 .ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 30px; height: 30px; margin: 0 1px; padding: 0; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); white-space: nowrap; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
@@ -110,7 +133,8 @@
 
 @media (max-width: 670px) {
   .ow-menubar { flex-wrap: wrap; }
-  .ow-toolbar { border-radius: 12px; }
+  .ow-toolbar-bar { border-radius: 12px; }
+  .ow-search { display: none; }
 }
 
 .ow-popover-reset { display: block; width: 100%; height: 32px; margin-bottom: 6px; padding: 0 8px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; background: transparent; border: 0; border-radius: 4px; }

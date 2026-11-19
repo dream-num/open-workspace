@@ -13,7 +13,9 @@ export default defineConfig({
     },
     // The workspace server converts Office files; the preview proxies its routes.
     {
+      // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
+      env: { WORKSPACE_TESTING: "1" },
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },

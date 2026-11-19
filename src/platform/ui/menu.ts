@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { translate, type Locale } from "../i18n";
+import { filesPlace } from "../storage";
 
 /**
  * Why an entry that exists in the reference product cannot run here:
@@ -58,7 +59,9 @@ const reasons: Record<UnavailableReason, string> = {
 };
 
 export function reasonText<C>(entry: MenuAction<C>, locale: Locale, context: C) {
-  return translate(reasons[(entry.run && entry.blocked?.(context)) || entry.reason || "unsupported"], locale);
+  const reason = (entry.run && entry.blocked?.(context)) || entry.reason || "unsupported";
+  // What "offline" means depends on where the files are kept, which the storage knows.
+  return translate(reason === "local" ? filesPlace().note : reasons[reason], locale);
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);

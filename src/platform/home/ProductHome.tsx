@@ -10,7 +10,7 @@ import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
 import { appPath, AppsLauncher, errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon, NewMark } from "../shell";
-import { createFile, updateFile } from "../storage";
+import { createFile, filesPlace, updateFile } from "../storage";
 import { Dialog, HelpDialog, SettingsDialog } from "./dialogs";
 import { usePreference, writePreference } from "./preferences";
 
@@ -136,7 +136,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
     <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("Rename")}</button>
     <button type="button" onClick={() => void perform(() => updateFile(file.id, { trashedAt: Date.now() }), "Moved to Trash")}><Trash2 size={20}/>{t("Remove")}</button>
     <a href={filePath(file)} target="_blank" rel="noreferrer"><ExternalLink size={20}/>{t("Open in new tab")}</a>
-    <button type="button" disabled title={t("Files in this workspace are stored on this device and open without a connection.")}>
+    <button type="button" disabled title={t(filesPlace().note)}>
       <CircleCheck size={20}/>{t("Available offline")}<span className="ph-switch" aria-hidden/></button>
   </Popover>;
 
@@ -177,7 +177,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
       <hr/>
       <a href={appPath(homeApp())}><ProductIcon kind={homeApp().id} size={24}/><span>{t(homeApp().name)}</span></a>
       <hr/>
-      <p className="ph-drawer-foot">{t("Local workspace")} · {t("Saved on this device")}</p>
+      <p className="ph-drawer-foot">{t(filesPlace().name)} · {t(filesPlace().kept)}</p>
     </nav>
 
     <main>

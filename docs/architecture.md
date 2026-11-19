@@ -208,6 +208,14 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 
 ## 3. 数据与保存
 
+文件目录和内容由工作区服务保存，[files 模块](../server/modules/files) 提供接口，数据在 `.data/workspace.sqlite`，上传件的字节在 `.data/blobs/`。目录的规则（文件夹不能移进自己、删除要先进回收站等）写在 [shared/files.ts](../shared/files.ts) 里，是纯函数，服务端和页面用的是同一份。页面通过 [storage.ts](../src/platform/storage.ts) 读写，它后面有两个实现：[服务端](../src/platform/storage/remote.ts) 和 [浏览器](../src/platform/storage/local.ts)。
+
+- 服务端有 `files` 模块时用服务端。浏览器第一次连上一个没有文件的服务端时，把自己原有的文件和内容搬过去，中断了下次接着搬。
+- 没有服务端的页面（比如静态托管的演示）用浏览器的 IndexedDB，下面 **3.1** 说的就是这种情况。
+- 用过服务端的浏览器在服务端不在时不退回本地那份，而是提示服务没有运行：把一份旧文件当成工作区显示出来更糟。
+
+封面是各浏览器自己的缓存，始终在 IndexedDB 里。
+
 ### 3.1 本地数据模型
 
 | 存储 | 键 | 内容 |

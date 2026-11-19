@@ -1,143 +1,108 @@
-import { openDB, type DBSchema } from "idb";
 import { describe } from "./apps";
-import { ancestry, isContainer, isTrashed, type Kind, type WorkspaceFile } from "./model";
+import type { FilePatch, Kind } from "./model";
+import { serverStatus } from "./server";
+import { copyCover, dropCovers, local } from "./storage/local";
+import { moveIn, remote } from "./storage/remote";
+import type { FileStore } from "./storage/store";
 
-/** A picture of a file's first page, with the content revision it was drawn from and the color at its edge. */
-export interface Cover { blob: Blob; revision: number; width: number; height: number; edge: string }
+export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
 
-interface WorkspaceDB extends DBSchema {
-  files: { key: string; value: WorkspaceFile };
-  content: { key: string; value: unknown };
-  covers: { key: string; value: Cover };
-}
+/*
+ * The files of the workspace, for every part of the page. Where they are kept is decided once per visit:
+ *
+ *  - The workspace server keeps them when it runs its files module. That is the usual case: every browser,
+ *    and every program with permission, then sees the same workspace.
+ *  - A page without a server keeps them in the browser, as it always did.
+ *
+ * The first time a browser meets a server that has no files, it hands over its own, so nothing is left behind
+ * in the move. From then on that browser does not fall back to its own copy when the server is away: an older
+ * set of files shown as if it were the workspace would be worse than saying that the server is not running.
+ */
 
-// The sample files of a workspace that is opened for the first time. The platform has none of its own.
-let starter: () => WorkspaceFile[] = () => [];
-/** Says what a new workspace starts with. Called before the catalog is first read. */
-export function setStarterFiles(files: () => WorkspaceFile[]) { starter = files; }
+const MOVED = "open-workspace:files-on-server";
+// A browser that forbids storage simply asks again on the next visit; the server keeps what it was given.
+const recall = () => { try { return localStorage.getItem(MOVED); } catch { return null; } };
+const remember = (state: string) => { try { localStorage.setItem(MOVED, state); } catch { /* see above */ } };
 
-const open = () => openDB<WorkspaceDB>("open-workspace", 2, {
-  upgrade(db, oldVersion) {
-    if (oldVersion < 1) {
-      const files = db.createObjectStore("files", { keyPath: "id" });
-      db.createObjectStore("content");
-      for (const file of starter()) void files.put(file);
+let chosen: Promise<FileStore> | undefined;
+let onServer = false;
+function store() {
+  return chosen ??= (async () => {
+    const moved = recall();
+    if ((await serverStatus(Boolean(moved)))?.modules.files?.ready) {
+      if (moved !== "done") {
+        remember("moving");
+        await moveIn(local, moved === "moving");
+        remember("done");
+      }
+      onServer = true;
+      return remote;
     }
-    // Version 2 adds covers. They are kept apart from the catalog, which every page reads whole.
-    if (oldVersion < 2) db.createObjectStore("covers");
-  },
-  // A tab running a newer build cannot upgrade the database while this one holds it open. Reloading lets go of
-  // it the way any reload does, pending save included, and brings this tab to the same build.
-  blocking() { window.location.reload(); },
-});
-// Opened on first use, once the apps have said what a new workspace starts with.
-let connection: ReturnType<typeof open> | undefined;
-const database = () => connection ??= open();
+    if (moved) throw new Error("The workspace server is not running. Start it and reload this page.");
+    return local;
+  })().catch((error: unknown) => { chosen = undefined; throw error; });
+}
 
 const changes = new BroadcastChannel("open-workspace");
 const listeners = new Set<() => void>();
-changes.onmessage = () => listeners.forEach((listener) => listener());
+const tell = () => listeners.forEach((listener) => listener());
+changes.onmessage = tell;
+// Another browser may have changed the server's files while this tab was in the background.
+document.addEventListener("visibilitychange", () => { if (onServer && document.visibilityState === "visible") tell(); });
 
 function notify() {
-  listeners.forEach((listener) => listener());
+  tell();
   changes.postMessage(null);
 }
 
+/**
+ * How the interface says where the files are: on the save badge, in the drawer and wherever it explains
+ * what working offline means here. Asked after the catalog was first read, which is when it is known.
+ */
+export const filesPlace = () => onServer
+  ? { saved: "Saved to Drive", name: "Workspace server", kept: "Kept by the server",
+    note: "Files in this workspace are kept by the workspace server and open in any browser that reaches it." }
+  : { saved: "Saved locally", name: "Local workspace", kept: "Saved on this device",
+    note: "Files in this workspace are stored on this device and open without a connection." };
+
+/** Calls `listener` whenever the catalog may have changed, in this tab or another. */
 export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
-export const listFiles = async () => (await database()).getAll("files");
-export const readFile = async (id: string) => (await database()).get("files", id);
-export const readContent = async (id: string) => (await database()).get("content", id);
-export const readCover = async (id: string) => (await database()).get("covers", id);
-export const saveCover = async (id: string, cover: Cover) => { await (await database()).put("covers", cover, id); };
-
-function requireFolder(files: WorkspaceFile[], parentId: string | null) {
-  if (parentId === null) return;
-  const folder = files.find((file) => file.id === parentId && isContainer(file.kind));
-  if (!folder || isTrashed(files, folder)) throw new Error("The destination folder is unavailable.");
-}
+export const listFiles = async () => (await store()).list();
+export const readFile = async (id: string) => (await listFiles()).find((file) => file.id === id);
+export const readContent = async (id: string) => (await store()).content(id);
 
 export async function createFile(kind: Kind, parentId: string | null, options: {
   name?: string; templateId?: string; blob?: File; preview?: string;
   /** With `blob` for an editor file: the Office file's name; the editor converts the bytes on first open. */
   importName?: string;
 } = {}) {
-  // Projects sit next to My files; they are never inside a folder or another project.
-  if (kind === "project" && parentId !== null) throw new Error("A project stays at the top level.");
-  const now = Date.now();
-  const file: WorkspaceFile = {
-    id: crypto.randomUUID(), kind, parentId, name: options.name?.trim() || describe(kind).title,
-    templateId: options.templateId, createdAt: now, modifiedAt: now,
-    // Only an upload describes its bytes; an editor file holding bytes is waiting to be converted.
-    ...(kind === "upload" ? { mediaType: options.blob?.type, size: options.blob?.size } : { importName: options.importName }),
-    preview: options.preview,
-  };
-  const tx = (await database()).transaction(["files", "content"], "readwrite");
-  const files = tx.objectStore("files");
-  requireFolder(await files.getAll(), parentId);
-  await files.add(file);
-  if (options.blob) await tx.objectStore("content").add(options.blob, file.id);
-  await tx.done;
+  const file = await (await store()).create({
+    kind, parentId, name: options.name?.trim() || describe(kind).title, templateId: options.templateId,
+    preview: options.preview, importName: options.importName,
+    ...(kind === "upload" ? { mediaType: options.blob?.type, size: options.blob?.size } : {}),
+  }, options.blob);
   notify();
   return file;
 }
 
-export async function updateFile(id: string, patch: Partial<Pick<WorkspaceFile,
-  "name" | "parentId" | "starred" | "openedAt" | "trashedAt" | "watermark" | "kind" | "importName">>) {
-  const tx = (await database()).transaction("files", "readwrite");
-  const files = await tx.store.getAll();
-  const file = files.find((candidate) => candidate.id === id);
-  if (!file) throw new Error("The file is unavailable.");
-  if ("parentId" in patch && patch.parentId !== undefined) {
-    if (file.kind === "project" && patch.parentId !== null) throw new Error("A project stays at the top level.");
-    requireFolder(files, patch.parentId);
-    const destination = files.find((candidate) => candidate.id === patch.parentId);
-    if (destination && (destination.id === id || ancestry(files, destination).some((parent) => parent.id === id))) {
-      throw new Error("A folder cannot be moved into itself.");
-    }
-  }
-  if ("trashedAt" in patch && patch.trashedAt === undefined && ancestry(files, file).some((parent) => parent.trashedAt)) {
-    patch = { ...patch, parentId: null };
-  }
-  await tx.store.put({ ...file, ...patch, modifiedAt: patch.name || "parentId" in patch ? Date.now() : file.modifiedAt });
-  await tx.done;
+export async function updateFile(id: string, patch: FilePatch) {
+  await (await store()).update(id, patch);
   notify();
 }
 
 export async function saveContent(id: string, snapshot: unknown, preview: string) {
-  const tx = (await database()).transaction(["files", "content"], "readwrite");
-  const files = tx.objectStore("files");
-  const entries = await files.getAll();
-  const file = entries.find((entry) => entry.id === id);
-  if (!file || isTrashed(entries, file)) throw new Error("The file is unavailable.");
-  await tx.objectStore("content").put(snapshot, id);
-  const now = Date.now();
-  await files.put({ ...file, preview, modifiedAt: now, savedAt: now });
-  await tx.done;
+  await (await store()).save(id, snapshot, preview);
   notify();
 }
 
 /** Copies a file and its content. The editors rewrite the snapshot's unit ID to the new file ID when it opens. */
 export async function duplicateFile(id: string, name: string) {
-  const tx = (await database()).transaction(["files", "content", "covers"], "readwrite");
-  const files = tx.objectStore("files");
-  const entries = await files.getAll();
-  const source = entries.find((entry) => entry.id === id);
-  if (!source || source.kind === "folder" || isTrashed(entries, source)) throw new Error("The file is unavailable.");
-  const now = Date.now();
-  const copy: WorkspaceFile = {
-    ...source, id: crypto.randomUUID(), name, createdAt: now, modifiedAt: now, openedAt: undefined, starred: false,
-  };
-  const content = await tx.objectStore("content").get(id);
-  await files.add(copy);
-  if (content !== undefined) await tx.objectStore("content").add(content, copy.id);
-  // The copy has the same content, so the cover is still right for it.
-  const cover = await tx.objectStore("covers").get(id);
-  if (cover) await tx.objectStore("covers").add({ ...cover, revision: copy.savedAt ?? copy.createdAt }, copy.id);
-  await tx.done;
+  const copy = await (await store()).copy(id, name);
+  await copyCover(id, copy);
   notify();
   return copy;
 }
@@ -147,39 +112,12 @@ export async function duplicateFile(id: string, name: string) {
  * holding the upload's bytes until the editor converts them on first open. The upload itself stays as it is.
  */
 export async function createFromUpload(id: string, kind: Kind) {
-  const tx = (await database()).transaction(["files", "content"], "readwrite");
-  const files = tx.objectStore("files");
-  const entries = await files.getAll();
-  const source = entries.find((entry) => entry.id === id);
-  const content = await tx.objectStore("content").get(id);
-  if (!source || source.kind !== "upload" || isTrashed(entries, source) || !(content instanceof Blob)) {
-    throw new Error("The uploaded file is unavailable.");
-  }
-  const now = Date.now();
-  const converted: WorkspaceFile = {
-    id: crypto.randomUUID(), kind, parentId: source.parentId, name: source.name.replace(/\.[^.]+$/, "") || source.name,
-    importName: source.name, createdAt: now, modifiedAt: now,
-  };
-  await files.add(converted);
-  await tx.objectStore("content").add(content, converted.id);
-  await tx.done;
+  const converted = await (await store()).convert(id, kind);
   notify();
   return converted;
 }
 
 export async function deleteFile(id: string) {
-  const tx = (await database()).transaction(["files", "content", "covers"], "readwrite");
-  const entries = tx.objectStore("files");
-  const files = await entries.getAll();
-  const file = files.find((candidate) => candidate.id === id);
-  if (!file?.trashedAt) throw new Error("Move the file to Trash first.");
-  for (const candidate of files) {
-    if (candidate.id === id || ancestry(files, candidate).some((parent) => parent.id === id)) {
-      await tx.objectStore("content").delete(candidate.id);
-      await tx.objectStore("covers").delete(candidate.id);
-      await entries.delete(candidate.id);
-    }
-  }
-  await tx.done;
+  await dropCovers(await (await store()).remove(id));
   notify();
 }

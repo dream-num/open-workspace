@@ -18,7 +18,7 @@ import { useLocale, useT } from "../../platform/i18n";
 import { ancestry, formatWhen, isContainer, isDocument, isTrashed, type Kind, type WorkspaceFile } from "../../platform/model";
 import { serverStatus } from "../../platform/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "../../platform/shell";
-import { createFile, createFromUpload, deleteFile, duplicateFile, readContent, updateFile } from "../../platform/storage";
+import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, updateFile } from "../../platform/storage";
 import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "../../platform/uploads";
 import "./drive.css";
 
@@ -431,7 +431,7 @@ export function Drive({ route, files }: AppPageProps) {
       ...(one ? [{ id: "details", label: t(isContainer(file.kind) ? "Folder information" : "File information"), icon: <Info size={20}/>,
         run: () => setDetails(file) },
       { id: "offline", label: t("Make available offline"), icon: <CircleCheck size={20}/>, disabled: true,
-        title: t("Files in this workspace are stored on this device and open without a connection.") }] : []),
+        title: t(filesPlace().note) }] : []),
       "separator",
       { id: "trash", label: t("Move to trash"), icon: <Trash2 size={20}/>, shortcut: "Delete", run: () => moveToTrash(targets) },
     ];

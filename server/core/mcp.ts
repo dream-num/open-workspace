@@ -42,7 +42,7 @@ export function serveTools({ app, config, identify }: ServerContext, tools: () =
     const offered = tools().filter((tool) => principal.scopes.includes(tool.scope));
     const server = new Server({ name: "open-workspace", version: "0.1.0" }, {
       capabilities: { tools: {} },
-      instructions: "Tools of an Open Workspace server. Files are still kept in the browser that made them, so these tools work on content passed to them; tools that read and change the files of the workspace come with server-side storage.",
+      instructions: "Tools of an Open Workspace server. files_list and file_read give the files of the workspace and their content; an editor's file is a Univer snapshot. Tools that create and change files are not available yet.",
     });
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: offered.map(({ name, description, input }) => ({ name, description, inputSchema: input })),

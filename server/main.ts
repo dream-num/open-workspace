@@ -5,8 +5,11 @@ import { readConfig } from "./core/config.ts";
 import { createIdentity } from "./core/identity.ts";
 import { serveTools } from "./core/mcp.ts";
 import { createContext, type RunningModule, type ServerModule, type Tool } from "./core/module.ts";
+import { openDatabase } from "./db/sqlite/database.ts";
+import { filesMigrations, sqliteFiles } from "./db/sqlite/files.ts";
 import { covers } from "./modules/covers/index.ts";
 import { exchange } from "./modules/exchange.ts";
+import { files } from "./modules/files/index.ts";
 
 /*
  * The local server of the workspace. It is put together from modules, and this file only starts them, answers
@@ -14,9 +17,16 @@ import { exchange } from "./modules/exchange.ts";
  * (server/core/module.ts says what one is), add it to this list, and give its status a line in shared/api.ts.
  * The module's routes serve the page and its tools serve MCP clients; both are told who is asking.
  */
-const modules: ServerModule[] = [exchange, covers];
-
 const config = readConfig();
+if (config.database !== "sqlite") {
+  console.error(`Workspace server did not start: WORKSPACE_DATABASE=${config.database} is not available. Only "sqlite" is built; PostgreSQL is planned.`);
+  process.exit(1);
+}
+// The workspace's own data. A module that stores something is handed the database's answer to its repository
+// interface, so the module itself holds no SQL and another database is another set of answers.
+const database = openDatabase(config.data, [...filesMigrations]);
+const modules: ServerModule[] = [exchange, covers, files(sqliteFiles(database))];
+
 // A way of signing in that is not built yet stops the server here, with the reason on one line.
 const identity = (() => {
   try { return createIdentity(config); } catch (error) {
@@ -81,6 +91,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     closing = true;
     await app.close();
     for (const { module } of running.reverse()) await module.close?.();
+    database.close();
     process.exit(0);
   });
 }

@@ -5,7 +5,7 @@ import { coverAfterEditing } from "../covers";
 import { appOfKind, describe, kindById, type FileViewProps } from "../apps";
 import { DetailsDialog } from "../FileDetails";
 import type { Kind, WorkspaceFile } from "../model";
-import { createFile, duplicateFile, listFiles, readContent, saveContent, updateFile } from "../storage";
+import { createFile, duplicateFile, filesPlace, listFiles, readContent, saveContent, updateFile } from "../storage";
 import { isAvailable, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar } from "../ui/Toolbar";
@@ -344,7 +344,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
   const comments = context && view ? findEntry(view.menus.flatMap((group) => group.entries), "view.comments") : undefined;
-  const status = busy ? t(busy) : saveState === "saved" ? t("Saved locally") : saveState === "saving" ? t("Saving…") : t("Retry save");
+  const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("Saving…") : t("Retry save");
   const home = `#/${kind}`;
   const homeLabel = format(t, "{0} home", appOfKind(kind)?.name ?? "", true);
 
@@ -369,7 +369,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
             onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
           <button className="editor-tool" type="button" title={t("Move")} aria-label={t("Move")} onClick={() => app.move()}><FolderInput size={18}/></button>
           {loaded && <span className="save-status" role="status" title={status}>
-            {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t("Saved locally")}</span></>
+            {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("Saving…")}</>
                 : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
           </span>}

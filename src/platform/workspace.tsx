@@ -48,7 +48,7 @@ export function Workspace() {
   const tabTitle = `${subject ? `${subject} - ` : ""}Open ${t((app ?? homeApp()).name)}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
-  if (!files) return <main className="message" role={error ? "alert" : "status"}>{error || t("Opening your workspace…")}</main>;
+  if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("Opening your workspace…")}</main>;
   if (opening) {
     if (!file) return <main className="message"><h1>{t("File unavailable")}</h1><a href="#/files">{t("Back to files")}</a></main>;
     // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.

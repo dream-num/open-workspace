@@ -1,0 +1,268 @@
+import { randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { copyFile, readFile, rename, rm } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { API, CONTENT_KIND, routes, type ModuleStatus } from "../../../shared/api.ts";
+import {
+  CatalogError, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
+  type FilePatch, type NewFile, type WorkspaceFile,
+} from "../../../shared/files.ts";
+import { WHOLE_FILE, type ServerModule } from "../../core/module.ts";
+import type { FilesRepository } from "./repository.ts";
+
+/*
+ * The file catalog and the content of the files, kept on the server so that every browser, and every program
+ * with permission, sees the same workspace. The rules for changing the catalog are the shared ones
+ * (shared/files.ts), which the page also follows when it keeps a catalog of its own without a server.
+ *
+ * An entry and an editor's snapshot are rows in the database, reached only through the repository. The bytes
+ * of an uploaded file are files on disk, named by the entry's id. Everything is one person's: a route only
+ * ever touches the catalog of the principal that calls it.
+ */
+
+// Ids are made here or come from a browser's catalog on import. Either way they also name files on disk.
+const ID = "^[A-Za-z0-9_-]{1,80}$";
+const idParams = { type: "object", properties: { id: { type: "string", pattern: ID } }, required: ["id"] } as const;
+type WithId = { Params: { id: string } };
+const tags = ["files"];
+/** Text an uploaded file may be read as by a tool, and up to what size. */
+const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
+const READABLE_SIZE = 1024 * 1024;
+
+export const files = (repository: FilesRepository): ServerModule => ({
+  name: "files",
+  async start({ app, config, allow, directory }) {
+    const blobs = await directory("blobs");
+    const blob = (id: string) => resolve(blobs, id);
+    const mine = (owner: string, id: string) => repository.list(owner).find((file) => file.id === id);
+
+    await app.register(async (scope) => {
+      // A change the catalog refuses is the caller's to fix, and says how.
+      scope.setErrorHandler((error, _request, reply) =>
+        error instanceof CatalogError ? reply.code(409).send({ message: error.message }) : reply.send(error));
+      // The bytes of a file arrive as a stream and go to disk without being held in memory.
+      scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+
+      scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
+        (request, reply) => reply.header("Cache-Control", "no-store").send(repository.list(request.principal!.user.id)));
+
+      scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
+        preHandler: allow("write"),
+        schema: {
+          summary: "Add a file, a folder or a project", description: "A file that has bytes, such as an upload, gets them next with PUT on its bytes.", tags,
+          body: {
+            type: "object", required: ["kind", "name", "parentId"],
+            properties: {
+              kind: { type: "string" }, name: { type: "string", minLength: 1 }, parentId: { type: ["string", "null"] },
+              templateId: { type: "string" }, preview: { type: "string" }, importName: { type: "string" },
+              mediaType: { type: "string" }, size: { type: "number" },
+            },
+          },
+        },
+      }, (request, reply) => {
+        const owner = request.principal!.user.id;
+        const file = repository.atomically(() => {
+          const entry = planCreate(repository.list(owner), { ...request.body, id: randomUUID() }, Date.now());
+          repository.put(owner, entry);
+          return entry;
+        });
+        return reply.code(201).send(file);
+      });
+
+      scope.put<WithId & { Body: Readable }>(routes.fileBytes(":id"), {
+        preHandler: allow("write"),
+        schema: { summary: "Store the bytes of a file", description: "The body is the file, sent as application/octet-stream. It becomes the content of an entry that was added before: an upload, or an editor file waiting to convert an Office file.", tags, params: idParams },
+      }, async (request, reply) => {
+        const owner = request.principal!.user.id;
+        const { id } = request.params;
+        const file = mine(owner, id);
+        if (!file) return reply.code(404).send({ message: "The file is unavailable." });
+        // The bytes land under a name nothing reads, and take the file's name only once they are all here.
+        const arriving = blob(`${id}.part`);
+        try {
+          const target = createWriteStream(arriving);
+          await pipeline(request.body, target);
+          await rename(arriving, blob(id));
+          const entry = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
+          repository.atomically(() => {
+            repository.put(owner, entry);
+            repository.putContent(id, { kind: "bytes", mediaType: file.mediaType });
+          });
+          return reply.send(entry);
+        } finally {
+          await rm(arriving, { force: true });
+        }
+      });
+
+      scope.patch<WithId & { Body: Record<string, unknown> }>(routes.file(":id"), {
+        preHandler: allow("write"),
+        schema: {
+          summary: "Rename, move, star, trash or restore a file", description: "A field set to null is cleared.", tags, params: idParams,
+          body: {
+            type: "object", additionalProperties: false,
+            properties: {
+              name: { type: "string", minLength: 1 }, parentId: { type: ["string", "null"] }, starred: { type: ["boolean", "null"] },
+              openedAt: { type: ["number", "null"] }, trashedAt: { type: ["number", "null"] }, watermark: { type: ["string", "null"] },
+              kind: { type: "string" }, importName: { type: ["string", "null"] },
+            },
+          },
+        },
+      }, (request, reply) => {
+        const owner = request.principal!.user.id;
+        // JSON has no way to say "present and empty", so null stands for it; only a parent can really be null.
+        const patch = Object.fromEntries(Object.entries(request.body)
+          .map(([key, value]) => [key, value === null && key !== "parentId" ? undefined : value])) as FilePatch;
+        const file = repository.atomically(() => {
+          const entry = planUpdate(repository.list(owner), request.params.id, patch, Date.now());
+          repository.put(owner, entry);
+          return entry;
+        });
+        return reply.send(file);
+      });
+
+      scope.delete<WithId>(routes.file(":id"), {
+        preHandler: allow("write"), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
+      }, async (request, reply) => {
+        const owner = request.principal!.user.id;
+        const removed = repository.atomically(() => {
+          const ids = planRemoval(repository.list(owner), request.params.id);
+          repository.remove(owner, ids);
+          return ids;
+        });
+        await Promise.all(removed.map((id) => rm(blob(id), { force: true })));
+        return reply.send({ removed });
+      });
+
+      scope.get<WithId>(routes.fileContent(":id"), {
+        preHandler: allow("read"),
+        schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file.`, tags, params: idParams },
+      }, (request, reply) => {
+        const file = mine(request.principal!.user.id, request.params.id);
+        const stored = file && repository.content(file.id);
+        if (!stored) return reply.code(404).send({ message: "The file has no content." });
+        reply.header("Cache-Control", "no-store").header(CONTENT_KIND, stored.kind);
+        return stored.kind === "snapshot" ? reply.type("application/json").send(stored.body)
+          : reply.type(stored.mediaType || "application/octet-stream").send(createReadStream(blob(file.id)));
+      });
+
+      scope.put<WithId & { Body: { content: unknown; preview: string } }>(routes.fileContent(":id"), {
+        preHandler: allow("write"), bodyLimit: WHOLE_FILE,
+        schema: {
+          summary: "Save an editor's content", tags, params: idParams,
+          body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" } } },
+        },
+      }, async (request, reply) => {
+        const owner = request.principal!.user.id;
+        const { id } = request.params;
+        const file = repository.atomically(() => {
+          const entry = planSave(repository.list(owner), id, request.body.preview, Date.now());
+          repository.put(owner, entry);
+          repository.putContent(id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
+          return entry;
+        });
+        // An Office file that waited here to be converted has become the snapshot just saved.
+        await rm(blob(id), { force: true });
+        return reply.send(file);
+      });
+
+      /** Stores the entry `plan` gives next to `source`, with a copy of the source's content. */
+      async function derive(owner: string, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
+        const stored = mine(owner, source) && repository.content(source);
+        if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
+        const id = randomUUID();
+        if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
+        try {
+          return repository.atomically(() => {
+            const entry = plan(repository.list(owner), id);
+            repository.put(owner, entry);
+            if (stored) repository.putContent(id, stored);
+            return entry;
+          });
+        } catch (error) {
+          await rm(blob(id), { force: true });
+          throw error;
+        }
+      }
+
+      scope.post<WithId & { Body: { name: string } }>(routes.fileCopy(":id"), {
+        preHandler: allow("write"),
+        schema: { summary: "Copy a file and its content", tags, params: idParams, body: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1 } } } },
+      }, async (request, reply) => reply.code(201).send(await derive(request.principal!.user.id, request.params.id,
+        (all, id) => planCopy(all, request.params.id, id, request.body.name, Date.now()))));
+
+      scope.post<WithId & { Body: { kind: string } }>(routes.fileConversion(":id"), {
+        preHandler: allow("write"),
+        schema: {
+          summary: "Open an uploaded file with an editor", description: "Adds an editor file next to the upload. It holds the upload's bytes until its editor converts them.",
+          tags, params: idParams, body: { type: "object", required: ["kind"], properties: { kind: { type: "string" } } },
+        },
+      }, async (request, reply) => reply.code(201).send(await derive(request.principal!.user.id, request.params.id,
+        (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true)));
+
+      scope.post<{ Body: { files: WorkspaceFile[] } }>(routes.catalogImport, {
+        preHandler: allow("write"), bodyLimit: WHOLE_FILE,
+        schema: { summary: "Take over a browser's catalog", description: "Stores the entries as they are, ids and dates included. Only an empty catalog accepts them.", tags, body: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "object" } } } } },
+      }, (request, reply) => {
+        const owner = request.principal!.user.id;
+        if (request.body.files.some((file) => !new RegExp(ID).test(String(file.id)))) return reply.code(400).send({ message: "A file has an id that cannot be stored." });
+        repository.atomically(() => {
+          if (repository.list(owner).length) throw new CatalogError("This workspace already has files.");
+          for (const file of request.body.files) repository.put(owner, file);
+        });
+        return reply.code(204).send();
+      });
+
+      scope.put<WithId & { Body: unknown }>(routes.importedSnapshot(":id"), {
+        preHandler: allow("write"), bodyLimit: WHOLE_FILE,
+        schema: { summary: "The snapshot of an imported file", description: "Stores an editor's content for an entry that came with an imported catalog. The entry keeps its dates.", tags, params: idParams },
+      }, (request, reply) => {
+        const file = mine(request.principal!.user.id, request.params.id);
+        if (!file) return reply.code(404).send({ message: "The file is unavailable." });
+        repository.putContent(file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
+        return reply.code(204).send();
+      });
+
+      // The end-to-end tests start each case from an empty workspace. The route exists only when asked for.
+      if (config.testing) {
+        scope.post(`${API}/testing/reset`, { preHandler: allow("write"), schema: { hide: true } }, async (request, reply) => {
+          const owner = request.principal!.user.id;
+          const ids = repository.list(owner).map((file) => file.id);
+          repository.atomically(() => repository.remove(owner, ids));
+          await Promise.all(ids.map((id) => rm(blob(id), { force: true })));
+          return reply.code(204).send();
+        });
+      }
+    });
+
+    return {
+      status: (): ModuleStatus["files"] => ({ ready: true }),
+      tools: [{
+        name: "files_list",
+        description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
+        input: { type: "object" },
+        scope: "read",
+        call(_input, principal) {
+          const all = repository.list(principal.user.id);
+          return { text: JSON.stringify(all.filter((file) => !isTrashed(all, file))
+            .map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }))) };
+        },
+      }, {
+        name: "file_read",
+        description: "Reads one file by the id that files_list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
+        input: { type: "object", properties: { id: { type: "string", description: "The file's id." } }, required: ["id"] },
+        scope: "read",
+        async call({ id }, principal) {
+          const file = mine(principal.user.id, String(id));
+          if (!file) throw new Error("There is no file with that id. Use files_list to see the ids.");
+          const stored = repository.content(file.id);
+          if (!stored) return { text: `${file.name} has no content yet: it has not been opened since it was made.` };
+          if (stored.kind === "snapshot") return { text: stored.body ?? "" };
+          if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return { text: await readFile(blob(file.id), "utf8") };
+          return { text: `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.` };
+        },
+      }],
+    };
+  },
+});

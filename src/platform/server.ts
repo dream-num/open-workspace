@@ -6,7 +6,7 @@ import { routes, type ServerStatus } from "../../shared/api";
  * offers what a module provides once the server reports that module. What the two sides say to each other is
  * written once, in shared/api.ts.
  */
-export { COVER_CROP, routes, type ServerStatus } from "../../shared/api";
+export { CONTENT_KIND, COVER_CROP, routes, type ServerStatus } from "../../shared/api";
 
 /** The routes the Univer exchange clients call, as the Server SDK's File and Exchange Endpoints serve them. */
 export function exchangeEndpoints(origin = window.location.origin) {

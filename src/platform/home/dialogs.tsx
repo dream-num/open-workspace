@@ -2,6 +2,7 @@ import { ExternalLink } from "../ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
 import { serverStatus, type ServerStatus } from "../server";
+import { filesPlace } from "../storage";
 import { usePreference, writePreference } from "./preferences";
 
 /** A modal dialog with a title; the dialogs of Drive and of the product home pages share it. */
@@ -43,7 +44,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     <label className="ph-check"><input type="checkbox" checked={Boolean(covers?.ready)} disabled readOnly/>
       <span>{t("File covers")}<small>{server === undefined ? "\u00a0" : coverNote}</small></span></label>
     <label className="ph-check"><input type="checkbox" checked disabled readOnly/>
-      <span>{t("Offline")}<small>{t("Files in this workspace are stored on this device and open without a connection.")}</small></span></label>
+      <span>{t("Offline")}<small>{t(filesPlace().note)}</small></span></label>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("OK")}</button></div>
   </Dialog>;
 }
@@ -54,7 +55,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   return <Dialog title={t("Help & Feedback")} className="ph-help" onClose={onClose}>
     <dl>
       <dt>{t("Search")}</dt><dd>{t("Press / or {0} to search the files on this page.").replace("{0}", shortcut)}</dd>
-      <dt>{t("Where files are saved")}</dt><dd>{t("Files in this workspace are stored on this device and open without a connection.")}</dd>
+      <dt>{t("Where files are saved")}</dt><dd>{t(filesPlace().note)}</dd>
       <dt>{t("Editor documentation")}</dt><dd><a href="https://docs.univer.ai" target="_blank" rel="noreferrer">docs.univer.ai <ExternalLink size={14}/></a></dd>
     </dl>
     <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("OK")}</button></div>

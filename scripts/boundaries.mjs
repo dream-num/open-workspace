@@ -3,6 +3,8 @@
 //   - an app (src/apps/<name>) uses the platform and never another app;
 //   - only src/apps/index.ts and its neighbors name the installed apps;
 //   - a server module (server/modules/<name>) uses server/core and never another module;
+//   - a module holds no SQL: server/db answers the repository interface a module declares, so it may read
+//     the modules, and nothing but server/main.ts reads server/db;
 //   - only server/main.ts names the server's modules.
 // What two apps or two modules both need belongs one level down, in the platform or the core.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -23,6 +25,7 @@ function area(file) {
   }
   if (top === "server") {
     if (second === "core") return "the server core";
+    if (second === "db") return "the database layer";
     if (second === "modules") return `module ${third.replace(/\.ts$/, "")}`;
     return "the server entry";
   }
@@ -36,7 +39,8 @@ function allowed(from, to) {
   if (from === "the app list") return to === "platform" || to.startsWith("app ");
   if (from === "the page entry") return to === "platform" || to === "the app list";
   if (from.startsWith("module ")) return to === "the server core";
-  if (from === "the server entry") return to === "the server core" || to.startsWith("module ");
+  if (from === "the database layer") return to === "the server core" || to.startsWith("module ");
+  if (from === "the server entry") return to === "the server core" || to === "the database layer" || to.startsWith("module ");
   return false;
 }
 

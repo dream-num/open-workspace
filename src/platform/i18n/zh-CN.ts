@@ -2,7 +2,8 @@
 const messages: Record<string, string> = {
   // Shell
   "Back to files": "返回文件列表", "File name": "文件名", "Add star": "加星标", "Remove star": "移除星标",
-  "Saved locally": "已保存到本地", "Saving…": "正在保存…", "Retry save": "重试保存", "Download snapshot": "下载快照",
+  "Saved locally": "已保存到本地", "Saved to Drive": "已保存到云端硬盘", "Workspace server": "工作区服务", "Kept by the server": "由服务端保存",
+  "Files in this workspace are kept by the workspace server and open in any browser that reaches it.": "此工作区的文件由工作区服务保存，任何能访问它的浏览器都可以打开。", "Saving…": "正在保存…", "Retry save": "重试保存", "Download snapshot": "下载快照",
   "Menu bar": "菜单栏", "Editing toolbar": "编辑工具栏", "Editor could not load": "编辑器加载失败", "Try again": "重试",
   "Opening": "正在打开", "Copy of": "副本 -", "Document": "文档", "Spreadsheet": "表格", "Presentation": "演示文稿",
   "This action is unavailable for the current selection.": "当前选区无法执行此操作。",
@@ -142,7 +143,7 @@ const messages: Record<string, string> = {
   "Star removed": "已移除星标", "Moved to Trash": "已移至回收站", "File uploaded": "文件已上传", "Rename file": "重命名文件",
   "Move file": "移动文件", "Delete permanently?": "要永久删除吗？", "Destination": "目标位置", "Cancel": "取消",
   "Create folder": "创建文件夹", "Save name": "保存名称", "Close": "关闭", "Dismiss error": "关闭错误提示",
-  "Opening your workspace…": "正在打开工作区…", "The app that opens this file is not installed": "打开这个文件的应用没有安装", "File unavailable": "文件不可用", "Loading editor…": "正在加载编辑器…",
+  "Opening your workspace…": "正在打开工作区…", "The app that opens this file is not installed": "打开这个文件的应用没有安装", "The workspace server is not running. Start it and reload this page.": "工作区服务没有运行。请启动它，然后刷新这个页面。", "File unavailable": "文件不可用", "Loading editor…": "正在加载编辑器…",
   // Product home pages. The wording follows the Google Docs home screen in Simplified Chinese.
   "Docs": "文档", "Sheets": "表格", "Slides": "幻灯片", "Drive": "云端硬盘", "{0} home": "{0}首页",
   "Main menu": "主菜单", "Search": "搜索", "Apps": "应用", "Settings": "设置", "Help & Feedback": "帮助和反馈",

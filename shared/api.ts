@@ -14,6 +14,22 @@ export const routes = {
   session: `${API}/session`,
   /** POST: the Model Context Protocol endpoint (Streamable HTTP), where programs call the server's tools. */
   mcp: `${API}/mcp`,
+  /** GET the caller's catalog; POST a `NewFile` without its id to add an entry. */
+  files: `${API}/files`,
+  /** PATCH a `FilePatch` (a field set to null is cleared); DELETE removes a file in Trash for good. */
+  file: (id: string) => `${API}/files/${id}`,
+  /** GET a file's content; PUT `{ content, preview }` to save an editor's content. */
+  fileContent: (id: string) => `${API}/files/${id}/content`,
+  /** POST `{ name }`: a copy of the file and its content. */
+  fileCopy: (id: string) => `${API}/files/${id}/copy`,
+  /** POST `{ kind }`: an editor file made from an uploaded one, holding its bytes until an editor converts them. */
+  fileConversion: (id: string) => `${API}/files/${id}/conversion`,
+  /** PUT the bytes of a file, as `application/octet-stream`: they become the content of an entry added before. */
+  fileBytes: (id: string) => `${API}/files/${id}/bytes`,
+  /** POST `{ files }`: the whole catalog of a browser, taken as it is. Only an empty catalog accepts one. */
+  catalogImport: `${API}/import`,
+  /** PUT an editor's snapshot for an imported file, without the entry counting as saved again. */
+  importedSnapshot: (id: string) => `${API}/import/${id}/snapshot`,
   /** POST a file's saved content as JSON; answers with a PNG of its first page. */
   cover: (unit: CoverUnit | ":unit") => `${API}/cover/${unit}`,
   /** POST a whiteboard's content as JSON; answers with a PowerPoint file. */
@@ -25,6 +41,10 @@ export const coverUnits = ["sheet", "doc", "slide", "board", "base"] as const;
 export type CoverUnit = (typeof coverUnits)[number];
 /** Sent with a cover when only part of the picture is the cover: `left,top,width,height` in pixels. */
 export const COVER_CROP = "X-Cover-Crop";
+
+/** Says what a file's content is: `snapshot` is an editor's JSON, `bytes` a file as it was uploaded. */
+export const CONTENT_KIND = "X-Content-Kind";
+export type ContentKind = "snapshot" | "bytes";
 
 /** A person, as the server knows them. */
 export interface User { id: string; name: string }
@@ -71,6 +91,8 @@ export interface ModuleStatus {
   };
   /** Whether covers can be drawn: that needs the render page built (`page`) and a Chromium browser (`browser`). */
   covers: { ready: boolean; reason?: "page" | "browser" };
+  /** Present when the server keeps the file catalog and the content, so the page stores nothing itself. */
+  files: { ready: boolean };
 }
 
 export interface ServerStatus {

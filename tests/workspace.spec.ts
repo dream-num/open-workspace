@@ -9,7 +9,11 @@ const cell = (page: Page, name: string) => page.getByRole("gridcell", { name, ex
 const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
 const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${name}`, { exact: true });
 const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
-const saved = (page: Page) => expect(page.getByRole("status")).toContainText("Saved locally");
+// The end-to-end tests run with the workspace server, which is where the files are then kept.
+const SERVER = "http://127.0.0.1:3010";
+const saved = (page: Page) => expect(page.getByRole("status")).toContainText("Saved to Drive");
+// Each case starts from a workspace without files; its browser then moves in the sample files it starts with.
+test.beforeEach(async ({ request }) => { expect((await request.post(`${SERVER}/workspace-api/testing/reset`)).status()).toBe(204); });
 
 /** Goes from Drive to a product's home page through the apps launcher. */
 async function openProduct(page: Page, name: string) {
@@ -589,11 +593,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const hello = await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
   expect(hello.result.capabilities.tools).toBeTruthy();
   const listed = await call("tools/list", {});
-  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status", "render_first_page"]);
+  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status", "render_first_page", "files_list", "file_read"]);
 
   const status = await call("tools/call", { name: "workspace_status", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
-  expect(Object.keys(modules)).toEqual(["exchange", "covers"]);
+  expect(Object.keys(modules)).toEqual(["exchange", "covers", "files"]);
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "render_first_page", arguments: { unit: "pdf", content: {} } });
   expect(refused.result).toMatchObject({ isError: true, content: [{ type: "text", text: expect.stringContaining("unit must be one of") }] });
@@ -606,4 +610,91 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   } } });
   expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
   expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("keeps the catalog and the content on the server, by the catalog's rules", async ({ request }) => {
+  const api = `${SERVER}/workspace-api`;
+  const json = (response: { json(): Promise<any> }) => response.json();
+  const folder = await request.post(`${api}/files`, { data: { kind: "folder", name: "Plans", parentId: null } }).then(json);
+  const doc = await request.post(`${api}/files`, { data: { kind: "doc", name: "Notes", parentId: folder.id } }).then(json);
+  expect((await request.get(`${api}/files`).then(json)).map((file: { name: string }) => file.name).sort()).toEqual(["Notes", "Plans"]);
+
+  // A file has no content until an editor saves some; saving dates the entry and keeps the preview.
+  expect((await request.get(`${api}/files/${doc.id}/content`)).status()).toBe(404);
+  const saved = await request.put(`${api}/files/${doc.id}/content`, { data: { content: { id: doc.id, body: { dataStream: "hello\r\n" } }, preview: "hello" } }).then(json);
+  expect(saved).toMatchObject({ preview: "hello", savedAt: expect.any(Number) });
+  const content = await request.get(`${api}/files/${doc.id}/content`);
+  expect(content.headers()["x-content-kind"]).toBe("snapshot");
+  expect((await content.json()).body.dataStream).toBe("hello\r\n");
+
+  // The rules are the catalog's own: the server refuses what the page would refuse, in the same words.
+  const refused = await request.patch(`${api}/files/${folder.id}`, { data: { parentId: folder.id } });
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).message).toBe("A folder cannot be moved into itself.");
+  expect((await request.patch(`${api}/files/${doc.id}`, { data: { name: "Minutes", starred: true } }).then(json))).toMatchObject({ name: "Minutes", starred: true });
+  // A field set to null is cleared: this is how a file leaves Trash.
+  expect((await request.patch(`${api}/files/${doc.id}`, { data: { trashedAt: 5 } }).then(json)).trashedAt).toBe(5);
+  expect((await request.patch(`${api}/files/${doc.id}`, { data: { trashedAt: null } }).then(json)).trashedAt).toBeUndefined();
+
+  const copy = await request.post(`${api}/files/${doc.id}/copy`, { data: { name: "Copy of Minutes" } }).then(json);
+  expect(copy).toMatchObject({ name: "Copy of Minutes", parentId: folder.id, starred: false });
+  expect((await request.get(`${api}/files/${copy.id}/content`).then(json)).body.dataStream).toBe("hello\r\n");
+
+  // An upload is an entry and then its bytes, which come back as they went in.
+  const entry = await request.post(`${api}/files`, { data: { kind: "upload", name: "table.csv", parentId: null, mediaType: "text/csv" } }).then(json);
+  const upload = await request.put(`${api}/files/${entry.id}/bytes`, { headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from("a,b\n1,2\n") }).then(json);
+  expect(upload.size).toBe(8);
+  const stored = await request.get(`${api}/files/${upload.id}/content`);
+  expect(stored.headers()["x-content-kind"]).toBe("bytes");
+  expect(stored.headers()["content-type"]).toContain("text/csv");
+  expect(await stored.text()).toBe("a,b\n1,2\n");
+  // Opening it with an editor adds an editor file that holds the same bytes until they are converted.
+  const sheet = await request.post(`${api}/files/${upload.id}/conversion`, { data: { kind: "sheet" } }).then(json);
+  expect(sheet).toMatchObject({ kind: "sheet", name: "table", importName: "table.csv" });
+  expect(await (await request.get(`${api}/files/${sheet.id}/content`)).text()).toBe("a,b\n1,2\n");
+  expect((await request.post(`${api}/files/${doc.id}/conversion`, { data: { kind: "sheet" } })).status()).toBe(409);
+
+  // Programs see the same files through the tools.
+  const call = async (name: string, args: object) => (await request.post(`${api}/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+  })).json();
+  const listed = JSON.parse((await call("files_list", {})).result.content[0].text);
+  expect(listed.map((file: { name: string }) => file.name).sort()).toEqual(["Copy of Minutes", "Minutes", "Plans", "table", "table.csv"]);
+  expect(JSON.parse((await call("file_read", { id: doc.id })).result.content[0].text).body.dataStream).toBe("hello\r\n");
+  expect((await call("file_read", { id: upload.id })).result.content[0].text).toBe("a,b\n1,2\n");
+
+  // Deleting for good needs Trash first, and takes what is inside along.
+  expect((await request.delete(`${api}/files/${folder.id}`)).status()).toBe(409);
+  await request.patch(`${api}/files/${folder.id}`, { data: { trashedAt: Date.now() } });
+  expect((await request.delete(`${api}/files/${folder.id}`).then(json)).removed.sort()).toEqual([folder.id, doc.id, copy.id].sort());
+  expect((await request.get(`${api}/files/${doc.id}/content`)).status()).toBe(404);
+  // A browser's catalog is taken over only by a workspace that has none.
+  expect((await request.post(`${api}/import`, { data: { files: [] } })).status()).toBe(409);
+});
+
+test("keeps files in the browser without a server, moves them to one, and does not fall back afterwards", async ({ page, request }) => {
+  // No server answers: the browser keeps its own catalog, as a page on a static host does.
+  await page.route("**/workspace-api/**", (route) => route.abort());
+  await page.goto("/#/doc");
+  await page.locator(".ph-template").first().click();
+  await expect(page.getByRole("status")).toContainText("Saved locally");
+  await page.goto("/#/files");
+  await expect(cell(page, "Untitled document")).toBeVisible();
+  await expect(cell(page, "Studio projects")).toBeVisible();
+
+  // The first visit with a server hands everything over: the catalog and each file's content.
+  await page.unroute("**/workspace-api/**");
+  await page.reload();
+  await expect(cell(page, "Untitled document")).toBeVisible();
+  const moved = await request.get(`${SERVER}/workspace-api/files`).then((response) => response.json());
+  const document = moved.find((file: { name: string }) => file.name === "Untitled document");
+  expect(moved.some((file: { name: string }) => file.name === "Studio projects")).toBe(true);
+  const content = await request.get(`${SERVER}/workspace-api/files/${document.id}/content`);
+  expect(content.headers()["x-content-kind"]).toBe("snapshot");
+  expect((await content.json()).id).toBe(document.id);
+
+  // From then on the server is where the files are. Without it the page says so instead of showing its old copy.
+  await page.route("**/workspace-api/**", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("The workspace server is not running");
 });

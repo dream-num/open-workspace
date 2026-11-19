@@ -40,3 +40,9 @@ export function useLocale() {
     return () => { listeners.delete(listener); };
   }, getLocale);
 }
+
+/** The translate function bound to the current locale; the component re-renders when the locale changes. */
+export function useT() {
+  const locale = useLocale();
+  return (text: string) => translate(text, locale);
+}

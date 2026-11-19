@@ -188,7 +188,7 @@
 .ph-thumb-tabs i { max-width: 34cqw; padding: 2.4cqw 2cqw; font: 500 3.6cqw/1 Roboto, "DM Sans Variable", sans-serif; color: var(--ph-variant); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Dialogs */
-dialog.ph-picker { width: min(560px, calc(100vw - 32px)); }
+.app-dialog.ph-picker { width: min(560px, calc(100vw - 32px)); }
 .ph-picker-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 0 -8px 8px; color: #444746; }
 .ph-picker-path button { height: 32px; padding: 0 8px; border: 0; border-radius: 16px; background: transparent; font: inherit; font-weight: 500; color: inherit; cursor: pointer; }
 .ph-picker-path button:hover { background: rgb(68 71 70 / 8%); }
@@ -200,8 +200,8 @@ dialog.ph-picker { width: min(560px, calc(100vw - 32px)); }
 .ph-picker-list small { font-size: 12px; color: #444746; white-space: nowrap; }
 .ph-picker-list svg { flex: 0 0 auto; color: #444746; }
 .ph-settings label + label { margin-top: 16px; }
-dialog.app-dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; color: #1f1f1f; }
-dialog.app-dialog label.ph-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: #0b57d0; }
+.app-dialog.app-dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; color: #1f1f1f; }
+.app-dialog.app-dialog label.ph-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: #0b57d0; }
 .ph-check small { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: #444746; }
 .ph-help dl { margin: 0; }
 .ph-help dt { margin-top: 14px; font-weight: 500; color: #1f1f1f; }

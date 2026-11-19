@@ -1,5 +1,6 @@
 import { ExternalLink } from "../ui/icons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Modal } from "../shell";
 import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
 import { serverStatus, type ServerStatus } from "../server";
 import { filesPlace } from "../storage";
@@ -9,12 +10,10 @@ import { usePreference, writePreference } from "./preferences";
 export function Dialog({ title, className, onClose, children }: {
   title: string; className?: string; onClose: () => void; children: ReactNode;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} className={`app-dialog ${className ?? ""}`} onCancel={onClose} aria-labelledby="ph-dialog-title">
+  return <Modal className={className} labelledBy="ph-dialog-title" onClose={onClose}>
     <h2 id="ph-dialog-title">{title}</h2>
     {children}
-  </dialog>;
+  </Modal>;
 }
 
 /** The settings every page of the workspace shares, kept in this browser. */

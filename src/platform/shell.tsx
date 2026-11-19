@@ -1,6 +1,6 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
-import type { PopoverProps } from "./overlays";
+import type { ModalProps, PopoverProps } from "./overlays";
 import { appFor, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
@@ -64,6 +64,18 @@ export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }
 // here, alongside that page, so a menu is ready by the time anyone reaches for one.
 const overlays = import("./overlays");
 const PopoverMenu = lazy(() => overlays.then((module) => ({ default: module.PopoverMenu })));
+const ModalDialog = lazy(() => overlays.then((module) => ({ default: module.ModalDialog })));
+
+/**
+ * A dialog over a dimmed page. It is drawn where it is used, so the page's own colors and type apply to it,
+ * and shows as soon as the code for the layers has arrived, which is normally before anyone can ask for one.
+ */
+export function Modal(props: Omit<ModalProps, "place">) {
+  const place = useRef<HTMLSpanElement>(null);
+  return <span ref={place} className="dialog-place">
+    <Suspense fallback={null}><ModalDialog {...props} place={place}/></Suspense>
+  </span>;
+}
 
 /**
  * A button that opens a small menu of the buttons and links given as children. Until the menu's code has
@@ -106,7 +118,6 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
   action: Action; files: WorkspaceFile[]; onClose: () => void; onSubmit: (value: string) => Promise<void>;
 }) {
   const t = useT();
-  const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const naming = action.type === "name" || action.type === "folder" || action.type === "project";
   const [value, setValue] = useState(action.type === "name" ? action.file.name
@@ -116,7 +127,11 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { dialog.current?.showModal(); field.current?.select(); }, []);
+  // The name is selected whole, ready to be typed over, once the dialog has put the focus in the field.
+  useEffect(() => {
+    const select = window.setTimeout(() => field.current?.select(), 0);
+    return () => window.clearTimeout(select);
+  }, []);
   const live = files.filter((file) => isContainer(file.kind) && !isTrashed(files, file));
   const moved = action.type === "move" ? action.files : [];
   // A folder cannot go into itself or into anything it holds.
@@ -129,7 +144,7 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
     : action.type === "purge" ? t("Delete forever?")
       : moved.length === 1 ? t("Move “{0}”").replace("{0}", moved[0].name) : t("Move {0} items").replace("{0}", String(moved.length));
   const unchanged = action.type === "move" && (place === undefined || moved.every((file) => file.parentId === place));
-  return <dialog ref={dialog} className="app-dialog file-dialog" onCancel={onClose} aria-labelledby="dialog-title">
+  return <Modal className="file-dialog" labelledBy="dialog-title" onClose={onClose} focus={field}>
     <form onSubmit={async (event) => {
       event.preventDefault();
       setBusy(true);
@@ -162,7 +177,7 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
           {action.type === "purge" ? t("Delete forever") : action.type === "move" ? t("Move") : action.type === "name" ? t("OK") : t("Create")}
         </button></div>
     </form>
-  </dialog>;
+  </Modal>;
 }
 
 export function download(blob: Blob, name: string) {

@@ -1,9 +1,10 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { Popover as Base } from "@base-ui/react/popover";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 /*
- * The layers that open over a page: popover menus now, built on Base UI, which positions them inside the
- * window, moves the focus in and back, and closes them on Escape or a click elsewhere. Base UI is too large
+ * The layers that open over a page: popover menus and dialogs, built on Base UI, which positions them inside
+ * the window, moves the focus in and back, and closes them on Escape or a click elsewhere. Base UI is too large
  * for the script every visit starts with, so this file is a chunk of its own. shell.tsx starts loading it
  * alongside the first page and shows a plain button in the meantime.
  */
@@ -39,4 +40,26 @@ export function PopoverMenu({ icon, label, children, className = "", title, alig
       </Base.Portal>
     </span>
   </Base.Root>;
+}
+
+export interface ModalProps {
+  className?: string;
+  /** The id of the element that names the dialog. */
+  labelledBy: string;
+  onClose: () => void;
+  /** What has the focus when the dialog opens. Without it the first field or button does. */
+  focus?: RefObject<HTMLElement | null>;
+  /** Where the dialog is drawn: an element of the page that opened it, so that page's colors and type apply. */
+  place: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}
+
+/** A dialog over a dimmed page. Escape and a click on the dimmed part close it. */
+export function ModalDialog({ className = "", labelledBy, onClose, focus, place, children }: ModalProps) {
+  return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Portal container={place}>
+      <Dialog.Backdrop className="app-dialog-backdrop"/>
+      <Dialog.Popup className={`app-dialog ${className}`} aria-labelledby={labelledBy} initialFocus={focus}>{children}</Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }

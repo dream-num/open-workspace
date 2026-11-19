@@ -13,11 +13,14 @@
 | Google 条目 | 判定 | 实现或原因 | 验证 |
 | --- | --- | --- | --- |
 | New、Open、Make a copy、Rename、Move to trash | 可用 | 应用自己的文件操作 | 端到端测试 |
-| Import、Share、Version history | 置灰 | 等服务端 | |
+| Import | 可用（需运行 `pnpm server`） | `importSheetToSnapshotAsync`，接受 xlsx、xls、csv、tsv。结果作为同目录下的新表格打开，至少 1000 行 26 列 | 端到端测试：导入 CSV 后读回单元格。xlsx 往返保留公式和填充色 |
+| Share、Version history | 置灰 | 等服务端 | |
 | Download › Univer snapshot | 可用 | 导出 `.univer.json` | 端到端测试 |
-| Download › Comma-separated values (.csv) | 可用 | 活动工作表的已用范围，取显示值，按 CSV 规则加引号 | 下载内容含 `"g,h"` |
-| Download › Tab-separated values (.tsv) | 可用 | 同上，单元格内的换行和制表符换成空格 | 下载内容正确 |
-| Download › Microsoft Excel (.xlsx)、PDF (.pdf) | 置灰 | 等服务端的转换服务 | |
+| Download › Comma Separated Values (.csv) | 可用 | 活动工作表的已用范围，取显示值，按 CSV 规则加引号 | 下载内容含 `"g,h"` |
+| Download › Tab Separated Values (.tsv) | 可用 | 同上，单元格内的换行和制表符换成空格 | 下载内容正确 |
+| Download › Microsoft Excel (.xlsx) | 可用（需运行 `pnpm server`） | `exportSheetBySnapshotAsync` | 端到端测试：下载得到 zip 结构的 `.xlsx` |
+| Download › PDF (.pdf) | 可用 | 打开打印对话框，由浏览器另存为 PDF。Google 是直接下载 | |
+| Download › OpenDocument (.ods)、Web Page (.html) | 置灰 | SDK 不能写这两种格式 | |
 | Move | 置灰 | 在文件列表中操作 | |
 | Settings | 调整 | 改为「Language」子菜单 | |
 | Print | 可用 | `sheet.operation.print-open` | 打印预览显示 2 页，含纸张、边距、方向、页眉页脚设置 |

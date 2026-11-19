@@ -271,6 +271,37 @@ test("builds a paged document with a table, a code block and a word count", asyn
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("imports and exports Office files through the workspace server", async ({ page, request }) => {
+  const status = await request.get("/workspace-api/server").then((response) => response.json());
+  expect(status.ok).toBe(true);
+  await page.goto("/#/sheet");
+  await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
+  await saved(page);
+
+  // Import converts the file on the server and opens the result as a new spreadsheet named after it.
+  const chooser = page.waitForEvent("filechooser");
+  await menu(page, "File", "Import");
+  await (await chooser).setFiles({
+    name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from("Item,Quantity\nPens,82\nCards,42\n"),
+  });
+  await expect(page.getByLabel("File name")).toHaveValue("stock");
+  await saved(page);
+  const imported = await downloadSnapshot(page);
+  const sheet = imported.data.sheets[imported.data.sheetOrder[0]];
+  expect(sheet.cellData[1][0].v).toBe("Pens");
+  expect(Number(sheet.cellData[2][1].v)).toBe(42);
+
+  // Without a server license the SDK allows ten exports a month; the export is checked while quota remains.
+  if (status.exportQuota?.remaining !== 0) {
+    const pending = page.waitForEvent("download");
+    await menu(page, "File", "Download", "Microsoft Excel (.xlsx)");
+    const file = await pending;
+    expect(file.suggestedFilename()).toBe("stock.xlsx");
+    expect((await readFile(await file.path())).subarray(0, 2).toString()).toBe("PK");
+  }
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
   for (const [section, blank, kind] of [["Base", /Blank base/, "base"], ["Board", /Blank board/, "board"], ["PDF", /Blank PDF/, "pdf"]] as const) {
     await page.goto("/");

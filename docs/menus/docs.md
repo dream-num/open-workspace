@@ -9,7 +9,11 @@
 | --- | --- | --- | --- | --- |
 | 文件 | Page setup | 可用 | `docs.operation.open-page-setting` | 页面设置对话框含纸张和页边距 |
 | 文件 | Print | 可用 | `docs.operation.print`，调用浏览器的打印 | ⚠ 无头环境看不到系统打印对话框 |
-| 文件 | Download › docx、pdf | 置灰 | 等服务端的转换服务 | |
+| 文件 | Import | 可用（需运行 `pnpm server`） | `importDocToSnapshotAsync`，接受 docx、doc，按分页格式导入，作为新文档打开 | docx 往返后文字一致，格式为分页 |
+| 文件 | Download › Microsoft Word (.docx) | 可用（需运行 `pnpm server`） | `exportDocBySnapshotAsync` | 下载得到 zip 结构的 `.docx` |
+| 文件 | Download › PDF Document (.pdf) | 可用 | 打开打印对话框，由浏览器另存为 PDF。Google 是直接下载 | |
+| 文件 | Download › Plain Text (.txt) | 可用 | 应用实现：每段一行 | 下载内容与正文一致 |
+| 文件 | Download › odt、rtf、html、epub、md | 置灰 | SDK 不能写这些格式 | |
 | 编辑 | Undo、Redo、Cut、Copy、Paste、Select all、Delete | 可用 | Facade 与 `Doc*Command` | 已验证全选和撤消 |
 | 编辑 | Find and replace | 可用 | `ui.operation.open-replace-dialog` | 命令成功 ⚠ 没有核对对话框内容 |
 | 编辑 | Paste without formatting | 置灰 | SDK 不支持 | |

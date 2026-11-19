@@ -2,7 +2,7 @@
 
 Open Workspace 为个人和团队试用者提供一个统一的文件入口，可以整理文件，并用 Univer 打开和编辑文档、表格、演示文稿、多维表格、白板和 PDF。文件首页参考 Google Drive 的管理流程。六款产品各有单品首页和编辑器，菜单与工具栏对照 Google 的同类产品，界面由应用自建。
 
-**当前版本**是浏览器本地单用户版，六款产品都能完成「创建 → 整理 → 编辑 → 保存 → 再次打开」，Docs、Sheets、Slides 另有模板。Univer 1.5.2 里不依赖服务端的能力已全部装配，菜单对照见 [docs/menus](menus)。**还剩一步**：用 Univer Server SDK 提供账号、跨设备文件、协作、多人评论、版本历史与文件转换。
+**当前版本**是浏览器本地单用户版，六款产品都能完成「创建 → 整理 → 编辑 → 保存 → 再次打开」，Docs、Sheets、Slides 另有模板。Univer 1.5.2 里不依赖服务端的能力已全部装配，菜单对照见 [docs/menus](menus)。服务端已经起步：仓库里的 Node 服务用 Univer Server SDK 做 Office 和 PDF 的导入导出（见 **3.4**）。**还没做的**是账号、跨设备文件、协作、多人评论和版本历史。
 
 ## 1. 产品需求
 
@@ -230,6 +230,20 @@ Transport (HTTP/WS) -> Endpoint (协议、会话、房间) -> Service (生命周
 - **运行环境。** 示例工程要求 Node.js 24 以上，SQLite 适配器在安装时编译原生模块。本项目当前声明的是 22.12，进入服务端阶段时以各包的 `engines` 为准升级。
 - **从本地版迁移。** 以稳定的文件 ID 为纽带，把 IndexedDB 中的目录和快照导入服务端。验证上传原件、已有快照、文件层级均可恢复。
 
+### 3.4 导入导出服务（已实现）
+
+仓库里的 [server/main.ts](../server/main.ts) 按 Univer 官方的 `exchange` 示例装配 Server SDK：协作 Service、File Service（SQLite 元数据加本地文件）、Exchange Service 和它们的 Endpoint，全部跑在一个 Node 进程里，不需要 Docker。数据写在 `.data/`，不进版本库。
+
+| 项目 | 说明 |
+| --- | --- |
+| 启动 | `pnpm server`，监听 `127.0.0.1:3010`。开发服务和预览服务把 `/universer-api` 和 `/workspace-api` 代理过去，浏览器只访问页面自己的源 |
+| 客户端 | Sheets 和 Docs 的 Advanced preset 自带转换客户端，配置 `universerEndpoint` 即可。Slides、Base、PDF 注册 `UniverExchangeClientPlugin` 和各自的转换客户端。菜单调用 Facade 的 `import…ToSnapshotAsync` 和 `export…BySnapshotAsync` |
+| 文件怎么存 | 导入得到的快照作为新文件存进浏览器的 IndexedDB，导出时把当前快照发给服务转换。服务端只保留转换用的临时文件，协作数据库目前是空的 |
+| 支持的格式 | 导入：xlsx、xls、csv、tsv（Sheets、Base），docx、doc（Docs），pptx、ppt（Slides），pdf（PDF）。导出：xlsx、docx、pptx、pdf。Board 不支持 |
+| 没开服务时 | Import 和需要转换的 Download 条目置灰，提示运行 `pnpm server`，其他功能不受影响 |
+| 授权和额度 | 服务端读环境变量 `UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`。没有这对授权时走免费档，每月只能成功导出 10 次，导入不计数。`pnpm license:sync` 会把 univer-workspace 公开的开发授权写进 `.env.local` |
+| 自检 | `node scripts/exchange-smoke.mjs` 对运行中的服务做一次 CSV → 快照 → XLSX → 快照的往返 |
+
 ## 4. 授权
 
 Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册了 Pro 的 Advanced preset，所以六款编辑器都需要授权。没有授权时功能仍可运行，界面带水印，部分操作受限。本项目在本地开发时沿用 [univer-workspace](https://github.com/dream-num/univer-workspace/tree/5b1641b) 内置的运行时开发授权。
@@ -280,9 +294,9 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 两个独立的浏览器上下文 | 验证协作同步和权限 |
 
 - **输入法的边界。** 合成事件能覆盖输入结果，覆盖不了真实输入法的候选窗位置和手感，这一项保留为人工抽查。
-- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 8 条 Chrome 测试，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
+- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 9 条 Chrome 测试，并启动预览服务和导入导出服务，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
 - **构建内存。** 六款编辑器全量装配后，生产构建的内存峰值约 5 GB，超过 Node 默认的堆上限，构建脚本因此指定了 `--max-old-space-size=8192`。在 8 GB 内存的机器上用这个上限构建，三次里有两次被系统终止，改用 `node --max-old-space-size=6000 node_modules/vite/bin/vite.js build` 后通过。
-- **2026-11-19 的结果。** 在 Linux 上用未注入授权的生产构建运行，8 条测试全部通过。菜单逐项验证用的是同一环境的开发服务，结果记在各产品的对照表里。带授权的画面和真实剪贴板、系统打印对话框要在本机浏览器里复查。
+- **2026-11-19 的结果。** 在 Linux 上用未注入浏览器授权的生产构建运行，导入导出服务带开发授权，9 条测试全部通过。菜单逐项验证用的是同一环境的开发服务，结果记在各产品的对照表里。带授权的画面和真实剪贴板、系统打印对话框要在本机浏览器里复查。
 - **真实依赖。** 逐项验收使用真实 SDK 与编辑器。测试替身仅用于网络、时间、文件系统或不可用的原生平台边界。
 
 ### 5.3 性能预算
@@ -307,7 +321,8 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 3. 新产品 | 接入 Base、Board、PDF 的本地编辑、单品首页和文件类型 | 完成 |
 | 3a. 全量能力 | 装配 Univer 1.5.2 里不依赖服务端的全部插件 | 完成 |
 | 3b. 单品首页 | 六个单品首页按 Google Docs 首页重做，编辑器的产品图标回到单品首页 | 完成，对照见 [home.md](home.md) |
-| 4. 服务端 | 按 **3.3** 实现身份、产品库、协作、文件、转换、评论和版本历史，前端切换到服务端数据 | 未开始。客户端包已安装 |
+| 4a. 导入导出服务 | `server/main.ts` 装配 Server SDK 的协作、File 和 Exchange 服务，编辑器的 Import 和 Download 接到它 | 完成，见 **3.4** |
+| 4. 服务端 | 按 **3.3** 实现身份、产品库、协作、文件、评论和版本历史，前端切换到服务端数据 | 未开始。客户端包已安装 |
 | 5. 验收 | 按 **5.2** 走完全部场景，核对性能预算，同步 README | 本地部分已做，带授权的复查和服务端场景未做 |
 
 依赖清单以 [package.json](../package.json) 为准，全部 `@univerjs/*` 和 `@univerjs-pro/*` 固定在 1.5.2。改动依赖后运行 `pnpm install`。服务端依赖在步骤 4 开始时另行安装。
@@ -318,7 +333,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | --- | --- |
 | 本地源码参考 | 使用 `~/Documents/GitHub/univer-pro`（dev 分支，2026-11-11，包版本标为 1.4.0），包含全部六款产品。`~/repos` 下的 0.6.x 检出不作参考。源码与安装包不一致时以安装包的类型声明为准 |
 | Base、Board、PDF 脱离协作运行 | 已验证。三款产品只注册协作核心插件、不接协作客户端，可以在本地新建、编辑和保存 |
-| 打开已有 PDF | 依赖服务端转换，现在只能编辑新建的空白 PDF |
+| 打开已有 PDF | 运行 `pnpm server` 后用 File › Import 导入。文件管理页里上传的 PDF 还不能直接用 PDF 编辑器打开 |
 | Board 的 Office 导入导出、PDF 评论与版本历史、Base 打印 | SDK 未提供 |
 | Docs 的两种格式 | 脚注、尾注、分隔符、页眉页脚只在分页格式下可用，分栏块只在无页面格式下可用。新文档默认分页，此前建的文档保持无页面格式，可在「格式」菜单切换 |
 | Slides 演示者视图 | SDK 在第二个窗口打开观众视图，这个窗口的页面要由应用提供，还没有做 |

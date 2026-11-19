@@ -99,7 +99,7 @@
 .ph-recent-tools .ph-icon-button, .ph-recent-tools .ph-menu > summary { width: 42px; height: 42px; }
 .ph-menu > summary { width: 32px; height: 32px; border-radius: 50%; color: var(--ph-variant); }
 .ph-menu > summary:hover { background: var(--ph-state); }
-.ph-select > summary { gap: 2px; width: auto; height: 32px; padding: 0 5px 0 12px; border-radius: 4px; font-weight: 500; white-space: nowrap; }
+.ph-select > summary { gap: 4px; width: auto; height: 32px; padding: 0 8px 0 12px; border-radius: 4px; font-weight: 500; white-space: nowrap; }
 .ph-select > summary svg { fill: currentColor; }
 .ph .ph-menu .popover-items { min-width: 194px; padding: 6px 0; border: 0; border-radius: 4px; box-shadow: 0 2px 4px rgb(0 0 0 / 20%), 0 0 1px rgb(0 0 0 / 20%); }
 .ph .ph-menu .popover-items :is(button, a) { gap: 12px; padding: 7px 42px 7px 12px; border-radius: 0; font-size: 14px; line-height: 20px; color: var(--ph-ink); }

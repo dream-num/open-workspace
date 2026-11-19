@@ -82,7 +82,8 @@
 .ow-search-results .ow-list-item { cursor: pointer; }
 .ow-search-results [aria-disabled="true"] { color: var(--g-ink-disabled); cursor: default; }
 .ow-search-path { margin-left: auto; padding-left: 24px; font-size: 12px; color: var(--g-ink-variant); }
-.ow-mode { gap: 8px; padding: 0 10px 0 12px; }
+/* Every control with an arrow keeps it off the edge: at least 6 px in a compact toolbar button, 12 px elsewhere. */
+.ow-tool.ow-mode { gap: 8px; padding: 0 12px; }
 .ow-mode-item { height: auto; padding-top: 6px; padding-bottom: 6px; gap: 4px; }
 .ow-mode-item b { display: block; font-weight: 500; }
 .ow-mode-item small { display: block; font-size: 12px; line-height: 16px; color: var(--g-ink-variant); }
@@ -99,7 +100,7 @@
 .ow-tool:disabled { color: var(--g-ink-disabled); cursor: default; }
 .ow-tool.labeled { padding: 0 12px; }
 .ow-tool[aria-haspopup] { min-width: 32px; }
-.ow-tool.with-arrow { min-width: 39px; padding: 0 3px 0 5px; }
+.ow-tool.with-arrow { gap: 0; min-width: 39px; padding: 0 6px 0 3px; }
 .ow-tool-caret { flex: 0 0 auto; fill: currentColor; }
 /* A split control: the 30 px button, then a 12 px arrow that opens its list. */
 .ow-tool.ow-split { margin-right: 0; border-radius: 4px 0 0 4px; }

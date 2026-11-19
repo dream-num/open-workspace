@@ -1,7 +1,8 @@
 import {
-  DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
-import { SetDocZoomRatioCommand } from "@univerjs/docs-ui";
+import { DocSelectionManagerService } from "@univerjs/docs";
+import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { templateById } from "../templates";
@@ -51,8 +52,22 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     }
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
+    const selections = univer.__getInjector().get(DocSelectionManagerService);
     return {
       api: univerAPI, document, commands: commandBridge(univer),
+      // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
+      selectionFormat() {
+        const range = selections.getActiveTextRange();
+        const body = model?.getBody();
+        if (!range || !body) return {};
+        const text = getStyleInTextRange(body, range, { ff: "Arial", fs: 11, ...model?.getDocumentStyle().textStyle });
+        const paragraph = body.paragraphs?.find((entry) => entry.startIndex >= range.startOffset)?.paragraphStyle;
+        return {
+          bold: text.bl === BooleanNumber.TRUE, italic: text.it === BooleanNumber.TRUE, underline: text.ul?.s === BooleanNumber.TRUE,
+          strikethrough: text.st?.s === BooleanNumber.TRUE, font: text.ff ?? undefined, size: text.fs ?? undefined,
+          paragraphStyle: paragraph?.namedStyleType ?? NamedStyleType.NORMAL_TEXT,
+        };
+      },
       save: () => document.save(), dispose: () => univer.dispose(),
       exchange: {
         imports: ["docx", "doc"],

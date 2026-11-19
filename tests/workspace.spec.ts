@@ -285,6 +285,11 @@ test("edits a document with the custom toolbar and saves on navigation", async (
   await page.locator(".univer-host canvas").last().click({ position: { x: 320, y: 100 } });
   await page.getByRole("button", { name: "Bold", exact: true }).click();
   await page.keyboard.type("Workspace draft");
+  // The toolbar shows the format at the cursor: the paragraph style, the font, the size and the pressed Bold.
+  await expect(page.getByRole("combobox", { name: "Paragraph style", exact: true })).toContainText("Normal text");
+  await expect(page.getByRole("combobox", { name: "Font family", exact: true })).toContainText("Arial");
+  await expect(page.getByLabel("Font size", { exact: true })).toHaveValue("11");
+  await expect(page.getByRole("button", { name: "Bold", exact: true })).toHaveAttribute("aria-pressed", "true");
   const exported = await downloadSnapshot(page);
   expect(exported.data.body.dataStream).toContain("Workspace draft");
   expect(exported.data.body.textRuns.some((run: { ts: { bl?: number } }) => run.ts.bl === 1)).toBe(true);

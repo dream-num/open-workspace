@@ -227,7 +227,7 @@ const messages: Record<string, string> = {
   "The preview shows the beginning of this file. Download it to see the rest.": "预览只显示文件开头的部分，下载后可查看全部内容。",
   "Convert uploads": "转换上传的文件",
   "File covers": "文件封面",
-  "Menus": "菜单", "Search the menus": "搜索菜单", "Hide the menus": "隐藏菜单", "Show the menus": "显示菜单", "Editing mode": "编辑模式",
+  "more options": "更多选项", "Filled circles": "实心圆点", "Diamonds and arrows": "菱形和箭头", "Check marks": "对勾", "Squares and diamonds": "方块和菱形", "Stars": "星形", "Arrows": "箭头", "Menus": "菜单", "Search the menus": "搜索菜单", "Hide the menus": "隐藏菜单", "Show the menus": "显示菜单", "Editing mode": "编辑模式",
   "Editing": "编辑", "Suggesting": "建议", "Viewing": "查看", "Edit document directly": "直接编辑文档", "Edits become suggestions": "修改会成为建议",
   "Read or print final document": "阅读或打印最终文档", "Not supported by the installed editor yet": "当前安装的编辑器还不支持",
   "Decrease font size": "减小字号", "Increase font size": "增大字号", "More formats": "更多格式",

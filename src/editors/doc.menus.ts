@@ -2,7 +2,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease, IndentIncrease, Italic, Link,
   List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer, RemoveFormatting, Underline, UnfoldVertical,
 } from "lucide-react";
-import { NamedStyleType, SectionType } from "@univerjs/core";
+import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
   CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCutCommand, DocPasteCommand, DocSelectAllCommand,
@@ -31,6 +31,15 @@ import {
 
 type Context = EditorContext<DocSession>;
 
+// The SDK's list presets, described as its own documentation describes them.
+const bullets = [
+  [PresetListType.BULLET_LIST, "Filled circles"], [PresetListType.BULLET_LIST_1, "Diamonds and arrows"], [PresetListType.BULLET_LIST_2, "Check marks"],
+  [PresetListType.BULLET_LIST_3, "Squares and diamonds"], [PresetListType.BULLET_LIST_4, "Stars"], [PresetListType.BULLET_LIST_5, "Arrows"],
+] as const;
+const numberings = [
+  [PresetListType.ORDER_LIST, "1, a, i"], [PresetListType.ORDER_LIST_1, "1), a), i)"], [PresetListType.ORDER_LIST_2, "1., 1.1., 1.1.1."],
+  [PresetListType.ORDER_LIST_3, "A, a, i"], [PresetListType.ORDER_LIST_4, "A, 1, i"], [PresetListType.ORDER_LIST_5, "01, a, i"],
+] as const;
 const styles = [
   { value: String(NamedStyleType.NORMAL_TEXT), label: "Normal text" }, { value: String(NamedStyleType.TITLE), label: "Title" },
   { value: String(NamedStyleType.SUBTITLE), label: "Subtitle" },
@@ -278,17 +287,19 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     zoomTool<DocSession>(),
     "separator",
     { type: "select", id: "tool.style", label: "Paragraph style", placeholder: "Paragraph", options: styles, width: 80,
+      value: ({ format }) => (format.paragraphStyle === undefined ? undefined : String(format.paragraphStyle)),
       run: (context, value) => execute(SetParagraphNamedStyleCommand, { value: Number(value) })(context) },
     "separator",
     { type: "select", id: "tool.font", label: "Font family", placeholder: "Font", options: fontOptions, width: 55,
+      value: ({ format }) => format.font,
       run: (context, value) => execute(SetInlineFormatFontFamilyCommand, { value })(context) },
     "separator",
-    { type: "select", id: "tool.size", label: "Font size", placeholder: "Size", options: sizeOptions,
-      run: (context, value) => execute(SetInlineFormatFontSizeCommand, { value: Number(value) })(context) },
+    { type: "stepper", id: "tool.size", label: "Font size", decrease: "Decrease font size", increase: "Increase font size", min: 1, max: 400,
+      value: ({ format }) => format.size, run: (context, value) => execute(SetInlineFormatFontSizeCommand, { value })(context) },
     "separator",
-    { type: "button", id: "tool.bold", label: "Bold", icon: Bold, run: execute(SetInlineFormatBoldCommand) },
-    { type: "button", id: "tool.italic", label: "Italic", icon: Italic, run: execute(SetInlineFormatItalicCommand) },
-    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, run: execute(SetInlineFormatUnderlineCommand) },
+    { type: "button", id: "tool.bold", label: "Bold", icon: Bold, active: ({ format }) => Boolean(format.bold), run: execute(SetInlineFormatBoldCommand) },
+    { type: "button", id: "tool.italic", label: "Italic", icon: Italic, active: ({ format }) => Boolean(format.italic), run: execute(SetInlineFormatItalicCommand) },
+    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, active: ({ format }) => Boolean(format.underline), run: execute(SetInlineFormatUnderlineCommand) },
     { type: "color", id: "tool.color", label: "Text color", icon: Baseline,
       run: (context, value) => execute(SetInlineFormatTextColorCommand, { value })(context),
       reset: { label: "Reset", run: execute(ResetInlineFormatTextColorCommand) } },
@@ -308,8 +319,10 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     ] },
     { type: "button", id: "tool.spacing", label: "Line & paragraph spacing", icon: UnfoldVertical, run: run(commands.paragraph) },
     { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, run: execute(CheckListCommand) },
-    { type: "button", id: "tool.list.bullet", label: "Bulleted list", icon: List, run: execute(BulletListCommand) },
-    { type: "button", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, run: execute(OrderListCommand) },
+    { type: "menu", id: "tool.list.bullet", label: "Bulleted list", icon: List, primary: execute(BulletListCommand),
+      entries: bullets.map(([value, label]) => ({ id: `tool.list.bullet.${value}`, label, run: execute(BulletListCommand, { value }) })) },
+    { type: "menu", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, primary: execute(OrderListCommand),
+      entries: numberings.map(([value, label]) => ({ id: `tool.list.ordered.${value}`, label, run: execute(OrderListCommand, { value }) })) },
     { type: "button", id: "tool.outdent", label: "Decrease indent", icon: IndentDecrease, run: run(commands.indent, { type: -1 }) },
     { type: "button", id: "tool.indent", label: "Increase indent", icon: IndentIncrease, run: run(commands.indent, { type: 1 }) },
     { type: "button", id: "tool.clear", label: "Clear formatting", icon: RemoveFormatting, run: run(commands.clearFormatting) },

@@ -52,21 +52,15 @@
 }
 
 .ow-menubar { display: flex; align-items: center; padding: 0 16px 0 14px; background: transparent; overflow: visible; }
-.ow-menubar-item { position: relative; }
 .ow-menubar-button { font: inherit; font-size: 14px; line-height: 20px; color: var(--g-ink); background: transparent; border: 0; border-radius: 4px; padding: 2px 7px; cursor: default; }
-.ow-menubar-button:hover, .ow-menubar-button[aria-expanded="true"] { background: #ededed; }
-.ow-menubar-button:focus-visible, .ow-menu-item:focus-visible { outline: 2px solid var(--g-primary); outline-offset: -2px; }
+.ow-menubar-button:hover, .ow-menubar-button[data-popup-open] { background: #ededed; }
+.ow-menubar-button:focus-visible { outline: 2px solid var(--g-primary); outline-offset: -2px; }
 
-.ow-dropdown, .ow-submenu { position: absolute; z-index: 1000; }
-.ow-dropdown { top: 100%; left: 0; }
-.ow-submenu { top: -6px; left: 100%; }
-.ow-menu { min-width: 280px; padding: 6px 0; background: var(--g-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--g-elevation-menu); }
-.ow-submenu > .ow-menu { border-radius: 4px; }
-.ow-menu-row { position: relative; }
-.ow-menu-item { display: grid; grid-template-columns: 25px 1fr auto auto; align-items: center; column-gap: 0; width: 100%; min-height: 32px; padding: 0 15px 0 13px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; white-space: nowrap; background: transparent; border: 0; cursor: default; }
-.ow-menu-item:hover, .ow-menu-item[aria-expanded="true"] { background: rgb(31 31 31 / 10%); }
-.ow-menu-item[aria-disabled="true"] { color: var(--g-ink-disabled); }
-.ow-menu-item[aria-disabled="true"]:hover { background: transparent; }
+.ow-menu { min-width: 280px; max-height: var(--available-height); padding: 6px 0; background: var(--g-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--g-elevation-menu); outline: 0; overflow-y: auto; }
+.ow-menu.nested { border-radius: 4px; }
+.ow-menu-item { display: grid; grid-template-columns: 25px 1fr auto auto; align-items: center; column-gap: 0; min-height: 32px; padding: 0 15px 0 13px; font-size: 14px; color: var(--g-ink); text-align: left; white-space: nowrap; outline: 0; cursor: default; }
+.ow-menu-item[data-highlighted], .ow-menu-item[data-popup-open] { background: rgb(31 31 31 / 10%); }
+.ow-menu-item[aria-disabled="true"] { color: var(--g-ink-disabled); background: transparent; }
 .ow-menu-mark { display: inline-grid; place-items: center start; color: var(--g-ink-variant); }
 .ow-menu-item[aria-disabled="true"] .ow-menu-mark { color: inherit; }
 .ow-menu-item kbd { font: inherit; color: var(--g-ink-disabled); padding-left: 32px; }
@@ -107,6 +101,9 @@
 .ow-tool[aria-haspopup] { min-width: 32px; }
 .ow-tool.with-arrow { min-width: 39px; padding: 0 3px 0 5px; }
 .ow-tool-caret { flex: 0 0 auto; fill: currentColor; }
+/* A split control: the 30 px button, then a 12 px arrow that opens its list. */
+.ow-tool.ow-split { margin-right: 0; border-radius: 4px 0 0 4px; }
+.ow-tool.ow-split-arrow { min-width: 12px; width: 12px; margin-left: 0; border-radius: 0 4px 4px 0; }
 /* A dropdown: the value at a fixed width where Google fixes it, then the triangle 5 px after it. */
 .ow-tool-select { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: 30px; margin: 0 1px; padding: 0 13px 0 11px; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
 .ow-tool-select:hover, .ow-tool-select[data-popup-open] { background: rgb(68 71 70 / 8%); }

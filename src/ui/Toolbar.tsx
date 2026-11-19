@@ -5,6 +5,7 @@ import { Select } from "@base-ui/react/select";
 import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { translate, useLocale } from "../i18n";
+import { useEditorFocus } from "./focus";
 import { isAvailable, reasonText, type MenuAction, type MenuGroup } from "./menu";
 import { palette } from "./palette";
 
@@ -48,6 +49,9 @@ export type ToolEntry<C> =
     /** A button that opens a short list of actions, such as the border choices. It shows an icon or, as Google's
      *  "123", a few characters; `arrow` adds the small triangle Google puts on the alignment buttons. */
     type: "menu"; id: string; label: string; icon?: LucideIcon; text?: string; arrow?: boolean;
+    /** With this, the icon is a button of its own and a narrow arrow beside it opens the list, as Google's list
+     *  and merge controls: the button does the usual thing, the list offers the variants. */
+    primary?: (context: C) => unknown;
     entries: readonly { id: string; label: string; icon?: LucideIcon; run: (context: C) => unknown }[];
   }
   | "separator";
@@ -71,17 +75,8 @@ export function Toolbar<C>({ entries, menus, context, run, label, modes, collaps
   collapsed: boolean; onCollapse: (collapsed: boolean) => void;
 }) {
   const locale = useLocale();
-  // What had focus before the toolbar was used: the editor's own input, or nothing, as in a sheet with no cell
-  // being edited. A popup that closes puts focus back there.
-  const editor = useRef<HTMLElement>(null);
-  const shared: Shared<C> = {
-    context, run, t: (text) => translate(text, locale), back: () => (editor.current?.isConnected ? editor.current : false),
-  };
-  function remember(event: { currentTarget: HTMLElement }) {
-    const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || active === document.body) editor.current = null;
-    else if (!event.currentTarget.contains(active) && !active.closest(".ow-layer")) editor.current = active;
-  }
+  const { remember, back } = useEditorFocus();
+  const shared: Shared<C> = { context, run, t: (text) => translate(text, locale), back };
   const groups = entries.reduce<Entry<C>[][]>((all, entry) => {
     if (entry === "separator") all.push([]);
     else all[all.length - 1].push(entry);
@@ -300,9 +295,15 @@ function Color<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "
 
 function Actions<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "menu"> }) {
   const name = t(entry.label);
+  const options = entry.primary ? `${name}: ${t("more options")}` : name;
   return <Menu.Root modal={false}>
-    <Menu.Trigger className={`ow-tool ${entry.arrow ? "with-arrow" : ""} ${entry.text ? "with-text" : ""}`} aria-label={name} title={name}>
-      {entry.text ?? (entry.icon && <entry.icon size={18}/>)}{entry.arrow && <Caret/>}
+    {entry.primary && <button type="button" className="ow-tool ow-split" title={name} aria-label={name}
+      onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.primary!(context))}>
+      {entry.icon && <entry.icon size={18}/>}
+    </button>}
+    <Menu.Trigger className={entry.primary ? "ow-tool ow-split-arrow" : `ow-tool ${entry.arrow ? "with-arrow" : ""} ${entry.text ? "with-text" : ""}`}
+      aria-label={options} title={options}>
+      {!entry.primary && (entry.text ?? (entry.icon && <entry.icon size={18}/>))}{(entry.arrow || entry.primary) && <Caret/>}
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="ow-layer" side="bottom" align="start" sideOffset={2}>

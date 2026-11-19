@@ -12,6 +12,8 @@ export interface SelectionFormat {
   strikethrough?: boolean;
   font?: string;
   size?: number;
+  /** The named style of the paragraph at the cursor of a document, as the SDK numbers them. */
+  paragraphStyle?: number;
   align?: "left" | "center" | "right";
   valign?: "top" | "middle" | "bottom";
   wrap?: boolean;

@@ -420,7 +420,7 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
     { type: "menu", id: "tool.borders", label: "Borders", icon: Grid2X2, entries: borders.map(({ type, label }) => ({
       id: `tool.borders.${type}`, label, run: (context: Context) => range(context)?.setBorder(type, BorderStyleTypes.THIN) ?? false,
     })) },
-    { type: "menu", id: "tool.merge", label: "Merge cells", icon: Merge,
+    { type: "menu", id: "tool.merge", label: "Merge cells", icon: Merge, primary: merges[0].run,
       entries: merges.map(({ id, label, run }) => ({ id: `tool.merge.${id}`, label, run })) },
     "separator",
     { type: "menu", id: "tool.align", label: "Horizontal align", icon: AlignLeft, arrow: true, entries: [

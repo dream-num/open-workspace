@@ -260,7 +260,8 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
   await page.keyboard.type("Revised category");
   await page.keyboard.press("Enter");
   await grid.click({ position: { x: 76, y: 58 } });
-  await page.getByRole("button", { name: "Underline", exact: true }).click();
+  // Underline is not on the Sheets toolbar, as in Google Sheets.
+  await menu(page, "Format", "Text", "Underline");
   await page.getByRole("combobox", { name: "Font size", exact: true }).selectOption("16");
   const exported = await downloadSnapshot(page);
   expect(exported.sdk).toBe("1.5.2");
@@ -521,7 +522,8 @@ test("draws a file's cover on the server once the file is left, not when it is o
   // Leaving the editor asks for the cover; Drive shows it in place of the drawn miniature when it arrives.
   await page.goto("/");
   const cover = cell(page, "Cover check").locator("img.file-cover");
-  await expect(cover).toBeVisible();
+  // The first cover also starts the server's browser, which takes a few seconds.
+  await expect(cover).toBeVisible({ timeout: 30_000 });
   expect(drawn).toEqual(["/workspace-api/cover/sheet"]);
   // The stored cover is the top-left block of the sheet at the width covers are kept at.
   expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(640);

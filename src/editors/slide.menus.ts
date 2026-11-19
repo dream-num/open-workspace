@@ -1,5 +1,5 @@
 import {
-  Baseline, Bold, ChartColumn, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Square, Table, Type, Underline,
+  Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Sparkles, Square, Type, Underline,
 } from "lucide-react";
 import { SLIDE_THEME_PRESETS } from "@univerjs-pro/slides";
 import { SlideCopySelectionOperation, SlideCutSelectionOperation } from "@univerjs-pro/slides-ui";
@@ -237,11 +237,12 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
   ];
 }
 
-// The order follows the Google Slides toolbar.
+// The order and the entries follow the Google Slides toolbar: tools as icons, then Background, Theme and
+// Transition as words. Tables and charts are in the Insert menu only. Layout is left out: the SDK cannot apply one.
 export function toolbar(session: SlideSession): ToolEntry<Context>[] {
   const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
   return [
-    { type: "button", id: "tool.slide", label: "New slide", icon: Plus, showLabel: true, run: ({ session }) => session.addSlide() },
+    { type: "button", id: "tool.slide", label: "New slide", icon: Plus, run: ({ session }) => session.addSlide() },
     "separator",
     ...historyTools<SlideSession>(),
     { type: "button", id: "tool.print", label: "Print", icon: Printer, run: run(commands.print, { unitId: session.api.getActivePresentation()?.getId() }) },
@@ -249,12 +250,9 @@ export function toolbar(session: SlideSession): ToolEntry<Context>[] {
     "separator",
     zoomTool<SlideSession>(),
     "separator",
-    { type: "button", id: "tool.text", label: "Text box", icon: Type, showLabel: true, run: ({ session }) => session.addText() },
+    { type: "button", id: "tool.text", label: "Text box", icon: Type, run: ({ session }) => session.addText() },
     { type: "button", id: "tool.image", label: "Image", icon: ImagePlus, run: insertImage },
-    { type: "button", id: "tool.shape", label: "Shape", icon: Square, showLabel: true, run: ({ session }) => session.addShape() },
-    { type: "menu", id: "tool.table", label: "Insert table", icon: Table, entries: [2, 3, 4, 5].map((size) => (
-      { id: `tool.table.${size}`, label: `${size} × ${size}`, run: ({ session }: Context) => session.addTable(size, size) })) },
-    { type: "button", id: "tool.chart", label: "Insert chart", icon: ChartColumn, run: run(commands.chart) },
+    { type: "button", id: "tool.shape", label: "Shape", icon: Square, run: ({ session }) => session.addShape() },
     "separator",
     { type: "select", id: "tool.font", label: "Font family", placeholder: "Font", options: fontOptions,
       value: ({ format }) => format.font, run: ({ session }, font) => session.formatText({ font }) },
@@ -272,6 +270,10 @@ export function toolbar(session: SlideSession): ToolEntry<Context>[] {
     "separator",
     { type: "select", id: "tool.background", label: "Background", options: backgrounds,
       run: ({ session }, color) => session.setBackground(color) },
+    { type: "select", id: "tool.theme", label: "Theme",
+      options: SLIDE_THEME_PRESETS.flatMap(({ id, name }) => id ? [{ value: id, label: name ?? id }] : []),
+      run: ({ session }, id) => session.setTheme(id) },
+    { type: "button", id: "tool.transition", label: "Transition", icon: Sparkles, showLabel: true, run: run(commands.transition) },
   ];
 }
 

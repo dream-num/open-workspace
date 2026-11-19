@@ -1,6 +1,6 @@
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease, IndentIncrease, Italic, Link,
-  List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer, RemoveFormatting, Strikethrough, Underline, UnfoldVertical,
+  List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer, RemoveFormatting, Underline, UnfoldVertical,
 } from "lucide-react";
 import { NamedStyleType, SectionType } from "@univerjs/core";
 import {
@@ -267,7 +267,8 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
   ];
 }
 
-// The order follows the Google Docs toolbar.
+// The order and the entries follow the Google Docs toolbar: one Align button for the four alignments, and
+// Strikethrough in the Format menu only. Spelling and grammar check is not there: the SDK has none.
 export function toolbar(session: DocSession): ToolEntry<Context>[] {
   const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
   return [
@@ -289,7 +290,6 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     { type: "button", id: "tool.bold", label: "Bold", icon: Bold, run: execute(SetInlineFormatBoldCommand) },
     { type: "button", id: "tool.italic", label: "Italic", icon: Italic, run: execute(SetInlineFormatItalicCommand) },
     { type: "button", id: "tool.underline", label: "Underline", icon: Underline, run: execute(SetInlineFormatUnderlineCommand) },
-    { type: "button", id: "tool.strikethrough", label: "Strikethrough", icon: Strikethrough, run: execute(SetInlineFormatStrikethroughCommand) },
     { type: "color", id: "tool.color", label: "Text color", icon: Baseline,
       run: (context, value) => execute(SetInlineFormatTextColorCommand, { value })(context),
       reset: { label: "Reset", run: execute(ResetInlineFormatTextColorCommand) } },
@@ -301,10 +301,12 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, run: run(commands.comment) },
     { type: "button", id: "tool.image", label: "Insert image", icon: ImagePlus, run: run(commands.image) },
     "separator",
-    { type: "button", id: "tool.align.left", label: "Align left", icon: AlignLeft, run: execute(AlignLeftCommand) },
-    { type: "button", id: "tool.align.center", label: "Align center", icon: AlignCenter, run: execute(AlignCenterCommand) },
-    { type: "button", id: "tool.align.right", label: "Align right", icon: AlignRight, run: execute(AlignRightCommand) },
-    { type: "button", id: "tool.align.justify", label: "Align justify", icon: AlignJustify, run: execute(AlignJustifyCommand) },
+    { type: "menu", id: "tool.align", label: "Align", icon: AlignLeft, entries: [
+      { id: "tool.align.left", label: "Left", icon: AlignLeft, run: execute(AlignLeftCommand) },
+      { id: "tool.align.center", label: "Center", icon: AlignCenter, run: execute(AlignCenterCommand) },
+      { id: "tool.align.right", label: "Right", icon: AlignRight, run: execute(AlignRightCommand) },
+      { id: "tool.align.justify", label: "Justified", icon: AlignJustify, run: execute(AlignJustifyCommand) },
+    ] },
     { type: "button", id: "tool.spacing", label: "Line & paragraph spacing", icon: UnfoldVertical, run: run(commands.paragraph) },
     "separator",
     { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, run: execute(CheckListCommand) },

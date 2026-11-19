@@ -1,7 +1,7 @@
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Baseline, Bold,
   ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter, Merge, MessageSquarePlus,
-  PaintBucket, PaintRoller, Percent, Printer, RotateCw, Sigma, Strikethrough, Underline, WrapText,
+  PaintBucket, PaintRoller, Percent, Printer, RotateCw, Sigma, Strikethrough, WrapText,
 } from "lucide-react";
 import { BorderStyleTypes, BorderType, DataValidationType, WrapStrategy } from "@univerjs/core";
 import { ChartTypeBits } from "@univerjs/preset-sheets-advanced";
@@ -384,7 +384,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
   return [fileMenu<SheetSession>({ downloads, print: commandRun(session, commands.print) }), edit, view, insert, format, data, tools, helpMenu(session)];
 }
 
-// The order follows the Google Sheets toolbar. Underline is an addition: Google keeps it in the menu only.
+// The order and the entries follow the Google Sheets toolbar. Underline is in the Format menu only, as there.
 export function toolbar(session: SheetSession): ToolEntry<Context>[] {
   const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
   return [
@@ -410,7 +410,6 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
     "separator",
     { type: "button", id: "tool.bold", label: "Bold", icon: Bold, active: ({ format }) => Boolean(format.bold), run: toggles.bold },
     { type: "button", id: "tool.italic", label: "Italic", icon: Italic, active: ({ format }) => Boolean(format.italic), run: toggles.italic },
-    { type: "button", id: "tool.underline", label: "Underline", icon: Underline, active: ({ format }) => Boolean(format.underline), run: toggles.underline },
     { type: "button", id: "tool.strikethrough", label: "Strikethrough", icon: Strikethrough, active: ({ format }) => Boolean(format.strikethrough), run: toggles.strikethrough },
     { type: "color", id: "tool.color", label: "Text color", icon: Baseline,
       run: (context, color) => range(context)?.setFontColor(color) ?? false,

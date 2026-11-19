@@ -9,7 +9,7 @@
 | 编号 | 工作包 | 归属目录 | 依赖 | 状态 |
 | --- | --- | --- | --- | --- |
 | S1 | 服务端换 Fastify，升 Node 24，路由带 Schema，生成 OpenAPI | `server/core`、现有两个模块 | 无 | 待做 |
-| S2 | 文件存储模块：目录、内容、上传件的接口和 SQLite 实现 | `server/modules/files`、`shared/api.ts` | S1 | 待做 |
+| S2 | 文件存储模块：目录、内容、上传件的接口，SQLite 实现（`libsql`，`.data/workspace.sqlite`），带升级脚本 | `server/modules/files`、`server/db`、`shared/api.ts` | S1 | 待做 |
 | P1 | 页面存储改为可换的端口：本地实现和服务端实现，现有浏览器数据的一次导入 | `src/platform/storage*` | S2 的契约 | 待做 |
 | S3 | 账号：用户与会话的存储，OIDC 登录，`identify` 读会话 | `server/core/identity*`、`server/modules/identity` | S2 | 待做 |
 | P2 | 登录页、头像和账号菜单 | `src/platform` | S3 的契约 | 待做 |
@@ -38,7 +38,7 @@
 | 编号 | 验收 |
 | --- | --- |
 | S1 | 现有 15 个端到端测试不改就通过；`/workspace-api/openapi.json` 列出全部路由；MCP 端点和 Univer 的通道照常工作；[0001-stack.md](decisions/0001-stack.md) 的状态更新 |
-| S2 | 目录的增删改查、内容读写、上传件的接口有测试；数据在 `.data/` 下；接口全部经过 `allow` |
+| S2 | 目录的增删改查、内容读写、上传件的接口有测试；数据在 `.data/workspace.sqlite`，上传件在 `.data/files/`；模块只通过自己的存取接口用数据库，SQL 只在 `server/db/sqlite/` 里（[0001-stack.md](decisions/0001-stack.md) 的四条）；接口全部经过 `allow` |
 | P1 | 关掉服务时本地实现照常工作；连上服务时换一个浏览器能看到同样的文件；导入不丢文件、层级和上传件 |
 | S3 | 用一个测试用的 OIDC 提供方走通登录和退出；未登录时路由回 401、页面去登录页；`local` 模式不变 |
 | P2 | 头像和账号菜单对照 Google 的实测值；登录页列出服务端报告的登录方式 |

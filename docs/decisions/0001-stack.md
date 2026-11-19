@@ -11,7 +11,7 @@
 | 运行时 | Node.js 的长期支持版 | 现在声明 22.12 以上；做服务端存储时升到 24，和 Univer 的服务端示例、univer-workspace 一致 |
 | HTTP 框架 | Fastify | 现在是 Express 5，在做存储接口之前换掉 |
 | 校验与接口文档 | 路由上的 JSON Schema | Fastify 用它校验输入、序列化输出，并生成 OpenAPI。MCP 工具的参数本来就是 JSON Schema，一份定义两处用 |
-| 数据库 | 本机用 SQLite，多人部署用 PostgreSQL | 每个模块定义自己的存取接口，SQL 写在各驱动的目录里，不引入 ORM。univer-workspace 也是这样分的 |
+| 数据库 | 先只用 SQLite，保留换成 PostgreSQL 的路 | 和 Univer Server SDK 走同一条路，见下面“数据库”一节 |
 | 原生加速 | Rust，经 napi-rs 接进 Node，经 WebAssembly 接进浏览器 | 只在量出瓶颈之后，并且只放在一个窄接口后面 |
 
 ## 为什么全部用 TypeScript
@@ -47,6 +47,23 @@ Fastify 和 Hono 一样快，选 Fastify 的原因不在速度：
 
 现在只有四条路由，换的代价小；等存储接口写出来再换就贵了，所以排在存储之前。
 
+## 数据库：先用 SQLite，和 Server SDK 一致
+
+Univer Server SDK 默认用 SQLite，驱动是 `libsql`，同时发布了 PostgreSQL 的适配器（`@univerjs-pro/collaboration-database-postgres`，1.5.2）。工作区自己的数据跟它走同一条路：
+
+- **现在全部存 SQLite。** 用的就是 SDK 已经带进来的 `libsql`，不加新的依赖。
+- **同一个目录，两个文件。** SDK 的协作数据在 `.data/collaboration.sqlite`，工作区自己的数据（文件目录、内容索引、用户、会话，以后的聊天和邮件）在 `.data/workspace.sqlite`。不放进同一个文件，是因为 SDK 的库由 SDK 自己建表、升级和备份，我们的表混进去会被它的升级和备份牵连。两边只靠文件 ID 关联，不需要跨库事务。
+- **上传件的字节放在磁盘上**（`.data/files/`），数据库里只记元数据，和 SDK 的做法一样。以后可以换成对象存储。
+
+为了以后能换 PostgreSQL，从第一张表起守住这几条：
+
+1. 每个模块定义自己的存取接口（要什么数据、怎么改），模块的其他代码只用接口。SQL 只出现在 `server/db/sqlite/<模块>/` 里，换数据库就是在 `server/db/postgres/<模块>/` 再写一份实现。不引入 ORM。univer-workspace 也是这样分的。
+2. 只用两种数据库都有的东西：主键用文本 ID，时间用整数毫秒，JSON 存成文本，不依赖 SQLite 特有的宽松类型。
+3. 建表和改表用按编号排列的升级脚本，每种数据库各一套，启动时执行。
+4. 用配置项选择数据库（`WORKSPACE_DATABASE`，现在只有 `sqlite`）。切换时 SDK 那边同时换成它的 PostgreSQL 适配器。
+
+什么时候该换：多个服务实例要共用一份数据，或者同时写入的人多到 SQLite 的单写者模型成为瓶颈。单机自部署和小团队用 SQLite 就够。
+
 ## Rust 放在哪里
 
 规则是先量、再换、换在接口后面：
@@ -67,3 +84,4 @@ Fastify 和 Hono 一样快，选 Fastify 的原因不在速度：
 | NestJS | 多一层装饰器和依赖注入。我们的模块约定已经够用，而且服务端代码不经编译直接运行，用不了装饰器 |
 | uWebSockets.js | 最快，但不是 Node 的 `http.Server`，Univer 的通道和 MCP 的传输都挂不上去 |
 | ORM | 模块自己的存取接口加手写 SQL 更容易看清每个查询；两种数据库各写一份实现 |
+| 一开始就上 PostgreSQL | 本机开发和单机自部署要多装一个数据库服务。SQLite 一个文件就能跑，够用到需要多实例的时候 |

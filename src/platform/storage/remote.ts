@@ -22,7 +22,8 @@ async function call(path: string, init?: RequestInit) {
 /** Whether the server has content for a file, and the content when it has. */
 async function fetchContent(id: string) {
   const response = await fetch(at(routes.fileContent(id)), { cache: "no-store" });
-  if (response.status === 404) return undefined;
+  // 204: the file has nothing saved yet. 404: the file itself is gone.
+  if (response.status === 204 || response.status === 404) return undefined;
   if (!response.ok) throw new Error(`The workspace server answered ${response.status}.`);
   return response;
 }

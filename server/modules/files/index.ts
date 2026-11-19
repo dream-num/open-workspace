@@ -137,11 +137,13 @@ export const files = (repository: FilesRepository): ServerModule => ({
 
       scope.get<WithId>(routes.fileContent(":id"), {
         preHandler: allow("read"),
-        schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file.`, tags, params: idParams },
+        schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file. A file with nothing saved yet answers 204.`, tags, params: idParams },
       }, (request, reply) => {
         const file = mine(request.principal!.user.id, request.params.id);
-        const stored = file && repository.content(file.id);
-        if (!stored) return reply.code(404).send({ message: "The file has no content." });
+        if (!file) return reply.code(404).send({ message: "The file is unavailable." });
+        const stored = repository.content(file.id);
+        // A file that was never opened has nothing saved yet. That is an answer, not a failure.
+        if (!stored) return reply.code(204).send();
         reply.header("Cache-Control", "no-store").header(CONTENT_KIND, stored.kind);
         return stored.kind === "snapshot" ? reply.type("application/json").send(stored.body)
           : reply.type(stored.mediaType || "application/octet-stream").send(createReadStream(blob(file.id)));

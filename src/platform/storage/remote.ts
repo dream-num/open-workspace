@@ -1,3 +1,4 @@
+import { sessionEnded } from "../account";
 import type { WorkspaceFile } from "../model";
 import { CONTENT_KIND, routes } from "../server";
 import type { FileStore } from "./store";
@@ -12,8 +13,14 @@ const json = (method: string, body: unknown): RequestInit =>
   ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const bytes = (body: Blob): RequestInit => ({ method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body });
 
+/** The server no longer knows this browser: the session ran out, or the person signed out in another tab. */
+function turnedAway(response: Response) {
+  if (response.status === 401) sessionEnded();
+  return response;
+}
+
 async function call(path: string, init?: RequestInit) {
-  const response = await fetch(at(path), { cache: "no-store", ...init });
+  const response = turnedAway(await fetch(at(path), { cache: "no-store", ...init }));
   if (response.ok) return response;
   const message: unknown = await response.json().then((body) => body?.message, () => undefined);
   throw new Error(typeof message === "string" ? message : `The workspace server answered ${response.status}.`);
@@ -21,7 +28,7 @@ async function call(path: string, init?: RequestInit) {
 
 /** Whether the server has content for a file, and the content when it has. */
 async function fetchContent(id: string) {
-  const response = await fetch(at(routes.fileContent(id)), { cache: "no-store" });
+  const response = turnedAway(await fetch(at(routes.fileContent(id)), { cache: "no-store" }));
   // 204: the file has nothing saved yet. 404: the file itself is gone.
   if (response.status === 204 || response.status === 404) return undefined;
   if (!response.ok) throw new Error(`The workspace server answered ${response.status}.`);
@@ -56,20 +63,35 @@ export const remote: FileStore = {
   remove: async (id) => (await (await call(routes.file(id), { method: "DELETE" })).json()).removed,
 };
 
+/** The ids the server gave to files whose own were taken, kept by the caller in case the move is interrupted. */
+export interface NewIds { read(): Record<string, string>; write(ids: Record<string, string>): void }
+
 /**
  * Hands the files of `source` to a server that has none: the catalog as it is, then each file's content.
  * Run again after an interruption, it sends only the content that is still missing. A server that already
  * has files of its own is left alone, and the source keeps everything either way.
+ *
+ * A browser's ids are its own invention, and another person's files may have the same ones: the sample files
+ * do in every browser. The server gives such a file a new id and says which; the content follows it there.
  */
-export async function moveIn(source: FileStore, resuming: boolean) {
+export async function moveIn(source: FileStore, resuming: boolean, newIds: NewIds) {
   const there: WorkspaceFile[] = await remote.list();
   if (there.length && !resuming) return;
   const files = await source.list();
-  if (!there.length && files.length) await call(routes.catalogImport, json("POST", { files }));
+  if (!there.length && files.length) {
+    const answer = await call(routes.catalogImport, json("POST", { files }));
+    // A server from before files could be renamed answers with nothing, having kept every id.
+    newIds.write(answer.status === 204 ? {} : (await answer.json()).ids ?? {});
+  }
+  const ids = newIds.read();
+  const arrived = new Set(there.map((file) => file.id));
   for (const file of files) {
+    const id = ids[file.id] ?? file.id;
+    // After an interruption, a file the server does not have is one this move did not bring.
+    if (resuming && there.length && !arrived.has(id)) continue;
     const content = await source.content(file.id);
-    if (content === undefined || (resuming && await fetchContent(file.id))) continue;
-    if (content instanceof Blob) await call(routes.fileBytes(file.id), bytes(content));
-    else await call(routes.importedSnapshot(file.id), json("PUT", content));
+    if (content === undefined || (resuming && await fetchContent(id))) continue;
+    if (content instanceof Blob) await call(routes.fileBytes(id), bytes(content));
+    else await call(routes.importedSnapshot(id), json("PUT", content));
   }
 }

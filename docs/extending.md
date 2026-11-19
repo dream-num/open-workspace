@@ -115,7 +115,7 @@ export const meet: ServerModule = {
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", (request, socket, head) => {
       if (!request.url?.startsWith(`${API}/meet/`)) return;
-      const user = identify(request);           // 现在是固定的本地用户，账号接入后是登录的人
+      const user = identify(request);           // 本地模式是固定的本地用户，有账号时是登录的人；没登录是 undefined
       sockets.handleUpgrade(request, socket, head, (peer) => { /* 信令 */ });
     });
     // allow("write")：没登录回 401，没有写权限回 403，通过后 request.principal 是调用者。
@@ -149,8 +149,8 @@ export const meet: ServerModule = {
 
 | 能力 | 现状 | 谁需要 |
 | --- | --- | --- |
-| 账号与身份 | 入口已经统一（`identify` 返回 Principal，路由按权限守卫），但只有本地模式：固定的一位用户，没有登录、头像和成员。见 [identity-and-mcp.md](identity-and-mcp.md) | 会议、聊天、邮件；Share、多人评论、版本历史；对外的 MCP |
-| 服务端存储与同步 | 文件目录和内容已经在服务端（`files` 模块，SQLite）。还没有的是多人：现在所有数据都属于同一位本地用户，别的浏览器的改动要等切回标签页才看到 | 所有多人功能；聊天记录、邮件、会议记录 |
+| 账号与身份 | 有。本地模式是固定的一位用户；`WORKSPACE_AUTH=oidc` 时人们用 OIDC 登录，有登录页、头像和账号菜单。还没有成员和角色，也没有给程序的令牌。见 [identity-and-mcp.md](identity-and-mcp.md) | 会议、聊天、邮件；Share、多人评论、版本历史；对外的 MCP |
+| 服务端存储与同步 | 文件目录和内容已经在服务端（`files` 模块，SQLite）。每个人有自己的文件，还不能共享；别的浏览器的改动要等切回标签页才看到 | 所有多人功能；聊天记录、邮件、会议记录 |
 | 实时通道 | 只有 Univer 自己的协作通道。模块可以用 `http` 自己接 WebSocket，但没有共用的订阅和在线状态 | 会议信令、聊天、通知 |
 | 通知与未读数 | 没有。启动器和标签页标题不显示未读 | 聊天、邮件、会议邀请 |
 | 媒体处理 | 服务端没有转码和合成。浏览器能做预览，导出成片需要服务端 | 视频编辑 |

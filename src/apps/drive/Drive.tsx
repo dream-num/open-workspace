@@ -8,6 +8,7 @@ import {
 } from "../../platform/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { AccountMenu } from "../../platform/AccountMenu";
 import { Cover } from "../../platform/covers";
 import { readPreference, usePreference, writePreference } from "../../platform/home/preferences";
 import { HelpDialog, SettingsDialog } from "../../platform/home/dialogs";
@@ -570,6 +571,7 @@ export function Drive({ route, files }: AppPageProps) {
         <button type="button" className="dr-icon" aria-label={t("Help")} title={t("Help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
         <button type="button" className="dr-icon" aria-label={t("Settings")} title={t("Settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
         <AppsLauncher current="drive"/>
+        <AccountMenu/>
       </div>
     </header>
 

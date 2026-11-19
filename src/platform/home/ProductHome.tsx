@@ -4,6 +4,7 @@ import {
   X,
 } from "../ui/icons";
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+import { AccountMenu } from "../AccountMenu";
 import { apps, describe, homeApp, type AppPageProps } from "../apps";
 import { setLocale, useLocale, useT } from "../i18n";
 import { Cover } from "../covers";
@@ -159,6 +160,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
         <button type="button" className="ph-language" aria-label={t("Language")} title={t("Language")}
           onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
         <AppsLauncher current={app.id}/>
+        <AccountMenu/>
       </div>
     </header>
 

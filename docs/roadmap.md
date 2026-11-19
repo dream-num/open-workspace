@@ -11,8 +11,8 @@
 | S1 | 服务端换 Fastify，路由带 Schema，生成 OpenAPI | `server/core`、现有两个模块 | 无 | 完成。升 Node 24 没做，等开发环境有 Node 24 |
 | S2 | 文件存储模块：目录、内容、上传件的接口，SQLite 实现（`libsql`，`.data/workspace.sqlite`），带升级脚本 | `server/modules/files`、`server/db`、`shared/api.ts` | S1 | 完成 |
 | P1 | 页面存储改为可换的端口：本地实现和服务端实现，现有浏览器数据的一次导入 | `src/platform/storage*` | S2 的契约 | 完成 |
-| S3 | 账号：用户与会话的存储，OIDC 登录，`identify` 读会话 | `server/core/identity*`、`server/modules/identity` | S2 | 待做 |
-| P2 | 登录页、头像和账号菜单 | `src/platform` | S3 的契约 | 待做 |
+| S3 | 账号：用户与会话的存储，OIDC 登录，`identify` 读会话 | `server/core/identity*`、`server/modules/identity` | S2 | 完成。只有 OIDC；成员管理和从提供方同时退出没做 |
+| P2 | 登录页、头像和账号菜单 | `src/platform` | S3 的契约 | 完成。头像和面板取自 google.com 的实测值；登录页的版式没有实测 |
 | S4 | 文件工具：列出、读取、创建、导出，在无界面的 Univer 里修改文档内容 | `server/modules/files`、`server/modules/office` | S2 | 进行中：列出和读取有了，创建、导出和修改内容没有 |
 | S5 | 给程序的授权：OAuth 2.1 授权服务器、个人访问令牌，MCP 端点对外 | `server/modules/identity` | S3 | 待做 |
 | S6 | 按文件和空间的权限，Share 对话框 | `server/modules/permissions`、`src/platform` | S3 | 待做 |
@@ -29,7 +29,7 @@
 | A6 | 会议：房间、信令、媒体转发，以及对应的工具 | `src/apps/meet`、`server/modules/meet` | A4 | 待做 |
 | A7 | 邮件：收发、会话视图、附件存入 Drive，以及对应的工具 | `src/apps/mail`、`server/modules/mail` | S3 | 待做 |
 
-现在就能并行开工的：S3，S4 剩下的部分，A1 和 A2。
+现在就能并行开工的：S4 剩下的部分，S5，S6，A1、A2 和 A7。
 
 ## 每个包的验收条件
 

@@ -19,5 +19,29 @@ export default defineConfig({
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },
+    // tests/accounts.spec.ts: a stand-in for a company directory, a second workspace server that signs people
+    // in with it and keeps its data apart, and the page in front of that server.
+    {
+      command: "node tests/support/oidc-provider.mjs",
+      env: { PORT: "3011", CLIENT_ID: "workspace", CLIENT_SECRET: "only-for-tests" },
+      url: "http://127.0.0.1:3011/.well-known/openid-configuration",
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: "pnpm serve",
+      env: {
+        PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
+        WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
+        WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",
+      },
+      url: "http://127.0.0.1:3012/workspace-api/server",
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: "pnpm preview --host 127.0.0.1 --port 4383 --strictPort",
+      env: { WORKSPACE_SERVER: "http://127.0.0.1:3012" },
+      url: "http://127.0.0.1:4383",
+      reuseExistingServer: !process.env.CI,
+    },
   ],
 });

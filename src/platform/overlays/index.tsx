@@ -19,11 +19,13 @@ export interface PopoverProps {
   align?: "start" | "center" | "end";
   /** The gap between the button and the menu. */
   offset?: number;
+  /** How far the menu's edge stands in from the button's edge it lines up with. */
+  inset?: number;
   /** Set when the button was pressed before this file had loaded: the menu then opens as soon as it has. */
   startOpen?: boolean;
 }
 
-export function PopoverMenu({ icon, label, children, className = "", title, align = "end", offset = 5, startOpen }: PopoverProps) {
+export function PopoverMenu({ icon, label, children, className = "", title, align = "end", offset = 5, inset = 0, startOpen }: PopoverProps) {
   const [open, setOpen] = useState(Boolean(startOpen));
   const holder = useRef<HTMLSpanElement>(null);
   return <Base.Root open={open} onOpenChange={setOpen}>
@@ -31,7 +33,7 @@ export function PopoverMenu({ icon, label, children, className = "", title, alig
       <Base.Trigger className="popover-trigger" aria-label={label} title={title ?? label}>{icon}</Base.Trigger>
       {/* The menu stays inside its holder, so the styles a page gives its own menus keep applying. */}
       <Base.Portal container={holder}>
-        <Base.Positioner className="popover-positioner" side="bottom" align={align} sideOffset={offset} collisionPadding={8}>
+        <Base.Positioner className="popover-positioner" side="bottom" align={align} sideOffset={offset} alignOffset={inset} collisionPadding={8}>
           <Base.Popup className="popover-items" aria-label={label} onClick={(event) => {
             // Choosing something closes the menu, whatever the entry does.
             if ((event.target as HTMLElement).closest("button, a")) setOpen(false);

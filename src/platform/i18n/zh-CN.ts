@@ -251,6 +251,13 @@ const messages: Record<string, string> = {
   "Studio portfolio": "工作室作品集", "Show your work": "展示作品", "Workshop deck": "研讨会幻灯片",
   "Lead a session": "主持一场讨论", "Your big idea": "你的大创意", "Make the case": "阐明理由", "Photo album": "相册",
   "Share moments": "分享瞬间",
+  // Accounts.
+  "Account": "账号", "Local user": "本地用户", "Sign out": "退出登录", "Sign in": "登录",
+  "This workspace has no accounts: everyone who opens it works as the same person.": "这个工作区没有账号：打开它的人都以同一个身份使用。",
+  "to continue to Open Workspace": "以继续使用 Open Workspace", "Continue with {0}": "使用 {0} 继续",
+  "This workspace has no way of signing in set up.": "这个工作区还没有配置登录方式。",
+  "Sign in to use the workspace.": "请先登录，再使用工作区。", "Signing in was cancelled.": "已取消登录。", "Signing in did not work. Try again.": "登录没有成功，请再试一次。",
+  "That account may not use this workspace. Ask whoever runs it to let you in.": "这个账号不能使用此工作区，请联系工作区的管理者为你开通。",
 };
 
 export default messages;

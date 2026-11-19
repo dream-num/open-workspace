@@ -238,7 +238,7 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 
 ### 3.3 服务端
 
-现在的服务端是 [server/main.ts](../server/main.ts) 启动的两个模块：`exchange`（Office 和 PDF 转换，见 **3.4**）和 `covers`（文件封面，见 **3.5**）。所有入口经过 [server/core/identity.ts](../server/core/identity.ts) 得到调用者，现在只有本地模式（固定的一位用户）；模块的工具通过 `POST /workspace-api/mcp` 提供给 MCP 客户端。账号、登录方式和 MCP 的设计见 [identity-and-mcp.md](identity-and-mcp.md)。数据在 `.data/` 下。下面是多人协作阶段的设计，届时身份、产品库、鉴权各是一个模块，接在同一套机制上。
+现在的服务端是 [server/main.ts](../server/main.ts) 启动的模块：`exchange`（Office 和 PDF 转换，见 **3.4**）、`covers`（文件封面，见 **3.5**）、`files`（文件目录和内容），以及打开账号时的 `identity`（用户、会话、OIDC 登录）。所有入口经过 [server/core/identity.ts](../server/core/identity.ts) 得到调用者：本地模式是固定的一位用户，有账号时是登录的人，每个人只看得到自己的文件；模块的工具通过 `POST /workspace-api/mcp` 提供给 MCP 客户端。账号、登录方式和 MCP 的设计见 [identity-and-mcp.md](identity-and-mcp.md)。数据在 `.data/` 下。下面是多人协作阶段的设计，届时身份、产品库、鉴权各是一个模块，接在同一套机制上。
 
 服务端用 Univer Server SDK 在自己的 Node 后端里组装，不部署独立的 Univer 服务。应用拥有用户、权限、目录、存储和部署，SDK 负责 OT、修订、快照、会话和房间。装配以 [`all-unit` 示例](https://github.com/dream-num/univer-collaboration-examples/tree/52d0b5b/examples/all-unit)的 `server/main.ts` 为起点，再把示例里的固定用户、全部放行和进程内任务换成真实实现。
 
@@ -343,7 +343,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 两个独立的浏览器上下文 | 验证协作同步和权限 |
 
 - **输入法的边界。** 合成事件能覆盖输入结果，覆盖不了真实输入法的候选窗位置和手感，这一项保留为人工抽查。
-- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 14 条 Chrome 测试，并启动预览服务和导入导出服务，命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
+- **构建与自动化测试。** `pnpm build` 做类型检查和生产构建，`pnpm test:e2e` 运行 19 条 Chrome 测试，并启动预览服务和工作区服务；其中账号的两条另外启动一个用 OIDC 登录的工作区服务和一个测试用的提供方（[tests/accounts.spec.ts](../tests/accounts.spec.ts)），命令见 [README](../README.md)。每个阶段结束时运行一次，新增场景优先补进 [端到端测试](../tests/workspace.spec.ts)，并增加一个窄屏视口。
 - **构建内存。** 七款编辑器全量装配后，生产构建的内存峰值约 5 GB，超过 Node 默认的堆上限，构建脚本因此指定了 `--max-old-space-size=8192`。在 8 GB 内存的机器上用这个上限构建，三次里有两次被系统终止，改用 `node --max-old-space-size=6000 node_modules/vite/bin/vite.js build` 后通过。
 - **2026-11-19 的结果。** 在 Linux 上用未注入浏览器授权的生产构建运行，工作区服务带开发授权并构建了渲染页面，14 条测试全部通过。菜单逐项验证用的是同一环境的开发服务，结果记在各产品的对照表里。带授权的画面和真实剪贴板、系统打印对话框要在本机浏览器里复查。
 - **真实依赖。** 逐项验收使用真实 SDK 与编辑器。测试替身仅用于网络、时间、文件系统或不可用的原生平台边界。

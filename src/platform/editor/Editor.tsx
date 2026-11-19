@@ -1,5 +1,6 @@
 import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AccountMenu } from "../AccountMenu";
 import { getLocale, setLocale, translate, useLocale } from "../i18n";
 import { coverAfterEditing } from "../covers";
 import { appOfKind, describe, kindById, type FileViewProps } from "../apps";
@@ -393,6 +394,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
           <button type="button" disabled title={t("Available once the server is connected")}><UserPlus size={18}/>{t("Share with others")}</button>
           <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("Copy link")}</button>
         </Popover>
+        <AccountMenu/>
       </div>
     </header>
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}

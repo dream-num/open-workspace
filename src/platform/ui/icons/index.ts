@@ -102,6 +102,7 @@ export { ListFilter } from "./ListFilter";
 export { ListOrdered } from "./ListOrdered";
 export { ListTree } from "./ListTree";
 export { Lock } from "./Lock";
+export { LogOut } from "./LogOut";
 export { Mail } from "./Mail";
 export { Maximize } from "./Maximize";
 export { Menu } from "./Menu";

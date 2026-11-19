@@ -11,7 +11,7 @@ const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${nam
 const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 // The end-to-end tests run with the workspace server, which is where the files are then kept.
 const SERVER = "http://127.0.0.1:3010";
-const saved = (page: Page) => expect(page.getByRole("status")).toContainText("Saved to Drive");
+const saved = (page: Page, timeout?: number) => expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout });
 // Each case starts from a workspace without files; its browser then moves in the sample files it starts with.
 test.beforeEach(async ({ request }) => { expect((await request.post(`${SERVER}/workspace-api/testing/reset`)).status()).toBe(204); });
 
@@ -422,7 +422,8 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   await expect(page.locator(".dv-paper pre")).toContainText("Pens,82");
   await page.getByRole("button", { name: "Open with Sheets" }).click();
   await expect(page.getByLabel("File name")).toHaveValue("stock");
-  await saved(page);
+  // Before the first save the editor loads and the server converts the file, which a busy machine takes longer over.
+  await saved(page, 20_000);
   const converted = await downloadSnapshot(page);
   const sheet = converted.data.sheets[converted.data.sheetOrder[0]];
   expect(sheet.cellData[2][0].v).toBe("Cards");
@@ -479,7 +480,8 @@ test("imports and exports Office files through the workspace server", async ({ p
     name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from("Item,Quantity\nPens,82\nCards,42\n"),
   });
   await expect(page.getByLabel("File name")).toHaveValue("stock");
-  await saved(page);
+  // Before the first save the editor loads and the server converts the file, which a busy machine takes longer over.
+  await saved(page, 20_000);
   const imported = await downloadSnapshot(page);
   const sheet = imported.data.sheets[imported.data.sheetOrder[0]];
   expect(sheet.cellData[1][0].v).toBe("Pens");

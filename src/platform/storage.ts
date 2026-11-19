@@ -2,7 +2,7 @@ import { describe } from "./apps";
 import type { FilePatch, Kind } from "./model";
 import { serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
-import { moveIn, remote } from "./storage/remote";
+import { moveIn, remote, type NewIds } from "./storage/remote";
 import type { FileStore } from "./storage/store";
 
 export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
@@ -23,6 +23,12 @@ const MOVED = "open-workspace:files-on-server";
 // A browser that forbids storage simply asks again on the next visit; the server keeps what it was given.
 const recall = () => { try { return localStorage.getItem(MOVED); } catch { return null; } };
 const remember = (state: string) => { try { localStorage.setItem(MOVED, state); } catch { /* see above */ } };
+// While a move is under way: the ids the server gave to files whose own were taken.
+const NEW_IDS = "open-workspace:moved-ids";
+const newIds: NewIds = {
+  read() { try { return JSON.parse(localStorage.getItem(NEW_IDS) ?? "{}") as Record<string, string>; } catch { return {}; } },
+  write(ids) { try { localStorage.setItem(NEW_IDS, JSON.stringify(ids)); } catch { /* see above */ } },
+};
 
 let chosen: Promise<FileStore> | undefined;
 let onServer = false;
@@ -32,8 +38,9 @@ function store() {
     if ((await serverStatus(Boolean(moved)))?.modules.files?.ready) {
       if (moved !== "done") {
         remember("moving");
-        await moveIn(local, moved === "moving");
+        await moveIn(local, moved === "moving", newIds);
         remember("done");
+        try { localStorage.removeItem(NEW_IDS); } catch { /* see above */ }
       }
       onServer = true;
       return remote;

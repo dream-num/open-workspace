@@ -27,7 +27,7 @@ flowchart TB
     Identify["identify(请求) → Principal：是谁、是人还是 Agent、能读还是能写"]
     Routes["HTTP 路由（页面用）"]
     Tools["MCP 工具（程序用）"]
-    Modules["模块：exchange、covers，以后的 files、meet、chat、mail、media"]
+    Modules["模块：exchange、covers、files、identity，以后的 meet、chat、mail、media"]
     People --> Identify
     Programs --> Identify
     Identify --> Routes --> Modules
@@ -55,7 +55,51 @@ flowchart TB
 - **SAML 不在应用里实现，交给身份代理。** 部署一个 Keycloak、Authentik 或 Zitadel，由它对接企业的 SAML，工作区只跟它说 OIDC。以后确实需要内置时，用 `@node-saml/node-saml` 这类成熟的库，接在同一个位置上。
 - **给程序的授权单独做，不和登录混在一起。** 它依赖账号和服务端存储，放在这两样之后。
 
-这些方式的名字已经在 `SignInKind` 里（`local`、`password`、`oauth2`、`oidc`、`saml`）。`WORKSPACE_AUTH` 选择登录方式，现在只有 `local` 可用。写成别的值服务拒绝启动并说明原因，不会出现“以为要登录、实际上敞开着”的情况。
+这些方式的名字已经在 `SignInKind` 里（`local`、`password`、`oauth2`、`oidc`、`saml`）。`WORKSPACE_AUTH` 选择登录方式，现在 `local` 和 `oidc` 可用。写成别的值，或者 `oidc` 的设置不全，服务拒绝启动并说明原因，不会出现“以为要登录、实际上敞开着”的情况。
+
+## 账号现在怎么工作
+
+`WORKSPACE_AUTH=local`（默认）是自己用的工作区：没有账号，所有请求都是同一位本地用户。`WORKSPACE_AUTH=oidc` 打开账号，由 [server/modules/identity](../server/modules/identity/index.ts) 负责，协议部分用 `openid-client`（通过 OpenID 认证的库），自己不实现校验。
+
+| 设置 | 含义 |
+| --- | --- |
+| `WORKSPACE_URL` | 人们打开工作区用的地址，比如 `https://workspace.example.com`，开发时是 `http://localhost:5173`。登录后浏览器回到这里，会话也只对这个地址的页面有效 |
+| `WORKSPACE_OIDC_ISSUER` | 提供方的地址。必须是 https，只有本机上的提供方（测试、本地的 Keycloak）可以是 http |
+| `WORKSPACE_OIDC_CLIENT_ID`、`WORKSPACE_OIDC_CLIENT_SECRET` | 提供方给这个工作区的客户端 ID 和密钥。密钥只在服务端，写在不进仓库的 `.env.local` 里；公开客户端可以不填密钥 |
+| `WORKSPACE_OIDC_NAME` | 登录页按钮上的名字，默认是 Single sign-on |
+| `WORKSPACE_OIDC_DOMAINS` | 可选，逗号分隔的邮箱域名。填了以后只接纳邮箱已验证并且属于这些域名的人。用 Google 这类谁都能注册的提供方时必须填，否则任何人都能进来 |
+
+在提供方那边登记的回调地址是 `<WORKSPACE_URL 的源>/workspace-api/sign-in/oidc/callback`，服务启动时会把它打印出来。
+
+```mermaid
+sequenceDiagram
+    participant B as 浏览器
+    participant W as 工作区服务
+    participant P as 提供方
+    B->>W: GET /workspace-api/session
+    W-->>B: principal 为空，methods 里有 oidc
+    B->>W: GET /workspace-api/sign-in/oidc?return=#/…
+    W-->>B: 记下这次尝试，跳到提供方（带 state、nonce、PKCE）
+    B->>P: 登录
+    P-->>B: 带着 code 和 state 跳回 callback
+    B->>W: GET …/callback
+    W->>P: 用 code 和 PKCE 换 ID Token，校验签名、iss、aud、nonce
+    W-->>B: 建立会话（Cookie），跳回原来的地址
+```
+
+几条规则：
+
+- **会话**是一个随机令牌，放在 `HttpOnly`、`SameSite=Lax` 的 Cookie 里，数据库只存它的 SHA-256，有效期 30 天。地址是 https 时 Cookie 带 `Secure` 和 `__Host-` 前缀。
+- **只认自己页面发来的请求。** 请求带着 `Origin` 而且不是 `WORKSPACE_URL` 的源，就当作没有登录。所有入口都经过 `identify`，所以这条规则对 HTTP 路由、Univer 的通道（包括 WebSocket 升级）和 MCP 同样生效。
+- **一个人**由提供方给的 `(issuer, subject)` 认定。名字、邮箱和头像每次登录都从提供方更新。
+- **第一位登录的人接手本地工作区**：他的账号沿用本地用户的 ID，开账号之前的文件就归他，不需要迁移数据。之后每个人有自己的文件，互相看不到（共享是工作包 S6）。
+- **登录的每一步只能用一次**：尝试记在服务端，并用 Cookie 绑在发起它的浏览器上，10 分钟内有效；`return` 只接受页面内的地址（`#/…`），不能被用来跳到别的站点。
+- 登录不成功时浏览器带着 `?sign-in-error=` 回到页面：`denied`（在提供方点了取消）、`not-allowed`（不在允许的域名里）、`failed`（其他情况，原因在服务端日志里）。
+- **MCP** 在有账号的工作区里暂时不可用：程序还没有办法证明自己代表谁，要等工作包 S5 的令牌。本地模式不受影响。
+
+页面这边：[workspace.tsx](../src/platform/workspace.tsx) 先问会话，没登录就显示登录页（[SignIn.tsx](../src/platform/SignIn.tsx)），列出服务端报告的登录方式；登录后每个页面右上角是头像和账号菜单（[AccountMenu.tsx](../src/platform/AccountMenu.tsx)），尺寸取自 Google 的账号按钮和面板。会话中途失效时，下一次请求得到 401，页面回到登录页，登录后回到原来的地址。本地模式下头像是“本地用户”，菜单里说明这个工作区没有账号。
+
+加一种登录方式（比如 GitHub 的 OAuth 2.0，或者内置的 SAML）是实现 [provider.ts](../server/modules/identity/provider.ts) 里的 `SignInProvider`：`begin` 给出要去的地址，`complete` 校验回来的结果并说出是谁。记录尝试、接纳用户、建立会话都在模块里，不用重写。
 
 ## MCP
 
@@ -86,22 +130,24 @@ univer-workspace 把 MCP 做成独立的网关进程，我们现在放在同一�
 | --- | --- |
 | 所有入口统一经过 `identify`，得到 Principal | 有 |
 | 路由按权限范围守卫（`allow("read")`、`allow("write")`） | 有。现有两条路由已经加上 |
-| `GET /workspace-api/session`：当前是谁、有哪些登录方式 | 有。本地模式下返回固定的本地用户 |
+| `GET /workspace-api/session`：当前是谁、有哪些登录方式 | 有。本地模式下返回固定的本地用户，有账号时返回登录的人 |
 | 模块声明工具，MCP 端点汇总并按权限过滤 | 有 |
-| 登录方式的种类和配置入口 | 有名字和开关，只有 `local` 实现了 |
-| 用户、会话、成员的存储 | 没有 |
-| OIDC、OAuth 2.0、SAML、密码登录 | 没有 |
-| 页面上的登录页、头像和账号菜单 | 没有 |
+| 登录方式的种类和配置入口 | 有。`local` 和 `oidc` 实现了 |
+| 用户和会话的存储 | 有。SQLite，和文件目录在同一个库里。成员和角色没有 |
+| OIDC 登录 | 有。授权码流程加 PKCE，可以按邮箱域名限制 |
+| OAuth 2.0（GitHub 这类）、SAML、密码登录 | 没有。SAML 建议用身份代理转成 OIDC |
+| 页面上的登录页、头像和账号菜单 | 有 |
+| 从提供方那边同时退出、管理成员、停用账号 | 没有。退出只结束工作区自己的会话 |
 | 文件目录和内容存在服务端 | 有。SQLite，`.data/workspace.sqlite`，上传件在 `.data/blobs/` |
-| 给 MCP 客户端的 OAuth 2.1 授权、个人访问令牌 | 没有。MCP 端点现在只在本机可用 |
+| 给 MCP 客户端的 OAuth 2.1 授权、个人访问令牌 | 没有。MCP 端点现在只在本地模式下、只在本机可用 |
 | 读工作区文件的工具 | 有（`files_list`、`file_read`） |
 | 写工作区文件的工具，各新应用的工具 | 没有 |
-| 按文件、按空间的权限 | 没有。现在只有读和写两个范围 |
+| 按文件、按空间的权限 | 没有。现在只有读和写两个范围，每个人只看得到自己的文件 |
 
 ## 顺序
 
 1. **服务端存储**（已完成）：文件目录、内容和上传件在服务端，页面通过 [storage.ts](../src/platform/storage.ts) 读写。浏览器里原有的文件在第一次连上服务端时搬过去。
-2. **账号**：用户和会话的存储，OIDC 登录，页面上的登录页和头像。`identify` 从固定用户改为读会话。
+2. **账号**（已完成）：用户和会话的存储，OIDC 登录，页面上的登录页和头像。有账号时 `identify` 读会话。
 3. **文件工具**：列出、读取、创建、导出，以及在无界面的 Univer 里执行对文档内容的修改。到这一步现有七款产品才算支持 MCP。
 4. **给程序的授权**：OAuth 2.1 授权服务器和个人访问令牌，MCP 端点可以对外。
 5. **新应用**：每个应用的服务端模块同时带上路由和工具，做完就支持 MCP。

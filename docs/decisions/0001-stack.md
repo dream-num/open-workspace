@@ -1,6 +1,6 @@
 # 0001 技术栈：全部 TypeScript，运行在 Node 上
 
-日期：2026-11-20。状态：已定，其中“换 Fastify”和“升到 Node 24”还没有执行，见 [roadmap.md](../roadmap.md) 的 S1。
+日期：2026-11-20。状态：已定。Fastify 已经换上（S1）。“升到 Node 24”还没有执行：开发和验证用的环境都还是 Node 22，在那之前不改 `engines`。
 
 ## 决定
 
@@ -9,7 +9,7 @@
 | 语言 | TypeScript | 页面、服务端、脚本、MCP 工具都是。接口定义在 `shared/` 里两边共用 |
 | 页面 | React + Vite | 不变 |
 | 运行时 | Node.js 的长期支持版 | 现在声明 22.12 以上；做服务端存储时升到 24，和 Univer 的服务端示例、univer-workspace 一致 |
-| HTTP 框架 | Fastify | 现在是 Express 5，在做存储接口之前换掉 |
+| HTTP 框架 | Fastify 5 | 已经从 Express 5 换过来 |
 | 校验与接口文档 | 路由上的 JSON Schema | Fastify 用它校验输入、序列化输出，并生成 OpenAPI。MCP 工具的参数本来就是 JSON Schema，一份定义两处用 |
 | 数据库 | 先只用 SQLite，保留换成 PostgreSQL 的路 | 和 Univer Server SDK 走同一条路，见下面“数据库”一节 |
 | 原生加速 | Rust，经 napi-rs 接进 Node，经 WebAssembly 接进浏览器 | 只在量出瓶颈之后，并且只放在一个窄接口后面 |
@@ -45,7 +45,7 @@ Fastify 和 Hono 一样快，选 Fastify 的原因不在速度：
 
 要说清楚的是：框架的开销不是这个项目的瓶颈。转换一个 Office 文件、画一张封面、查一次数据库，都比框架本身慢几个数量级。换框架主要是为了校验和接口文档，速度是顺带的。univer-workspace 至今用的是 Express 5 加 zod。
 
-现在只有四条路由，换的代价小；等存储接口写出来再换就贵了，所以排在存储之前。
+换的时候只有四条路由，代价小；等存储接口写出来再换就贵了，所以排在存储之前做完了。
 
 ## 数据库：先用 SQLite，和 Server SDK 一致
 

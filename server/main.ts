@@ -1,6 +1,6 @@
-import { createServer } from "node:http";
-import express from "express";
-import { routes, type ServerStatus, type Session } from "../shared/api.ts";
+import swagger from "@fastify/swagger";
+import fastify from "fastify";
+import { API, routes, type ServerStatus, type Session } from "../shared/api.ts";
 import { readConfig } from "./core/config.ts";
 import { createIdentity } from "./core/identity.ts";
 import { serveTools } from "./core/mcp.ts";
@@ -17,8 +17,6 @@ import { exchange } from "./modules/exchange.ts";
 const modules: ServerModule[] = [exchange, covers];
 
 const config = readConfig();
-const app = express();
-const http = createServer(app);
 // A way of signing in that is not built yet stops the server here, with the reason on one line.
 const identity = (() => {
   try { return createIdentity(config); } catch (error) {
@@ -26,7 +24,11 @@ const identity = (() => {
     process.exit(1);
   }
 })();
-const context = createContext(config, app, http, identity);
+
+const app = fastify();
+// Collects the schema of every route declared from here on into one description of the interface.
+await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
+const context = createContext(config, app, identity);
 const running: { name: string; module: RunningModule }[] = [];
 for (const module of modules) running.push({ name: module.name, module: await module.start(context) });
 
@@ -39,16 +41,14 @@ async function status() {
 }
 
 // The page asks this before it offers what needs the server.
-app.get(routes.status, async (_request, response) => {
-  response.setHeader("Cache-Control", "no-store");
-  response.json(await status());
-});
+app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
+  reply.header("Cache-Control", "no-store").send(await status()));
 // Who the caller is, and how people sign in when they have to.
-app.get(routes.session, (request, response) => {
-  const session: Session = { principal: identity.identify(request) ?? null, methods: identity.methods() };
-  response.setHeader("Cache-Control", "no-store");
-  response.json(session);
+app.get(routes.session, { schema: { summary: "Who is asking, and how people sign in", tags: ["server"] } }, (request, reply) => {
+  const session: Session = { principal: identity.identify(request.raw) ?? null, methods: identity.methods() };
+  return reply.header("Cache-Control", "no-store").send(session);
 });
+app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
 
 // The server's own tool tells a program what it can ask for; the rest are the modules'.
 const about: Tool = {
@@ -60,26 +60,26 @@ const about: Tool = {
 };
 serveTools(context, () => [about, ...running.flatMap(({ module }) => module.tools ?? [])]);
 
-// Without this a busy port ends in a stack trace. The usual cause is a second start while one is running.
-http.on("error", (error: NodeJS.ErrnoException) => {
-  console.error(error.code === "EADDRINUSE"
+try {
+  await app.listen({ port: config.port, host: config.host });
+} catch (error) {
+  // Without this a busy port ends in a stack trace. The usual cause is a second start while one is running.
+  console.error((error as NodeJS.ErrnoException).code === "EADDRINUSE"
     ? `Workspace server did not start: ${config.host}:${config.port} is in use. If a workspace server is already running (pnpm dev starts one), nothing more is needed; otherwise free the port or set PORT.`
-    : `Workspace server did not start: ${error.message}`);
+    : `Workspace server did not start: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
-});
-http.listen(config.port, config.host, async () => {
-  console.info(`Workspace server is running at http://${config.host}:${config.port}; data in ${config.data}`);
-  // `pnpm dev` waits for this before it starts the page.
-  process.send?.("ready");
-  for (const { module } of running) for (const note of await module.notes?.() ?? []) console.info(note);
-});
+}
+console.info(`Workspace server is running at http://${config.host}:${config.port}; data in ${config.data}`);
+// `pnpm dev` waits for this before it starts the page.
+process.send?.("ready");
+for (const { module } of running) for (const note of await module.notes?.() ?? []) console.info(note);
 
 let closing = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
     if (closing) return;
     closing = true;
-    http.close();
+    await app.close();
     for (const { module } of running.reverse()) await module.close?.();
     process.exit(0);
   });

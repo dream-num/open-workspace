@@ -8,7 +8,7 @@
 
 | 编号 | 工作包 | 归属目录 | 依赖 | 状态 |
 | --- | --- | --- | --- | --- |
-| S1 | 服务端换 Fastify，升 Node 24，路由带 Schema，生成 OpenAPI | `server/core`、现有两个模块 | 无 | 待做 |
+| S1 | 服务端换 Fastify，路由带 Schema，生成 OpenAPI | `server/core`、现有两个模块 | 无 | 完成。升 Node 24 没做，等开发环境有 Node 24 |
 | S2 | 文件存储模块：目录、内容、上传件的接口，SQLite 实现（`libsql`，`.data/workspace.sqlite`），带升级脚本 | `server/modules/files`、`server/db`、`shared/api.ts` | S1 | 待做 |
 | P1 | 页面存储改为可换的端口：本地实现和服务端实现，现有浏览器数据的一次导入 | `src/platform/storage*` | S2 的契约 | 待做 |
 | S3 | 账号：用户与会话的存储，OIDC 登录，`identify` 读会话 | `server/core/identity*`、`server/modules/identity` | S2 | 待做 |
@@ -29,7 +29,7 @@
 | A6 | 会议：房间、信令、媒体转发，以及对应的工具 | `src/apps/meet`、`server/modules/meet` | A4 | 待做 |
 | A7 | 邮件：收发、会话视图、附件存入 Drive，以及对应的工具 | `src/apps/mail`、`server/modules/mail` | S3 | 待做 |
 
-现在就能并行开工的：S1，A1 和 A2 的界面部分。S2 的契约定下来之后，S2 和 P1 可以并行。
+现在就能并行开工的：S2，A1 和 A2 的界面部分。S2 的契约定下来之后，S2 和 P1 可以并行。
 
 ## 每个包的验收条件
 

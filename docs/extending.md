@@ -100,7 +100,7 @@ export const meet: AppManifest = {
 
 ## 服务端模块
 
-模块在启动时拿到上下文：配置、Express 应用、HTTP 服务（WebSocket 升级用它）、请求的身份、路由守卫、自己的数据目录。模块有两类调用者：页面走 HTTP 路由，AI 助手这样的程序走 MCP 工具。两者写在同一个模块里，都会被告知调用者是谁（Principal），见 [identity-and-mcp.md](identity-and-mcp.md)。
+模块在启动时拿到上下文：配置、Fastify 应用、HTTP 服务（WebSocket 升级用它）、请求的身份、路由守卫、自己的数据目录。模块有两类调用者：页面走 HTTP 路由，AI 助手这样的程序走 MCP 工具。两者写在同一个模块里，都会被告知调用者是谁（Principal），见 [identity-and-mcp.md](identity-and-mcp.md)。
 
 ```ts
 // server/modules/meet.ts（示意。ws 需要先加进依赖）
@@ -118,8 +118,12 @@ export const meet: ServerModule = {
       const user = identify(request);           // 现在是固定的本地用户，账号接入后是登录的人
       sockets.handleUpgrade(request, socket, head, (peer) => { /* 信令 */ });
     });
-    // allow("write")：没登录回 401，没有写权限回 403，通过后 response.locals.principal 是调用者
-    app.post(`${API}/meet/rooms`, allow("write"), (request, response) => { /* 建房间 */ });
+    // allow("write")：没登录回 401，没有写权限回 403，通过后 request.principal 是调用者。
+    // schema 用来校验输入，也是接口文档（GET /workspace-api/openapi.json）的来源。
+    app.post(`${API}/meet/rooms`, {
+      preHandler: allow("write"),
+      schema: { summary: "Create a meeting room", tags: ["meet"], body: { type: "object", properties: { title: { type: "string" } } } },
+    }, async (request) => { /* 建房间 */ });
     return {
       status: () => ({ rooms: rooms.size }),    // 页面通过 serverStatus() 的 modules.meet 读到
       tools: [{                                 // MCP 客户端在 POST /workspace-api/mcp 看到并调用

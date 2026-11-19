@@ -1,6 +1,5 @@
-import express from "express";
 import { routes } from "../../shared/api.ts";
-import type { ServerContext, Tool, ToolOutput } from "./module.ts";
+import { WHOLE_FILE, type ServerContext, type Tool, type ToolOutput } from "./module.ts";
 
 /*
  * The Model Context Protocol endpoint: where an AI assistant or any other MCP client finds the tools of the
@@ -33,11 +32,12 @@ function content(output: ToolOutput) {
 export function serveTools({ app, config, identify }: ServerContext, tools: () => Tool[]) {
   const hosts = [...new Set([config.host, "127.0.0.1", "localhost", "[::1]"])].map((host) => `${host}:${config.port}`);
 
-  app.post(routes.mcp, express.json({ limit: "64mb" }), async (request, response) => {
-    const principal = identify(request);
-    if (!principal) return void response.status(401).json(failure("Sign in to use the workspace."));
+  const schema = { summary: "Model Context Protocol endpoint", description: "Streamable HTTP without sessions: each POST carries one JSON-RPC request.", tags: ["mcp"] };
+  app.post(routes.mcp, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
+    const principal = identify(request.raw);
+    if (!principal) return reply.code(401).send(failure("Sign in to use the workspace."));
     const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await sdk().catch(() => []);
-    if (!Server) return void response.status(503).json(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));
+    if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));
 
     const offered = tools().filter((tool) => principal.scopes.includes(tool.scope));
     const server = new Server({ name: "open-workspace", version: "0.1.0" }, {
@@ -61,10 +61,15 @@ export function serveTools({ app, config, identify }: ServerContext, tools: () =
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, enableJsonResponse: true, enableDnsRebindingProtection: true, allowedHosts: hosts,
     });
-    response.on("close", () => { void transport.close(); void server.close(); });
+    // The SDK's transport writes the answer itself, on Node's own request and response.
+    reply.hijack();
+    reply.raw.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
-    await transport.handleRequest(request, response, request.body);
+    await transport.handleRequest(request.raw, reply.raw, request.body);
   });
   // Without sessions there is no stream to open and nothing to end.
-  app.all(routes.mcp, (_request, response) => void response.status(405).set("Allow", "POST").json(failure("Use POST.")));
+  app.route({
+    method: ["GET", "DELETE"], url: routes.mcp, schema: { hide: true },
+    handler: (_request, reply) => reply.code(405).header("Allow", "POST").send(failure("Use POST.")),
+  });
 }

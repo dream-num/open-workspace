@@ -1,6 +1,5 @@
-import express from "express";
 import { COVER_CROP, coverUnits, routes, type CoverUnit, type ModuleStatus } from "../../../shared/api.ts";
-import type { ServerModule } from "../../core/module.ts";
+import { WHOLE_FILE, type ServerModule } from "../../core/module.ts";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
 
 /**
@@ -13,18 +12,26 @@ export const covers: ServerModule = {
   start({ app, config, allow }) {
     const renderer = createCoverRenderer({ pageRoot: config.renderPage, license: config.browserLicense });
 
-    app.post(routes.cover(":unit"), allow("read"), express.json({ limit: "64mb" }), async (request, response) => {
-      const unit = request.params.unit as CoverUnit;
-      if (!coverUnits.includes(unit)) return void response.status(404).json({ message: `No covers for ${unit} files.` });
+    app.post<{ Params: { unit: CoverUnit }; Body: Record<string, unknown> }>(routes.cover(":unit"), {
+      preHandler: allow("read"),
+      bodyLimit: WHOLE_FILE,
+      schema: {
+        summary: "Draw the first page of a file",
+        description: `Takes a file's saved content and answers with a PNG. When only part of the picture is the cover, the ${COVER_CROP} header gives that part as left,top,width,height.`,
+        tags: ["covers"],
+        params: { type: "object", properties: { unit: { type: "string", enum: [...coverUnits] } }, required: ["unit"] },
+        body: { type: "object" },
+      },
+    }, async (request, reply) => {
       try {
-        const image = await renderer.render(unit, request.body);
+        const image = await renderer.render(request.params.unit, request.body);
         // The part of the picture that is the cover, when the renderer could only draw more than that.
-        if (image.crop) response.setHeader(COVER_CROP, [image.crop.left, image.crop.top, image.crop.width, image.crop.height].join(","));
-        response.type("image/png").send(Buffer.from(image.bytes));
+        if (image.crop) reply.header(COVER_CROP, [image.crop.left, image.crop.top, image.crop.width, image.crop.height].join(","));
+        return reply.type("image/png").send(Buffer.from(image.bytes));
       } catch (error) {
         // 422: this content cannot be drawn, so asking again is pointless. 503: the renderer had trouble (it
         // timed out or lost its browser) and the next request starts a fresh one.
-        response.status(isContentError(error) ? 422 : 503).json({ message: error instanceof Error ? error.message : String(error) });
+        return reply.code(isContentError(error) ? 422 : 503).send({ message: error instanceof Error ? error.message : String(error) });
       }
     });
 

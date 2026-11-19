@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import express from "express";
 import { UniverInstanceType } from "@univerjs/core";
+import type { IBoardData } from "@univerjs-pro/boards";
 import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
@@ -17,7 +17,7 @@ import { ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/ex
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "../../shared/api.ts";
-import type { ServerModule } from "../core/module.ts";
+import { WHOLE_FILE, type ServerModule } from "../core/module.ts";
 
 /**
  * Office and PDF conversion. It assembles the Univer Server SDK the way the official exchange example does
@@ -56,12 +56,22 @@ export const exchange: ServerModule = {
 
     // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
     // the board's active page becomes one editable slide. It counts against the same export quota.
-    app.post(routes.boardExport, allow("read"), express.json({ limit: "64mb" }), async (request, response) => {
+    // The schema lets any object through; whether it is a whiteboard is for the converter to say.
+    app.post<{ Body: IBoardData }>(routes.boardExport, {
+      preHandler: allow("read"),
+      bodyLimit: WHOLE_FILE,
+      schema: {
+        summary: "Export a whiteboard as PowerPoint",
+        description: "Takes a whiteboard's saved content and answers with a .pptx file holding its active page as one slide.",
+        tags: ["exchange"],
+        body: { type: "object" },
+      },
+    }, async (request, reply) => {
       try {
         const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
-        response.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
+        return reply.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
       } catch (error) {
-        response.status(422).json({ message: error instanceof Error ? error.message : String(error) });
+        return reply.code(422).send({ message: error instanceof Error ? error.message : String(error) });
       }
     });
 

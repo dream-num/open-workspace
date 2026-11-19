@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
-import type { Express, RequestHandler } from "express";
+import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "../../shared/api.ts";
 import type { Config } from "./config.ts";
 import type { Identity } from "./identity.ts";
@@ -20,17 +20,21 @@ import type { Identity } from "./identity.ts";
 /** What the server hands every module when it starts. */
 export interface ServerContext {
   config: Config;
-  /** The HTTP application. A module adds its routes under `/workspace-api`, unless an SDK fixes the path. */
-  app: Express;
+  /**
+   * The HTTP application, a Fastify instance. A module adds its routes under `/workspace-api`, unless an SDK
+   * fixes the path, and gives each a `schema`: Fastify checks the input against it, and the description of
+   * the whole interface at GET /workspace-api/openapi.json is put together from the schemas.
+   */
+  app: FastifyInstance;
   /** The HTTP server itself, for a module that upgrades connections, as a WebSocket endpoint does. */
   http: Server;
   /** Who a request acts for, or `undefined` when the caller has to sign in first (server/core/identity.ts). */
   identify(request?: IncomingMessage): Principal | undefined;
   /**
-   * Guards a route: the request goes on only when its principal has the scope, with the principal in
-   * `response.locals.principal`. Without a principal the answer is 401, without the scope 403.
+   * Guards a route, as its `preHandler`: the request goes on only when its principal has the scope, with the
+   * principal in `request.principal`. Without a principal the answer is 401, without the scope 403.
    */
-  allow(scope: Scope): RequestHandler;
+  allow(scope: Scope): preHandlerAsyncHookHandler;
   /** A folder of the module's own inside the data directory, made when first asked for. */
   directory(name: string): Promise<string>;
 }
@@ -71,16 +75,26 @@ export interface ServerModule {
   start(context: ServerContext): RunningModule | Promise<RunningModule>;
 }
 
-export function createContext(config: Config, app: Express, http: Server, identity: Identity): ServerContext {
+declare module "fastify" {
+  interface FastifyRequest {
+    /** Who the request acts for, once a route's `allow` guard has let it through. */
+    principal: Principal | null;
+  }
+}
+
+/** The size up to which a route that takes a whole file's content accepts a body. */
+export const WHOLE_FILE = 64 * 1024 * 1024;
+
+export function createContext(config: Config, app: FastifyInstance, identity: Identity): ServerContext {
+  app.decorateRequest("principal", null);
   return {
-    config, app, http,
+    config, app, http: app.server,
     identify: (request) => identity.identify(request),
-    allow: (scope) => (request, response, next) => {
-      const principal = identity.identify(request);
-      if (!principal) return void response.status(401).json({ message: "Sign in to use the workspace." });
-      if (!principal.scopes.includes(scope)) return void response.status(403).json({ message: `This needs permission to ${scope}.` });
-      response.locals.principal = principal;
-      next();
+    allow: (scope) => async (request, reply) => {
+      const principal = identity.identify(request.raw);
+      if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
+      if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
+      request.principal = principal;
     },
     async directory(name) {
       const path = resolve(config.data, name);

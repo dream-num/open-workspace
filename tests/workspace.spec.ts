@@ -577,6 +577,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(session.principal).toMatchObject({ user: { id: "local-user" }, kind: "person", scopes: ["read", "write"] });
   expect(session.methods).toEqual([{ id: "local", kind: "local", name: "Local workspace" }]);
 
+  // The interface describes itself from the schemas of its routes.
+  const described = await request.get("/workspace-api/openapi.json").then((response) => response.json());
+  expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(["/workspace-api/server", "/workspace-api/cover/{unit}", "/workspace-api/mcp"]));
+
   // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
   const endpoint = "http://127.0.0.1:3010/workspace-api/mcp";
   const call = async (method: string, params: object) => (await request.post(endpoint, {

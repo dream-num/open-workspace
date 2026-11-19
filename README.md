@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the URL printed by Vite. The first visit creates example files in browser storage. The workspace provides folder navigation, search, starred and recent files, grid and list views, uploads, and Trash. Drive also previews uploaded pictures, video, audio, PDF, Markdown and text, and groups files in projects next to My files; [docs/drive.md](docs/drive.md) has the details. Docs are paged documents; Smart Docs are documents without pages. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/home.md](docs/home.md) records the comparison.
+Open the URL printed by Vite. The first visit creates example files in browser storage. Drive is laid out like Google Drive and behaves like it: one click selects, a double click opens, and a right click opens the file menu. It provides folders, search, filters, starred and recent files, grid and list layouts, uploads by button or drag and drop, and Trash with undo. Drive also previews uploaded pictures, video, audio, PDF, Markdown and text, and groups files in projects next to My files; [docs/drive.md](docs/drive.md) has the details. Docs are paged documents; Smart Docs are documents without pages. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/home.md](docs/home.md) records the comparison.
 
 Every Univer capability that runs without a server is registered: charts, pivot tables, filters, data validation, comments, printing and more. Sharing, version history and multi-user comments need the server stage and are disabled in the menus until then.
 
@@ -30,6 +30,6 @@ pnpm test:e2e
 
 The production build of all the editors peaks at about 5 GB of memory, so the build script raises Node's heap limit. The end-to-end tests use installed Google Chrome and start a preview of the production build and the workspace server.
 
-Files are scoped to the browser profile and origin. Use **Download snapshot** in the editor to export Univer JSON for use with the SDK. Uploaded files can be downloaded in their original format. Clearing site data removes this copy of the workspace.
+Files are scoped to the browser profile and origin. Use **File › Download › Univer snapshot** in the editor to export Univer JSON for use with the SDK. Uploaded files can be downloaded in their original format. Clearing site data removes this copy of the workspace.
 
 [产品需求与技术方案](docs/architecture.md)

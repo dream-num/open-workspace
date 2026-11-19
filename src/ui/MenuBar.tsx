@@ -2,6 +2,7 @@ import { Check, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { translate, useLocale } from "../i18n";
 import { isAvailable, reasonText, shortcutText, type MenuEntry, type MenuGroup } from "./menu";
+import { menuIcon } from "./menuIcons";
 
 type Run = (action: () => unknown) => void;
 
@@ -41,7 +42,7 @@ function Menu<C>({ entries, context, run, close, nested, autoFocus }: {
       const checked = entry.checked?.(context);
       const submenu = entry.children;
       const open = child?.id === entry.id;
-      const Icon = entry.icon;
+      const Icon = entry.icon ?? menuIcon(entry.id);
       return <div key={entry.id} className="ow-menu-row"
         onMouseEnter={() => setChild(submenu && available ? { id: entry.id, keyboard: false } : undefined)}>
         <button type="button" className="ow-menu-item" tabIndex={-1} data-entry={entry.id}
@@ -61,7 +62,7 @@ function Menu<C>({ entries, context, run, close, nested, autoFocus }: {
               setChild({ id: entry.id, keyboard: true });
             }
           }}>
-          <span className="ow-menu-mark">{checked ? <Check size={16}/> : Icon ? <Icon size={16}/> : null}</span>
+          <span className="ow-menu-mark">{checked ? <Check size={18}/> : Icon ? <Icon size={18}/> : null}</span>
           <span className="ow-menu-label">{translate(entry.labelFor?.(context) ?? entry.label, locale)}</span>
           {entry.shortcut && <kbd>{shortcutText(entry.shortcut)}</kbd>}
           {submenu && <ChevronRight size={16} className="ow-menu-arrow" aria-hidden/>}

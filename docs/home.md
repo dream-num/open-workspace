@@ -34,7 +34,7 @@
 | 卡片 ⋮ › Available offline | 置灰，开关显示为开 | 本地版的文件本来就保存在设备上 |
 | 抽屉 › Settings | 语言、是否显示模板、是否转换上传的文件、离线说明 | 和 Drive 页面共用一个设置对话框。「转换上传的文件」对应 Google Drive 设置里的 Convert uploads |
 | 抽屉 › Help & Feedback | 快捷键、文件保存位置、Univer 文档链接 | 没有反馈通道 |
-| 抽屉 › Drive | 回到文件管理首页 `#/` | 文件管理页的品牌名同步改为 Drive |
+| 抽屉 › Drive | 回到 Drive 首页 `#/` | Drive 的右上角有应用入口，可以回到各产品的首页 |
 | 编辑器左上角的产品图标 | 回到该产品的首页 | 和 Google 编辑器的「Docs home」一致，离开前先保存 |
 
 ## 缩略图

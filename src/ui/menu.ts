@@ -10,8 +10,9 @@ import { translate, type Locale } from "../i18n";
  * - `planned`: the SDK supports it and this application has not wired it up yet.
  * - `unsupported`: the installed SDK has no public command or Facade method for it.
  * - `pages`, `pageless`: the SDK offers it only in the other document format.
+ * - `local`: there is nothing to do, because a local workspace already behaves that way.
  */
-export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless";
+export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local";
 
 export interface MenuAction<C> {
   id: string;
@@ -53,6 +54,7 @@ const reasons: Record<UnavailableReason, string> = {
   unsupported: "Not supported by the Univer SDK yet",
   pages: "Available when the document has pages",
   pageless: "Available in pageless format",
+  local: "Files in this workspace are stored on this device and open without a connection.",
 };
 
 export function reasonText<C>(entry: MenuAction<C>, locale: Locale, context: C) {

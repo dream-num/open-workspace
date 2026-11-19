@@ -2,8 +2,21 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 const navigation = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true });
+/** A link of the Drive side column. */
+const side = (page: Page, name: string) => page.getByRole("navigation", { name: "Drive" }).getByRole("link", { name, exact: true });
+/** A file or folder in Drive's grid layout. One click selects it and a double click opens it, as in Google Drive. */
+const cell = (page: Page, name: string) => page.getByRole("gridcell", { name, exact: true });
+const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
 const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${name}`, { exact: true });
+const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
 const saved = (page: Page) => expect(page.getByRole("status")).toContainText("Saved locally");
+
+/** Goes from Drive to a product's home page through the apps launcher. */
+async function openProduct(page: Page, name: string) {
+  await page.goto("/");
+  await page.getByLabel("Apps").click();
+  await page.locator(".dr-apps-panel").getByRole("link", { name, exact: true }).click();
+}
 
 /** Runs a menu entry by its visible path, for example `menu(page, "Insert", "Chart", "Column chart")`. */
 async function menu(page: Page, ...path: string[]) {
@@ -17,26 +30,27 @@ const resource = (snapshot: { data: { resources?: { name: string; data: string }
 
 async function downloadSnapshot(page: Page) {
   const pending = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download snapshot" }).click();
+  await menu(page, "File", "Download", "Univer snapshot (.univer.json)");
   const download = await pending;
   return JSON.parse(await readFile(await download.path(), "utf8"));
 }
 
 test("organizes local files across folders, search, recent, and trash", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
-  await page.getByLabel("Create or upload").click();
-  await page.getByRole("button", { name: "New folder" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+  await side(page, "My files").click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await menuItem(page, "New folder").click();
   await page.getByLabel("Name", { exact: true }).fill("QA Archive");
-  await page.getByRole("button", { name: "Create folder" }).click();
-  await page.getByRole("link", { name: "Open QA Archive", exact: true }).click();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await cell(page, "QA Archive").dblclick();
   await expect(page.getByRole("heading", { name: "QA Archive" })).toBeVisible();
 
-  await page.locator("input[type=file]").setInputFiles({
+  await page.getByLabel("File upload").setInputFiles({
     name: "workspace-test.txt", mimeType: "text/plain", buffer: Buffer.from("Test upload"),
   });
   // An upload opens in the Drive viewer, which shows text files and returns to the folder it was opened from.
-  await page.getByRole("link", { name: "Open workspace-test.txt" }).click();
+  await cell(page, "workspace-test.txt").dblclick();
   await expect(page.getByRole("heading", { name: "workspace-test.txt" })).toBeVisible();
   await expect(page.locator(".dv-paper pre")).toHaveText("Test upload");
   const pending = page.waitForEvent("download");
@@ -45,42 +59,51 @@ test("organizes local files across folders, search, recent, and trash", async ({
   await page.getByRole("link", { name: "Close" }).click();
   await expect(page.getByRole("heading", { name: "QA Archive" })).toBeVisible();
 
+  // The menu of a file opens from its button and from a right click.
   await actions(page, "workspace-test.txt").click();
-  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await menuItem(page, "Rename").click();
   await page.getByLabel("Name", { exact: true }).fill("Release notes.txt");
-  await page.getByRole("button", { name: "Save name" }).click();
-  await actions(page, "Release notes.txt").click();
-  await page.getByRole("button", { name: "Add star", exact: true }).click();
-  await navigation(page, "Starred").click();
-  await expect(page.getByRole("link", { name: "Open Release notes.txt" })).toBeVisible();
-  await navigation(page, "Recent").click();
-  await expect(page.getByRole("link", { name: "Open Release notes.txt" })).toBeVisible();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await cell(page, "Release notes.txt").click({ button: "right" });
+  await menuItem(page, "Organize").hover();
+  await menuItem(page, "Add to starred").click();
+  await side(page, "Starred").click();
+  await expect(cell(page, "Release notes.txt")).toBeVisible();
+  await side(page, "Recent").click();
+  await expect(cell(page, "Release notes.txt")).toBeVisible();
 
+  // Moving browses the folders: back from the current folder to My files, then into the destination.
   await actions(page, "Release notes.txt").click();
-  await page.getByRole("button", { name: "Move to folder" }).click();
-  await page.getByLabel("Destination").selectOption({ label: "Operations" });
-  await page.getByRole("button", { name: "Move", exact: true }).click();
-  await navigation(page, "My files").click();
-  await page.getByRole("link", { name: "Open Operations", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Open Release notes.txt" })).toBeVisible();
+  await menuItem(page, "Organize").hover();
+  await menuItem(page, "Move").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await dialog.getByRole("option", { name: "Operations" }).click();
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await side(page, "My files").click();
+  await cell(page, "Operations").dblclick();
+  await expect(cell(page, "Release notes.txt")).toBeVisible();
 
-  await page.getByRole("button", { name: "List view" }).click();
-  await actions(page, "Release notes.txt").click();
-  await page.getByRole("button", { name: "Move to Trash" }).click();
-  await navigation(page, "Trash").click();
-  await actions(page, "Release notes.txt").click();
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  // In the list layout a row is selected with a click; Delete moves the selection to the trash.
+  await page.getByRole("radio", { name: "List layout" }).click();
+  await row(page, "Release notes.txt").click();
+  await expect(page.getByRole("toolbar")).toContainText("1 selected");
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("status")).toContainText("File moved to trash");
+  await side(page, "Trash").click();
+  await row(page, "Release notes.txt").click();
+  await page.getByRole("toolbar").getByRole("button", { name: "Restore" }).click();
   await expect(page.getByText("Trash is empty")).toBeVisible();
-  await navigation(page, "My files").click();
+  await side(page, "My files").click();
   await expect(page.getByRole("heading", { name: "My files" })).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search files" }).fill("Release notes");
-  await expect(page.getByRole("link", { name: "Release notes.txt", exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search in Drive" }).fill("Release notes");
+  await expect(row(page, "Release notes.txt")).toBeVisible();
   await actions(page, "Release notes.txt").click();
-  await page.getByRole("button", { name: "Move to Trash" }).click();
-  await navigation(page, "Trash").click();
+  await menuItem(page, "Move to trash").click();
+  await side(page, "Trash").click();
   await actions(page, "Release notes.txt").click();
-  await page.getByRole("button", { name: "Delete permanently" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete permanently" }).click();
+  await menuItem(page, "Delete forever").click();
+  await dialog.getByRole("button", { name: "Delete forever" }).click();
   await expect(page.getByText("Trash is empty")).toBeVisible();
 });
 
@@ -89,65 +112,75 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR
 
 test("previews uploaded files and groups files in projects", async ({ page }) => {
   await page.goto("/#/files");
-  await page.locator("input[type=file]").setInputFiles([
+  await page.getByLabel("File upload").setInputFiles([
     { name: "notes.md", mimeType: "", buffer: Buffer.from("# Release notes\n\n- [x] Import\n\n| Format | Export |\n| --- | --- |\n| xlsx | yes |\n") },
     { name: "pixel.png", mimeType: "image/png", buffer: png },
     { name: "archive.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) },
   ]);
   await expect(page.getByRole("status")).toContainText("3 files uploaded");
-  // The picture is its own thumbnail; the other cards name the type of the file.
-  await expect(page.locator(".file-card", { hasText: "pixel.png" }).locator(".art-image img")).toBeVisible();
-  await expect(page.locator(".file-card", { hasText: "notes.md" }).locator("small")).toContainText("MD");
+  // The picture is its own thumbnail, and the Type chip narrows the list to pictures.
+  await expect(cell(page, "pixel.png").locator(".dr-card-thumb img")).toBeVisible();
+  await page.getByRole("button", { name: "Type", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Photos & images" }).click();
+  await expect(page.getByRole("gridcell")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear Type filter" }).click();
 
   // Markdown is rendered with tables and task lists; a file without a viewer offers its download.
-  await page.getByRole("link", { name: "Open notes.md" }).click();
+  await cell(page, "notes.md").dblclick();
   await expect(page.locator(".dv-prose h1")).toHaveText("Release notes");
   await expect(page.locator(".dv-prose td").first()).toHaveText("xlsx");
   await expect(page.locator(".dv-prose input[type=checkbox]")).toBeChecked();
   await expect(page).toHaveTitle("notes.md - Open Drive");
   await page.getByRole("link", { name: "Close" }).click();
-  await page.getByRole("link", { name: "Open pixel.png" }).click();
+  await cell(page, "pixel.png").dblclick();
   await expect(page.locator(".dv-stage img")).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
-  await page.getByRole("link", { name: "Open archive.bin" }).click();
+  await cell(page, "archive.bin").dblclick();
   await expect(page.getByText("No preview available")).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
 
   // A project is a top-level container next to My files, with its own folders.
-  await navigation(page, "Projects").click();
+  await side(page, "Projects").click();
   await expect(page.getByText("No projects yet")).toBeVisible();
-  await page.getByLabel("Create or upload").click();
-  await page.getByRole("banner").getByRole("button", { name: "New project" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await menuItem(page, "New project").click();
   await page.getByLabel("Name", { exact: true }).fill("Website relaunch");
-  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Website relaunch", level: 1 })).toBeVisible();
-  await page.getByLabel("Create or upload").click();
-  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await menuItem(page, "New folder").click();
   await page.getByLabel("Name", { exact: true }).fill("Assets");
-  await page.getByRole("button", { name: "Create folder" }).click();
-  await page.getByRole("link", { name: "Open Assets", exact: true }).click();
-  await expect(page.locator(".breadcrumbs")).toHaveText("ProjectsWebsite relaunch");
-  await expect(navigation(page, "Website relaunch")).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await cell(page, "Assets").dblclick();
+  await expect(page.getByRole("navigation", { name: "Folder" })).toHaveText("ProjectsWebsite relaunchAssets");
+  await expect(side(page, "Website relaunch")).toHaveAttribute("aria-current", "page");
 
   // Files move into a project or one of its folders; My files does not list the project itself.
-  await navigation(page, "My files").click();
-  await expect(page.getByRole("link", { name: "Open Website relaunch" })).toHaveCount(0);
-  await actions(page, "notes.md").click();
-  await page.getByRole("button", { name: "Move to folder" }).click();
-  await page.getByLabel("Destination").selectOption({ label: "Website relaunch / Assets" });
-  await page.getByRole("button", { name: "Move", exact: true }).click();
-  await navigation(page, "Website relaunch").click();
-  await page.getByRole("link", { name: "Open Assets", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Open notes.md" })).toBeVisible();
+  await side(page, "My files").click();
+  await expect(cell(page, "Website relaunch")).toHaveCount(0);
+  await cell(page, "notes.md").click({ button: "right" });
+  await menuItem(page, "Organize").hover();
+  await menuItem(page, "Move").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await dialog.getByRole("option", { name: "Website relaunch" }).click();
+  await dialog.getByRole("option", { name: "Assets" }).click();
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await side(page, "Website relaunch").click();
+  await cell(page, "Assets").dblclick();
+  await expect(cell(page, "notes.md")).toBeVisible();
 
-  // A project cannot be moved; trashing it takes its files along.
-  await navigation(page, "Projects").click();
-  await actions(page, "Website relaunch").click();
-  await expect(page.getByRole("button", { name: "Move to folder" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Move to Trash" }).click();
+  // A project cannot be moved; trashing it takes its files along, and Undo brings it back.
+  await side(page, "Projects").click();
+  await cell(page, "Website relaunch").click({ button: "right" });
+  await menuItem(page, "Organize").hover();
+  await expect(menuItem(page, "Move")).toBeDisabled();
+  await menuItem(page, "Move to trash").click();
   await expect(page.getByText("No projects yet")).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search files" }).fill("notes.md");
+  await page.getByRole("searchbox", { name: "Search in Drive" }).fill("notes.md");
   await expect(page.getByText("No matching files")).toBeVisible();
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await expect(cell(page, "notes.md")).toBeVisible();
 });
 
 test("starts, finds and manages files from a product home page", async ({ page }) => {
@@ -176,7 +209,7 @@ test("starts, finds and manages files from a product home page", async ({ page }
   await actions(page, "Roadmap").click();
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("Roadmap 2027");
-  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
   await actions(page, "Inventory").click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(titles).toHaveText(["Budget tracker", "Roadmap 2027"]);
@@ -195,27 +228,26 @@ test("starts, finds and manages files from a product home page", async ({ page }
   await page.getByRole("button", { name: "Main menu" }).click();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("Display recent templates on home screens").check();
-  await page.getByRole("button", { name: "OK" }).click();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
   await expect(page.getByRole("button", { name: /Blank spreadsheet/ })).toBeVisible();
 
   // The file picker walks the folders; the drawer leads to the other products and to Drive.
   await page.getByRole("button", { name: "Open file picker" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Studio projects" }).click();
   await expect(page.getByRole("dialog").getByRole("link", { name: /Roadmap 2027/ })).toBeVisible();
-  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Main menu" }).click();
   await navigation(page, "Slides").click();
   await expect(page.getByRole("heading", { name: "Recent presentations" })).toBeVisible();
   await page.getByRole("button", { name: "Main menu" }).click();
   await navigation(page, "Drive").click();
-  await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
-  await navigation(page, "Trash").click();
-  await expect(page.getByText("Inventory", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+  await side(page, "Trash").click();
+  await expect(cell(page, "Inventory")).toBeVisible();
 });
 
 test("edits and restores a spreadsheet with a live formula and custom formatting", async ({ page }) => {
-  await page.goto("/");
-  await navigation(page, "Sheets").click();
+  await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /Budget tracker/ }).click();
   await saved(page);
   const grid = page.locator(".univer-host canvas").last();
@@ -239,8 +271,7 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
 });
 
 test("edits a document with the custom toolbar and saves on navigation", async ({ page }) => {
-  await page.goto("/");
-  await navigation(page, "Docs").click();
+  await openProduct(page, "Docs");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await saved(page);
   await page.locator(".univer-host canvas").last().click({ position: { x: 320, y: 100 } });
@@ -262,8 +293,7 @@ test("edits a document with the custom toolbar and saves on navigation", async (
 });
 
 test("adds slides and editable text in a Pro presentation", async ({ page }) => {
-  await page.goto("/");
-  await navigation(page, "Slides").click();
+  await openProduct(page, "Slides");
   await page.getByRole("button", { name: /Launch review/ }).click();
   await saved(page);
   const original = await downloadSnapshot(page);
@@ -287,8 +317,7 @@ test("adds slides and editable text in a Pro presentation", async ({ page }) => 
 });
 
 test("sorts, filters and charts a spreadsheet through the application menus", async ({ page }) => {
-  await page.goto("/");
-  await navigation(page, "Sheets").click();
+  await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
   await saved(page);
   const grid = page.locator(".univer-host canvas").last();
@@ -318,8 +347,7 @@ test("sorts, filters and charts a spreadsheet through the application menus", as
 });
 
 test("builds a paged document with a table, a code block and a word count", async ({ page }) => {
-  await page.goto("/");
-  await navigation(page, "Docs").click();
+  await openProduct(page, "Docs");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await saved(page);
   await page.locator(".univer-host canvas").last().click({ position: { x: 600, y: 200 } });
@@ -341,8 +369,7 @@ test("builds a paged document with a table, a code block and a word count", asyn
 });
 
 test("writes a smart doc on one page without page-only entries", async ({ page }) => {
-  await page.goto("/");
-  await navigation(page, "Smart Docs").click();
+  await openProduct(page, "Smart Docs");
   await expect(page).toHaveTitle("Open Smart Docs");
   await page.getByRole("button", { name: /Blank smart doc/ }).click();
   await saved(page);
@@ -366,11 +393,11 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   const status = await request.get("/workspace-api/server").then((response) => response.json());
   expect(status.ok).toBe(true);
   await page.goto("/#/files");
-  await page.locator("input[type=file]").setInputFiles({
+  await page.getByLabel("File upload").setInputFiles({
     name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from("Item,Quantity\nPens,82\nCards,42\n"),
   });
   // The upload stays as it is; opening it with Sheets converts a copy on the server.
-  await page.getByRole("link", { name: "Open stock.csv" }).click();
+  await cell(page, "stock.csv").dblclick();
   await expect(page.locator(".dv-paper pre")).toContainText("Pens,82");
   await page.getByRole("button", { name: "Open with Sheets" }).click();
   await expect(page.getByLabel("File name")).toHaveValue("stock");
@@ -379,17 +406,17 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   const sheet = converted.data.sheets[converted.data.sheetOrder[0]];
   expect(sheet.cellData[2][0].v).toBe("Cards");
   await page.goto("/#/files");
-  await expect(page.getByRole("link", { name: "Open stock.csv" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open stock", exact: true })).toBeVisible();
+  await expect(cell(page, "stock.csv")).toBeVisible();
+  await expect(cell(page, "stock")).toBeVisible();
 
   // With "Convert uploads" on, an Office file becomes an editor file as it arrives.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel(/Convert uploads/).check();
-  await page.getByRole("button", { name: "OK" }).click();
-  await page.locator("input[type=file]").setInputFiles("tests/fixtures/prices.xlsx");
-  await expect(page.getByRole("link", { name: "Open prices", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open prices.xlsx" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Open prices", exact: true }).click();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await page.getByLabel("File upload").setInputFiles("tests/fixtures/prices.xlsx");
+  await expect(cell(page, "prices")).toBeVisible();
+  await expect(cell(page, "prices.xlsx")).toHaveCount(0);
+  await cell(page, "prices").dblclick();
   await saved(page);
   const prices = await downloadSnapshot(page);
   expect(prices.kind).toBe("sheet");
@@ -450,8 +477,7 @@ test("imports and exports Office files through the workspace server", async ({ p
 
 test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
   for (const [section, blank, kind] of [["Base", /Blank base/, "base"], ["Board", /Blank board/, "board"], ["PDF", /Blank PDF/, "pdf"]] as const) {
-    await page.goto("/");
-    await navigation(page, section).click();
+    await openProduct(page, section);
     await page.getByRole("button", { name: blank }).click();
     await saved(page);
     if (kind === "pdf") {

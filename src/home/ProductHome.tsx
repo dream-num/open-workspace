@@ -1,12 +1,13 @@
 import { ArrowDownAZ, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleCheck, CircleHelp,
   EllipsisVertical, ExternalLink, Folder, FolderClosed, FolderKanban, Grip, LayoutGrid, List, Menu, Plus, Search, Settings, Trash2, Type,
   X } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { setLocale, useLocale, useT } from "../i18n";
 import { ancestry, formatActivity, isContainer, isTrashed, kinds, officeKinds, type OfficeKind, type WorkspaceFile } from "../model";
 import { errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon } from "../shell";
 import { createFile, updateFile } from "../storage";
 import { templates } from "../templates";
+import { Dialog, HelpDialog, SettingsDialog } from "./dialogs";
 import { usePreference, writePreference } from "./preferences";
 import { Thumbnail } from "./Thumbnail";
 
@@ -28,19 +29,6 @@ function groupByDay(files: WorkspaceFile[], time: (file: WorkspaceFile) => numbe
   ].map((section) => ({ ...section, files: [] as WorkspaceFile[] }));
   for (const file of files) sections.find((section) => (time(file) ?? -Infinity) >= section.from)?.files.push(file);
   return sections.filter((section) => section.files.length);
-}
-
-function Dialog({ title, className, onClose, children }: {
-  title: string; className?: string; onClose: () => void; children: ReactNode;
-}) {
-  const t = useT();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} className={className} onCancel={onClose} aria-labelledby="ph-dialog-title">
-    <div className="dialog-head"><h2 id="ph-dialog-title">{title}</h2>
-      <button type="button" className="icon-button" onClick={onClose} aria-label={t("Close")}><X size={18}/></button></div>
-    {children}
-  </dialog>;
 }
 
 /** Browses the workspace folders for a file of one product, as the file picker of the Google home screens does. */
@@ -65,41 +53,7 @@ function FilePicker({ kind, files, onClose }: { kind: OfficeKind; files: Workspa
         ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span>{entry.name}</span><ChevronRight size={18}/></button>
         : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span>{entry.name}</span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
     </div>
-  </Dialog>;
-}
-
-/** The settings every page of the workspace shares, kept in this browser. */
-export function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const t = useT();
-  const locale = useLocale();
-  const templatesHidden = usePreference("templates") === "hidden";
-  const convertUploads = usePreference("convert-uploads") === "on";
-  return <Dialog title={t("Settings")} className="ph-settings" onClose={onClose}>
-    <label>{t("Language")}<select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
-      {locales.map((entry) => <option key={entry} value={entry}>{localeNames[entry]}</option>)}
-    </select></label>
-    <label className="ph-check"><input type="checkbox" checked={!templatesHidden}
-      onChange={(event) => writePreference("templates", event.target.checked ? null : "hidden")}/>
-      <span>{t("Display recent templates on home screens")}</span></label>
-    <label className="ph-check"><input type="checkbox" checked={convertUploads}
-      onChange={(event) => writePreference("convert-uploads", event.target.checked ? "on" : null)}/>
-      <span>{t("Convert uploads")}<small>{t("Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.")}</small></span></label>
-    <label className="ph-check"><input type="checkbox" checked disabled readOnly/>
-      <span>{t("Offline")}<small>{t("Files in this workspace are stored on this device and open without a connection.")}</small></span></label>
-    <div className="dialog-actions"><button type="button" className="primary" onClick={onClose}>{t("OK")}</button></div>
-  </Dialog>;
-}
-
-function HelpDialog({ onClose }: { onClose: () => void }) {
-  const t = useT();
-  const shortcut = /Mac/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
-  return <Dialog title={t("Help & Feedback")} className="ph-help" onClose={onClose}>
-    <dl>
-      <dt>{t("Search")}</dt><dd>{t("Press / or {0} to search the files on this page.").replace("{0}", shortcut)}</dd>
-      <dt>{t("Where files are saved")}</dt><dd>{t("Files in this workspace are stored on this device and open without a connection.")}</dd>
-      <dt>{t("Editor documentation")}</dt><dd><a href="https://docs.univer.ai" target="_blank" rel="noreferrer">docs.univer.ai <ExternalLink size={14}/></a></dd>
-    </dl>
-    <div className="dialog-actions"><button type="button" className="primary" onClick={onClose}>{t("OK")}</button></div>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("Cancel")}</button></div>
   </Dialog>;
 }
 

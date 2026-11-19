@@ -73,6 +73,14 @@ export function formatActivity(time: number, locale: string) {
     : { month: "short", day: "numeric", year: "numeric" }).format(time);
 }
 
+/** How a file list dates activity: the time for today, the day within this year, and the full date before that. */
+export function formatWhen(time: number, locale: string) {
+  const now = new Date();
+  const then = new Date(time);
+  return new Intl.DateTimeFormat(locale, now.toDateString() === then.toDateString() ? { hour: "numeric", minute: "2-digit" }
+    : now.getFullYear() === then.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" }).format(time);
+}
+
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

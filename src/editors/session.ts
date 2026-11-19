@@ -69,6 +69,12 @@ export interface AppActions {
   openFiles(): unknown;
   makeCopy(): unknown;
   rename(): void;
+  /** Opens the dialog that moves the file to another folder or project. */
+  move(): void;
+  /** Shows what the workspace knows about the file: location, dates and type. */
+  details(): void;
+  /** Puts the address of the file on the clipboard. */
+  copyLink(): unknown;
   trash(): unknown;
   download(): unknown;
   fullScreen(): unknown;

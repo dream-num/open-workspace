@@ -19,18 +19,6 @@
 @media (max-width: 769px) { .ph { --ph-columns: 2; } }
 @media (max-width: 539px) { .ph { --ph-pitch: calc((100vw - 8px) / 2); } .ph-width { margin-inline: 8px 0; } }
 
-/* Product marks */
-.product-icon { display: inline-grid; place-items: center; flex: 0 0 auto; }
-.product-icon > span { display: grid; place-items: center; background: var(--product, #5f6368); color: #fff; }
-.product-doc { --product: #4285f4; }
-.product-smartdoc { --product: #129eaf; }
-.product-sheet { --product: #0f9d58; }
-.product-slide { --product: #f4b400; }
-.product-base { --product: #9334e6; }
-.product-board { --product: #e8710a; }
-.product-pdf { --product: #d93025; }
-.product-drive { --product: #5f6368; }
-
 /* Bar */
 .ph-bar { position: sticky; top: 0; z-index: 20; height: 64px; padding: 8px; background: #fff;
   display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 720px) minmax(max-content, 1fr); align-items: center; column-gap: 30px; }
@@ -191,31 +179,26 @@
 .ph-thumb-tabs i { max-width: 34cqw; padding: 2.4cqw 2cqw; font: 500 3.6cqw/1 Roboto, "DM Sans Variable", sans-serif; color: var(--ph-variant); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Dialogs */
-.ph dialog { border-radius: 8px; padding: 24px; }
-.ph dialog h2 { font: 400 22px/28px var(--ph-heading); letter-spacing: 0; color: var(--ph-ink); }
-.ph dialog > form > p, .ph dialog p { color: var(--ph-variant); }
-.ph .ph-picker { width: min(560px, calc(100vw - 34px)); }
-.ph-picker-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 0 -8px 8px; color: var(--ph-variant); }
-.ph-picker-path button { height: 32px; padding: 0 8px; border: 0; border-radius: 16px; background: transparent; font-weight: 500 !important; }
-.ph-picker-path button:hover { background: var(--ph-state); }
+dialog.ph-picker { width: min(560px, calc(100vw - 32px)); }
+.ph-picker-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 0 -8px 8px; color: #444746; }
+.ph-picker-path button { height: 32px; padding: 0 8px; border: 0; border-radius: 16px; background: transparent; font: inherit; font-weight: 500; color: inherit; cursor: pointer; }
+.ph-picker-path button:hover { background: rgb(68 71 70 / 8%); }
 .ph-picker-list { height: min(360px, 50vh); margin: 0 -8px; overflow-y: auto; }
 .ph-picker-list > p { padding: 48px 16px; text-align: center; }
-.ph-picker-list > :is(a, button) { display: flex; align-items: center; gap: 16px; width: 100%; height: 44px; padding: 0 12px; border: 0; border-radius: 22px; background: transparent; text-align: left; }
-.ph-picker-list > :is(a, button):hover { background: var(--ph-tonal); }
+.ph-picker-list > :is(a, button) { display: flex; align-items: center; gap: 16px; width: 100%; height: 44px; padding: 0 12px; border: 0; border-radius: 22px; background: transparent; font: inherit; color: #1f1f1f; text-align: left; text-decoration: none; cursor: pointer; }
+.ph-picker-list > :is(a, button):hover { background: #f0f4f9; }
 .ph-picker-list > :is(a, button) > span:not(.product-icon) { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ph-picker-list small { font-size: 12px; color: var(--ph-variant); white-space: nowrap; }
-.ph-picker-list svg { flex: 0 0 auto; color: var(--ph-variant); }
+.ph-picker-list small { font-size: 12px; color: #444746; white-space: nowrap; }
+.ph-picker-list svg { flex: 0 0 auto; color: #444746; }
 .ph-settings label + label { margin-top: 16px; }
-/* The settings dialog also opens from Drive, outside `.ph`. */
-.workspace dialog.ph-settings { --ph-ink: #1f1f1f; --ph-variant: #444746; }
-:is(.ph, .workspace) dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; color: var(--ph-ink); }
-:is(.ph, .workspace) dialog label.ph-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; padding: 0; accent-color: #0b57d0; }
-.ph-check small { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--ph-variant); }
+dialog.app-dialog label.ph-check { display: flex; align-items: flex-start; gap: 12px; color: #1f1f1f; }
+dialog.app-dialog label.ph-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: #0b57d0; }
+.ph-check small { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: #444746; }
 .ph-help dl { margin: 0; }
-.ph-help dt { margin-top: 14px; font-weight: 500; color: var(--ph-ink); }
+.ph-help dt { margin-top: 14px; font-weight: 500; color: #1f1f1f; }
 .ph-help dt:first-child { margin-top: 0; }
-.ph-help dd { margin: 2px 0 0; line-height: 20px; color: var(--ph-variant); }
-.ph .ph-help dd a { display: inline-flex; align-items: center; gap: 4px; color: #0b57d0; }
+.ph-help dd { margin: 2px 0 0; line-height: 20px; color: #444746; }
+.ph-help dd a { display: inline-flex; align-items: center; gap: 4px; }
 
 @media (max-width: 769px) {
   .ph-bar { column-gap: 8px; }

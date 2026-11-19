@@ -1,30 +1,55 @@
 /*
  * Application UI layer for the editors. Class names carry the `ow-` prefix; Univer's own styles are untouched.
  * Colors and metrics follow the Google Sheets editor as measured on 2026-11-19; the palette variables
- * come from theme-google.css.
+ * come from styles.css.
  */
-.editor-shell { background: var(--g-page); color: var(--g-ink); }
-.editor-shell .editor-header { min-height: 64px; padding: 6px 16px 0 8px; gap: 6px; align-items: center; background: transparent; border-bottom: 0; }
-.editor-titleblock { min-width: 0; display: flex; flex-direction: column; }
-.editor-titlerow { display: flex; align-items: center; gap: 4px; min-height: 30px; }
-.editor-titlerow .save-status { margin-left: 6px; font-size: 13px; }
-.editor-titleblock .ow-menubar { padding: 0; margin: 0 0 2px -3px; }
-.editor-shell .editor-header .kind-icon { background: transparent; }
-.editor-shell .editor-tool { width: 28px; height: 28px; min-width: 28px; padding: 0; }
-.editor-shell .editor-name span { display: none; }
-.editor-shell .editor-name input { font: 400 18px/24px "Google Sans", Roboto, sans-serif; color: var(--g-ink); }
-.editor-shell .editor-name input:hover { border-color: var(--g-line); }
-.editor-shell .editor-tool { color: var(--g-ink-variant); border-radius: 50%; }
-.editor-shell .editor-home:hover, .editor-shell .editor-tool:hover { background: rgb(68 71 70 / 8%); }
-.editor-shell .editor-tool.starred svg { fill: var(--g-ink-variant); color: var(--g-ink-variant); }
-.editor-shell .save-status { color: var(--g-ink-variant); }
-.editor-shell .editor-header .secondary { height: 40px; padding: 0 20px; font-weight: 500; font-size: 14px; color: var(--g-ink-variant); border-color: var(--g-outline); }
-.editor-shell .editor-header .secondary:hover { background: rgb(68 71 70 / 8%); }
-/* The right-most action takes the place and the tonal style of Google's Share button. */
-.editor-shell .editor-header .editor-download { background: var(--g-secondary-container); border-color: transparent; color: var(--g-on-secondary-container); }
-.editor-shell .editor-header .editor-download:hover { background: var(--g-secondary-container); box-shadow: var(--g-elevation); }
-.editor-shell .editor-error { background: var(--g-error-container); color: #8c1d18; }
+/*
+ * The editor shell. The header was measured on the Google Slides editor on 2026-11-19: a 48px product link at
+ * 8,7 with a 36px icon, the name at x=54 in 18px type with 28px star, move and save badges after it, the menu
+ * bar at x=54 y=34, a 60px action cluster on the right, and a 40px toolbar pill below.
+ */
+.editor-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--g-page); color: var(--g-ink); font: 400 14px/20px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; }
+.editor-shell :focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
 .editor-shell:fullscreen { background: var(--g-page); }
+.editor-header { display: flex; align-items: flex-start; flex: 0 0 auto; min-height: 60px; padding-right: 12px; }
+.editor-home { display: inline-grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; margin: 7px 0 4px 8px; border-radius: 50%; }
+.editor-home:hover, .editor-tool:hover, .editor-round:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
+.editor-titleblock { display: flex; flex-direction: column; min-width: 0; margin-left: -2px; padding-top: 10px; }
+.editor-titlerow { display: flex; align-items: center; gap: 4px; height: 24px; }
+.editor-name { display: inline-grid; align-items: center; min-width: 0; max-width: min(44vw, 620px); margin-right: 4px; }
+.editor-name > span, .editor-name > input { grid-area: 1 / 1; min-width: 0; height: 24px; padding: 1px 6px; border: 1px solid transparent; border-radius: 4px; font: 400 18px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.editor-name > span { visibility: hidden; overflow: hidden; white-space: pre; }
+.editor-name > input { width: 100%; background: transparent; color: var(--g-ink); text-overflow: ellipsis; }
+.editor-name > input:hover { border-color: var(--g-line); }
+.editor-name > input:focus { border-color: var(--g-primary); outline: 1px solid var(--g-primary) !important; outline-offset: 0 !important; }
+.editor-tool { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; translate: 0 1.5px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--g-ink-variant); }
+.editor-tool.starred svg { fill: var(--g-ink-variant); }
+.save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; translate: 0 1.5px; padding: 0 5px; color: var(--g-ink-variant); font-size: 14px; white-space: nowrap; }
+.save-status .icon-button { display: inline-flex; gap: 4px; }
+.editor-titleblock .ow-menubar { height: 24px; margin: 0 0 2px; padding: 0; }
+.editor-header-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; height: 60px; margin-left: auto; padding-left: 16px; }
+.editor-round { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--g-ink-variant); }
+.editor-round:disabled { color: var(--g-ink-disabled); }
+.editor-header .secondary { height: 40px; min-height: 0; padding: 0 16px; border-color: var(--g-outline); color: var(--g-ink-variant); }
+.editor-header .secondary:hover { background: rgb(68 71 70 / 8%); }
+.editor-share > summary { gap: 8px; height: 40px; padding: 0 12px 0 20px; border-radius: 20px; background: var(--g-secondary-container); color: var(--g-on-secondary-container); font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.editor-share > summary:hover { background: var(--g-secondary-container); box-shadow: var(--g-elevation); }
+.editor-share > summary .editor-caret { margin-left: 2px; fill: currentColor; }
+.editor-share .popover-items { min-width: 220px; }
+.editor-share .popover-items svg { color: var(--g-ink-variant); }
+.editor-share .popover-items button:disabled svg { color: inherit; }
+.univer-host { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; isolation: isolate; }
+.univer-mount { width: 100%; height: 100%; }
+.editor-message { min-height: 140px; }
+.editor-error { margin: 0; padding: 8px 18px; background: var(--g-error-container); color: #8c1d18; font-size: 13px; }
+.editor-toast { position: fixed; z-index: 1002; left: 24px; bottom: 24px; display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 4px; background: #303030; color: #f2f2f2; box-shadow: var(--g-elevation-menu); }
+@media (max-width: 670px) {
+  .editor-header { flex-wrap: wrap; }
+  .editor-header-actions { height: 44px; gap: 4px; padding-left: 8px; }
+  .editor-header-actions .editor-round:disabled, .editor-share > summary span { display: none; }
+  .editor-share > summary { padding: 0 11px; }
+  .editor-name { max-width: 48vw; }
+}
 
 .ow-menubar { display: flex; align-items: center; padding: 0 16px 0 14px; background: transparent; overflow: visible; }
 .ow-menubar-item { position: relative; }
@@ -35,10 +60,10 @@
 .ow-dropdown, .ow-submenu { position: absolute; z-index: 1000; }
 .ow-dropdown { top: 100%; left: 0; }
 .ow-submenu { top: -6px; left: 100%; }
-.ow-menu { min-width: 248px; padding: 6px 0; background: var(--g-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--g-elevation-menu); }
+.ow-menu { min-width: 280px; padding: 6px 0; background: var(--g-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--g-elevation-menu); }
 .ow-submenu > .ow-menu { border-radius: 4px; }
 .ow-menu-row { position: relative; }
-.ow-menu-item { display: grid; grid-template-columns: 24px 1fr auto auto; align-items: center; column-gap: 0; width: 100%; min-height: 32px; padding: 0 15px 0 14px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; white-space: nowrap; background: transparent; border: 0; cursor: default; }
+.ow-menu-item { display: grid; grid-template-columns: 25px 1fr auto auto; align-items: center; column-gap: 0; width: 100%; min-height: 32px; padding: 0 15px 0 13px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; white-space: nowrap; background: transparent; border: 0; cursor: default; }
 .ow-menu-item:hover, .ow-menu-item[aria-expanded="true"] { background: rgb(31 31 31 / 10%); }
 .ow-menu-item[aria-disabled="true"] { color: var(--g-ink-disabled); }
 .ow-menu-item[aria-disabled="true"]:hover { background: transparent; }

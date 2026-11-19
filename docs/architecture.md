@@ -34,10 +34,10 @@ Open Workspace 为个人和团队试用者提供一个统一的文件入口，�
 
 | 路由 | 页面 | 主要内容 |
 | --- | --- | --- |
-| `#/` | 工作区首页 | 全局文件搜索、新建与上传、空白文件快捷入口、跨类型文件卡片 |
+| `#/` | Drive 首页 | 布局对照 Google Drive：搜索、新建菜单、建议的文件。逐项对照见 [drive.md](drive.md) |
 | `#/files`、`#/folder/:id` | 我的文件、文件夹 | 当前层级文件和子目录、父目录面包屑、文件操作与视图切换 |
 | `#/projects`、`#/project/:id` | 项目列表、项目 | 项目是和「我的文件」并列的顶层容器，里面可以建文件夹和任何文件。侧栏列出全部项目 |
-| `#/recent`、`#/starred`、`#/trash` | 最近打开、星标、回收站 | 访问记录、星标集合，以及回收站的恢复和永久删除操作 |
+| `#/recent`、`#/starred`、`#/trash`、`#/storage` | 最近打开、星标、回收站、存储空间 | 按日期分组的访问记录、星标集合、回收站的恢复和永久删除、按大小排列的上传件和浏览器存储用量 |
 | `#/doc`、`#/smartdoc`、`#/sheet`、`#/slide`、`#/base`、`#/board`、`#/pdf` | 七个单品首页 | 布局对照 Google Docs 首页：顶栏和搜索、抽屉（产品列表、设置、帮助、Drive）、模板带、最近文件的网格或列表、所有者筛选、排序和文件选择器。逐项对照见 [home.md](home.md) |
 | `#/file/:id` | 编辑器或 Drive 预览 | 编辑器文件加载对应的 Univer 编辑器。上传件进入 Drive 预览：图片、视频、音频、PDF、Markdown 和文本直接显示，其他类型提供下载。无效链接显示提示和返回入口 |
 
@@ -56,7 +56,7 @@ Open Workspace 为个人和团队试用者提供一个统一的文件入口，�
 
 ### 1.5 编辑器功能
 
-七款编辑器共用标题栏（产品图标、文件名、星标、保存状态）、菜单栏和工具栏。产品图标和 Google 编辑器一样回到该产品的首页。撤销重做、缩放和下载沿用现有实现。格式命令作用于当前选区，控件反映当前内容状态，动作不可用时说明原因。
+七款编辑器共用标题栏（产品图标、文件名、星标、移动、保存状态，右侧是版本记录、评论和 Share）、菜单栏和工具栏。产品图标和 Google 编辑器一样回到该产品的首页。撤销重做、缩放和下载沿用现有实现。格式命令作用于当前选区，控件反映当前内容状态，动作不可用时说明原因。
 
 | 产品 | 当前已实现 | 还没有的 |
 | --- | --- | --- |
@@ -116,18 +116,18 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 
 | 现有模块 | 职责 |
 | --- | --- |
-| [工作区页面](../src/workspace.tsx) | 路由，以及文件管理页（Drive）的导航、文件列表、项目与文件操作 |
-| [Drive 预览](../src/drive) | 上传件的类型判断（用哪种方式预览、哪些编辑器能打开）、预览页和 Markdown 渲染。说明见 [drive.md](drive.md) |
+| [应用外壳](../src/workspace.tsx) | 读取文件目录，按地址显示 Drive、单品首页、编辑器或预览 |
+| [Drive](../src/drive) | 文件管理页：导航、筛选、网格和列表、选择、菜单、上传。另有上传件的类型判断、预览页和 Markdown 渲染。对照表见 [drive.md](drive.md) |
 | [单品首页](../src/home) | 七款产品共用的首页组件、缩略图、样式和浏览器偏好。对照表见 [home.md](home.md) |
-| [共用外壳](../src/shell.tsx) | 产品图标、弹出菜单、文件对话框、下载等文件管理页、单品首页和编辑器都用到的部分 |
+| [共用外壳](../src/shell.tsx) 和 [共用样式](../src/styles.css) | 产品图标、弹出菜单、文件对话框（新建、重命名、移动、永久删除）、下载，以及配色变量、按钮和对话框样式 |
 | [文件模型](../src/model.ts) 和 [本地存储](../src/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
-| [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏 |
+| [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
 | [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
-| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、中英文文案 |
+| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、中英文文案 |
 | [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
 | [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/editors/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
 | [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化 |
-| [模板](../src/templates.ts) 和 [现有样式](../src/styles.css) | 模板数据、示例目录、应用视觉样式 |
+| [模板](../src/templates.ts) | 模板数据和示例目录 |
 
 ### 2.2 Univer 1.5.2 集成
 
@@ -173,7 +173,7 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 
 **迁移规则。** Tailwind v4 的工具类位于层叠层内，现有 [styles.css](../src/styles.css) 没有分层，未分层规则的优先级高于任何分层规则。迁移时先把旧样式整体放入比 `utilities` 更低的层，再按组件删除旧规则，避免工具类写了不生效。
 
-配色与 Google Workspace 保持一致。取值于 2026-11-19 从 Google Drive 和 Google Sheets 的线上界面逐项读取，集中定义在 [theme-google.css](../src/theme-google.css)，工作区和编辑器共用这一套变量。文件类型用 Google 的产品色区分，同时保留可读名称。字体优先使用 Google Sans 和 Roboto，本机没有时回退到现有字体。Univer 侧从完整默认 `Theme` 派生主色后在初始化时传入。SDK 的主题变量写在文档根节点上，同一页面只使用一套主题。
+配色与 Google Workspace 保持一致。取值于 2026-11-19 从 Google Drive 和 Google Sheets 的线上界面逐项读取，集中定义在 [styles.css](../src/styles.css) 开头的 `--g-*` 变量，工作区和编辑器共用这一套变量。文件类型用 Google 的产品色区分，同时保留可读名称。字体优先使用 Google Sans 和 Roboto，本机没有时回退到现有字体。Univer 侧从完整默认 `Theme` 派生主色后在初始化时传入。SDK 的主题变量写在文档根节点上，同一页面只使用一套主题。
 
 ### 2.4 工具栏状态与交互
 
@@ -314,7 +314,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 
 | 指标 | 当前（2026-11-19，全量装配后） | 预算 |
 | --- | --- | --- |
-| 首页入口脚本（gzip） | 94 KB（加入 Drive 预览、项目和智能文档后） | 不超过 100 KB |
+| 首页入口脚本（gzip） | 97 KB。Drive 重做后单品首页和预览页改为按需加载 | 不超过 100 KB |
 | 进入文件列表时加载的编辑器模块 | 0 | 保持 0，编辑器与语言包随文件打开按需加载 |
 | 编辑器公共模块（gzip） | 2.9 MB，打开任一编辑器时加载 | 待定。这个模块混入了不是每款产品都需要的代码，拆分后再定预算 |
 | 各产品自己的模块（gzip） | Sheets 466 KB、Docs 311 KB、Slides 50 KB、Base 59 KB、Board 435 KB、PDF 213 KB | 各自独立分块，互不拖累 |
@@ -330,7 +330,8 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 3. 新产品 | 接入 Base、Board、PDF 的本地编辑、单品首页和文件类型 | 完成 |
 | 3a. 全量能力 | 装配 Univer 1.5.2 里不依赖服务端的全部插件 | 完成 |
 | 3b. 单品首页 | 七个单品首页按 Google Docs 首页重做，编辑器的产品图标回到单品首页 | 完成，对照见 [home.md](home.md) |
-| 3c. Drive 功能和文档拆分 | 附件预览、项目、Office 文件的打开方式和上传转换。无页面文档拆成 Smart Docs。白板导出 PPTX | 完成，见 [drive.md](drive.md)。Drive 的外观还没有逐项对照 Google Drive |
+| 3c. Drive 功能和文档拆分 | 附件预览、项目、Office 文件的打开方式和上传转换。无页面文档拆成 Smart Docs。白板导出 PPTX | 完成，见 [drive.md](drive.md) |
+| 3d. Drive 和编辑器界面对照 | Drive 页面按 Google Drive 实测值重做，选择和菜单的行为跟着改。编辑器标题栏按 Google 编辑器实测值重做，菜单加图标，File 菜单补上 Share、Email、Move、Make available offline、Details | 完成，见 [drive.md](drive.md) 和 [editor.md](editor.md) |
 | 4a. 导入导出服务 | `server/main.ts` 装配 Server SDK 的协作、File 和 Exchange 服务，编辑器的 Import 和 Download 接到它 | 完成，见 **3.4** |
 | 4. 服务端 | 按 **3.3** 实现身份、产品库、协作、文件、评论和版本历史，前端切换到服务端数据 | 未开始。客户端包已安装 |
 | 5. 验收 | 按 **5.2** 走完全部场景，核对性能预算，同步 README | 本地部分已做，带授权的复查和服务端场景未做 |
@@ -346,7 +347,7 @@ Slides、Base、Board、PDF 属于 Univer Pro，Sheets 和 Docs 现在也注册�
 | 打开已有 PDF | 运行 `pnpm server` 后，在 Drive 里对上传的 PDF 选「用 PDF 打开」，或在编辑器里用 File › Import |
 | Board 的 Office 导入、PDF 评论与版本历史、Base 打印 | SDK 未提供。Board 的 PPTX 导出每次只有当前页 |
 | 文档的两种格式 | 分成两个产品：Docs 是分页文档，Smart Docs 是不分页的现代文档。脚注、尾注、分隔符、页眉页脚只在 Docs 里，分栏只在 Smart Docs 里。两种格式之间不提供切换，SDK 的切换命令会丢掉页眉页脚等分页内容 |
-| Drive 外观 | 功能已有，卡片、列表、侧栏和预览页的尺寸颜色还没有对照 Google Drive 实测 |
+| Drive 和编辑器外观 | 已对照实测。没量的部分：Drive 的预览页、Google 的列表视图（取自 Storage 页）、编辑器工具栏的图标和顺序 |
 | Slides 演示者视图 | SDK 在第二个窗口打开观众视图，这个窗口的页面要由应用提供，还没有做 |
 | Board 素材库 | 插件已安装，需要应用提供素材包，没有接入 |
 | 公共模块偏大 | 见 **5.3**，待拆分 |

@@ -1,13 +1,15 @@
-import { ArrowDownToLine, Check, CircleAlert, Star } from "lucide-react";
+import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CommandType } from "@univerjs/core";
 import { getLocale, setLocale, translate, useLocale } from "../i18n";
+import { DetailsDialog } from "../drive/Drive";
 import { kinds, type OfficeKind, type WorkspaceFile } from "../model";
-import { createFile, duplicateFile, readContent, saveContent, updateFile } from "../storage";
+import { createFile, duplicateFile, listFiles, readContent, saveContent, updateFile } from "../storage";
+import { isAvailable, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar } from "../ui/Toolbar";
 import "../ui/ui.css";
-import { download, format, KindIcon } from "../shell";
+import { download, FileDialog, format, Popover, ProductIcon } from "../shell";
 import { serverStatus } from "../server";
 import { products } from "./registry";
 import type { AppActions, EditorContext, EditorSession, ProductModule, SelectionFormat } from "./session";
@@ -15,6 +17,16 @@ import type { AppActions, EditorContext, EditorSession, ProductModule, Selection
 type Control = () => unknown;
 type SaveState = "saved" | "saving" | "error";
 interface Loaded { session: EditorSession; product: ProductModule }
+
+/** Finds a menu entry by ID, so a title bar button can run the same action as its menu entry. */
+function findEntry<C>(entries: MenuEntry<C>[], id: string): MenuAction<C> | undefined {
+  for (const entry of entries) {
+    if (entry === "separator") continue;
+    if (entry.id === id) return entry;
+    const nested = entry.children && findEntry(entry.children, id);
+    if (nested) return nested;
+  }
+}
 
 function readFormat(session: EditorSession): SelectionFormat {
   try {
@@ -45,8 +57,16 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   const [attempt, setAttempt] = useState(0);
   const [server, setServer] = useState(false);
   const [busy, setBusy] = useState("");
+  // The move and details dialogs read the file catalog when they open.
+  const [panel, setPanel] = useState<{ type: "move" | "details"; files: WorkspaceFile[] }>();
+  const [note, setNote] = useState("");
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
+  useEffect(() => {
+    if (!note) return;
+    const timer = window.setTimeout(() => setNote(""), 2600);
+    return () => window.clearTimeout(timer);
+  }, [note]);
   // Content that belongs to another product moves there: the file changes kind and reopens in that editor.
   const belongsTo = loaded?.session.belongsTo;
   useEffect(() => {
@@ -247,6 +267,9 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     openFiles: () => leave(() => back),
     makeCopy: () => leave(async () => `#/file/${(await duplicateFile(file.id, `${t("Copy of")} ${file.name}`)).id}`),
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
+    move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
+    details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
+    copyLink: async () => { await navigator.clipboard.writeText(window.location.href); setNote("Link copied"); },
     trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
     download: exportFile,
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
@@ -296,6 +319,9 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), server, app,
   };
   const kindLabel = t(kinds[kind].label);
+  // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
+  const comments = context && view ? findEntry(view.menus.flatMap((group) => group.entries), "view.comments") : undefined;
+  const status = busy ? t(busy) : saveState === "saved" ? t("Saved locally") : saveState === "saving" ? t("Saving…") : t("Retry save");
   const home = `#/${kind}`;
   const homeLabel = format(t, "{0} home", kinds[kind].product, true);
 
@@ -306,33 +332,41 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         void leave(() => home).catch(handleError);
-      }}><KindIcon kind={kind} size={23}/></a>
+      }}><ProductIcon kind={kind} size={36}/></a>
       {/* As in the Google editors: the title row and the menu bar stack to the right of the product icon. */}
       <div className="editor-titleblock">
         <div className="editor-titlerow">
-          <div className="editor-name">
-            <span>{kindLabel}</span>
+          {/* The hidden copy of the name gives the field the width of its text. */}
+          <span className="editor-name"><span aria-hidden>{title || " "}</span>
             <input ref={nameInput} aria-label={t("File name")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
               onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
-          </div>
+          </span>
           <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "Remove star" : "Add star")}
             aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
             onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}><Star size={18}/></button>
-            {loaded && <span className="save-status" role="status">
-              {busy ? t(busy) : saveState === "saved" ? <><Check size={15}/> {t("Saved locally")}</> : saveState === "saving" ? t("Saving…") :
-                <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
-            </span>}
+          <button className="editor-tool" type="button" title={t("Move")} aria-label={t("Move")} onClick={() => app.move()}><FolderInput size={18}/></button>
+          {loaded && <span className="save-status" role="status" title={status}>
+            {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t("Saved locally")}</span></>
+              : saveState === "saving" ? <><CloudUpload size={18}/>{t("Saving…")}</>
+                : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
+          </span>}
         </div>
         {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}/>}
       </div>
       <div className="editor-header-actions">
+        <button type="button" className="editor-round" disabled aria-label={t("Version history")}
+          title={`${t("Version history")}: ${t("Available once the server is connected")}`}><History size={20}/></button>
+        {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("Comments")} title={t("Comments")}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
         {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
           <button key={action.id} className="secondary" disabled={!action.run} onClick={() => run(() => action.run!(context))}>
-            <action.icon size={15}/> {t(action.label)}
+            <action.icon size={18}/> {t(action.label)}
           </button>)}
-        <button className="secondary editor-download" onMouseDown={(event) => event.preventDefault()} onClick={() => run(exportFile)} disabled={!loaded}>
-          <ArrowDownToLine size={15}/> {t("Download snapshot")}
-        </button>
+        <Popover className="editor-share" label={t("Share")} icon={<><Lock size={18}/><span>{t("Share")}</span>
+          <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
+          <button type="button" disabled title={t("Available once the server is connected")}><UserPlus size={18}/>{t("Share with others")}</button>
+          <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("Copy link")}</button>
+        </Popover>
       </div>
     </header>
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
@@ -342,5 +376,9 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>
     </div> : !loaded && <div className="message editor-message" role="status">{t("Opening")} {kindLabel.toLowerCase()}…</div>}
     <div ref={host} className="univer-host" aria-label={`${kindLabel} canvas`}/>
+    {note && <div className="editor-toast" role="note">{t(note)}</div>}
+    {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
+      onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("File moved"); }}/>}
+    {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
   </main>;
 }

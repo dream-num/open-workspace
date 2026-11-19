@@ -1,4 +1,5 @@
-import { Database, File, FileText, FileType, FolderClosed, FolderKanban, HardDrive, Presentation, ScrollText, Shapes, Table2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Database, File, FileText, FileType, FolderClosed, FolderKanban, HardDrive, Presentation, ScrollText, Shapes,
+  Table2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type Kind, type OfficeKind, type WorkspaceFile } from "./model";
@@ -32,11 +33,6 @@ export function format(t: (text: string) => string, template: string, noun: stri
 export const filePath = (file: WorkspaceFile) =>
   `#/${file.kind === "folder" ? "folder" : file.kind === "project" ? "project" : "file"}/${file.id}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-
-export function KindIcon({ kind, size = 18 }: { kind: Kind; size?: number }) {
-  const Icon = kindIcons[kind];
-  return <span className={`kind-icon ${kind}`}><Icon size={size} strokeWidth={1.8} aria-hidden /></span>;
-}
 
 /** The solid product mark: a sheet-shaped tile in the product color with a white glyph. */
 export function ProductIcon({ kind, size = 24 }: { kind: OfficeKind | "drive"; size?: number }) {
@@ -84,48 +80,71 @@ export function Popover({ icon, label, children, className, title }: {
   </details>;
 }
 
-export type Action = { type: "name" | "move" | "delete"; file: WorkspaceFile } | { type: "folder" } | { type: "project" };
+export type Action = { type: "name"; file: WorkspaceFile } | { type: "move"; files: WorkspaceFile[] } | { type: "purge"; files: WorkspaceFile[] }
+  | { type: "folder" } | { type: "project" };
 
+/**
+ * The dialogs of the file lists, in the arrangement of the reference product: a title, one field or a short
+ * explanation, and text buttons on the right. Moving browses the folders instead of listing every path.
+ */
 export function FileDialog({ action, files, onClose, onSubmit }: {
   action: Action; files: WorkspaceFile[]; onClose: () => void; onSubmit: (value: string) => Promise<void>;
 }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [value, setValue] = useState(action.type === "name" ? action.file.name : action.type === "move" ? action.file.parentId ?? "" : "");
+  const field = useRef<HTMLInputElement>(null);
+  const naming = action.type === "name" || action.type === "folder" || action.type === "project";
+  const [value, setValue] = useState(action.type === "name" ? action.file.name
+    : action.type === "folder" ? t("Untitled folder") : action.type === "project" ? t("Untitled project") : "");
+  // Where the move dialog is looking: `undefined` lists My files and the projects, `null` is the top of My files.
+  const [place, setPlace] = useState<string | null | undefined>(action.type === "move" ? action.files[0].parentId : undefined);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const titles = { name: "Rename file", move: "Move file", delete: "Delete permanently?", folder: "New folder", project: "New project" };
-  const naming = action.type === "name" || action.type === "folder" || action.type === "project";
 
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  // Destinations are listed by path: the folders of My files first, then each project with its folders.
-  const trail = (file: WorkspaceFile) => [...ancestry(files, file), file];
-  const moveOptions = action.type === "move" ? files.filter((file) => isContainer(file.kind) && !isTrashed(files, file)
-    && file.id !== action.file.id && !ancestry(files, file).some((parent) => parent.id === action.file.id))
-    .map((file) => ({ file, inProject: trail(file)[0].kind === "project", path: trail(file).map((parent) => parent.name).join(" / ") }))
-    .sort((left, right) => Number(left.inProject) - Number(right.inProject) || left.path.localeCompare(right.path)) : [];
-  return <dialog ref={dialog} onCancel={onClose} aria-labelledby="dialog-title">
+  useEffect(() => { dialog.current?.showModal(); field.current?.select(); }, []);
+  const live = files.filter((file) => isContainer(file.kind) && !isTrashed(files, file));
+  const moved = action.type === "move" ? action.files : [];
+  // A folder cannot go into itself or into anything it holds.
+  const allowed = (folder: WorkspaceFile) => !moved.some((file) => file.id === folder.id || ancestry(files, folder).some((parent) => parent.id === file.id));
+  const current = live.find((file) => file.id === place);
+  const inProject = current ? [...ancestry(files, current), current][0].kind === "project" : false;
+  const choices = place === undefined ? live.filter((file) => file.kind === "project")
+    : live.filter((file) => file.kind === "folder" && file.parentId === place && allowed(file));
+  const title = action.type === "name" ? t("Rename") : action.type === "folder" ? t("New folder") : action.type === "project" ? t("New project")
+    : action.type === "purge" ? t("Delete forever?")
+      : moved.length === 1 ? t("Move “{0}”").replace("{0}", moved[0].name) : t("Move {0} items").replace("{0}", String(moved.length));
+  const unchanged = action.type === "move" && (place === undefined || moved.every((file) => file.parentId === place));
+  return <dialog ref={dialog} className="app-dialog file-dialog" onCancel={onClose} aria-labelledby="dialog-title">
     <form onSubmit={async (event) => {
       event.preventDefault();
       setBusy(true);
-      try { await onSubmit(value.trim()); onClose(); } catch (error) { setError(errorText(error)); setBusy(false); }
+      try { await onSubmit(action.type === "move" ? place ?? "" : value.trim()); onClose(); } catch (error) { setError(errorText(error)); setBusy(false); }
     }}>
-      <div className="dialog-head"><h2 id="dialog-title">{t(titles[action.type])}</h2><button type="button" className="icon-button" onClick={onClose} aria-label={t("Close")}><X size={18}/></button></div>
-      {action.type === "delete" ? <p>{(() => {
-        const [before, after] = t(isContainer(action.file.kind) ? "This permanently deletes {0} and everything in it from this workspace."
-          : "This permanently deletes {0} from this workspace.").split("{0}");
-        return <>{before}<strong>{action.file.name}</strong>{after}</>;
-      })()}</p>
-        : action.type === "move" ? <label>{t("Destination")}<select value={value} onChange={(event) => setValue(event.target.value)} autoFocus>
-          <option value="">{t("My files")}</option>
-          {moveOptions.map(({ file, path }) => <option key={file.id} value={file.id}>{path}</option>)}
-        </select></label>
-          : <label>{t("Name")}<input value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus required /></label>}
+      <h2 id="dialog-title">{title}</h2>
+      {action.type === "purge" ? <p>{action.files.length === 1 ? (() => {
+        const [before, after] = t(isContainer(action.files[0].kind) ? "{0} and everything in it will be deleted forever and you won't be able to restore it."
+          : "{0} will be deleted forever and you won't be able to restore it.").split("{0}");
+        return <>{before}<strong>{action.files[0].name}</strong>{after}</>;
+      })() : t("{0} items will be deleted forever and you won't be able to restore them.").replace("{0}", String(action.files.length))}</p>
+        : action.type === "move" ? <div className="move-browser">
+          <div className="move-place">
+            {place !== undefined && <button type="button" aria-label={t("Back")} title={t("Back")}
+              onClick={() => setPlace(current && current.kind !== "project" ? current.parentId : undefined)}><ArrowLeft size={20}/></button>}
+            <strong>{place === undefined ? t("All locations") : current ? current.name : t("My files")}</strong>
+          </div>
+          <div className="move-list" role="listbox" aria-label={t("Destination")}>
+            {place === undefined && <button type="button" role="option" aria-selected={false} onClick={() => setPlace(null)}>
+              <HardDrive size={20}/><span>{t("My files")}</span><ChevronRight size={20}/></button>}
+            {choices.map((folder) => <button type="button" role="option" aria-selected={false} key={folder.id} onClick={() => setPlace(folder.id)}>
+              {folder.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20} fill="currentColor"/>}<span>{folder.name}</span><ChevronRight size={20}/></button>)}
+            {place !== undefined && choices.length === 0 && <p>{t(inProject || current ? "No folders in here" : "No folders in My files")}</p>}
+          </div>
+        </div>
+          : <input ref={field} aria-label={t("Name")} value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus required/>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>{t("Cancel")}</button>
-        <button className={action.type === "delete" ? "danger" : "primary"} disabled={busy || (naming && !value.trim())}>
-          {action.type === "delete" ? t("Delete permanently") : action.type === "move" ? t("Move") : action.type === "folder" ? t("Create folder")
-            : action.type === "project" ? t("Create project") : t("Save name")}
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("Cancel")}</button>
+        <button className="text-button" disabled={busy || (naming && !value.trim()) || unchanged}>
+          {action.type === "purge" ? t("Delete forever") : action.type === "move" ? t("Move") : action.type === "name" ? t("OK") : t("Create")}
         </button></div>
     </form>
   </dialog>;

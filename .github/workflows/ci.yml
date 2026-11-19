@@ -1,0 +1,26 @@
+name: Verify
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Types on both sides, import boundaries, guide links.
+      - run: pnpm check
+      # The production build, ending with the entry-size budget.
+      - run: pnpm build
+      # File covers are drawn by the render page; the tests that need them skip themselves without it.
+      - run: pnpm build:render
+      # The end-to-end tests use the Chrome that the runner image ships.
+      - run: pnpm test:e2e

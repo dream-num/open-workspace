@@ -45,4 +45,4 @@ Files are scoped to the browser profile and origin. Use **File › Download › 
 
 Interface icons are [Material Symbols](https://fonts.google.com/icons) (Apache-2.0); `node scripts/icons.mjs` regenerates `src/platform/ui/icons` from the map in that script. The favicon is the Univer mark, copied unchanged from `examples/public/favicon.svg` of the [Univer repository](https://github.com/dream-num/univer). The Drive mark, a folder with a cloud, is drawn for this application in [shell.tsx](src/platform/shell.tsx).
 
-[产品需求与技术方案](docs/architecture.md) · [新增应用和服务端模块](docs/extending.md) · [账号与 MCP](docs/identity-and-mcp.md)
+[仓库指南（给人和 agent）](AGENTS.md) · [工作包](docs/roadmap.md) · [技术栈决定](docs/decisions/0001-stack.md) · [产品需求与技术方案](docs/architecture.md) · [新增应用和服务端模块](docs/extending.md) · [账号与 MCP](docs/identity-and-mcp.md)

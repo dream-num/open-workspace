@@ -34,6 +34,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   const initial = useRef(file);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const [loaded, setLoaded] = useState<Loaded>();
+  const [stage, setStage] = useState(0);
   const [, setRevision] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [initializationError, setInitializationError] = useState("");
@@ -51,6 +52,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     host.current?.appendChild(container);
     let engine: EditorSession | undefined;
     let subscription: { dispose: () => void } | undefined;
+    let lifecycle: { dispose: () => void } | undefined;
     let alive = true;
     let version = 0;
     let committed = 0;
@@ -120,12 +122,15 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         return;
       }
       engine = session;
+      session.watermark?.(entry.watermark);
       // In development the Facade is reachable from the console, so a result can be read back from the model.
-      if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api });
+      if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
       subscription = session.api.addEvent(session.api.Event.CommandExecuted, (event) => {
         if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === entry.id)) markDirty();
         refresh();
       });
+      // Feature plugins register many commands only once the editor has rendered or settled.
+      lifecycle = session.api.addEvent(session.api.Event.LifeCycleChanged, ({ stage }) => { if (alive) setStage(stage); });
       setLoaded({ session, product });
       if (!snapshot) markDirty();
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
@@ -153,6 +158,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
         }
       } finally {
         subscription?.dispose();
+        lifecycle?.dispose();
         window.clearTimeout(timer);
         cancelAnimationFrame(frame);
         queueMicrotask(() => { active?.dispose(); container.remove(); });
@@ -160,12 +166,12 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     };
   }, [attempt, kind]);
 
-  // Built once per session: availability depends on which commands the mounted editor registered.
+  // Built per session and again at each lifecycle stage: availability depends on which commands are registered by then.
   const view = useMemo(() => loaded && {
     menus: loaded.product.menus(loaded.session),
     tools: loaded.product.toolbar(loaded.session),
     actions: loaded.product.actions?.(loaded.session) ?? [],
-  }, [loaded]);
+  }, [loaded, stage]);
 
   function handleError(error: unknown) {
     setActionError(error instanceof Error ? error.message : String(error));
@@ -210,6 +216,11 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
     setLocale,
     zoom: (ratio) => { setZoom(ratio); return loaded?.session.zoom(ratio); },
+    saveAs: (content, extension) => download(content, `${file.name}.${extension}`),
+    watermark: async (text) => {
+      loaded?.session.watermark?.(text);
+      await updateFile(file.id, { watermark: text });
+    },
   };
   const context: EditorContext | undefined = loaded && {
     session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), app,

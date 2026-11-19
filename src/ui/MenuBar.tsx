@@ -37,7 +37,7 @@ function Menu<C>({ entries, context, run, close, nested, autoFocus }: {
   return <div className="ow-menu" role="menu" ref={ref} onKeyDown={onKeyDown}>
     {entries.map((entry, index) => {
       if (entry === "separator") return <div key={`separator-${index}`} className="ow-menu-separator" role="separator"/>;
-      const available = isAvailable(entry);
+      const available = isAvailable(entry, context);
       const checked = entry.checked?.(context);
       const submenu = entry.children;
       const open = child?.id === entry.id;
@@ -47,10 +47,11 @@ function Menu<C>({ entries, context, run, close, nested, autoFocus }: {
         <button type="button" className="ow-menu-item" tabIndex={-1} data-entry={entry.id}
           role={entry.checked ? "menuitemcheckbox" : "menuitem"} aria-checked={entry.checked ? Boolean(checked) : undefined}
           aria-disabled={!available || undefined} aria-haspopup={submenu ? "menu" : undefined} aria-expanded={submenu ? open : undefined}
-          title={available ? undefined : reasonText(entry, locale)}
+          title={available ? undefined : reasonText(entry, locale, context)}
           onClick={(event) => {
             if (!available) return;
-            if (submenu) setChild(open ? undefined : { id: entry.id, keyboard: event.detail === 0 });
+            // As in the Google editors, clicking an entry with a submenu opens it and never closes one opened by hovering.
+            if (submenu) setChild({ id: entry.id, keyboard: event.detail === 0 });
             else { close("all"); run(() => entry.run!(context)); }
           }}
           onKeyDown={(event) => {
@@ -61,7 +62,7 @@ function Menu<C>({ entries, context, run, close, nested, autoFocus }: {
             }
           }}>
           <span className="ow-menu-mark">{checked ? <Check size={16}/> : Icon ? <Icon size={16}/> : null}</span>
-          <span className="ow-menu-label">{translate(entry.label, locale)}</span>
+          <span className="ow-menu-label">{translate(entry.labelFor?.(context) ?? entry.label, locale)}</span>
           {entry.shortcut && <kbd>{shortcutText(entry.shortcut)}</kbd>}
           {submenu && <ChevronRight size={16} className="ow-menu-arrow" aria-hidden/>}
         </button>

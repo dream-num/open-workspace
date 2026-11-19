@@ -8,13 +8,16 @@ import { translate, type Locale } from "../i18n";
  * - `files`: the action lives in the file list for now.
  * - `planned`: the SDK supports it and this application has not wired it up yet.
  * - `unsupported`: the installed SDK has no public command or Facade method for it.
+ * - `pages`, `pageless`: the SDK offers it only in the other document format.
  */
-export type UnavailableReason = "plugin" | "server" | "files" | "planned" | "unsupported";
+export type UnavailableReason = "plugin" | "server" | "files" | "planned" | "unsupported" | "pages" | "pageless";
 
 export interface MenuAction<C> {
   id: string;
   /** English source text; translated when rendered. */
   label: string;
+  /** For entries whose wording follows the state, such as "Create a filter" and "Remove filter". Returns English source text. */
+  labelFor?: (context: C) => string;
   /** Display form such as "Mod+Shift+H". The editor SDK owns the actual editing shortcuts. */
   shortcut?: string;
   icon?: LucideIcon;
@@ -22,6 +25,8 @@ export interface MenuAction<C> {
   run?: (context: C) => unknown;
   checked?: (context: C) => boolean;
   reason?: UnavailableReason;
+  /** Returns a reason while the current state rules the action out, for example a page feature in a pageless document. */
+  blocked?: (context: C) => UnavailableReason | false | undefined;
   children?: MenuEntry<C>[];
 }
 
@@ -33,9 +38,9 @@ export interface MenuGroup<C> {
   entries: MenuEntry<C>[];
 }
 
-export function isAvailable<C>(entry: MenuAction<C>): boolean {
-  if (entry.children) return entry.children.some((child) => child !== "separator" && isAvailable(child));
-  return Boolean(entry.run);
+export function isAvailable<C>(entry: MenuAction<C>, context: C): boolean {
+  if (entry.children) return entry.children.some((child) => child !== "separator" && isAvailable(child, context));
+  return Boolean(entry.run) && !entry.blocked?.(context);
 }
 
 const reasons: Record<UnavailableReason, string> = {
@@ -44,10 +49,12 @@ const reasons: Record<UnavailableReason, string> = {
   files: "Available from the file list",
   planned: "Planned for a later step",
   unsupported: "Not supported by the Univer SDK yet",
+  pages: "Available when the document has pages",
+  pageless: "Available in pageless format",
 };
 
-export function reasonText<C>(entry: MenuAction<C>, locale: Locale) {
-  return translate(reasons[entry.reason ?? "unsupported"], locale);
+export function reasonText<C>(entry: MenuAction<C>, locale: Locale, context: C) {
+  return translate(reasons[(entry.run && entry.blocked?.(context)) || entry.reason || "unsupported"], locale);
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);

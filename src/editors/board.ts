@@ -1,10 +1,13 @@
 import { getBoardsEmptySnapshot, UniverBoardsPlugin } from "@univerjs-pro/boards";
 import { UniverBoardsChartPlugin } from "@univerjs-pro/boards-chart";
 import { UniverBoardsChartUIPlugin } from "@univerjs-pro/boards-chart-ui";
+import { UniverBoardsLatexUIPlugin } from "@univerjs-pro/boards-latex-ui";
 import { UniverBoardsMindPlugin } from "@univerjs-pro/boards-mind";
 import { UniverBoardsMindUIPlugin } from "@univerjs-pro/boards-mind-ui";
 import { UniverBoardsTablePlugin } from "@univerjs-pro/boards-table";
+import { UniverBoardsPrintPlugin } from "@univerjs-pro/boards-print";
 import { UniverBoardsTableUIPlugin } from "@univerjs-pro/boards-table-ui";
+import { UniverBoardsThreadCommentUIPlugin } from "@univerjs-pro/boards-thread-comment-ui";
 import { UniverBoardsUIPlugin } from "@univerjs-pro/boards-ui";
 import { UniverDocsLatexPlugin } from "@univerjs-pro/docs-latex";
 import { UniverDocsLatexUIPlugin } from "@univerjs-pro/docs-latex-ui";
@@ -23,6 +26,9 @@ import "@univerjs-pro/boards-ui/lib/index.css";
 import "@univerjs-pro/boards-chart-ui/lib/index.css";
 import "@univerjs-pro/boards-mind-ui/lib/index.css";
 import "@univerjs-pro/boards-table-ui/lib/index.css";
+import "@univerjs/thread-comment-ui/lib/index.css";
+import "@univerjs-pro/boards-thread-comment-ui/lib/index.css";
+import "@univerjs-pro/boards-print/lib/index.css";
 import "@univerjs-pro/boards/facade";
 import "@univerjs-pro/boards-chart/facade";
 import "@univerjs-pro/boards-mind/facade";
@@ -33,7 +39,7 @@ import "@univerjs-pro/engine-chart/facade";
 import { commandBridge } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
-import { fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
+import { commandEntry, commandRun, fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
 import type { MenuGroup } from "../ui/menu";
 
 const localePacks = {
@@ -44,6 +50,8 @@ const localePacks = {
     import("@univerjs-pro/boards-mind-ui/locale/en-US"), import("@univerjs-pro/boards-table-ui/locale/en-US"),
     import("@univerjs-pro/chart-ui/locale/en-US"), import("@univerjs-pro/docs-latex-ui/locale/en-US"),
     import("@univerjs-pro/engine-chart/locale/en-US"), import("@univerjs-pro/ink-ui/locale/en-US"),
+    import("@univerjs/thread-comment-ui/locale/en-US"), import("@univerjs-pro/boards-thread-comment-ui/locale/en-US"),
+    import("@univerjs-pro/boards-print/locale/en-US"),
   ]),
   "zh-CN": () => Promise.all([
     import("@univerjs/design/locale/zh-CN"), import("@univerjs/ui/locale/zh-CN"), import("@univerjs/docs-ui/locale/zh-CN"),
@@ -52,10 +60,15 @@ const localePacks = {
     import("@univerjs-pro/boards-mind-ui/locale/zh-CN"), import("@univerjs-pro/boards-table-ui/locale/zh-CN"),
     import("@univerjs-pro/chart-ui/locale/zh-CN"), import("@univerjs-pro/docs-latex-ui/locale/zh-CN"),
     import("@univerjs-pro/engine-chart/locale/zh-CN"), import("@univerjs-pro/ink-ui/locale/zh-CN"),
+    import("@univerjs/thread-comment-ui/locale/zh-CN"), import("@univerjs-pro/boards-thread-comment-ui/locale/zh-CN"),
+    import("@univerjs-pro/boards-print/locale/zh-CN"),
   ]),
 };
 
-export type BoardSession = EditorSession;
+export interface BoardSession extends EditorSession {
+  /** Opens the SDK's chart dialog for the active page. */
+  insertChart: () => unknown;
+}
 
 export const mount: MountEditor<BoardSession> = async (container, file, data, { locale }) => {
   const { univer, newAPI } = await createProUniver(locale, localePacks[locale]());
@@ -68,6 +81,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
     univer.registerPlugin(UniverBoardsUIPlugin);
     univer.registerPlugin(UniverDocsLatexPlugin);
     univer.registerPlugin(UniverDocsLatexUIPlugin);
+    univer.registerPlugin(UniverBoardsLatexUIPlugin);
     univer.registerPlugin(UniverInkPlugin);
     univer.registerPlugin(UniverInkUIPlugin);
     univer.registerPlugin(UniverBoardsChartPlugin);
@@ -76,6 +90,8 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
     univer.registerPlugin(UniverBoardsMindUIPlugin);
     univer.registerPlugin(UniverBoardsTablePlugin);
     univer.registerPlugin(UniverBoardsTableUIPlugin);
+    univer.registerPlugin(UniverBoardsThreadCommentUIPlugin);
+    univer.registerPlugin(UniverBoardsPrintPlugin);
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
@@ -85,6 +101,10 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
       save: () => board.save(), dispose: () => univer.dispose(),
       preview: () => `${Object.keys(board.getElements()).length}`,
       zoom: () => undefined,
+      insertChart: () => {
+        const { activePageId, pageOrder } = board.getData();
+        return api.executeCommand(commands.chart, { unitId: file.id, subUnitId: activePageId ?? pageOrder[0], left: 160, top: 120 });
+      },
     };
   } catch (error) {
     univer.dispose();
@@ -94,12 +114,46 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
 
 type Context = EditorContext<BoardSession>;
 
-export function menus(): MenuGroup<Context>[] {
+// Commands of the Board plugins, by ID.
+const commands = {
+  print: "boards-print.operation.print",
+  exportImage: "boards-print.operation.export-image",
+  cut: "board.operation.cut-selection",
+  copy: "board.operation.copy-selection",
+  deleteSelection: "board.operation.delete-selection",
+  chart: "board.operation.insert.open-chart-dialog",
+  comment: "board.operation.start-comment-placement",
+  commentPanel: "board.operation.open-comment-panel",
+} as const;
+
+export function menus(session: BoardSession): MenuGroup<Context>[] {
+  const command = (id: string, label: string, target: string, shortcut?: string) => commandEntry(session, id, label, target, { shortcut });
   return [
-    fileMenu<BoardSession>(),
-    { id: "edit", label: "Edit", entries: undoRedo<BoardSession>() },
-    { id: "view", label: "View", entries: [fullScreen<BoardSession>()] },
-    helpMenu<BoardSession>(),
+    fileMenu<BoardSession>({
+      downloads: [
+        commandEntry(session, "file.download.png", "PNG image (.png)", commands.exportImage, { params: { format: "png" } }),
+        commandEntry(session, "file.download.jpeg", "JPEG image (.jpeg)", commands.exportImage, { params: { format: "jpeg" } }),
+      ],
+      print: commandRun(session, commands.print),
+    }),
+    { id: "edit", label: "Edit", entries: [
+      ...undoRedo<BoardSession>(),
+      "separator",
+      command("edit.cut", "Cut", commands.cut, "Mod+X"),
+      command("edit.copy", "Copy", commands.copy, "Mod+C"),
+      command("edit.delete", "Delete", commands.deleteSelection),
+    ] },
+    { id: "view", label: "View", entries: [
+      command("view.comments", "Comments", commands.commentPanel),
+      "separator",
+      fullScreen<BoardSession>(),
+    ] },
+    { id: "insert", label: "Insert", entries: [
+      { id: "insert.chart", label: "Chart", reason: "plugin",
+        run: session.commands.has(commands.chart) ? ({ session }) => session.insertChart() : undefined },
+      command("insert.comment", "Comment", commands.comment, "Mod+Alt+M"),
+    ] },
+    helpMenu(session),
   ];
 }
 

@@ -1,15 +1,23 @@
-import { Baseline, Bold, ImagePlus, Italic, Play, Plus, Square, Type, Underline } from "lucide-react";
+import {
+  Baseline, Bold, ChartColumn, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Square, Table, Type, Underline,
+} from "lucide-react";
+import { SLIDE_THEME_PRESETS } from "@univerjs-pro/slides";
 import { SlideCopySelectionOperation, SlideCutSelectionOperation } from "@univerjs-pro/slides-ui";
+import { BulletListCommand, CheckListCommand, OrderListCommand } from "@univerjs/docs-ui";
 import { PasteCommand } from "@univerjs/ui";
 import type { MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
 import type { EditorContext } from "./session";
-import { commandEntry, fileMenu, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo, zoomMenu, zoomTool } from "./shared";
-import { SlidePageLayoutTypeEnum, type PageEdge, type ShapeKind, type SlideSession, type TextFormat } from "./slide";
+import { shapes } from "./shapes";
+import {
+  commandEntry, commandRun, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, pickImage, sizeOptions, unavailable, undoRedo,
+  watermarkMenu, zoomMenu, zoomTool, type CommandRef,
+} from "./shared";
+import { SlidePageLayoutTypeEnum, type PageEdge, type SlideSession, type TextFormat } from "./slide";
 
 // The menu structure, order and shortcuts follow Google Slides as captured on 2026-11-19.
-// docs/menus/slides.md records the decision for every entry. `planned` entries have SDK support
-// that still needs a selection-aware bridge before they can act on the selected element.
+// docs/menus/slides.md records the decision for every entry.
+// Commands of feature plugins are referenced by ID: several packages do not export them.
 
 type Context = EditorContext<SlideSession>;
 
@@ -23,24 +31,36 @@ const layouts = [
   { layout: SlidePageLayoutTypeEnum.PictureWithCaption, label: "Picture with caption" },
   { layout: SlidePageLayoutTypeEnum.Blank, label: "Blank" },
 ];
-const shapes: { kind: ShapeKind; label: string }[] = [
-  { kind: "Rect", label: "Rectangle" }, { kind: "RoundRect", label: "Rounded rectangle" }, { kind: "Ellipse", label: "Ellipse" },
-  { kind: "Triangle", label: "Triangle" }, { kind: "Diamond", label: "Diamond" }, { kind: "RightArrow", label: "Right arrow" },
-  { kind: "Star5", label: "Star" },
-];
 const backgrounds = [
   { value: "#ffffff", label: "White" }, { value: "#f1f3f4", label: "Light gray" }, { value: "#e0ece6", label: "Sage" },
   { value: "#f8e5da", label: "Clay" }, { value: "#eae0f5", label: "Lavender" },
 ];
+const edges: { edge: PageEdge; label: string }[] = [
+  { edge: "left", label: "Left" }, { edge: "center", label: "Center" }, { edge: "right", label: "Right" },
+  { edge: "top", label: "Top" }, { edge: "middle", label: "Middle" }, { edge: "bottom", label: "Bottom" },
+];
+
+// Commands of the feature plugins, by ID. Those marked "slide" take the active slide as their target.
+const commands = {
+  print: "slide.operation.print-open",
+  ruler: "slide.operation.contextmenu.toggle-ruler",
+  speakerNotes: "slide.operation.contextmenu.open-speaker-notes-dialog",
+  objects: "slide.operation.contextmenu.open-object-list-panel",
+  formatOptions: "slide.operation.contextmenu.open-shape-panel",
+  background: "slide.operation.contextmenu.open-background-panel",
+  transition: "slide.operation.contextmenu.open-transition-panel",
+  commentPanel: "slide.operation.open-comment-panel",
+  comment: "slide.operation.start-comment-placement",
+  chart: "slide.operation.insert.open-chart-dialog",
+  link: "shape-text.operation.show-hyper-link-edit-popup",
+  paintFormat: "ui.operation.activate-format-painter",
+} as const;
+
 // Text toggles read the format of the selected text when they run; `context.format` is only for display.
 const toggle = (key: "bold" | "italic" | "underline" | "strikethrough") => ({ session }: Context) =>
   session.formatText({ [key]: !session.selectionFormat?.()[key] } as TextFormat);
 const formatText = (style: TextFormat) => ({ session }: Context) => session.formatText(style);
 const alignOnPage = (edge: PageEdge) => ({ session }: Context) => session.alignOnPage(edge);
-const edges: { edge: PageEdge; label: string }[] = [
-  { edge: "left", label: "Left" }, { edge: "center", label: "Center" }, { edge: "right", label: "Right" },
-  { edge: "top", label: "Top" }, { edge: "middle", label: "Middle" }, { edge: "bottom", label: "Bottom" },
-];
 
 const insertImage = async ({ session }: Context) => {
   const source = await pickImage();
@@ -48,14 +68,17 @@ const insertImage = async ({ session }: Context) => {
 };
 
 export function menus(session: SlideSession): MenuGroup<Context>[] {
-  const command = (id: string, label: string, target: { id: string }, extra?: Parameters<typeof commandEntry<SlideSession>>[4]) =>
+  const command = (id: string, label: string, target: CommandRef, extra?: Parameters<typeof commandEntry<SlideSession>>[4]) =>
     commandEntry(session, id, label, target, extra);
 
   return [
-    fileMenu<SlideSession>([
-      unavailable("file.download.pptx", "Microsoft PowerPoint (.pptx)", "server"),
-      unavailable("file.download.pdf", "PDF (.pdf)", "server"),
-    ]),
+    fileMenu<SlideSession>({
+      downloads: [
+        unavailable("file.download.pptx", "Microsoft PowerPoint (.pptx)", "server"),
+        unavailable("file.download.pdf", "PDF (.pdf)", "server"),
+      ],
+      print: commandRun(session, commands.print, { unitId: session.api.getActivePresentation()?.getId() }),
+    }),
     { id: "edit", label: "Edit", entries: [
       ...undoRedo<SlideSession>(),
       "separator",
@@ -74,35 +97,41 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       unavailable("view.mode", "Mode", "unsupported"),
       "separator",
       { id: "view.slideshow", label: "Slideshow", shortcut: "Mod+Enter", run: ({ session }) => session.present() },
-      unavailable("view.motion", "Motion", "unsupported"),
-      unavailable("view.comments", "Comments", "server"),
+      // The SDK opens the audience view in a second window served by the host application; that route is not built yet.
+      unavailable("view.presenter", "Presenter view", "planned"),
+      command("view.motion", "Motion", commands.transition, { shortcut: "Mod+Alt+Shift+B" }),
+      command("view.comments", "Comments", commands.commentPanel),
       "separator",
       unavailable("view.grid", "Grid view", "unsupported", "Mod+Alt+1"),
-      unavailable("view.ruler", "Show ruler", "unsupported"),
+      command("view.ruler", "Show ruler", commands.ruler),
       unavailable("view.guides", "Guides", "unsupported"),
       "separator",
-      unavailable("view.notes", "Show speaker notes", "planned"),
+      command("view.notes", "Show speaker notes", commands.speakerNotes),
       unavailable("view.filmstrip", "Show filmstrip", "unsupported"),
+      // Univer's list of the objects on the slide; Google has no counterpart.
+      command("view.objects", "Objects on this slide", commands.objects),
       "separator",
+      watermarkMenu(session),
       zoomMenu<SlideSession>(),
       fullScreen<SlideSession>(),
     ] },
     { id: "insert", label: "Insert", entries: [
       { id: "insert.image", label: "Image", run: insertImage },
       { id: "insert.text", label: "Text box", run: ({ session }) => session.addText() },
-      { id: "insert.shape", label: "Shape", children: shapes.map(({ kind, label }) => (
-        { id: `insert.shape.${kind}`, label, run: ({ session }) => session.addShape(kind) })) },
+      { id: "insert.shape", label: "Shape", children: shapes.map(({ type, label }) => (
+        { id: `insert.shape.${type}`, label, run: ({ session }) => session.addShape(type) })) },
       unavailable("insert.diagram", "Diagram", "planned"),
-      unavailable("insert.table", "Table", "plugin"),
-      unavailable("insert.chart", "Chart", "plugin"),
-      unavailable("insert.line", "Line", "planned"),
+      { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) => (
+        { id: `insert.table.${size}`, label: `${size} × ${size}`, run: ({ session }: Context) => session.addTable(size, size) })) },
+      command("insert.chart", "Chart", commands.chart),
       unavailable("insert.word-art", "Word art", "unsupported"),
       "separator",
       unavailable("insert.video", "Video", "unsupported"),
       unavailable("insert.audio", "Audio", "unsupported"),
       "separator",
-      unavailable("insert.link", "Link", "unsupported", "Mod+K"),
-      unavailable("insert.comment", "Comment", "server", "Mod+Alt+M"),
+      // Links apply to the text selected inside a shape.
+      command("insert.link", "Link", commands.link, { shortcut: "Mod+K" }),
+      command("insert.comment", "Comment", commands.comment, { shortcut: "Mod+Alt+M" }),
       "separator",
       { id: "insert.slide", label: "New slide", shortcut: "Ctrl+M", run: ({ session }) => session.addSlide() },
       unavailable("insert.slide-numbers", "Slide numbers", "unsupported"),
@@ -126,14 +155,19 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
         { id: "format.align.middle", label: "Middle", run: formatText({ valign: "middle" }) },
         { id: "format.align.bottom", label: "Bottom", run: formatText({ valign: "bottom" }) },
       ] },
-      unavailable("format.spacing", "Line & paragraph spacing", "planned"),
-      unavailable("format.lists", "Bullets & numbering", "planned"),
+      unavailable("format.spacing", "Line & paragraph spacing", "unsupported"),
+      // List commands act on the text being edited inside a shape.
+      { id: "format.lists", label: "Bullets & numbering", children: [
+        command("format.lists.ordered", "Numbered list", OrderListCommand, { shortcut: "Mod+Shift+7" }),
+        command("format.lists.bullet", "Bulleted list", BulletListCommand, { shortcut: "Mod+Shift+8" }),
+        command("format.lists.check", "Checklist", CheckListCommand, { shortcut: "Mod+Shift+9" }),
+      ] },
       "separator",
-      unavailable("format.table", "Table", "plugin"),
+      unavailable("format.table", "Table", "unsupported"),
       unavailable("format.image", "Image", "planned"),
-      unavailable("format.borders", "Borders & lines", "planned"),
+      unavailable("format.borders", "Borders & lines", "unsupported"),
       "separator",
-      unavailable("format.options", "Format options", "planned"),
+      command("format.options", "Format options", commands.formatOptions),
       unavailable("format.clear", "Clear formatting", "unsupported", "Mod+\\"),
     ] },
     { id: "slide", label: "Slide", entries: [
@@ -142,7 +176,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       { id: "slide.create", label: "Create a slide", children: layouts.map(({ layout, label }) => (
         { id: `slide.create.${layout}`, label, run: ({ session }) => session.addSlide(layout) })) },
       "separator",
-      unavailable("slide.duplicate", "Duplicate slide", "planned"),
+      { id: "slide.duplicate", label: "Duplicate slide", run: ({ session }) => session.duplicateSlide() },
       { id: "slide.delete", label: "Delete slide", run: ({ session }) => session.deleteSlide() },
       unavailable("slide.skip", "Skip slide", "unsupported"),
       { id: "slide.move", label: "Move slide", children: [
@@ -152,26 +186,36 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
         { id: "slide.move.end", label: "Move slide to end", shortcut: "Mod+Shift+ArrowDown", run: ({ session }) => session.moveSlide("end") },
       ] },
       "separator",
-      { id: "slide.background", label: "Change background", children: backgrounds.map(({ value, label }) => (
-        { id: `slide.background.${value}`, label, run: ({ session }) => session.setBackground(value) })) },
+      command("slide.background", "Change background", commands.background),
       unavailable("slide.layout", "Apply layout", "unsupported"),
-      unavailable("slide.transition", "Transition", "planned"),
+      command("slide.transition", "Transition", commands.transition),
       "separator",
-      unavailable("slide.theme", "Change theme", "unsupported"),
+      { id: "slide.theme", label: "Change theme", children: SLIDE_THEME_PRESETS.flatMap(({ id, name }) => id ? [
+        { id: `slide.theme.${id}`, label: name ?? id, run: ({ session }: Context) => session.setTheme(id) }] : []) },
     ] },
     { id: "arrange", label: "Arrange", entries: [
       { id: "arrange.order", label: "Order", children: [
         { id: "arrange.order.front", label: "Bring to front", shortcut: "Mod+Shift+ArrowUp", run: ({ session }) => session.reorder("front") },
+        { id: "arrange.order.forward", label: "Bring forward", shortcut: "Mod+ArrowUp", run: ({ session }) => session.reorder("forward") },
+        { id: "arrange.order.backward", label: "Send backward", shortcut: "Mod+ArrowDown", run: ({ session }) => session.reorder("backward") },
         { id: "arrange.order.back", label: "Send to back", shortcut: "Mod+Shift+ArrowDown", run: ({ session }) => session.reorder("back") },
       ] },
       { id: "arrange.align", label: "Align", children: edges.map(({ edge, label }) => (
         { id: `arrange.align.${edge}`, label, run: alignOnPage(edge) })) },
-      unavailable("arrange.distribute", "Distribute", "planned"),
+      { id: "arrange.distribute", label: "Distribute", children: [
+        { id: "arrange.distribute.horizontal", label: "Horizontally", run: ({ session }) => session.distribute("horizontal") },
+        { id: "arrange.distribute.vertical", label: "Vertically", run: ({ session }) => session.distribute("vertical") },
+      ] },
       { id: "arrange.center", label: "Center on page", children: [
         { id: "arrange.center.horizontal", label: "Horizontally", run: alignOnPage("center") },
         { id: "arrange.center.vertical", label: "Vertically", run: alignOnPage("middle") },
       ] },
-      unavailable("arrange.rotate", "Rotate", "planned"),
+      { id: "arrange.rotate", label: "Rotate", children: [
+        { id: "arrange.rotate.clockwise", label: "Rotate clockwise 90°", run: ({ session }) => session.rotate(90) },
+        { id: "arrange.rotate.counter", label: "Rotate counter-clockwise 90°", run: ({ session }) => session.rotate(-90) },
+        { id: "arrange.rotate.horizontal", label: "Flip horizontally", run: ({ session }) => session.flip("horizontal") },
+        { id: "arrange.rotate.vertical", label: "Flip vertically", run: ({ session }) => session.flip("vertical") },
+      ] },
       "separator",
       { id: "arrange.group", label: "Group", shortcut: "Mod+Alt+G", run: ({ session }) => session.group() },
       { id: "arrange.ungroup", label: "Ungroup", shortcut: "Mod+Alt+Shift+G", run: ({ session }) => session.ungroup() },
@@ -181,26 +225,42 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       unavailable("tools.notifications", "Notification settings", "server"),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
-    helpMenu<SlideSession>(),
+    helpMenu(session),
   ];
 }
 
-export function toolbar(): ToolEntry<Context>[] {
+// The order follows the Google Slides toolbar.
+export function toolbar(session: SlideSession): ToolEntry<Context>[] {
+  const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
   return [
     { type: "button", id: "tool.slide", label: "New slide", icon: Plus, showLabel: true, run: ({ session }) => session.addSlide() },
     "separator",
     ...historyTools<SlideSession>(),
+    { type: "button", id: "tool.print", label: "Print", icon: Printer, run: run(commands.print, { unitId: session.api.getActivePresentation()?.getId() }) },
+    { type: "button", id: "tool.paint-format", label: "Paint format", icon: PaintRoller, run: run(commands.paintFormat) },
     "separator",
     zoomTool<SlideSession>(),
     "separator",
     { type: "button", id: "tool.text", label: "Text box", icon: Type, showLabel: true, run: ({ session }) => session.addText() },
     { type: "button", id: "tool.image", label: "Image", icon: ImagePlus, run: insertImage },
     { type: "button", id: "tool.shape", label: "Shape", icon: Square, showLabel: true, run: ({ session }) => session.addShape() },
+    { type: "menu", id: "tool.table", label: "Insert table", icon: Table, entries: [2, 3, 4, 5].map((size) => (
+      { id: `tool.table.${size}`, label: `${size} × ${size}`, run: ({ session }: Context) => session.addTable(size, size) })) },
+    { type: "button", id: "tool.chart", label: "Insert chart", icon: ChartColumn, run: run(commands.chart) },
+    "separator",
+    { type: "select", id: "tool.font", label: "Font family", placeholder: "Font", options: fontOptions,
+      value: ({ format }) => format.font, run: ({ session }, font) => session.formatText({ font }) },
+    { type: "select", id: "tool.size", label: "Font size", placeholder: "Size", options: sizeOptions,
+      value: ({ format }) => format.size === undefined ? undefined : String(format.size),
+      run: ({ session }, size) => session.formatText({ size: Number(size) }) },
     "separator",
     { type: "button", id: "tool.bold", label: "Bold", icon: Bold, active: ({ format }) => Boolean(format.bold), run: toggle("bold") },
     { type: "button", id: "tool.italic", label: "Italic", icon: Italic, active: ({ format }) => Boolean(format.italic), run: toggle("italic") },
     { type: "button", id: "tool.underline", label: "Underline", icon: Underline, active: ({ format }) => Boolean(format.underline), run: toggle("underline") },
     { type: "color", id: "tool.color", label: "Text color", icon: Baseline, run: ({ session }, color) => session.formatText({ color }) },
+    "separator",
+    { type: "button", id: "tool.link", label: "Insert link", icon: Link, run: run(commands.link) },
+    { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, run: run(commands.comment) },
     "separator",
     { type: "select", id: "tool.background", label: "Background", options: backgrounds,
       run: ({ session }, color) => session.setBackground(color) },

@@ -1,18 +1,12 @@
-import { HorizontalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
-import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import { HorizontalAlign, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
 import { createUniver } from "@univerjs/presets";
-import "@univerjs/preset-sheets-core/lib/index.css";
 import { templateById } from "../templates";
-import { commandBridge, univerLocale } from "./commands";
+import { commandBridge, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
+import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 
 export { menus, toolbar } from "./sheet.menus";
-
-const localePacks = {
-  "en-US": () => import("@univerjs/preset-sheets-core/locales/en-US"),
-  "zh-CN": () => import("@univerjs/preset-sheets-core/locales/zh-CN"),
-};
 
 type Workbook = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createWorkbook"]>;
 
@@ -22,11 +16,13 @@ export interface SheetSession extends EditorSession {
 
 export const mount: MountEditor<SheetSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
+  const packs = await sheetLocales[locale]();
   const { univer, univerAPI } = createUniver({
     theme: googleTheme,
     locale: type,
-    locales: { [type]: (await localePacks[locale]()).default },
-    presets: [UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true })],
+    locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
+    presets: sheetPresets(container),
+    plugins: sheetPlugins,
   });
 
   try {
@@ -45,6 +41,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
       preview: () => sheet.getRange("A1:E6").getDisplayValues()
         .map((row) => row.map((value) => value.replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t")).join("\n"),
       zoom: (ratio) => workbook.getActiveSheet().zoom(ratio),
+      watermark: watermarkControl(univerAPI),
       // Like Google Sheets, the toolbar reflects the active cell rather than scanning the whole selection.
       selectionFormat: () => {
         const style = workbook.getActiveRange()?.getCellStyleData();
@@ -54,6 +51,8 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
           font: style?.ff ?? undefined, size: style?.fs ?? undefined,
           align: style?.ht === HorizontalAlign.CENTER ? "center" : style?.ht === HorizontalAlign.RIGHT ? "right"
             : style?.ht === HorizontalAlign.LEFT ? "left" : undefined,
+          valign: style?.vt === VerticalAlign.TOP ? "top" : style?.vt === VerticalAlign.MIDDLE ? "middle"
+            : style?.vt === VerticalAlign.BOTTOM ? "bottom" : undefined,
           wrap: style?.tb === WrapStrategy.WRAP,
         };
       },

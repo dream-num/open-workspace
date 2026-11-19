@@ -1,28 +1,35 @@
 import { getBasesEmptySnapshot } from "@univerjs/core";
 import { UniverBasesPlugin } from "@univerjs-pro/bases";
 import { UniverBaseDashboardUIPlugin } from "@univerjs-pro/bases-dashboard-ui";
+import { UniverBasesThreadCommentUIPlugin } from "@univerjs-pro/bases-thread-comment-ui";
 import { UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
 import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
 import { UniverRPCMainThreadPlugin } from "@univerjs/rpc";
 import { UniverUIPlugin } from "@univerjs/ui";
+import { UniverWatermarkPlugin } from "@univerjs/watermark";
+import "@univerjs/thread-comment-ui/lib/index.css";
 import "@univerjs-pro/bases-ui/lib/index.css";
+import "@univerjs-pro/bases-thread-comment-ui/lib/index.css";
+import "@univerjs/watermark/facade";
 import "@univerjs-pro/bases/facade";
 import "@univerjs-pro/bases-dashboard/facade";
 import "@univerjs-pro/bases-ui/facade";
-import { commandBridge } from "./commands";
+import { commandBridge, watermarkControl } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
-import { fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
+import { commandEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import type { MenuGroup } from "../ui/menu";
 
 const localePacks = {
   "en-US": () => Promise.all([
     import("@univerjs/design/locale/en-US"), import("@univerjs/ui/locale/en-US"), import("@univerjs/engine-formula/locale/en-US"),
     import("@univerjs-pro/bases/locale/en-US"), import("@univerjs-pro/bases-ui/locale/en-US"), import("@univerjs-pro/bases-dashboard-ui/locale/en-US"),
+    import("@univerjs/thread-comment-ui/locale/en-US"), import("@univerjs-pro/bases-thread-comment-ui/locale/en-US"),
   ]),
   "zh-CN": () => Promise.all([
     import("@univerjs/design/locale/zh-CN"), import("@univerjs/ui/locale/zh-CN"), import("@univerjs/engine-formula/locale/zh-CN"),
     import("@univerjs-pro/bases/locale/zh-CN"), import("@univerjs-pro/bases-ui/locale/zh-CN"), import("@univerjs-pro/bases-dashboard-ui/locale/zh-CN"),
+    import("@univerjs/thread-comment-ui/locale/zh-CN"), import("@univerjs-pro/bases-thread-comment-ui/locale/zh-CN"),
   ]),
 };
 
@@ -40,6 +47,8 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, { l
     univer.registerPlugin(UniverBasesPlugin);
     univer.registerPlugin(UniverBasesUIPlugin, { workbench: { footer: false } });
     univer.registerPlugin(UniverBaseDashboardUIPlugin);
+    univer.registerPlugin(UniverBasesThreadCommentUIPlugin);
+    univer.registerPlugin(UniverWatermarkPlugin);
 
     const api = newAPI();
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
@@ -54,6 +63,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, { l
       },
       preview: () => base.getTables().map((table) => table.getName()).join("\n").slice(0, 300),
       zoom: () => undefined,
+      watermark: watermarkControl(api),
     };
   } catch (error) {
     univer.dispose();
@@ -63,12 +73,17 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, { l
 
 type Context = EditorContext<BaseSession>;
 
-export function menus(): MenuGroup<Context>[] {
+export function menus(session: BaseSession): MenuGroup<Context>[] {
   return [
     fileMenu<BaseSession>(),
     { id: "edit", label: "Edit", entries: undoRedo<BaseSession>() },
-    { id: "view", label: "View", entries: [fullScreen<BaseSession>()] },
-    helpMenu<BaseSession>(),
+    { id: "view", label: "View", entries: [
+      commandEntry(session, "view.comments", "Comments", "base.operation.open-comment-panel"),
+      watermarkMenu(session),
+      "separator",
+      fullScreen<BaseSession>(),
+    ] },
+    helpMenu(session),
   ];
 }
 

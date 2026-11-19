@@ -1,5 +1,5 @@
 import { Redo2, Undo2 } from "lucide-react";
-import { localeNames, locales } from "../i18n";
+import { localeNames, locales, translate } from "../i18n";
 import { kinds, officeKinds } from "../model";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
@@ -22,19 +22,39 @@ export function unavailable<C>(id: string, label: string, reason: UnavailableRea
   return { id, label, reason, shortcut };
 }
 
+/** A command by its exported object, or by its ID when the package does not export it. */
+export type CommandRef = { id: string } | string;
+const commandId = (command: CommandRef) => typeof command === "string" ? command : command.id;
+
 /** An entry backed by an SDK command. It is available only when that command is registered. */
 export function commandEntry<S extends EditorSession>(
-  session: S, id: string, label: string, command: { id: string },
+  session: S, id: string, label: string, command: CommandRef,
   extra: Partial<MenuAction<Context<S>>> & { params?: object } = {},
 ): MenuAction<Context<S>> {
   const { params, ...rest } = extra;
+  const target = commandId(command);
   return {
     id, label, reason: "plugin", ...rest,
-    run: session.commands.has(command.id) ? () => session.commands.execute(command.id, params) : undefined,
+    run: session.commands.has(target) ? () => session.commands.execute(target, params) : undefined,
   };
 }
 
-export function fileMenu<S extends EditorSession>(downloads: MenuEntry<Context<S>>[] = []): MenuGroup<Context<S>> {
+/** A toolbar action backed by an SDK command; absent (and so disabled) when the command is not registered. */
+export function commandRun<S extends EditorSession>(session: S, command: CommandRef, params?: object) {
+  const target = commandId(command);
+  return session.commands.has(target) ? () => session.commands.execute(target, params) : undefined;
+}
+
+export interface FileMenuOptions<S extends EditorSession> {
+  /** Download formats listed after the Univer snapshot. */
+  downloads?: MenuEntry<Context<S>>[];
+  /** Product entries placed above Print, such as page setup. */
+  extras?: MenuEntry<Context<S>>[];
+  /** Opens the product's print dialog. Absent when the product has no print plugin. */
+  print?: MenuAction<Context<S>>["run"];
+}
+
+export function fileMenu<S extends EditorSession>({ downloads = [], extras = [], print }: FileMenuOptions<S> = {}): MenuGroup<Context<S>> {
   return {
     id: "file", label: "File", entries: [
       { id: "file.new", label: "New", children: officeKinds.map((kind) => (
@@ -60,9 +80,34 @@ export function fileMenu<S extends EditorSession>(downloads: MenuEntry<Context<S
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),
       })) },
       "separator",
-      unavailable("file.print", "Print", "plugin", "Mod+P"),
+      ...extras,
+      { id: "file.print", label: "Print", shortcut: "Mod+P", reason: "unsupported", run: print },
     ],
   };
+}
+
+/** "Find and replace", shared by every product that registers the find-replace plugin. */
+export function findReplace<S extends EditorSession>(session: S): MenuAction<Context<S>> {
+  return commandEntry(session, "edit.find", "Find and replace", "ui.operation.open-replace-dialog", { shortcut: "Mod+Shift+H" });
+}
+
+const watermarks = ["Confidential", "Draft", "Do not copy"];
+
+/** A display watermark over the canvas, kept per file. Products without the watermark plugin leave the entry disabled. */
+export function watermarkMenu<S extends EditorSession>(session: S): MenuAction<Context<S>> {
+  const available = Boolean(session.watermark);
+  return { id: "view.watermark", label: "Watermark", reason: "unsupported", children: [
+    // The watermark shows the text in the language it was chosen in.
+    ...watermarks.map((text): MenuAction<Context<S>> => ({
+      id: `view.watermark.${text}`, label: text, checked: ({ file, locale }) => file.watermark === translate(text, locale),
+      run: available ? ({ app, locale }) => app.watermark(translate(text, locale)) : undefined,
+    })),
+    { id: "view.watermark.name", label: "File name", checked: ({ file }) => file.watermark === file.name,
+      run: available ? ({ app, file }) => app.watermark(file.name) : undefined },
+    "separator",
+    { id: "view.watermark.none", label: "No watermark", checked: ({ file }) => !file.watermark,
+      run: available ? ({ app }) => app.watermark(undefined) : undefined },
+  ] };
 }
 
 export function undoRedo<S extends EditorSession>(): MenuEntry<Context<S>>[] {
@@ -83,10 +128,11 @@ export function fullScreen<S extends EditorSession>(): MenuAction<Context<S>> {
   return { id: "view.fullscreen", label: "Full screen", run: ({ app }) => app.fullScreen() };
 }
 
-export function helpMenu<S extends EditorSession>(): MenuGroup<Context<S>> {
+export function helpMenu<S extends EditorSession>(session: S): MenuGroup<Context<S>> {
   return { id: "help", label: "Help", entries: [
     { id: "help.docs", label: "Univer documentation", run: () => window.open("https://docs.univer.ai", "_blank", "noopener") },
-    unavailable("help.shortcuts", "Keyboard shortcuts", "unsupported", "Mod+/"),
+    commandEntry(session, "help.shortcuts", "Keyboard shortcuts", "base-ui.operation.toggle-shortcut-panel",
+      { shortcut: "Mod+/", reason: "unsupported" }),
   ] };
 }
 

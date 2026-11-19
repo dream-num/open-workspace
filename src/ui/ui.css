@@ -71,3 +71,5 @@
 .ow-swatch { width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 50%; }
 .ow-swatch[aria-label="#ffffff"] { border-color: #dadce0; }
 .ow-swatch:hover { box-shadow: 0 0 0 2px rgb(31 31 31 / 25%); }
+.ow-popover-custom { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 6px; padding: 0 8px; font-size: 12px; font-weight: 500; letter-spacing: .8px; color: var(--g-ink-variant); text-transform: uppercase; border-top: 1px solid var(--g-line); cursor: pointer; }
+.ow-popover-custom input { width: 28px; height: 20px; padding: 0; background: none; border: 0; cursor: pointer; }

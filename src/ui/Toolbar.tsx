@@ -116,6 +116,13 @@ export function Toolbar<C>({ entries, context, run, label }: {
         {palette.flat().map((color) => <button key={color} type="button" className="ow-swatch" title={color} aria-label={color}
           style={{ background: color }} onClick={() => choose(() => opened.run(context, color))}/>)}
       </div>
+      {/* As in the Google editors, any other color comes from the system picker. It reports once, when the picker closes. */}
+      <label className="ow-popover-custom">
+        {t("Custom")}
+        <input type="color" aria-label={t("Custom")} ref={(input) => {
+          if (input) input.onchange = () => choose(() => opened.run(context, input.value));
+        }}/>
+      </label>
     </div>}
     {open && opened?.type === "menu" && <div className="ow-popover ow-popover-menu" role="menu" aria-label={t(opened.label)}
       style={{ left: open.left, top: open.top }} onMouseDown={(event) => event.preventDefault()}>

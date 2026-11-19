@@ -1,33 +1,42 @@
-import { NamedStyleType, type IDocumentData } from "@univerjs/core";
+import {
+  DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+} from "@univerjs/core";
 import { SetDocZoomRatioCommand } from "@univerjs/docs-ui";
-import { UniverDocsCorePreset } from "@univerjs/preset-docs-core";
 import { createUniver } from "@univerjs/presets";
-import "@univerjs/preset-docs-core/lib/index.css";
 import { templateById } from "../templates";
-import { commandBridge, univerLocale } from "./commands";
+import { commandBridge, univerLocale, watermarkControl } from "./commands";
+import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 
 export { menus, toolbar } from "./doc.menus";
 
-const localePacks = {
-  "en-US": () => import("@univerjs/preset-docs-core/locales/en-US"),
-  "zh-CN": () => import("@univerjs/preset-docs-core/locales/zh-CN"),
-};
+type Document = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createDocument"]>;
 
-export type DocSession = EditorSession;
+export interface DocSession extends EditorSession {
+  document: Document;
+  /** Whether the document flows without page boundaries. Page features such as footnotes and breaks need pages. */
+  pageless: () => boolean;
+}
 
 export const mount: MountEditor<DocSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
+  const packs = await docLocales[locale]();
   const { univer, univerAPI } = createUniver({
     theme: googleTheme,
     locale: type,
-    locales: { [type]: (await localePacks[locale]()).default },
-    presets: [UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false })],
+    locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
+    presets: docPresets(container),
+    plugins: docPlugins,
   });
 
   try {
-    const document = univerAPI.createDocument({ ...data as IDocumentData | undefined, id: file.id, title: file.name });
+    // New documents start with pages, like Google Docs; the SDK's own default is the pageless format.
+    const document = univerAPI.createDocument({
+      ...(data as IDocumentData | undefined ?? getDocsEmptySnapshot(file.id, type, file.name, DocumentFlavor.TRADITIONAL)),
+      id: file.id, title: file.name,
+    });
+    const model = univer.__getInjector().get(IUniverInstanceService).getUnit<DocumentDataModel>(file.id);
     if (!data) {
       const [title, ...lines] = templateById(file.templateId)?.lines ?? [];
       if (title) {
@@ -38,11 +47,13 @@ export const mount: MountEditor<DocSession> = async (container, file, data, { lo
     }
 
     return {
-      api: univerAPI, commands: commandBridge(univer),
+      api: univerAPI, document, commands: commandBridge(univer),
       save: () => document.save(), dispose: () => univer.dispose(),
       preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").split("\n")
         .map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n"),
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
+      watermark: watermarkControl(univerAPI),
+      pageless: () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL,
     };
   } catch (error) {
     univer.dispose();

@@ -58,7 +58,7 @@ export async function createFile(kind: Kind, parentId: string | null, options: {
 }
 
 export async function updateFile(id: string, patch: Partial<Pick<WorkspaceFile,
-  "name" | "parentId" | "starred" | "openedAt" | "trashedAt">>) {
+  "name" | "parentId" | "starred" | "openedAt" | "trashedAt" | "watermark">>) {
   const tx = (await database).transaction("files", "readwrite");
   const files = await tx.store.getAll();
   const file = files.find((candidate) => candidate.id === id);

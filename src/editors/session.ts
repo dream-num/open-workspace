@@ -13,6 +13,7 @@ export interface SelectionFormat {
   font?: string;
   size?: number;
   align?: "left" | "center" | "right";
+  valign?: "top" | "middle" | "bottom";
   wrap?: boolean;
 }
 
@@ -34,6 +35,8 @@ export interface EditorSession {
   zoom: (ratio: number) => unknown;
   /** Absent when the product cannot report the selection's format yet. */
   selectionFormat?: () => SelectionFormat;
+  /** Shows a text watermark over the canvas, or removes it. Absent without the watermark plugin. */
+  watermark?: (text: string | undefined) => unknown;
 }
 
 export interface MountOptions {
@@ -54,6 +57,10 @@ export interface AppActions {
   fullScreen(): unknown;
   setLocale(locale: Locale): void;
   zoom(ratio: number): unknown;
+  /** Downloads generated content, named after the file. */
+  saveAs(content: Blob, extension: string): unknown;
+  /** Sets or clears the file's watermark and remembers it with the file. */
+  watermark(text: string | undefined): unknown;
 }
 
 /** Passed to every menu and toolbar entry when it runs or reports its state. */

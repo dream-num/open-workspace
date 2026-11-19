@@ -1,5 +1,8 @@
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, Italic, List, ListChecks, ListOrdered, Strikethrough, Underline } from "lucide-react";
-import { NamedStyleType } from "@univerjs/core";
+import {
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease, IndentIncrease, Italic, Link,
+  List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer, RemoveFormatting, Strikethrough, Underline, UnfoldVertical,
+} from "lucide-react";
+import { NamedStyleType, SectionType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
   CreateDocTableCommand, DeleteLeftCommand, DocCopyCommand, DocCutCommand, DocPasteCommand, DocSelectAllCommand,
@@ -10,36 +13,98 @@ import {
   SetInlineFormatSuperscriptCommand, SetInlineFormatTextBackgroundColorCommand, SetInlineFormatTextColorCommand, SetInlineFormatUnderlineCommand,
   SetParagraphNamedStyleCommand, SwitchDocModeCommand,
 } from "@univerjs/docs-ui";
+import { DocumentEditArea } from "@univerjs/engine-render";
+import { translate } from "../i18n";
 import type { MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
 import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
+import { shapes } from "./shapes";
 import {
-  commandEntry, fileMenu, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
-  undoRedo, zoomTool,
+  commandEntry, commandRun, fileMenu, findReplace, fontOptions, fullScreen, helpMenu, historyTools, sizeOptions, unavailable,
+  undoRedo, watermarkMenu, zoomTool, type CommandRef,
 } from "./shared";
 
 // The menu structure, order and shortcuts follow Google Docs as captured on 2026-11-19.
 // docs/menus/docs.md records the decision for every entry.
+// Commands of feature plugins are referenced by ID: several packages do not export them.
 
 type Context = EditorContext<DocSession>;
 
 const styles = [
   { value: String(NamedStyleType.NORMAL_TEXT), label: "Normal text" }, { value: String(NamedStyleType.TITLE), label: "Title" },
+  { value: String(NamedStyleType.SUBTITLE), label: "Subtitle" },
   { value: String(NamedStyleType.HEADING_1), label: "Heading 1" }, { value: String(NamedStyleType.HEADING_2), label: "Heading 2" },
-  { value: String(NamedStyleType.HEADING_3), label: "Heading 3" },
+  { value: String(NamedStyleType.HEADING_3), label: "Heading 3" }, { value: String(NamedStyleType.HEADING_4), label: "Heading 4" },
+  { value: String(NamedStyleType.HEADING_5), label: "Heading 5" },
 ];
+// Content controls of the SDK, the counterpart of Google's dropdown and date chips.
+const controls = [
+  { kind: "text", label: "Plain text" }, { kind: "richText", label: "Rich text" }, { kind: "checkbox", label: "Checkbox" },
+  { kind: "dropDownList", label: "Dropdown" }, { kind: "date", label: "Date" }, { kind: "picture", label: "Picture" },
+];
+
+// Commands of the feature plugins, by ID.
+const commands = {
+  print: "docs.operation.print",
+  pageSetup: "docs.operation.open-page-setting",
+  paintFormat: "ui.operation.activate-format-painter",
+  clearFormatting: "ui.command.clear-formatting",
+  image: "doc.command.insert-float-image",
+  imageOptions: "sidebar.operation.doc-image",
+  link: "doc.operation.show-hyper-link-edit-popup",
+  shape: "doc.command.menu-insert-shape",
+  chart: "doc.operation.open-doc-chart-insert-dialog",
+  equation: "docs-latex.operation.open-formula-popup",
+  formula: "docs-formula.operation.open-editor",
+  sectionBreak: "docs.operation.insert-section-break",
+  columnBreak: "docs.operation.insert-column-break",
+  headerFooter: "doc.command.open-header-footer-panel",
+  tableOfContents: "doc.operation.insert-table-of-contents",
+  footnote: "docs.operation.insert-footnote",
+  endnote: "docs.operation.insert-endnote",
+  callout: "docs-callout.command.insert",
+  code: "docs-code.command.insert",
+  quote: "docs-quote.command.insert",
+  columns: "doc.command.menu-insert-column-group",
+  control: "doc.command.insert-sdt",
+  comment: "docs.operation.start-add-comment",
+  commentPanel: "docs.operation.toggle-comment-panel",
+  paragraph: "sidebar.operation.doc-paragraph-setting-panel",
+  section: "sidebar.operation.doc-section-setting-panel",
+  indent: "doc.command.change-list-nesting-level",
+} as const;
+
 const execute = (command: { id: string }, params?: object) => ({ session }: Context) => session.commands.execute(command.id, params);
+// Univer offers page features (notes, breaks, headers) only with pages, and column blocks only without them.
+const needsPages = { blocked: ({ session }: Context) => session.pageless() && "pages" as const };
+const needsPageless = { blocked: ({ session }: Context) => !session.pageless() && "pageless" as const };
+
+/** Counts like Google Docs: words are separated by white space, and each CJK character is a word. */
+function wordCount({ session, locale }: Context) {
+  // Control characters mark paragraphs, tables and embedded objects in the stream.
+  const text = (session.document.getBody().dataStream ?? "").replace(/[\u0000-\u001f]/g, " ");
+  const ideographs = /[぀-ヿ㐀-鿿가-힯豈-﫿]/g;
+  const words = (text.match(ideographs)?.length ?? 0) + text.replace(ideographs, " ").split(/\s+/).filter(Boolean).length;
+  const characters = Array.from(text.replace(/\s/g, "")).length;
+  return session.api.showMessage({
+    content: `${translate("Words", locale)}: ${words} · ${translate("Characters", locale)}: ${characters}`,
+  });
+}
 
 export function menus(session: DocSession): MenuGroup<Context>[] {
-  const command = (id: string, label: string, target: { id: string }, extra?: Parameters<typeof commandEntry<DocSession>>[4]) =>
+  const command = (id: string, label: string, target: CommandRef, extra?: Parameters<typeof commandEntry<DocSession>>[4]) =>
     commandEntry(session, id, label, target, extra);
 
   return [
-    fileMenu<DocSession>([
-      unavailable("file.download.docx", "Microsoft Word (.docx)", "server"),
-      unavailable("file.download.pdf", "PDF (.pdf)", "server"),
-    ]),
+    fileMenu<DocSession>({
+      downloads: [
+        unavailable("file.download.docx", "Microsoft Word (.docx)", "server"),
+        unavailable("file.download.pdf", "PDF (.pdf)", "server"),
+      ],
+      extras: [command("file.page-setup", "Page setup", commands.pageSetup)],
+      print: commandRun(session, commands.print),
+    }),
     { id: "edit", label: "Edit", entries: [
       ...undoRedo<DocSession>(),
       "separator",
@@ -51,32 +116,57 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
       command("edit.select-all", "Select all", DocSelectAllCommand, { shortcut: "Mod+A" }),
       command("edit.delete", "Delete", DeleteLeftCommand),
       "separator",
-      unavailable("edit.find", "Find and replace", "plugin", "Mod+Shift+H"),
+      findReplace(session),
     ] },
     { id: "view", label: "View", entries: [
       unavailable("view.mode", "Mode", "unsupported"),
-      unavailable("view.comments", "Comments", "server"),
+      command("view.comments", "Comments", commands.commentPanel),
       "separator",
       unavailable("view.print-layout", "Show print layout", "unsupported"),
       unavailable("view.ruler", "Show ruler", "unsupported"),
       unavailable("view.non-printing", "Show non-printing characters", "unsupported", "Mod+Shift+P"),
       "separator",
+      watermarkMenu(session),
       fullScreen<DocSession>(),
     ] },
     { id: "insert", label: "Insert", entries: [
-      unavailable("insert.image", "Image", "plugin"),
+      command("insert.image", "Image", commands.image),
       { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) =>
         command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } })) },
-      unavailable("insert.link", "Link", "plugin", "Mod+K"),
-      unavailable("insert.drawing", "Drawing", "unsupported"),
-      unavailable("insert.chart", "Chart", "plugin"),
-      unavailable("insert.equation", "Equation", "plugin"),
+      // Univer's block types stand in for Google's building blocks.
+      { id: "insert.blocks", label: "Building blocks", children: [
+        command("insert.blocks.callout", "Callout", commands.callout),
+        command("insert.blocks.code", "Code block", commands.code),
+        command("insert.blocks.quote", "Quote", commands.quote),
+      ] },
+      { id: "insert.controls", label: "Content controls", children: controls.map(({ kind, label }) =>
+        command(`insert.controls.${kind}`, label, commands.control, { params: { kind } })) },
+      command("insert.link", "Link", commands.link, { shortcut: "Mod+K" }),
+      // Google's drawing editor has no counterpart; the SDK's shapes cover the same need.
+      { id: "insert.drawing", label: "Drawing", children: shapes.map(({ type, label }) =>
+        command(`insert.drawing.${type}`, label, commands.shape, { params: { value: type } })) },
+      command("insert.chart", "Chart", commands.chart),
+      command("insert.equation", "Equation", commands.equation),
+      command("insert.formula", "Formula", commands.formula),
       "separator",
       command("insert.line", "Horizontal line", HorizontalLineCommand),
-      unavailable("insert.break", "Break", "unsupported"),
+      { id: "insert.break", label: "Break", children: [
+        unavailable("insert.break.page", "Page break", "unsupported", "Mod+Enter"),
+        command("insert.break.column", "Column break", commands.columnBreak, needsPages),
+        command("insert.break.next-page", "Section break (next page)", commands.sectionBreak, { params: { sectionType: SectionType.NEXT_PAGE }, ...needsPages }),
+        command("insert.break.continuous", "Section break (continuous)", commands.sectionBreak, { params: { sectionType: SectionType.CONTINUOUS }, ...needsPages }),
+      ] },
       unavailable("insert.bookmark", "Bookmark", "unsupported"),
+      { id: "insert.page-elements", label: "Page elements", children: [
+        command("insert.page-elements.header", "Header", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
+        command("insert.page-elements.footer", "Footer", commands.headerFooter, { params: { editArea: DocumentEditArea.FOOTER }, ...needsPages }),
+        unavailable("insert.page-elements.number", "Page number", "unsupported"),
+      ] },
+      command("insert.toc", "Table of contents", commands.tableOfContents, { params: { mode: "automatic" } }),
+      command("insert.footnote", "Footnote", commands.footnote, { shortcut: "Mod+Alt+F", ...needsPages }),
+      command("insert.endnote", "Endnote", commands.endnote, needsPages),
       "separator",
-      unavailable("insert.comment", "Comment", "server", "Mod+Alt+M"),
+      command("insert.comment", "Comment", commands.comment, { shortcut: "Mod+Alt+M" }),
     ] },
     { id: "format", label: "Format", entries: [
       { id: "format.text", label: "Text", children: [
@@ -94,19 +184,29 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
         command("format.align.center", "Center", AlignCenterCommand, { shortcut: "Mod+Shift+E" }),
         command("format.align.right", "Right", AlignRightCommand, { shortcut: "Mod+Shift+R" }),
         command("format.align.justify", "Justified", AlignJustifyCommand, { shortcut: "Mod+Shift+J" }),
+        "separator",
+        // The SDK changes the nesting level of list items; plain paragraphs are indented from the paragraph panel.
+        command("format.align.indent", "Increase indent", commands.indent, { shortcut: "Mod+]", params: { type: 1 } }),
+        command("format.align.outdent", "Decrease indent", commands.indent, { shortcut: "Mod+[", params: { type: -1 } }),
       ] },
-      unavailable("format.spacing", "Line & paragraph spacing", "unsupported"),
-      unavailable("format.columns", "Columns", "unsupported"),
+      command("format.spacing", "Line & paragraph spacing", commands.paragraph),
+      { id: "format.columns", label: "Columns", children: [
+        command("format.columns.2", "Two columns", commands.columns, { params: { columnCount: 2 }, ...needsPageless }),
+        command("format.columns.3", "Three columns", commands.columns, { params: { columnCount: 3 }, ...needsPageless }),
+        "separator",
+        command("format.columns.more", "More options", commands.section, needsPages),
+      ] },
       { id: "format.lists", label: "Bullets & numbering", children: [
         command("format.lists.ordered", "Numbered list", OrderListCommand, { shortcut: "Mod+Shift+7" }),
         command("format.lists.bullet", "Bulleted list", BulletListCommand, { shortcut: "Mod+Shift+8" }),
         command("format.lists.check", "Checklist", CheckListCommand, { shortcut: "Mod+Shift+9" }),
       ] },
       "separator",
-      unavailable("format.headers", "Headers & footers", "unsupported"),
+      command("format.headers", "Headers & footers", commands.headerFooter, { params: { editArea: DocumentEditArea.HEADER }, ...needsPages }),
       unavailable("format.page-numbers", "Page numbers", "unsupported"),
-      unavailable("format.orientation", "Page orientation", "unsupported"),
-      command("format.pageless", "Switch to pageless format", SwitchDocModeCommand),
+      command("format.orientation", "Page orientation", commands.pageSetup),
+      command("format.pageless", "Switch to pageless format", SwitchDocModeCommand,
+        { labelFor: ({ session }) => session.pageless() ? "Switch to pages format" : "Switch to pageless format" }),
       "separator",
       { id: "format.table", label: "Table", children: [
         command("format.table.row-above", "Insert row above", DocTableInsertRowAboveCommand),
@@ -118,25 +218,29 @@ export function menus(session: DocSession): MenuGroup<Context>[] {
         command("format.table.delete-column", "Delete column", DocTableDeleteColumnsCommand),
         command("format.table.delete", "Delete table", DocTableDeleteTableCommand),
       ] },
-      unavailable("format.image", "Image", "plugin"),
+      command("format.image", "Image", commands.imageOptions, { params: { value: "open" } }),
       unavailable("format.borders", "Borders & lines", "unsupported"),
       "separator",
-      unavailable("format.clear", "Clear formatting", "unsupported", "Mod+\\"),
+      command("format.clear", "Clear formatting", commands.clearFormatting, { shortcut: "Mod+\\" }),
     ] },
     { id: "tools", label: "Tools", entries: [
       unavailable("tools.spelling", "Spelling and grammar", "unsupported"),
-      unavailable("tools.word-count", "Word count", "planned", "Mod+Shift+C"),
+      { id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C", run: wordCount },
       "separator",
       unavailable("tools.notifications", "Notification settings", "server"),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },
-    helpMenu<DocSession>(),
+    helpMenu(session),
   ];
 }
 
-export function toolbar(): ToolEntry<Context>[] {
+// The order follows the Google Docs toolbar.
+export function toolbar(session: DocSession): ToolEntry<Context>[] {
+  const run = (target: CommandRef, params?: object) => commandRun(session, target, params);
   return [
     ...historyTools<DocSession>(),
+    { type: "button", id: "tool.print", label: "Print", icon: Printer, run: run(commands.print) },
+    { type: "button", id: "tool.paint-format", label: "Paint format", icon: PaintRoller, run: run(commands.paintFormat) },
     "separator",
     zoomTool<DocSession>(),
     "separator",
@@ -160,13 +264,22 @@ export function toolbar(): ToolEntry<Context>[] {
       run: (context, value) => execute(SetInlineFormatTextBackgroundColorCommand, { value })(context),
       reset: { label: "None", run: execute(ResetInlineFormatTextBackgroundColorCommand) } },
     "separator",
+    { type: "button", id: "tool.link", label: "Insert link", icon: Link, run: run(commands.link) },
+    { type: "button", id: "tool.comment", label: "Insert comment", icon: MessageSquarePlus, run: run(commands.comment) },
+    { type: "button", id: "tool.image", label: "Insert image", icon: ImagePlus, run: run(commands.image) },
+    "separator",
     { type: "button", id: "tool.align.left", label: "Align left", icon: AlignLeft, run: execute(AlignLeftCommand) },
     { type: "button", id: "tool.align.center", label: "Align center", icon: AlignCenter, run: execute(AlignCenterCommand) },
     { type: "button", id: "tool.align.right", label: "Align right", icon: AlignRight, run: execute(AlignRightCommand) },
     { type: "button", id: "tool.align.justify", label: "Align justify", icon: AlignJustify, run: execute(AlignJustifyCommand) },
+    { type: "button", id: "tool.spacing", label: "Line & paragraph spacing", icon: UnfoldVertical, run: run(commands.paragraph) },
     "separator",
     { type: "button", id: "tool.list.check", label: "Checklist", icon: ListChecks, run: execute(CheckListCommand) },
     { type: "button", id: "tool.list.bullet", label: "Bulleted list", icon: List, run: execute(BulletListCommand) },
     { type: "button", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, run: execute(OrderListCommand) },
+    { type: "button", id: "tool.outdent", label: "Decrease indent", icon: IndentDecrease, run: run(commands.indent, { type: -1 }) },
+    { type: "button", id: "tool.indent", label: "Increase indent", icon: IndentIncrease, run: run(commands.indent, { type: 1 }) },
+    "separator",
+    { type: "button", id: "tool.clear", label: "Clear formatting", icon: RemoveFormatting, run: run(commands.clearFormatting) },
   ];
 }

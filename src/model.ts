@@ -24,6 +24,8 @@ export interface WorkspaceFile {
   trashedAt?: number;
   starred?: boolean;
   templateId?: string;
+  /** Text of the display watermark, for editors that support one. */
+  watermark?: string;
   preview?: string;
   mediaType?: string;
   size?: number;

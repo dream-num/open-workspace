@@ -1,0 +1,79 @@
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
+import express from "express";
+import { UniverInstanceType } from "@univerjs/core";
+import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
+import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
+import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
+import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
+import { UniverCollabService } from "@univerjs-pro/collaboration-service";
+import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
+import { ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
+// Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
+import "@univerjs-pro/exchange-node/pdf";
+import { routes, type ModuleStatus } from "../../shared/api.ts";
+import type { ServerModule } from "../core/module.ts";
+
+/**
+ * Office and PDF conversion. It assembles the Univer Server SDK the way the official exchange example does
+ * (dream-num/univer-collaboration-examples, examples/exchange): a collaboration Service, a File Service that
+ * keeps uploads and export results, and an Exchange Service that converts files in this process. The editors
+ * reach it through the routes under /universer-api, which the SDK's endpoints define.
+ */
+export const exchange: ServerModule = {
+  name: "exchange",
+  async start({ app, http, config, identify }) {
+    // These files sit directly in the data directory, where they were before the server had modules.
+    await mkdir(config.data, { recursive: true });
+    const filename = resolve(config.data, "collaboration.sqlite");
+    // A database written by an older SDK is migrated in place; the SDK backs it up first.
+    if (existsSync(filename)) await migrateSQLiteCore({ filename });
+
+    const database = new SQLiteDatabaseAdapter({ filename });
+    const service = new UniverCollabService({ dbAdapter: database });
+    const fileService = new UniverFileService({
+      database: new SQLiteFileDatabaseAdapter({ filename }),
+      blobStore: new LocalFileBlobStore({ directory: resolve(config.data, "files") }),
+    });
+    const exchangeService = new UniverExchangeService({ collabService: service, fileService });
+    const transport = createNodeTransport();
+    transport.use(async (context, next) => {
+      context.userID = identify().id;
+      await next();
+    });
+    transport.register(new UniverCollabEndpoint(service));
+    // Exchange stores its source files and results through File: register File first.
+    transport.register(new UniverFileEndpoint(fileService));
+    transport.register(new UniverExchangeEndpoint(exchangeService));
+    transport.attach(http);
+
+    // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
+    // the board's active page becomes one editable slide. It counts against the same export quota.
+    app.post(routes.boardExport, express.json({ limit: "64mb" }), async (request, response) => {
+      try {
+        const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
+        response.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
+      } catch (error) {
+        response.status(422).json({ message: error instanceof Error ? error.message : String(error) });
+      }
+    });
+
+    return {
+      // The editors ask this before they offer import and export. The license itself never leaves the server.
+      async status(): Promise<ModuleStatus["exchange"]> {
+        return { licensed: config.licensed, exportQuota: await getExportQuota().catch(() => undefined) ?? null };
+      },
+      async close() {
+        // Disposed in reverse order of assembly, as the Server SDK asks.
+        await transport.dispose();
+        await service.dispose();
+        await database.dispose();
+      },
+    };
+  },
+};

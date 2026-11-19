@@ -116,19 +116,19 @@ Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首
 
 | 现有模块 | 职责 |
 | --- | --- |
-| [应用外壳](../src/workspace.tsx) | 读取文件目录，按地址显示 Drive、单品首页、编辑器或预览 |
-| [Drive](../src/drive) | 文件管理页：导航、筛选、网格和列表、选择、菜单、上传。另有上传件的类型判断、预览页和 Markdown 渲染。对照表见 [drive.md](drive.md) |
-| [单品首页](../src/home) | 七款产品共用的首页组件、缩略图、样式和浏览器偏好。对照表见 [home.md](home.md) |
-| [共用外壳](../src/shell.tsx) 和 [共用样式](../src/styles.css) | 产品图标、弹出菜单、文件对话框（新建、重命名、移动、永久删除）、下载，以及配色变量、按钮和对话框样式 |
-| [文件模型](../src/model.ts) 和 [本地存储](../src/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
-| [文件封面](../src/covers.tsx) | 决定什么时候向服务要封面，缩小、保存并显示。服务端的渲染在 [server/covers.ts](../server/covers.ts)，渲染页面在 [render-page](../render-page)。见 [covers.md](covers.md) |
-| [编辑器外壳](../src/editors/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
-| [会话与产品接口](../src/editors/session.ts) 和 [产品注册表](../src/editors/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
-| [界面层](../src/ui) 和 [语言包](../src/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、Material Symbols 图标（由 `scripts/icons.mjs` 生成）、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件，样式自己写；Drive 和首页的菜单、对话框留在原生实现，原因和实测数字见 [editor.md](editor.md) |
-| [共用条目](../src/editors/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
-| [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/editors/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
-| [Base](../src/editors/base.ts)、[Board](../src/editors/board.ts) 和 [PDF](../src/editors/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/editors/pro.ts) 的初始化。界面上 Base 叫 Smart Tables（智能表格），Board 叫 Whiteboard（白板）；文件类型、路由和 SDK 的包名仍是 `base` 和 `board`，本文档沿用这两个名字 |
-| [模板](../src/templates.ts) | 模板数据和示例目录 |
+| [应用外壳](../src/platform/workspace.tsx) | 读取文件目录，按地址显示 Drive、单品首页、编辑器或预览 |
+| [Drive](../src/apps/drive) | 文件管理页：导航、筛选、网格和列表、选择、菜单、上传。另有上传件的类型判断、预览页和 Markdown 渲染。对照表见 [drive.md](drive.md) |
+| [单品首页](../src/platform/home) | 七款产品共用的首页组件、缩略图、样式和浏览器偏好。对照表见 [home.md](home.md) |
+| [共用外壳](../src/platform/shell.tsx) 和 [共用样式](../src/platform/styles.css) | 产品图标、弹出菜单、文件对话框（新建、重命名、移动、永久删除）、下载，以及配色变量、按钮和对话框样式 |
+| [文件模型](../src/platform/model.ts) 和 [本地存储](../src/platform/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
+| [文件封面](../src/platform/covers.tsx) | 决定什么时候向服务要封面，缩小、保存并显示。服务端的渲染在 [server/covers.ts](../server/covers.ts)，渲染页面在 [render-page](../render-page)。见 [covers.md](covers.md) |
+| [编辑器外壳](../src/apps/office/editor.tsx) | 标题栏、保存状态与生命周期，组合菜单栏和工具栏。对照表见 [editor.md](editor.md) |
+| [会话与产品接口](../src/apps/office/session.ts) 和 [产品注册表](../src/apps/office/registry.ts) | 每款产品是一个模块，导出挂载方法、菜单和工具栏。新增产品只需加一个模块和注册表里的一行 |
+| [界面层](../src/platform/ui) 和 [语言包](../src/platform/i18n) | 菜单栏与工具栏组件、菜单定义的类型、菜单图标表、Material Symbols 图标（由 `scripts/icons.mjs` 生成）、中英文文案。工具栏和菜单栏用 Base UI 的无样式组件，样式自己写；Drive 和首页的菜单、对话框留在原生实现，原因和实测数字见 [editor.md](editor.md) |
+| [共用条目](../src/apps/office/shared.ts) | 文件、撤消重做、缩放、帮助等各产品共用的菜单与工具 |
+| [Sheets](../src/apps/office/sheet.ts)、[Docs](../src/apps/office/doc.ts) 和 [Slides](../src/apps/office/slide.ts) 适配 | 按产品打开与保存。[Smart Docs](../src/apps/office/smartdoc.ts) 复用 Docs 的模块，只是按现代文档格式挂载。菜单与工具栏定义在同名的 `.menus.ts` 文件中。Sheets 和 Docs 的 preset、插件、样式和语言包清单在同名的 `.plugins.ts` 文件中 |
+| [Base](../src/apps/office/base.ts)、[Board](../src/apps/office/board.ts) 和 [PDF](../src/apps/office/pdf.ts) 适配 | 装配、打开与保存、菜单都在各自的一个文件里，共用 [pro.ts](../src/apps/office/pro.ts) 的初始化。界面上 Base 叫 Smart Tables（智能表格），Board 叫 Whiteboard（白板）；文件类型、路由和 SDK 的包名仍是 `base` 和 `board`，本文档沿用这两个名字 |
+| [模板](../src/apps/office/templates.ts) | 模板数据和示例目录 |
 
 ### 2.2 Univer 1.5.2 集成
 
@@ -168,13 +168,13 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 | 图标 | 图标注册 | 应用按钮使用 `lucide-react` |
 | 语言 | 语言包与 `setLocale` | 应用文案提供 en-US 和 zh-CN 两套，切换时同步切换 SDK 语言。默认跟随浏览器语言，无法识别时用英文，选择保存在浏览器中。SDK 的中文语言包随编辑器按需加载 |
 
-菜单条目的定义见 [menu.ts](../src/ui/menu.ts)。除了名称、快捷键和执行函数，条目还可以声明两种随状态变化的行为：`labelFor` 让文字跟随状态（「创建过滤器」与「移除过滤器」），`blocked` 让条目在当前状态下置灰并说明原因（无页面格式下的脚注）。
+菜单条目的定义见 [menu.ts](../src/platform/ui/menu.ts)。除了名称、快捷键和执行函数，条目还可以声明两种随状态变化的行为：`labelFor` 让文字跟随状态（「创建过滤器」与「移除过滤器」），`blocked` 让条目在当前状态下置灰并说明原因（无页面格式下的脚注）。
 
-界面层目前用带 `ow-` 前缀的普通 CSS 和 CSS 变量实现，见 [ui.css](../src/ui/ui.css)，不依赖 Tailwind。安装 Tailwind CSS v4 后再决定是否迁移，迁移时只加载 `theme` 和 `utilities`，省略 Preflight 全局重置。Univer 的类名带 `univer-` 前缀、变量带 `--univer-tw-` 前缀，不会与应用侧撞名。[Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight)
+界面层目前用带 `ow-` 前缀的普通 CSS 和 CSS 变量实现，见 [ui.css](../src/platform/ui/ui.css)，不依赖 Tailwind。安装 Tailwind CSS v4 后再决定是否迁移，迁移时只加载 `theme` 和 `utilities`，省略 Preflight 全局重置。Univer 的类名带 `univer-` 前缀、变量带 `--univer-tw-` 前缀，不会与应用侧撞名。[Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight)
 
-**迁移规则。** Tailwind v4 的工具类位于层叠层内，现有 [styles.css](../src/styles.css) 没有分层，未分层规则的优先级高于任何分层规则。迁移时先把旧样式整体放入比 `utilities` 更低的层，再按组件删除旧规则，避免工具类写了不生效。
+**迁移规则。** Tailwind v4 的工具类位于层叠层内，现有 [styles.css](../src/platform/styles.css) 没有分层，未分层规则的优先级高于任何分层规则。迁移时先把旧样式整体放入比 `utilities` 更低的层，再按组件删除旧规则，避免工具类写了不生效。
 
-配色与 Google Workspace 保持一致。取值于 2026-11-19 从 Google Drive 和 Google Sheets 的线上界面逐项读取，集中定义在 [styles.css](../src/styles.css) 开头的 `--g-*` 变量，工作区和编辑器共用这一套变量。文件类型用 Google 的产品色区分，同时保留可读名称。字体优先使用 Google Sans 和 Roboto，本机没有时回退到现有字体。Univer 侧从完整默认 `Theme` 派生主色后在初始化时传入。SDK 的主题变量写在文档根节点上，同一页面只使用一套主题。
+配色与 Google Workspace 保持一致。取值于 2026-11-19 从 Google Drive 和 Google Sheets 的线上界面逐项读取，集中定义在 [styles.css](../src/platform/styles.css) 开头的 `--g-*` 变量，工作区和编辑器共用这一套变量。文件类型用 Google 的产品色区分，同时保留可读名称。字体优先使用 Google Sans 和 Roboto，本机没有时回退到现有字体。Univer 侧从完整默认 `Theme` 派生主色后在初始化时传入。SDK 的主题变量写在文档根节点上，同一页面只使用一套主题。
 
 ### 2.4 工具栏状态与交互
 

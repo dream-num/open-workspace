@@ -1,6 +1,6 @@
 # Slides 菜单对照表
 
-对照对象是 Google Slides，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [slide.menus.ts](../../src/editors/slide.menus.ts)，装配和选区桥接在 [slide.ts](../../src/editors/slide.ts)。文件菜单与 [Sheets](sheets.md) 相同。
+对照对象是 Google Slides，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [slide.menus.ts](../../src/apps/office/slide.menus.ts)，装配和选区桥接在 [slide.ts](../../src/apps/office/slide.ts)。文件菜单与 [Sheets](sheets.md) 相同。
 
 - **选区桥接**：作用于选中对象的条目从 SDK 的 `ISlideDrawingStateService` 读取当前选中的对象，没有选中对象时提示无法执行。
 - **验证方式**：2026-11-19 用无头 Chrome 对开发服务逐项执行，并从演示文稿模型读回结果。打开面板或对话框的条目核对了界面内容。标 ⚠ 的条目还没有验证。

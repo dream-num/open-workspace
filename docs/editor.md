@@ -1,6 +1,6 @@
 # 编辑器界面对照表
 
-七款编辑器共用一个外壳 [editor.tsx](../src/editors/editor.tsx)，样式在 [ui.css](../src/ui/ui.css)。对照对象是 Google 的编辑器外壳（Docs、Sheets、Slides 相同），2026-11-19 在 2152px 宽的窗口里从 Google Slides 读取尺寸。菜单内容的对照见 [menus](menus)。
+七款编辑器共用一个外壳 [editor.tsx](../src/apps/office/editor.tsx)，样式在 [ui.css](../src/platform/ui/ui.css)。对照对象是 Google 的编辑器外壳（Docs、Sheets、Slides 相同），2026-11-19 在 2152px 宽的窗口里从 Google Slides 读取尺寸。菜单内容的对照见 [menus](menus)。
 
 ## 标题栏实测值
 
@@ -18,12 +18,12 @@
 | 项目 | Google | 本应用 |
 | --- | --- | --- |
 | 条目 | 高 32px，18px 图标在 x=13，文字从 x=38 开始，14px 字 | 相同 |
-| 图标 | 大多数一级条目有图标，子菜单用实心小三角 | 图标集中在 [menuIcons.ts](../src/ui/menuIcons.ts)，按条目 ID 对应，产品的菜单定义不用改。图标是 Material Symbols，子菜单同样是小三角 |
+| 图标 | 大多数一级条目有图标，子菜单用实心小三角 | 图标集中在 [menuIcons.ts](../src/platform/ui/menuIcons.ts)，按条目 ID 对应，产品的菜单定义不用改。图标是 Material Symbols，子菜单同样是小三角 |
 | 面板 | 白底，圆角 0 4px 4px 4px，阴影 `0 2px 6px 2px rgba(0,0,0,.15)` | 相同，最小宽度 280px |
 
 ## 工具栏
 
-2026-11-19 在 2152px 宽的窗口里从 Google Docs、Sheets、Slides 各一个可编辑的文件读取了工具栏的 DOM 尺寸和顺序。组件是 [Toolbar.tsx](../src/ui/Toolbar.tsx)，各产品的条目在同名的 `.menus.ts` 里。
+2026-11-19 在 2152px 宽的窗口里从 Google Docs、Sheets、Slides 各一个可编辑的文件读取了工具栏的 DOM 尺寸和顺序。组件是 [Toolbar.tsx](../src/platform/ui/Toolbar.tsx)，各产品的条目在同名的 `.menus.ts` 里。
 
 | 部位 | Google | 本应用 |
 | --- | --- | --- |
@@ -54,13 +54,13 @@ Drive、单品首页和标题栏的弹出菜单，以及对话框，没有换成
 
 ### 图标
 
-界面上的图标来自 [Material Symbols](https://fonts.google.com/icons)（Outlined，字重 400，Apache-2.0），也就是 Google 编辑器用的那一族。[scripts/icons.mjs](../scripts/icons.mjs) 里有一张表，写明代码里的每个图标名用哪个 symbol；运行 `node scripts/icons.mjs` 会从 `@material-symbols/svg-400` 读出路径，生成 [src/ui/icons](../src/ui/icons)，每个图标一个模块，所以每个页面只带自己用到的图标。[symbol.tsx](../src/ui/symbol.tsx) 把路径包成组件，接受原来 lucide 图标的那些属性，调用的地方没有改。
+界面上的图标来自 [Material Symbols](https://fonts.google.com/icons)（Outlined，字重 400，Apache-2.0），也就是 Google 编辑器用的那一族。[scripts/icons.mjs](../scripts/icons.mjs) 里有一张表，写明代码里的每个图标名用哪个 symbol；运行 `node scripts/icons.mjs` 会从 `@material-symbols/svg-400` 读出路径，生成 [src/platform/ui/icons](../src/platform/ui/icons)，每个图标一个模块，所以每个页面只带自己用到的图标。[symbol.tsx](../src/platform/ui/symbol.tsx) 把路径包成组件，接受原来 lucide 图标的那些属性，调用的地方没有改。
 
 没有换的只有七个产品图标里的图形（Docs、Sheets 等），它们是本应用自己的标志，仍然用 lucide 的线条画。哪个 symbol 对应 Google 的哪个按钮是凭名称选的，没有逐个和 Google 的图标比对像素。
 
 ### 光标处的格式
 
-三款产品的工具栏都显示选区的格式。Docs 的 Facade 没有读取光标格式的方法，[doc.ts](../src/editors/doc.ts) 直接问 SDK 的选区服务，再用 `getStyleInTextRange` 读选区覆盖的文字样式，段落样式取光标所在段落的命名样式。标题的字号按文字自己的设置显示；标题样式自带的粗体不算作按下了粗体，和 Google 一样。
+三款产品的工具栏都显示选区的格式。Docs 的 Facade 没有读取光标格式的方法，[doc.ts](../src/apps/office/doc.ts) 直接问 SDK 的选区服务，再用 `getStyleInTextRange` 读选区覆盖的文字样式，段落样式取光标所在段落的命名样式。标题的字号按文字自己的设置显示；标题样式自带的粗体不算作按下了粗体，和 Google 一样。
 
 和 Google 还不一样的地方：
 

@@ -448,7 +448,7 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   await page.mouse.click(1000, 700);
   await saved(page);
   // Without a server license the SDK allows ten exports a month; the export is checked while quota remains.
-  if (status.exportQuota?.remaining !== 0) {
+  if (status.modules.exchange?.exportQuota?.remaining !== 0) {
     const pending = page.waitForEvent("download");
     await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
     const deck = await pending;
@@ -478,7 +478,7 @@ test("imports and exports Office files through the workspace server", async ({ p
   expect(Number(sheet.cellData[2][1].v)).toBe(42);
 
   // Without a server license the SDK allows ten exports a month; the export is checked while quota remains.
-  if (status.exportQuota?.remaining !== 0) {
+  if (status.modules.exchange?.exportQuota?.remaining !== 0) {
     const pending = page.waitForEvent("download");
     await menu(page, "File", "Download", "Microsoft Excel (.xlsx)");
     const file = await pending;
@@ -513,7 +513,7 @@ test("creates and restores a Base, a Board and a PDF", async ({ page }) => {
 test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {
   const status = await request.get("/workspace-api/server").then((response) => response.json());
   // Covers need the render page (`pnpm build:render`) and a Chromium browser next to the workspace server.
-  test.skip(!status.covers?.ready, "the workspace server cannot draw covers here");
+  test.skip(!status.modules.covers?.ready, "the workspace server cannot draw covers here");
   const drawn: string[] = [];
   page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });
 

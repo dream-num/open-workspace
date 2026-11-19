@@ -1,6 +1,6 @@
 # Docs 菜单对照表
 
-对照对象是 Google Docs，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [doc.menus.ts](../../src/editors/doc.menus.ts)，插件装配在 [doc.plugins.ts](../../src/editors/doc.plugins.ts)。文件菜单与 [Sheets](sheets.md) 相同。
+对照对象是 Google Docs，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [doc.menus.ts](../../src/apps/office/doc.menus.ts)，插件装配在 [doc.plugins.ts](../../src/apps/office/doc.plugins.ts)。文件菜单与 [Sheets](sheets.md) 相同。
 
 - **验证方式**：2026-11-19 用无头 Chrome 对开发服务逐项执行，并从文档快照读回结果。打开面板或对话框的条目核对了界面内容。标 ⚠ 的条目还没有验证。
 - **Docs 和 Smart Docs 共用这张表。** Docs 是分页文档（SDK 的传统文档，A4），Smart Docs 是不分页的智能文档（SDK 的现代文档），两者是同一个编辑器模块按不同格式挂载。两种格式能用的功能不同：页面设置、目录、脚注、尾注、分隔符、页眉页脚、页码只在分页格式下可用，分栏只在不分页的格式下可用。菜单不置灰这些条目，而是直接不显示另一种格式的条目：Docs 里没有两栏、三栏，Smart Docs 里没有上面那些分页条目。

@@ -1,6 +1,6 @@
 # 单品首页对照表
 
-七款产品的首页（`#/doc`、`#/smartdoc`、`#/sheet`、`#/slide`、`#/base`、`#/board`、`#/pdf`）共用一个组件 [ProductHome](../src/home/ProductHome.tsx)，布局对照 Google Docs、Sheets、Slides 的首页。尺寸和颜色于 2026-11-19 从线上页面读取计算样式得到，写在 [home.css](../src/home/home.css) 里。Base、Board、PDF 在 Google 没有对应首页，沿用同一布局。
+七款产品的首页（`#/doc`、`#/smartdoc`、`#/sheet`、`#/slide`、`#/base`、`#/board`、`#/pdf`）共用一个组件 [ProductHome](../src/platform/home/ProductHome.tsx)，布局对照 Google Docs、Sheets、Slides 的首页。尺寸和颜色于 2026-11-19 从线上页面读取计算样式得到，写在 [home.css](../src/platform/home/home.css) 里。Base、Board、PDF 在 Google 没有对应首页，沿用同一布局。
 
 ## 布局与实测值
 
@@ -41,7 +41,7 @@
 
 Google 把表格的缩略图画成打印页面的上半部分：页面宽 8.5 英寸，左右各留 0.7 英寸、上方留 0.75 英寸的白边，所以卡片里的内容四周有留白（204px 宽的卡片上左右各 17px、上方 18px），底部被裁掉。Sheets 和 Base 的文件卡片按同样的比例留白，Drive 的卡片也一样。Docs 的缩略图是整页，白边在页面里；Slides 铺满。
 
-模板和文件的缩略图由 [Thumbnail](../src/home/Thumbnail.tsx) 根据模板定义或编辑器保存的文字预览绘制，不加载编辑器。Docs 画成一页纸，Sheets 画成网格并显示模板公式的计算结果，Slides 画成首页幻灯片。模板的配色集中在 [templates.ts](../src/templates.ts) 的 `templateStyles`，编辑器按同一套配色生成真实内容，所以缩略图和打开后的文件一致。Base、Board、PDF 目前没有内容预览，显示产品图标。
+模板和文件的缩略图由 [Thumbnail](../src/apps/office/Thumbnail.tsx) 根据模板定义或编辑器保存的文字预览绘制，不加载编辑器。Docs 画成一页纸，Sheets 画成网格并显示模板公式的计算结果，Slides 画成首页幻灯片。模板的配色集中在 [templates.ts](../src/apps/office/templates.ts) 的 `templateStyles`，编辑器按同一套配色生成真实内容，所以缩略图和打开后的文件一致。Base、Board、PDF 目前没有内容预览，显示产品图标。
 
 工作区服务能画封面时，打开并关闭过的文件改为显示真实的第一页，示意图只在封面出现之前使用。见 [covers.md](covers.md)。
 

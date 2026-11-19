@@ -1,6 +1,6 @@
 # Sheets 菜单对照表
 
-对照对象是 Google Sheets，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [sheet.menus.ts](../../src/editors/sheet.menus.ts)，插件装配在 [sheet.plugins.ts](../../src/editors/sheet.plugins.ts)。
+对照对象是 Google Sheets，菜单结构于 2026-11-19 从线上界面采集。判定规则见[需求文档 1.6](../architecture.md)，定义在 [sheet.menus.ts](../../src/apps/office/sheet.menus.ts)，插件装配在 [sheet.plugins.ts](../../src/apps/office/sheet.plugins.ts)。
 
 - **可用**：已接到公开命令或 Facade 方法。命令类条目在运行时用 `hasCommand` 确认已注册，未注册时自动置灰。
 - **置灰**：保留位置，悬停显示原因。现在只剩两类：等服务端，或 SDK 不支持。

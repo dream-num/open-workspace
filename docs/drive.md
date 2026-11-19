@@ -2,7 +2,7 @@
 
 Drive 是文件管理页（`#/`、`#/files`、`#/projects` 等），对照对象是 Google Drive。各产品的文件、上传的图片、视频、Markdown 和其他附件都放在这里。
 
-代码在 [Drive.tsx](../src/drive/Drive.tsx)（页面）、[drive.css](../src/drive/drive.css)（样式）、[files.ts](../src/drive/files.ts)（类型判断）和 [Preview.tsx](../src/drive/Preview.tsx)（预览页）。
+代码在 [Drive.tsx](../src/apps/drive/Drive.tsx)（页面）、[drive.css](../src/apps/drive/drive.css)（样式）、[files.ts](../src/apps/drive/files.ts)（类型判断）和 [Preview.tsx](../src/apps/drive/Preview.tsx)（预览页）。
 
 ## 布局与实测值
 
@@ -11,7 +11,7 @@ Drive 是文件管理页（`#/`、`#/files`、`#/projects` 等），对照对象
 | 部位 | Google | 本应用 |
 | --- | --- | --- |
 | 顶栏 | 高 64px，页面底色 `#f8fafd`。标志在 x=24，40px，「Drive」22px 字。搜索框从 x=256 开始，834×48，圆角 28px，`#e9eef6`，16px 字。右侧是 40px 的圆形按钮 | 相同。标志是本应用自己画的：蓝到紫的文件夹，正面一朵云，不用 Google 的三色三角。「New」按钮和空白文件磁贴上的加号也是自己画的：四个胶囊围着一个空心，用 Univer 标志里的四种蓝绿色。右侧是帮助、设置和应用入口，没有 Gemini 和头像 |
-| 应用启动器 | 九宫格按钮打开一个 344px 宽的面板：外层 `#e9eef6`、圆角 28px、内边距 8px，里面是 `#f8fafd`、圆角 24px 的卡片。应用每行三个，格子约 109×96px，图标 40px，名称 14px。打开时按钮是灰色圆底。点面板以外的地方、按 Esc 或选了一个应用都会关闭 | 相同，Drive 和各单品首页共用一个组件（[shell.tsx](../src/shell.tsx) 的 `AppsLauncher`）。没有账号，所以没有「Your favorites」的标题和编辑按钮，全部应用放在一张卡片里；当前所在的应用高亮 |
+| 应用启动器 | 九宫格按钮打开一个 344px 宽的面板：外层 `#e9eef6`、圆角 28px、内边距 8px，里面是 `#f8fafd`、圆角 24px 的卡片。应用每行三个，格子约 109×96px，图标 40px，名称 14px。打开时按钮是灰色圆底。点面板以外的地方、按 Esc 或选了一个应用都会关闭 | 相同，Drive 和各单品首页共用一个组件（[shell.tsx](../src/platform/shell.tsx) 的 `AppsLauncher`）。没有账号，所以没有「Your favorites」的标题和编辑按钮，全部应用放在一张卡片里；当前所在的应用高亮 |
 | 新建按钮 | 在 (16, 72)，高 56px，圆角 16px，白底带阴影，图标 24px，文字 500 14px | 相同 |
 | 导航 | 每项 224×32，全圆角，图标 20px 在 x=34，文字在 x=68，组与组间隔 16px。当前项 `#c2e7ff`、文字 `#004a77` | 相同。条目是首页、项目、我的文件、最近、已加星标、回收站、存储空间。Computers、Shared with me、Spam 没有对应功能，不出现 |
 | 存储 | 4px 高的进度条和「已用 / 总量」 | 相同，数字来自浏览器的 `navigator.storage.estimate()` |

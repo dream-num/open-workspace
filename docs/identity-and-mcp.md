@@ -135,7 +135,7 @@ univer-workspace 把 MCP 做成独立的网关进程，我们现在放在同一�
 | 部分 | 状态 |
 | --- | --- |
 | 所有入口统一经过 `identify`，得到 Principal | 有 |
-| 路由按权限范围守卫（`allow("read")`、`allow("write")`） | 有。现有两条路由已经加上 |
+| 路由按权限范围守卫（`allow("read")`、`allow("write")`） | 有。各模块读写数据的路由都经过它 |
 | `GET /workspace-api/session`：当前是谁、有哪些登录方式 | 有。本地模式下返回固定的本地用户，有账号时返回登录的人 |
 | 模块声明工具，MCP 端点汇总并按权限过滤 | 有 |
 | 登录方式的种类和配置入口 | 有。`local` 和 `oidc` 实现了 |

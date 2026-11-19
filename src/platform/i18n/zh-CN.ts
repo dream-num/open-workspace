@@ -26,7 +26,7 @@ const messages: Record<string, string> = {
   "Show": "显示", "Formula bar": "编辑栏", "Gridlines": "网格线", "Formulas": "公式", "Protected ranges": "受保护的范围",
   "Freeze": "冻结", "No rows": "不冻结行", "1 row": "1 行", "2 rows": "2 行", "No columns": "不冻结列",
   "1 column": "1 列", "2 columns": "2 列", "Up to current cell": "到当前单元格", "Group": "分组", "Comments": "评论",
-  "Zoom": "缩放", "Full screen": "全屏", "Slideshow": "放映幻灯片", "Show ruler": "显示标尺",
+  "Zoom": "缩放", "Full screen": "全屏", "Slideshow": "幻灯片放映", "Show ruler": "显示标尺",
   // Insert
   "Cells": "单元格", "Insert cells and shift right": "插入单元格并右移", "Insert cells and shift down": "插入单元格并下移",
   "Rows": "行", "Insert 1 row above": "在上方插入 1 行", "Insert 1 row below": "在下方插入 1 行",
@@ -57,7 +57,7 @@ const messages: Record<string, string> = {
   "Univer documentation": "Univer 文档", "Keyboard shortcuts": "键盘快捷键",
   // Slides
   "Duplicate slide": "复制幻灯片", "Delete slide": "删除幻灯片", "Apply layout": "应用版式", "Order": "排列顺序",
-  "Align": "对齐", "Present": "放映",
+  "Align": "对齐",
   // Toolbar
   "Number format": "数字格式", "Font family": "字体", "Font": "字体", "Size": "字号", "Text color": "文字颜色",
   "Color": "颜色", "Black": "黑色", "Forest": "墨绿", "Blue": "蓝色", "Red": "红色", "Fill color": "填充颜色",

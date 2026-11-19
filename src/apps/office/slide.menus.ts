@@ -280,5 +280,5 @@ export function toolbar(session: SlideSession): ToolEntry<Context>[] {
 }
 
 export function actions(): ToolEntry<Context>[] {
-  return [{ type: "button", id: "action.present", label: "Present", icon: Play, run: ({ session }) => session.present() }];
+  return [{ type: "button", id: "action.present", label: "Slideshow", icon: Play, run: ({ session }) => session.present() }];
 }

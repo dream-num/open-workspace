@@ -400,7 +400,8 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
     { type: "menu", id: "tool.number", label: "More formats", text: "123", entries: numberFormats.map(({ label, pattern }, index) => ({
       id: `tool.number.${index}`, label, run: (context: Context) => range(context)?.setNumberFormat(pattern) ?? false })) },
     "separator",
-    { type: "select", id: "tool.font", label: "Font family", placeholder: "Font", options: fontOptions, width: 55,
+    // A cell that names no font shows "Default", as in Google Sheets.
+    { type: "select", id: "tool.font", label: "Font family", placeholder: "Default", options: fontOptions, width: 55,
       value: ({ format }) => format.font, run: (context, font) => range(context)?.setFontFamily(font) ?? false },
     "separator",
     { type: "stepper", id: "tool.size", label: "Font size", decrease: "Decrease font size", increase: "Increase font size", min: 1, max: 400,

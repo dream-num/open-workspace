@@ -322,7 +322,7 @@ test("adds slides and editable text in a Pro presentation", async ({ page }) => 
   await page.reload();
   await saved(page);
   expect((await downloadSnapshot(page)).data.slideOrder).toHaveLength(3);
-  await page.getByRole("button", { name: "Present", exact: true }).click();
+  await page.getByRole("button", { name: "Slideshow", exact: true }).click();
   const exit = page.getByText("Exit", { exact: true });
   await expect(exit).toBeVisible();
   await exit.click();

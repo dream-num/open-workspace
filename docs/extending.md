@@ -100,7 +100,7 @@ export const meet: AppManifest = {
 
 ## 服务端模块
 
-模块在启动时拿到上下文：配置、Express 应用、HTTP 服务（WebSocket 升级用它）、请求的身份、自己的数据目录。
+模块在启动时拿到上下文：配置、Express 应用、HTTP 服务（WebSocket 升级用它）、请求的身份、路由守卫、自己的数据目录。模块有两类调用者：页面走 HTTP 路由，AI 助手这样的程序走 MCP 工具。两者写在同一个模块里，都会被告知调用者是谁（Principal），见 [identity-and-mcp.md](identity-and-mcp.md)。
 
 ```ts
 // server/modules/meet.ts（示意。ws 需要先加进依赖）
@@ -110,7 +110,7 @@ import type { ServerModule } from "../core/module.ts";
 
 export const meet: ServerModule = {
   name: "meet",
-  async start({ app, http, identify, directory }) {
+  async start({ app, http, identify, allow, directory }) {
     const rooms = new Map();
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", (request, socket, head) => {
@@ -118,9 +118,17 @@ export const meet: ServerModule = {
       const user = identify(request);           // 现在是固定的本地用户，账号接入后是登录的人
       sockets.handleUpgrade(request, socket, head, (peer) => { /* 信令 */ });
     });
-    app.post(`${API}/meet/rooms`, (request, response) => { /* 建房间 */ });
+    // allow("write")：没登录回 401，没有写权限回 403，通过后 response.locals.principal 是调用者
+    app.post(`${API}/meet/rooms`, allow("write"), (request, response) => { /* 建房间 */ });
     return {
       status: () => ({ rooms: rooms.size }),    // 页面通过 serverStatus() 的 modules.meet 读到
+      tools: [{                                 // MCP 客户端在 POST /workspace-api/mcp 看到并调用
+        name: "meet_create_room",
+        description: "Creates a meeting room and returns the link to join it.",
+        input: { type: "object", properties: { title: { type: "string" } } },
+        scope: "write",
+        call: async ({ title }, principal) => ({ text: createRoom(String(title ?? ""), principal.user).link }),
+      }],
       close: () => sockets.close(),
     };
   },
@@ -137,12 +145,12 @@ export const meet: ServerModule = {
 
 | 能力 | 现状 | 谁需要 |
 | --- | --- | --- |
-| 账号与身份 | 服务端的 `identify()` 返回固定的本地用户，页面上没有登录、头像和成员 | 会议、聊天、邮件；Share、多人评论、版本历史 |
-| 服务端存储与同步 | 文件目录和内容在浏览器的 IndexedDB 里，换一个浏览器就看不到。设计见 [architecture.md](architecture.md) 的 **3.3** | 所有多人功能；聊天记录、邮件、会议记录 |
+| 账号与身份 | 入口已经统一（`identify` 返回 Principal，路由按权限守卫），但只有本地模式：固定的一位用户，没有登录、头像和成员。见 [identity-and-mcp.md](identity-and-mcp.md) | 会议、聊天、邮件；Share、多人评论、版本历史；对外的 MCP |
+| 服务端存储与同步 | 文件目录和内容在浏览器的 IndexedDB 里，换一个浏览器就看不到，MCP 工具也读不到。设计见 [architecture.md](architecture.md) 的 **3.3** | 所有多人功能；聊天记录、邮件、会议记录 |
 | 实时通道 | 只有 Univer 自己的协作通道。模块可以用 `http` 自己接 WebSocket，但没有共用的订阅和在线状态 | 会议信令、聊天、通知 |
 | 通知与未读数 | 没有。启动器和标签页标题不显示未读 | 聊天、邮件、会议邀请 |
 | 媒体处理 | 服务端没有转码和合成。浏览器能做预览，导出成片需要服务端 | 视频编辑 |
 | 应用自己的浏览器数据 | 一个数据库、三张表（文件、内容、封面），都在 [storage.ts](../src/platform/storage.ts) 里。应用要存别的东西时再开放按应用建表 | 聊天和邮件的离线缓存、视频的素材索引 |
 | 按应用拆分的语言包 | 中文是一个文件，随语言加载。应用多了以后按应用拆开，各自随应用加载 | 所有新应用 |
 
-建议的顺序：先做视频编辑和图片裁剪（只用现有的平台能力，顺便检验编辑器外壳的接口），再做账号和服务端存储，然后是聊天和会议（共用实时通道），最后是邮件。
+每个应用都要支持 MCP，而读写文件的工具要等服务端存储，所以顺序是：服务端存储，账号，文件工具和给程序的授权，然后才是新应用，每个新应用的模块同时带上路由和工具。视频编辑和图片裁剪的界面部分只用现有的平台能力，可以和前几步并行做。详细的顺序在 [identity-and-mcp.md](identity-and-mcp.md) 末尾。

@@ -126,7 +126,7 @@ flowchart TB
 | 应用 | `src/apps/<应用>/` | 每个应用一份清单（manifest）：名称、颜色、图标、页面，以及它创建的文件类型。文件类型声明怎么打开、缩略图、封面怎么画、能从哪些上传文件转换 |
 | 平台 | [src/platform](../src/platform) | 应用共用的一切。启动器、地址、新建菜单、类型筛选、「打开方式」都由清单生成，不写死任何应用 |
 | 接口定义 | [shared/api.ts](../shared/api.ts) | 页面和服务端之间的路由、状态和数据类型，只写一份，两边都引用 |
-| 服务端 | [server](../server) | 入口只负责启动模块、汇总状态、监听端口。每个模块自己注册路由、报告状态、释放资源 |
+| 服务端 | [server](../server) | 入口只负责启动模块、汇总状态、监听端口。每个模块自己注册路由（给页面）、声明工具（给 MCP 客户端）、报告状态、释放资源。谁在调用由核心统一判定 |
 
 依赖方向由 [scripts/boundaries.mjs](../scripts/boundaries.mjs) 检查，在 `pnpm check` 里运行：平台引用了应用、应用引用了另一个应用、服务端模块引用了另一个模块，都会失败。
 
@@ -230,7 +230,7 @@ Advanced preset 会同时注册 Office 转换的客户端插件，没有服务�
 
 ### 3.3 服务端
 
-现在的服务端是 [server/main.ts](../server/main.ts) 启动的两个模块：`exchange`（Office 和 PDF 转换，见 **3.4**）和 `covers`（文件封面，见 **3.5**）。身份是 [server/core/module.ts](../server/core/module.ts) 里固定的一位本地用户，数据在 `.data/` 下。下面是多人协作阶段的设计，届时身份、产品库、鉴权各是一个模块，接在同一套机制上。
+现在的服务端是 [server/main.ts](../server/main.ts) 启动的两个模块：`exchange`（Office 和 PDF 转换，见 **3.4**）和 `covers`（文件封面，见 **3.5**）。所有入口经过 [server/core/identity.ts](../server/core/identity.ts) 得到调用者，现在只有本地模式（固定的一位用户）；模块的工具通过 `POST /workspace-api/mcp` 提供给 MCP 客户端。账号、登录方式和 MCP 的设计见 [identity-and-mcp.md](identity-and-mcp.md)。数据在 `.data/` 下。下面是多人协作阶段的设计，届时身份、产品库、鉴权各是一个模块，接在同一套机制上。
 
 服务端用 Univer Server SDK 在自己的 Node 后端里组装，不部署独立的 Univer 服务。应用拥有用户、权限、目录、存储和部署，SDK 负责 OT、修订、快照、会话和房间。装配以 [`all-unit` 示例](https://github.com/dream-num/univer-collaboration-examples/tree/52d0b5b/examples/all-unit)的 `server/main.ts` 为起点，再把示例里的固定用户、全部放行和进程内任务换成真实实现。
 

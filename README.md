@@ -37,7 +37,7 @@ pnpm test:e2e
 
 ## Structure
 
-The workspace is a platform with apps installed on it. `src/platform` is what every app builds on: the file model and storage, the router, the shell, the editor shell, covers and the UI components. Each app is a folder under `src/apps` with a manifest, and `src/apps/index.ts` lists the installed ones. The server is put together the same way: `server/main.ts` starts the modules in `server/modules`, on top of `server/core`. `shared/api.ts` describes what the two sides say to each other. To add an app or a server module, see [docs/extending.md](docs/extending.md).
+The workspace is a platform with apps installed on it. `src/platform` is what every app builds on: the file model and storage, the router, the shell, the editor shell, covers and the UI components. Each app is a folder under `src/apps` with a manifest, and `src/apps/index.ts` lists the installed ones. The server is put together the same way: `server/main.ts` starts the modules in `server/modules`, on top of `server/core`. `shared/api.ts` describes what the two sides say to each other. Every way into the server asks one place who the caller is, and the modules offer their tools to MCP clients at `POST /workspace-api/mcp` (see [docs/identity-and-mcp.md](docs/identity-and-mcp.md)). To add an app or a server module, see [docs/extending.md](docs/extending.md).
 
 The production build of all the editors peaks at about 5 GB of memory, so the build script raises Node's heap limit. The end-to-end tests use installed Google Chrome and start a preview of the production build and the workspace server. The cover test is skipped until `pnpm build:render` has run.
 
@@ -45,4 +45,4 @@ Files are scoped to the browser profile and origin. Use **File › Download › 
 
 Interface icons are [Material Symbols](https://fonts.google.com/icons) (Apache-2.0); `node scripts/icons.mjs` regenerates `src/platform/ui/icons` from the map in that script. The favicon is the Univer mark, copied unchanged from `examples/public/favicon.svg` of the [Univer repository](https://github.com/dream-num/univer). The Drive mark, a folder with a cloud, is drawn for this application in [shell.tsx](src/platform/shell.tsx).
 
-[产品需求与技术方案](docs/architecture.md) · [新增应用和服务端模块](docs/extending.md)
+[产品需求与技术方案](docs/architecture.md) · [新增应用和服务端模块](docs/extending.md) · [账号与 MCP](docs/identity-and-mcp.md)

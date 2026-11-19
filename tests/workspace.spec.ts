@@ -184,6 +184,10 @@ test("previews uploaded files and groups files in projects", async ({ page }) =>
   await cell(page, "Website relaunch").click({ button: "right" });
   await menuItem(page, "Organize").hover();
   await expect(menuItem(page, "Move")).toBeDisabled();
+  // While a submenu is open the pointer may cross the menu on its way to it without the entries under its path
+  // reacting. Moving off that path, as a person does to choose another entry, lets them react again.
+  const trash = (await menuItem(page, "Move to trash").boundingBox())!;
+  await page.mouse.move(trash.x + 24, trash.y + trash.height / 2);
   await menuItem(page, "Move to trash").click();
   await expect(page.getByText("No projects yet")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search in Drive" }).fill("notes.md");

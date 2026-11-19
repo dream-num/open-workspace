@@ -6,7 +6,7 @@ import {
   StarFilled,
   ArrowRight,
 } from "../../platform/ui/icons";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Cover } from "../../platform/covers";
 import { readPreference, usePreference, writePreference } from "../../platform/home/preferences";
@@ -20,6 +20,7 @@ import { serverStatus } from "../../platform/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "../../platform/shell";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, updateFile } from "../../platform/storage";
 import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "../../platform/uploads";
+import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import "./drive.css";
 
 /** The pages of Drive that list files. `folder` and `project` show what one container holds. */
@@ -45,66 +46,11 @@ type T = (text: string) => string;
  * Menus. One floating menu is open at a time; it is placed at a point and kept inside the window.
  * ------------------------------------------------------------------------------------------------------------- */
 
-interface Item {
-  id: string; label: string; icon?: ReactNode; shortcut?: string; checked?: boolean; disabled?: boolean; title?: string;
-  run?: () => unknown; children?: Entry[];
-}
-type Entry = Item | "separator";
-/** `wide` is the 320px menu of New and of a file; filter and sort menus take the width of their entries. */
-interface OpenMenu { x: number; y: number; entries: Entry[]; label: string; wide?: boolean }
-
-function MenuList({ entries, close, label }: { entries: Entry[]; close: () => void; label: string }) {
-  const [open, setOpen] = useState<string>();
-  return <ul className="dr-menu" role="menu" aria-label={label}>
-    {entries.map((entry, index) => entry === "separator" ? <li key={index} role="separator"/> :
-      <li key={entry.id} role="none" onMouseEnter={() => setOpen(entry.children && !entry.disabled ? entry.id : undefined)}>
-        <button type="button" role={entry.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={entry.checked}
-          disabled={entry.disabled} title={entry.title} aria-haspopup={entry.children ? "menu" : undefined} aria-keyshortcuts={entry.shortcut}
-          aria-expanded={entry.children ? open === entry.id : undefined}
-          onClick={() => { if (entry.children) setOpen(entry.id); else { close(); void entry.run?.(); } }}
-          onKeyDown={(event) => { if (entry.children && event.key === "ArrowRight") { event.stopPropagation(); setOpen(entry.id); } }}>
-          <span className="dr-menu-icon" aria-hidden>{entry.checked ? <Check size={20}/> : entry.icon}</span>
-          <span className="dr-menu-label">{entry.label}</span>
-          {entry.shortcut && <kbd aria-hidden>{entry.shortcut}</kbd>}
-          {entry.children && <ArrowRight size={20} className="dr-menu-arrow" aria-hidden/>}
-        </button>
-        {entry.children && open === entry.id && <div className="dr-submenu">
-          <MenuList entries={entry.children} close={close} label={entry.label}/></div>}
-      </li>)}
-  </ul>;
-}
-
-function FloatingMenu({ menu, onClose }: { menu: OpenMenu; onClose: () => void }) {
-  const layer = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState({ left: menu.x, top: menu.y, flip: false });
-  useLayoutEffect(() => {
-    const box = layer.current!.getBoundingClientRect();
-    const left = Math.max(8, Math.min(menu.x, document.documentElement.clientWidth - box.width - 8));
-    const top = Math.max(8, Math.min(menu.y, window.innerHeight - box.height - 8));
-    // A submenu opens to the left when there is no room for it on the right.
-    setPlace({ left, top, flip: left + box.width * 2 > document.documentElement.clientWidth });
-    layer.current!.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
-  }, [menu]);
-  useEffect(() => {
-    const outside = (event: PointerEvent) => { if (!layer.current?.contains(event.target as Node)) onClose(); };
-    window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("resize", onClose);
-    return () => { window.removeEventListener("pointerdown", outside, true); window.removeEventListener("resize", onClose); };
-  }, [onClose]);
-  function keys(event: ReactKeyboardEvent) {
-    if (event.key === "Escape") { event.stopPropagation(); onClose(); return; }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const list = (document.activeElement as HTMLElement | null)?.closest("ul") ?? layer.current!.querySelector("ul")!;
-    const items = Array.from(list.querySelectorAll<HTMLElement>(":scope > li > button:not(:disabled)"));
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
-  }
-  return <div ref={layer} className={`dr-menu-layer ${place.flip ? "flip" : ""} ${menu.wide ? "wide" : ""}`} style={{ left: place.left, top: place.top }} onKeyDown={keys}
-    onContextMenu={(event) => event.preventDefault()}>
-    <MenuList entries={menu.entries} close={onClose} label={menu.label}/>
-  </div>;
-}
+type Item = MenuItem;
+type Entry = MenuEntry;
+// The menus are built on Base UI, which is loaded apart from the first page; the download starts with it.
+const menus = import("./menus");
+const FloatingMenu = lazy(() => menus.then((module) => ({ default: module.FloatingMenu })));
 
 /* ----------------------------------------------------------------------------------------------------------------
  * Files: icons, type and date filters, sorting
@@ -195,6 +141,7 @@ export function Drive({ route, files }: AppPageProps) {
   const [modified, setModified] = useState<DateFilter>();
   const [sort, setSort] = useState<{ key: SortKey; reverse: boolean }>({ key: "name", reverse: false });
   const [selection, setSelection] = useState<string[]>([]);
+  const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<OpenMenu>();
   const [action, setAction] = useState<Action>();
   const [details, setDetails] = useState<WorkspaceFile>();
@@ -608,7 +555,7 @@ export function Drive({ route, files }: AppPageProps) {
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("Add a star to the files and folders you want to find quickly.")
         : t("Drop files here or use the New button.");
 
-  return <div className={`dr ${navOpen ? "nav-open" : ""}`}>
+  return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
     <header className="dr-bar">
       <button type="button" className="dr-icon dr-nav-toggle" aria-label={t("Main menu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
       <a className="dr-logo" href="#/" title={t("Drive")}><ProductIcon kind="drive" size={40}/><span>{t("Drive")}</span></a>
@@ -737,7 +684,7 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={fileInput} type="file" multiple hidden aria-label={t("File upload")} onChange={(event) => { receive(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     <input ref={folderInput} type="file" multiple hidden aria-label={t("Folder upload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
-    {menu && <FloatingMenu menu={menu} onClose={() => setMenu(undefined)}/>}
+    {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => setMenu(undefined)}/></Suspense>}
     {notice && <div className="dr-toast" role="status"><span>{notice.text}</span>
       {notice.undo && <button type="button" onClick={() => { const undo = notice.undo!; setNotice(undefined); void perform(undo); }}>{t("Undo")}</button>}
       <button type="button" aria-label={t("Close")} onClick={() => setNotice(undefined)}><X size={18}/></button></div>}

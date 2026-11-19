@@ -40,7 +40,7 @@ import "@univerjs-pro/slides/facade";
 import "@univerjs-pro/slides-chart/facade";
 import "@univerjs-pro/slides-table/facade";
 import "@univerjs-pro/slides-print/facade";
-import { templateById } from "../templates";
+import { templateById, templateStyles } from "../templates";
 import { commandBridge, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
@@ -161,7 +161,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
     });
     const injector = univer.__getInjector();
 
-    function textBox(slide: FSlide, content: string, left: number, top: number, width: number, size: number) {
+    function textBox(slide: FSlide, content: string, left: number, top: number, width: number, size: number, color = "#000000") {
       const shape = slide.insertShape({
         shapeType: api.Enum.ShapeTypeEnum.Rect,
         transform: { left, top, width, height: size * 2 },
@@ -170,19 +170,19 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
           stroke: { lineStrokeType: api.Enum.ShapeLineTypeEnum.NoLine },
         },
       });
-      if (shape && "getText" in shape) shape.getText().setText(content).setFontSize(size).setColor("#21443e");
+      if (shape && "getText" in shape) shape.getText().setText(content).setFontSize(size).setColor(color);
       return shape;
     }
 
     if (!data && template?.slides) {
+      const { accent, tint } = templateStyles[template.style];
       template.slides.forEach((entry, index) => {
         const slide = deck.getSlideByIndex(index);
         if (!slide) return;
         const { width, height } = slide.getPageSize();
-        slide.setBackground({ type: api.Enum.SlideBackgroundTypeEnum.Solid,
-          color: template.style === "clay" ? "#f8e5da" : template.style === "violet" ? "#eae0f5" : "#e0ece6" });
-        textBox(slide, entry.title, width * .1, height * .3, width * .8, 46);
-        textBox(slide, entry.subtitle, width * .1, height * .55, width * .8, 24);
+        slide.setBackground({ type: api.Enum.SlideBackgroundTypeEnum.Solid, color: tint });
+        textBox(slide, entry.title, width * .1, height * .3, width * .8, 46, accent);
+        textBox(slide, entry.subtitle, width * .1, height * .55, width * .8, 24, accent);
       });
     }
 

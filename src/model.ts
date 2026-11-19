@@ -3,12 +3,13 @@ export type OfficeKind = (typeof officeKinds)[number];
 export type Kind = OfficeKind | "folder" | "upload";
 
 export const kinds = {
-  doc: { label: "Document", plural: "Documents", title: "Untitled document", color: "#466ca9" },
-  sheet: { label: "Spreadsheet", plural: "Spreadsheets", title: "Untitled spreadsheet", color: "#41816a" },
-  slide: { label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#af722f" },
-  base: { label: "Base", plural: "Bases", title: "Untitled base", color: "#9334e6" },
-  board: { label: "Board", plural: "Boards", title: "Untitled board", color: "#e8710a" },
-  pdf: { label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025" },
+  // `product` is the name of the editor, as in "Docs home"; `label` and `plural` name its files.
+  doc: { product: "Docs", label: "Document", plural: "Documents", title: "Untitled document", color: "#4285f4" },
+  sheet: { product: "Sheets", label: "Spreadsheet", plural: "Spreadsheets", title: "Untitled spreadsheet", color: "#0f9d58" },
+  slide: { product: "Slides", label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#f4b400" },
+  base: { product: "Base", label: "Base", plural: "Bases", title: "Untitled base", color: "#9334e6" },
+  board: { product: "Board", label: "Board", plural: "Boards", title: "Untitled board", color: "#e8710a" },
+  pdf: { product: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025" },
   folder: { label: "Folder", plural: "Folders", title: "Untitled folder", color: "#826429" },
   upload: { label: "File", plural: "Uploads", title: "Untitled file", color: "#6e617f" },
 } as const;
@@ -52,6 +53,13 @@ export function isTrashed(files: WorkspaceFile[], file: WorkspaceFile) {
 
 export function formatDate(time: number) {
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(time);
+}
+
+/** The time for something that happened today and the date otherwise, as the Google home screens show activity. */
+export function formatActivity(time: number, locale: string) {
+  const today = new Date().toDateString() === new Date(time).toDateString();
+  return new Intl.DateTimeFormat(locale, today ? { hour: "numeric", minute: "2-digit" }
+    : { month: "short", day: "numeric", year: "numeric" }).format(time);
 }
 
 export function formatBytes(bytes: number) {

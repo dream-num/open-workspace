@@ -1,6 +1,6 @@
 import { HorizontalAlign, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
 import { createUniver } from "@univerjs/presets";
-import { templateById } from "../templates";
+import { templateById, templateStyles } from "../templates";
 import { commandBridge, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
@@ -28,10 +28,11 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
   try {
     const workbook = univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
     const sheet = workbook.getActiveSheet();
-    const rows = templateById(file.templateId)?.rows;
-    if (!data && rows?.length) {
+    const template = templateById(file.templateId);
+    const rows = template?.rows;
+    if (!data && template && rows?.length) {
       sheet.getRange(0, 0, rows.length, rows[0].length).setValues(rows);
-      sheet.getRange(0, 0, 1, rows[0].length).setBackground("#245746").setFontColor("#ffffff").setFontWeight("bold");
+      sheet.getRange(0, 0, 1, rows[0].length).setBackground(templateStyles[template.style].accent).setFontColor("#ffffff").setFontWeight("bold");
       for (let column = 0; column < rows[0].length; column++) sheet.setColumnWidth(column, 134);
     }
 

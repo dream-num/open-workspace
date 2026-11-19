@@ -14,8 +14,8 @@
 .editor-shell .editor-name span { display: none; }
 .editor-shell .editor-name input { font: 400 18px/24px "Google Sans", Roboto, sans-serif; color: var(--g-ink); }
 .editor-shell .editor-name input:hover { border-color: var(--g-line); }
-.editor-shell .editor-back, .editor-shell .editor-tool { color: var(--g-ink-variant); border-radius: 50%; }
-.editor-shell .editor-back:hover, .editor-shell .editor-tool:hover { background: rgb(68 71 70 / 8%); }
+.editor-shell .editor-tool { color: var(--g-ink-variant); border-radius: 50%; }
+.editor-shell .editor-home:hover, .editor-shell .editor-tool:hover { background: rgb(68 71 70 / 8%); }
 .editor-shell .editor-tool.starred svg { fill: var(--g-ink-variant); color: var(--g-ink-variant); }
 .editor-shell .save-status { color: var(--g-ink-variant); }
 .editor-shell .editor-header .secondary { height: 40px; padding: 0 20px; font-weight: 500; font-size: 14px; color: var(--g-ink-variant); border-color: var(--g-outline); }

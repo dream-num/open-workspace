@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowLeft, Check, CircleAlert, Star } from "lucide-react";
+import { ArrowDownToLine, Check, CircleAlert, Star } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CommandType } from "@univerjs/core";
 import { getLocale, setLocale, translate, useLocale } from "../i18n";
@@ -7,7 +7,7 @@ import { createFile, duplicateFile, readContent, saveContent, updateFile } from 
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar } from "../ui/Toolbar";
 import "../ui/ui.css";
-import { download, KindIcon } from "../workspace";
+import { download, format, KindIcon } from "../shell";
 import { products } from "./registry";
 import type { AppActions, EditorContext, EditorSession, ProductModule, SelectionFormat } from "./session";
 
@@ -174,7 +174,11 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   }, [loaded, stage]);
 
   function handleError(error: unknown) {
-    setActionError(error instanceof Error ? error.message : String(error));
+    // A browser lets a page reach the clipboard from a menu only while the page has focus and permission.
+    const clipboard = error instanceof DOMException && error.name === "NotAllowedError"
+      && /clipboard|not focused|permission denied/i.test(error.message);
+    setActionError(clipboard ? t("Your browser blocked access to the clipboard. Use the keyboard shortcuts to cut, copy and paste.")
+      : error instanceof Error ? error.message : String(error));
   }
   function run(action: Control) {
     setActionError("");
@@ -207,7 +211,7 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
   }
 
   const app: AppActions = {
-    newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId)).id}`),
+    newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId, { name: t(kinds[next].title) })).id}`),
     openFiles: () => leave(() => back),
     makeCopy: () => leave(async () => `#/file/${(await duplicateFile(file.id, `${t("Copy of")} ${file.name}`)).id}`),
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
@@ -226,15 +230,17 @@ export default function Editor({ file, kind, back }: { file: WorkspaceFile; kind
     session: loaded.session, file, kind, locale, zoom, format: readFormat(loaded.session), app,
   };
   const kindLabel = t(kinds[kind].label);
+  const home = `#/${kind}`;
+  const homeLabel = format(t, "{0} home", kinds[kind].product, true);
 
   return <main ref={shell} className={`editor-shell editor-${kind}`}>
     <header className="editor-header">
-      <a className="editor-back" href={back} aria-label={t("Back to files")} title={t("Back to files")} onClick={(event) => {
+      {/* As in the Google editors, the product icon leads to that product's home page. */}
+      <a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        void leave(() => back).catch(handleError);
-      }}><ArrowLeft size={20}/></a>
-      <KindIcon kind={kind} size={23}/>
+        void leave(() => home).catch(handleError);
+      }}><KindIcon kind={kind} size={23}/></a>
       {/* As in the Google editors: the title row and the menu bar stack to the right of the product icon. */}
       <div className="editor-titleblock">
         <div className="editor-titlerow">

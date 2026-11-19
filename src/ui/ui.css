@@ -80,7 +80,9 @@
 .ow-tool[aria-pressed="true"] { background: var(--g-primary-container); }
 .ow-tool:disabled { color: var(--g-ink-disabled); }
 .ow-tool.labeled { padding: 0 9px; font-weight: 500; }
-.ow-tool-select { flex: 0 0 auto; height: 28px; max-width: 132px; margin: 0 1px; padding: 0 4px; font: inherit; font-size: 14px; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; }
+/* A native select is as wide as its longest option, which leaves the arrow far from a short value.
+   field-sizing makes it as wide as the value it shows; browsers without it keep the full width. */
+.ow-tool-select { flex: 0 0 auto; field-sizing: content; height: 28px; max-width: 132px; margin: 0 1px; padding: 0 4px; font: inherit; font-size: 14px; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; }
 .ow-tool-select:hover { background: rgb(68 71 70 / 8%); }
 
 @media (max-width: 670px) {

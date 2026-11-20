@@ -776,8 +776,10 @@ test("lets a program make documents and change what is in them, and the page sho
   await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed after reloading");
   await page.keyboard.press("Enter");
+  // Opening the file saved it once already, so the status may say "Saved" before the editor has taken this
+  // edit in. The server is asked until it has it.
+  await expect.poll(async () => (await made("sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Typed after reloading"]]);
   await expect(page.getByRole("status")).toContainText("Saved to Drive");
-  expect((await made("sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Typed after reloading"]]);
 });
 
 test("keeps the catalog and the content on the server, by the catalog's rules", async ({ request }) => {

@@ -1,8 +1,11 @@
 import { lazy, useId } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import { registerMessages } from "@open-workspace/client-core/i18n";
 import { isContainer, isTrashed } from "@open-workspace/client-core/model";
 import { File, HardDrive } from "@open-workspace/client-core/ui/icons";
 import { Drive, drivePages } from "./Drive";
+
+registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**
  * Drive's own mark: an open folder in the blues of this workspace, its front leaning forward with a cloud on
@@ -42,7 +45,7 @@ export const drive: AppManifest = {
     const [, page = "", id] = route.split("/");
     const here = page === "folder" || page === "project"
       ? files.find((file) => file.id === id && isContainer(file.kind) && !isTrashed(files, file)) : undefined;
-    return here?.name ?? t(drivePages[page as keyof typeof drivePages] ?? "Home");
+    return here?.name ?? t(drivePages[page as keyof typeof drivePages] ?? "drive.page.home");
   },
   kinds: [{
     id: "upload", label: "File", plural: "Uploads", title: "Untitled file", color: "#6e617f", icon: File,

@@ -7,6 +7,7 @@
   "exports": {
     "./context": "./src/context.ts",
     "./format": "./src/format.ts",
+    "./messages": "./src/messages.ts",
     "./negotiate": "./src/negotiate.ts"
   },
   "dependencies": {

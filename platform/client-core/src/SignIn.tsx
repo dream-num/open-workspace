@@ -20,13 +20,13 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
     <div className="sign-in-card">
       <div>
         <ProductIcon kind={homeApp().id} size={48}/>
-        <h1>{t("Sign in")}</h1>
-        <p>{t("to continue to Open Workspace")}</p>
+        <h1>{t("workspace.signIn")}</h1>
+        <p>{t("workspace.toContinueToOpenWorkspace")}</p>
       </div>
       <div className="sign-in-ways">
         {error && <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{t(error)}</p>}
-        {ways.map((method) => <a key={method.id} href={signInAddress(method)}>{t("Continue with {0}").replace("{0}", method.name)}</a>)}
-        {!ways.length && <p>{t("This workspace has no way of signing in set up.")}</p>}
+        {ways.map((method) => <a key={method.id} href={signInAddress(method)}>{t("workspace.continueWith", { provider: method.name })}</a>)}
+        {!ways.length && <p>{t("workspace.thisWorkspaceHasNoWayOf")}</p>}
       </div>
     </div>
     <footer className="sign-in-foot">

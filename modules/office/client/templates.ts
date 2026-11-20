@@ -1,3 +1,4 @@
+import { translateText, type Locale } from "@open-workspace/client-core/i18n";
 import type { OfficeKind } from "./kinds";
 
 /** Colors of a template style: `accent` for header rows and slide text, `tint` for slide backgrounds. */
@@ -63,3 +64,24 @@ export const templates: Template[] = [
 ];
 
 export const templateById = (id?: string) => templates.find((template) => template.id === id);
+
+/** A cell that reads the same in every language: empty, a number, a time, or a formula that names no text. */
+const sameEverywhere = (cell: string | number) => typeof cell === "number" || /^[\d:.,]*$/.test(cell) || (cell.startsWith("=") && !cell.includes('"'));
+
+/**
+ * A template in `locale`, so that a new file starts in the language of the person who made it, as Google's
+ * templates do. Its texts are messages under `office.template.<kind>.<id>`: `line.<n>` of a document,
+ * `cell.<row>.<column>` of a spreadsheet, and `slide.<n>.title` or `.subtitle` of a presentation. A formula that
+ * names a text, such as `=COUNTIF(D2:D4,"No")`, is a message of its own, so that it counts the translated text.
+ */
+export function localTemplate(id: string | undefined, locale: Locale): Template | undefined {
+  const template = templateById(id);
+  if (!template) return undefined;
+  const text = (key: string, english: string) => translateText(`office.template.${template.kind}.${template.id}.${key}`, english, locale);
+  return {
+    ...template,
+    lines: template.lines?.map((line, index) => text(`line.${index}`, line)),
+    rows: template.rows?.map((row, index) => row.map((cell, column) => sameEverywhere(cell) ? cell : text(`cell.${index}.${column}`, String(cell)))),
+    slides: template.slides?.map((slide, index) => ({ title: text(`slide.${index}.title`, slide.title), subtitle: text(`slide.${index}.subtitle`, slide.subtitle) })),
+  };
+}

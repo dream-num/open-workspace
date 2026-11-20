@@ -16,8 +16,8 @@ Proves: GAT-04 for tags and support; GAT-10 for the chain.
 
 Needs: G1.
 
-1. Compiling and formatting with `intl-messageformat`; refusing wrong syntax, wrong placeholders and markup that is not registered
-2. The extraction script and the check in `pnpm check`
+1. Compiling and formatting with `intl-messageformat`; refusing wrong syntax, wrong placeholders and markup that is not registered. Done in `messages.ts`: markup is never interpreted, and `compareCatalogs` reports a translation's missing, extra and unparsable messages and changed arguments
+2. The extraction script and the check in `pnpm check`. Done: `scripts/messages.mjs` refuses an id in no catalog, a message nobody uses, and words shown without an id
 
 Proves: GAT-09.
 

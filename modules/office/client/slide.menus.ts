@@ -131,7 +131,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
         { id: `insert.shape.${type}`, label, run: ({ session }) => session.addShape(type) })) },
       unavailable("insert.diagram", "Diagram", "planned"),
       { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) => (
-        { id: `insert.table.${size}`, label: `${size} × ${size}`, run: ({ session }: Context) => session.addTable(size, size) })) },
+        { id: `insert.table.${size}`, label: `${size} × ${size}`, literal: true, run: ({ session }: Context) => session.addTable(size, size) })) },
       command("insert.chart", "Chart", commands.chart),
       unavailable("insert.word-art", "Word art", "unsupported"),
       "separator",
@@ -153,7 +153,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
         { id: "format.text.strikethrough", label: "Strikethrough", shortcut: "Mod+Shift+X", checked: ({ format }) => Boolean(format.strikethrough), run: toggle("strikethrough") },
         "separator",
         { id: "format.text.size", label: "Font size", children: sizeOptions.map(({ value }) => (
-          { id: `format.text.size.${value}`, label: value, checked: ({ format }) => format.size === Number(value), run: formatText({ size: Number(value) }) })) },
+          { id: `format.text.size.${value}`, label: value, literal: true, checked: ({ format }) => format.size === Number(value), run: formatText({ size: Number(value) }) })) },
       ] },
       { id: "format.align", label: "Align & indent", children: [
         { id: "format.align.left", label: "Left", shortcut: "Mod+Shift+L", run: formatText({ align: "left" }) },
@@ -200,7 +200,7 @@ export function menus(session: SlideSession): MenuGroup<Context>[] {
       command("slide.transition", "Transition", commands.transition),
       "separator",
       { id: "slide.theme", label: "Change theme", children: SLIDE_THEME_PRESETS.flatMap(({ id, name }) => id ? [
-        { id: `slide.theme.${id}`, label: name ?? id, run: ({ session }: Context) => session.setTheme(id) }] : []) },
+        { id: `slide.theme.${id}`, label: name ?? id, literal: true, run: ({ session }: Context) => session.setTheme(id) }] : []) },
     ] },
     { id: "arrange", label: "Arrange", entries: [
       { id: "arrange.order", label: "Order", children: [
@@ -272,7 +272,7 @@ export function toolbar(session: SlideSession): ToolEntry<Context>[] {
       run: ({ session }, color) => session.setBackground(color) },
     "separator",
     { type: "select", id: "tool.theme", label: "Theme",
-      options: SLIDE_THEME_PRESETS.flatMap(({ id, name }) => id ? [{ value: id, label: name ?? id }] : []),
+      options: SLIDE_THEME_PRESETS.flatMap(({ id, name }) => id ? [{ value: id, label: name ?? id, literal: true }] : []),
       run: ({ session }, id) => session.setTheme(id) },
     "separator",
     { type: "button", id: "tool.transition", label: "Transition", icon: Sparkles, showLabel: true, run: run(commands.transition) },

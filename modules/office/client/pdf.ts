@@ -17,7 +17,7 @@ import "@univerjs-pro/pdfs-print/lib/index.css";
 import "@univerjs-pro/pdfs/facade";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
-import { commandBridge } from "./commands";
+import { commandBridge, packLanguage } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import {
@@ -41,7 +41,7 @@ export interface PdfSession extends EditorSession {
 }
 
 export const mount: MountEditor<PdfSession> = async (container, file, data, { locale }) => {
-  const { univer, newAPI } = await createProUniver(locale, localePacks[locale]());
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
   try {
     // Like Sheets, Docs and Slides, the PDF editor uses the application's menu bar and toolbar.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
@@ -135,7 +135,7 @@ export function menus(session: PdfSession): MenuGroup<Context>[] {
       command("insert.paragraph", "Paragraph", PdfInsertParagraphCommand),
       command("insert.list", "List", PdfInsertListCommand),
       { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) =>
-        command(`insert.table.${size}`, `${size} × ${size}`, PdfInsertTableCommand, { rows: size, columns: size })) },
+        ({ ...command(`insert.table.${size}`, `${size} × ${size}`, PdfInsertTableCommand, { rows: size, columns: size }), literal: true })) },
       command("insert.divider", "Horizontal line", PdfInsertDividerCommand),
       "separator",
       command("insert.page", "Page", PdfInsertPageCommand),

@@ -2,7 +2,11 @@ import { CommandType } from "@univerjs/core";
 import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
 import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
 import type { OfficeKind } from "./kinds";
+import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, ProductModule } from "./session";
+
+// The menus and toolbars of every editor keep their English beside their entries; their translations come here.
+registerMessages("office.menu", { "zh-CN": () => import("./menus.zh-CN") });
 
 /**
  * One entry per product. Each module is its own chunk and loads when a file of that kind opens,

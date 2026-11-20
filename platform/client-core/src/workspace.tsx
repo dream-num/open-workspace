@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useSession } from "./account";
-import { appById, appOfKind, homeApp, kindById } from "./apps";
+import { appById, appName, appOfKind, homeApp, kindById } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
@@ -52,21 +52,21 @@ export function Workspace() {
   const kind = file && kindById(file.kind);
   const app = opening ? file && appOfKind(file.kind) : appById(first) ?? homeApp();
   // The tab names the app, and before it what the app shows: the open file, or the page the app says it is on.
-  const subject = opening ? file?.name ?? t("File unavailable") : app?.title?.(route, all, t);
-  const tabTitle = mustSignIn ? `${t("Sign in")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${t((app ?? homeApp()).name)}`;
+  const subject = opening ? file?.name ?? t("workspace.fileUnavailable") : app?.title?.(route, all, t);
+  const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
   if (mustSignIn) return <Suspense fallback={<main className="message" role="status"/>}><SignIn methods={who!.methods}/></Suspense>;
 
-  if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("Opening your workspace…")}</main>;
+  if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
   if (opening) {
-    if (!file) return <main className="message"><h1>{t("File unavailable")}</h1><a href="#/files">{t("Back to files")}</a></main>;
+    if (!file) return <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
     // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.
-    if (!kind) return <main className="message"><h1>{t("The app that opens this file is not installed")}</h1><a href="#/files">{t("Back to files")}</a></main>;
+    if (!kind) return <main className="message"><h1>{t("workspace.theAppThatOpensThisFile")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
     const parents = ancestry(all, file);
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
     const View = kind.View ?? EditorShell;
-    return <Suspense fallback={<main className="message" role="status">{kind.editor && t("Loading editor…")}</main>}>
+    return <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
       <View key={file.id} file={file} files={all} back={back}/>
     </Suspense>;
   }

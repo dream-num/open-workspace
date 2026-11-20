@@ -26,37 +26,37 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [server, setServer] = useState<ServerStatus | null>();
   useEffect(() => { void serverStatus(true).then((status) => setServer(status ?? null)); }, []);
   const covers = server?.modules.covers;
-  const coverNote = covers?.ready ? t("The workspace server draws a file's cover from its saved content after the file is edited and closed.")
-    : !server || !covers ? t("Start the workspace server (pnpm serve) to see covers drawn from each file's content.")
-    : covers.reason === "browser" ? t("The workspace server needs Chrome, Chromium or Edge on this device to draw covers.")
-    : t("Run pnpm build:render once and restart the workspace server to see covers drawn from each file's content.");
-  return <Dialog title={t("Settings")} className="ph-settings" onClose={onClose}>
-    <label>{t("Language")}<select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+  const coverNote = covers?.ready ? t("workspace.theWorkspaceServerDrawsAFiles")
+    : !server || !covers ? t("workspace.startTheWorkspaceServerPnpmServe")
+    : covers.reason === "browser" ? t("workspace.theWorkspaceServerNeedsChromeChromium")
+    : t("workspace.runPnpmBuildRenderOnceAnd");
+  return <Dialog title={t("workspace.settings")} className="ph-settings" onClose={onClose}>
+    <label>{t("workspace.language")}<select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
       {locales.map((entry) => <option key={entry} value={entry}>{localeNames[entry]}</option>)}
     </select></label>
     <label className="ph-check"><input type="checkbox" checked={!templatesHidden}
       onChange={(event) => writePreference("templates", event.target.checked ? null : "hidden")}/>
-      <span>{t("Display recent templates on home screens")}</span></label>
+      <span>{t("workspace.displayRecentTemplatesOnHomeScreens")}</span></label>
     <label className="ph-check"><input type="checkbox" checked={convertUploads}
       onChange={(event) => writePreference("convert-uploads", event.target.checked ? "on" : null)}/>
-      <span>{t("Convert uploads")}<small>{t("Word, Excel and PowerPoint files become editor files when they are uploaded. Otherwise they are kept as they are and can be opened with an editor later.")}</small></span></label>
+      <span>{t("workspace.convertUploads")}<small>{t("workspace.wordExcelAndPowerPointFilesBecome")}</small></span></label>
     <label className="ph-check"><input type="checkbox" checked={Boolean(covers?.ready)} disabled readOnly/>
-      <span>{t("File covers")}<small>{server === undefined ? "\u00a0" : coverNote}</small></span></label>
+      <span>{t("workspace.fileCovers")}<small>{server === undefined ? "\u00a0" : coverNote}</small></span></label>
     <label className="ph-check"><input type="checkbox" checked disabled readOnly/>
-      <span>{t("Offline")}<small>{t(filesPlace().note)}</small></span></label>
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("OK")}</button></div>
+      <span>{t("workspace.offline")}<small>{t(filesPlace().note)}</small></span></label>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.oK")}</button></div>
   </Dialog>;
 }
 
 export function HelpDialog({ onClose }: { onClose: () => void }) {
   const t = useT();
   const shortcut = /Mac/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
-  return <Dialog title={t("Help & Feedback")} className="ph-help" onClose={onClose}>
+  return <Dialog title={t("workspace.helpFeedback")} className="ph-help" onClose={onClose}>
     <dl>
-      <dt>{t("Search")}</dt><dd>{t("Press / or {0} to search the files on this page.").replace("{0}", shortcut)}</dd>
-      <dt>{t("Where files are saved")}</dt><dd>{t(filesPlace().note)}</dd>
-      <dt>{t("Editor documentation")}</dt><dd><a href="https://docs.univer.ai" target="_blank" rel="noreferrer">docs.univer.ai <ExternalLink size={14}/></a></dd>
+      <dt>{t("workspace.search")}</dt><dd>{t("workspace.searchShortcut", { key: shortcut })}</dd>
+      <dt>{t("workspace.whereFilesAreSaved")}</dt><dd>{t(filesPlace().note)}</dd>
+      <dt>{t("workspace.editorDocumentation")}</dt><dd><a href="https://docs.univer.ai" target="_blank" rel="noreferrer">docs.univer.ai <ExternalLink size={14}/></a></dd>
     </dl>
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("OK")}</button></div>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.oK")}</button></div>
   </Dialog>;
 }

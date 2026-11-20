@@ -277,7 +277,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
       command(`insert.drawing.${type}`, label, commands.shape, { params: { value: type } })) },
     "separator",
     { id: "insert.function", label: "Function", children: [
-      ...functions.map((name): Action => ({ id: `insert.function.${name}`, label: name, run: insertFunction(name) })),
+      ...functions.map((name): Action => ({ id: `insert.function.${name}`, label: name, literal: true, run: insertFunction(name) })),
       "separator" as const,
       // Registered only while the SDK's formula bar offers it.
       command("insert.function.more", "More functions", commands.moreFunctions, { reason: "unsupported" }),
@@ -325,7 +325,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
       { id: `format.rotation.${id}`, label, run: rotate(angle) })) },
     "separator",
     { id: "format.size", label: "Font size", children: sizeOptions.map(({ value }) => ({
-      id: `format.size.${value}`, label: value, checked: ({ format }) => format.size === Number(value),
+      id: `format.size.${value}`, label: value, literal: true, checked: ({ format }) => format.size === Number(value),
       run: (context) => range(context)?.setFontSize(Number(value)) ?? false,
     })) },
     { id: "format.merge", label: "Merge cells", children: merges.map(({ id, label, run }) => ({ id: `format.merge.${id}`, label, run })) },
@@ -354,7 +354,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     ] },
     "separator",
     command("data.filter", "Create a filter", commands.filter,
-      { labelFor: (context) => sheet(context).getFilter() ? "Remove filter" : "Create a filter" }),
+      { labelFor: (context) => sheet(context).getFilter() ? { key: "remove", label: "Remove filter" } : { key: "create", label: "Create a filter" } }),
     unavailable("data.filter-view", "Create filter view", "unsupported"),
     command("data.slicer", "Add a slicer", commands.slicer),
     "separator",
@@ -448,6 +448,6 @@ export function toolbar(session: SheetSession): ToolEntry<Context>[] {
     { type: "button", id: "tool.filter", label: "Create a filter", icon: ListFilter,
       active: (context) => Boolean(sheet(context).getFilter()), run: run(commands.filter) },
     { type: "menu", id: "tool.functions", label: "Functions", icon: Sigma,
-      entries: functions.map((name) => ({ id: `tool.functions.${name}`, label: name, run: insertFunction(name) })) },
+      entries: functions.map((name) => ({ id: `tool.functions.${name}`, label: name, literal: true, run: insertFunction(name) })) },
   ];
 }

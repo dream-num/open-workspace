@@ -5,19 +5,19 @@ import {
 } from "../ui/icons";
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AccountMenu } from "../AccountMenu";
-import { apps, describe, homeApp, type AppPageProps } from "../apps";
-import { setLocale, useLocale, useT } from "../i18n";
+import { appName, apps, describe, homeApp, templateText, type AppPageProps } from "../apps";
+import { nounParams, setLocale, useLocale, useT } from "../i18n";
 import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
-import { appPath, AppsLauncher, errorText, FileDialog, filePath, format, phrase, Popover, ProductIcon, NewMark } from "../shell";
+import { appPath, AppsLauncher, errorText, FileDialog, filePath, Popover, ProductIcon, NewMark } from "../shell";
 import { createFile, filesPlace, updateFile } from "../storage";
 import { Dialog, HelpDialog, SettingsDialog } from "./dialogs";
 import { usePreference, writePreference } from "./preferences";
 
-const owners = { anyone: "Owned by anyone", me: "Owned by me", others: "Not owned by me" } as const;
+const owners = { anyone: "workspace.owner.anyone", me: "workspace.owner.me", others: "workspace.owner.others" } as const;
 const sorts = {
-  opened: "Last opened by me", modifiedByMe: "Last modified by me", modified: "Last modified", title: "Title",
+  opened: "workspace.sort.opened", modifiedByMe: "workspace.sort.modifiedByMe", modified: "workspace.sort.modified", title: "workspace.sort.title",
 } as const;
 type Owner = keyof typeof owners;
 type Sort = keyof typeof sorts;
@@ -27,9 +27,9 @@ const DAY = 86_400_000;
 function groupByDay(files: WorkspaceFile[], time: (file: WorkspaceFile) => number | undefined) {
   const today = new Date().setHours(0, 0, 0, 0);
   const sections = [
-    { label: "Today", from: today }, { label: "Yesterday", from: today - DAY },
-    { label: "Previous 7 days", from: today - 7 * DAY }, { label: "Previous 30 days", from: today - 30 * DAY },
-    { label: "Earlier", from: -Infinity },
+    { label: "workspace.section.today", from: today }, { label: "workspace.section.yesterday", from: today - DAY },
+    { label: "workspace.section.week", from: today - 7 * DAY }, { label: "workspace.section.month", from: today - 30 * DAY },
+    { label: "workspace.section.earlier", from: -Infinity },
   ].map((section) => ({ ...section, files: [] as WorkspaceFile[] }));
   for (const file of files) sections.find((section) => (time(file) ?? -Infinity) >= section.from)?.files.push(file);
   return sections.filter((section) => section.files.length);
@@ -45,19 +45,19 @@ function FilePicker({ kind, files, onClose }: { kind: Kind; files: WorkspaceFile
   const path = folder ? [...ancestry(live, folder), folder] : [];
   const entries = live.filter((file) => file.parentId === (folder?.id ?? null) && (isContainer(file.kind) || file.kind === kind))
     .sort((left, right) => Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || left.name.localeCompare(right.name));
-  return <Dialog title={t("Open a file")} className="ph-picker" onClose={onClose}>
-    <nav className="ph-picker-path" aria-label={t("Folder")}>
-      <button type="button" onClick={() => setFolderId(null)}>{t("My files")}</button>
+  return <Dialog title={t("workspace.openAFile")} className="ph-picker" onClose={onClose}>
+    <nav className="ph-picker-path" aria-label={t("workspace.folder")}>
+      <button type="button" onClick={() => setFolderId(null)}>{t("workspace.myFiles")}</button>
       {path.map((parent) => <Fragment key={parent.id}><ChevronRight size={16}/>
         <button type="button" onClick={() => setFolderId(parent.id)}>{parent.name}</button></Fragment>)}
     </nav>
     <div className="ph-picker-list">
-      {entries.length === 0 && <p>{format(t, "No {0} in this folder", describe(kind).plural)}</p>}
+      {entries.length === 0 && <p>{t("workspace.noKindInFolder", nounParams(describe(kind, locale).plural))}</p>}
       {entries.map((entry) => isContainer(entry.kind)
         ? <button type="button" key={entry.id} onClick={() => setFolderId(entry.id)}>{entry.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20}/>}<span>{entry.name}</span><ChevronRight size={18}/></button>
         : <a key={entry.id} href={filePath(entry)}><ProductIcon kind={kind} size={20}/><span>{entry.name}</span><small>{formatActivity(entry.modifiedAt, locale)}</small></a>)}
     </div>
-    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("Cancel")}</button></div>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button></div>
   </Dialog>;
 }
 
@@ -71,8 +71,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
   const made = app.kinds?.[0];
   if (!made) throw new Error(`${app.name} makes no files, so it needs a page of its own.`);
   const kind = made.id;
-  const product = app.name;
-  const { label, plural } = made;
+  const product = appName(app, locale);
+  const { label, plural } = describe(kind, locale);
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState<Owner>("anyone");
   const [drawer, setDrawer] = useState(false);
@@ -113,7 +113,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   function create(templateId?: string) {
     const template = made!.templates?.find((entry) => entry.id === templateId);
     return perform(async () => {
-      const file = await createFile(kind, null, { templateId, name: t(template ? template.name : made!.title) });
+      const file = await createFile(kind, null, { templateId, name: template ? templateText(kind, template, "name", locale) : describe(kind, locale).title });
       window.location.hash = filePath(file);
     });
   }
@@ -131,33 +131,33 @@ export default function ProductHome({ app, files }: AppPageProps) {
     return time ? formatActivity(time, locale) : "—";
   };
   const productTemplates = made.templates ?? [];
-  const homeLabel = format(t, "{0} home", product, true);
+  const homeLabel = t("workspace.productHome", { name: product });
 
-  const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" align="center" label={`Actions for ${file.name}`} icon={<EllipsisVertical size={20}/>}>
-    <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("Rename")}</button>
-    <button type="button" onClick={() => void perform(() => updateFile(file.id, { trashedAt: Date.now() }), "Moved to Trash")}><Trash2 size={20}/>{t("Remove")}</button>
-    <a href={filePath(file)} target="_blank" rel="noreferrer"><ExternalLink size={20}/>{t("Open in new tab")}</a>
+  const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" align="center" label={t("workspace.actionsForName", { name: file.name })} icon={<EllipsisVertical size={20}/>}>
+    <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("workspace.rename")}</button>
+    <button type="button" onClick={() => void perform(() => updateFile(file.id, { trashedAt: Date.now() }), "workspace.movedToTrash")}><Trash2 size={20}/>{t("workspace.remove")}</button>
+    <a href={filePath(file)} target="_blank" rel="noreferrer"><ExternalLink size={20}/>{t("workspace.openInNewTab")}</a>
     <button type="button" disabled title={t(filesPlace().note)}>
-      <CircleCheck size={20}/>{t("Available offline")}<span className="ph-switch" aria-hidden/></button>
+      <CircleCheck size={20}/>{t("workspace.availableOffline")}<span className="ph-switch" aria-hidden/></button>
   </Popover>;
 
   // The frame of the kind's pictures sets the proportions of the template strip and the file cards.
   return <div className={`ph ph-frame-${made.frame ?? "page"} ${made.margins ? "ph-margins" : ""}`} style={{ "--product": app.color } as CSSProperties}>
     <header className="ph-bar">
       <div className="ph-bar-start">
-        <button type="button" className="ph-icon-button ph-menu-button" aria-label={t("Main menu")} title={t("Main menu")}
+        <button type="button" className="ph-icon-button ph-menu-button" aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")}
           aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={24}/></button>
-        <a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{t(product)}</span></a>
+        <a className="ph-logo" href={appPath(app)} title={homeLabel}><ProductIcon kind={app.id} size={40}/><span>{product}</span></a>
       </div>
       <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
-        <button type="submit" aria-label={t("Search")} title={t("Search")}><Search size={22}/></button>
-        <input ref={search} type="search" placeholder={t("Search")} aria-label={t("Search")} value={query}
+        <button type="submit" aria-label={t("workspace.search")} title={t("workspace.search")}><Search size={22}/></button>
+        <input ref={search} type="search" placeholder={t("workspace.search")} aria-label={t("workspace.search")} value={query}
           onChange={(event) => setQuery(event.target.value)}/>
-        {query && <button type="button" aria-label={t("Clear search")} title={t("Clear search")}
+        {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
           onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
       </form>
       <div className="ph-bar-end">
-        <button type="button" className="ph-language" aria-label={t("Language")} title={t("Language")}
+        <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
           onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
         <AppsLauncher current={app.id}/>
         <AccountMenu/>
@@ -165,19 +165,19 @@ export default function ProductHome({ app, files }: AppPageProps) {
     </header>
 
     {drawer && <div className="ph-scrim" onClick={() => setDrawer(false)}/>}
-    <nav ref={drawerPanel} className={`ph-drawer ${drawer ? "open" : ""}`} aria-label={t("Main menu")} onClick={(event) => {
+    <nav ref={drawerPanel} className={`ph-drawer ${drawer ? "open" : ""}`} aria-label={t("workspace.mainMenu")} onClick={(event) => {
       if ((event.target as HTMLElement).closest("a, button")) setDrawer(false);
     }}>
-      <a className="ph-drawer-head" href={appPath(app)} title={homeLabel}><strong>Open</strong><span>{t(product)}</span></a>
+      <a className="ph-drawer-head" href={appPath(app)} title={homeLabel}><strong>Open</strong><span>{product}</span></a>
       <hr/>
       {/* The apps that make files, then the home app below the settings, as the drawer of the Google editors has them. */}
       {apps().filter((entry) => !entry.home && entry.kinds?.length).map((entry) => <a key={entry.id} href={appPath(entry)} aria-current={entry.id === app.id ? "page" : undefined}>
-        <ProductIcon kind={entry.id} size={24}/><span>{t(entry.name)}</span></a>)}
+        <ProductIcon kind={entry.id} size={24}/><span>{appName(entry, locale)}</span></a>)}
       <hr/>
-      <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("Settings")}</span></button>
-      <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("Help & Feedback")}</span></button>
+      <button type="button" onClick={() => setDialog("settings")}><Settings size={22}/><span>{t("workspace.settings")}</span></button>
+      <button type="button" onClick={() => setDialog("help")}><CircleHelp size={22}/><span>{t("workspace.helpFeedback")}</span></button>
       <hr/>
-      <a href={appPath(homeApp())}><ProductIcon kind={homeApp().id} size={24}/><span>{t(homeApp().name)}</span></a>
+      <a href={appPath(homeApp())}><ProductIcon kind={homeApp().id} size={24}/><span>{appName(homeApp(), locale)}</span></a>
       <hr/>
       <p className="ph-drawer-foot">{t(filesPlace().name)} · {t(filesPlace().kept)}</p>
     </nav>
@@ -186,22 +186,22 @@ export default function ProductHome({ app, files }: AppPageProps) {
       {!templatesHidden && !searching && <section className="ph-templates" aria-labelledby="ph-templates-title">
         <div className="ph-templates-inner">
           <div className="ph-templates-head">
-            <h2 id="ph-templates-title">{format(t, "Start a new {0}", label)}</h2>
+            <h2 id="ph-templates-title">{t("workspace.startANewKind", nounParams(label))}</h2>
             {productTemplates.length > 0 && <><button type="button" className="ph-gallery-button" aria-expanded={gallery}
-              onClick={() => setGallery(!gallery)}>{t("Template gallery")}{gallery ? <ChevronsDownUp size={18}/> : <ChevronsUpDown size={18}/>}</button>
+              onClick={() => setGallery(!gallery)}>{t("workspace.templateGallery")}{gallery ? <ChevronsDownUp size={18}/> : <ChevronsUpDown size={18}/>}</button>
               <span className="ph-separator" aria-hidden/></>}
-            <Popover className="ph-menu" label={t("More options")} icon={<EllipsisVertical size={20}/>}>
-              <button type="button" onClick={() => writePreference("templates", "hidden")}>{t("Hide all templates")}</button>
+            <Popover className="ph-menu" label={t("workspace.moreOptions")} icon={<EllipsisVertical size={20}/>}>
+              <button type="button" onClick={() => writePreference("templates", "hidden")}>{t("workspace.hideAllTemplates")}</button>
             </Popover>
           </div>
           <div className={`ph-template-row ${gallery ? "expanded" : ""}`}>
             <button type="button" className="ph-template" onClick={() => void create()}>
               <span className="ph-template-preview ph-template-blank"><NewMark size={72}/></span>
-              <span className="ph-template-caption"><strong>{phrase(t, "Blank", label)}</strong></span>
+              <span className="ph-template-caption"><strong>{t("workspace.blankKind", nounParams(label))}</strong></span>
             </button>
             {productTemplates.map((template) => <button type="button" className="ph-template" key={template.id} onClick={() => void create(template.id)}>
               <span className="ph-template-preview"><Miniature kind={kind} templateId={template.id}/></span>
-              <span className="ph-template-caption"><strong>{t(template.name)}</strong><small>{t(template.subtitle)}</small></span>
+              <span className="ph-template-caption"><strong>{templateText(kind, template, "name", locale)}</strong><small>{templateText(kind, template, "subtitle", locale)}</small></span>
             </button>)}
           </div>
         </div>
@@ -209,7 +209,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
 
       <section className="ph-recent" aria-labelledby="ph-recent-title">
         <div className={`ph-recent-head ${view}`}><div className="ph-width">
-          <h2 id="ph-recent-title">{searching ? t("Search results") : format(t, "Recent {0}", plural)}</h2>
+          <h2 id="ph-recent-title">{searching ? t("workspace.searchResults") : t("workspace.recentKinds", nounParams(plural))}</h2>
           <div className="ph-owner">
             <Popover className="ph-menu ph-select" align="start" label={t(owners[owner])} icon={<>{t(owners[owner])}<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M7 10l5 5 5-5z"/></svg></>}>
               {(Object.keys(owners) as Owner[]).map((entry) => <button type="button" key={entry} role="menuitemradio" aria-checked={owner === entry}
@@ -218,33 +218,33 @@ export default function ProductHome({ app, files }: AppPageProps) {
           </div>
           {view === "list" && <span className="ph-sort-label">{t(sorts[sort])}</span>}
           <div className="ph-recent-tools">
-            <button type="button" className="ph-icon-button" aria-label={t(view === "grid" ? "List view" : "Grid view")}
-              title={t(view === "grid" ? "List view" : "Grid view")} onClick={() => writePreference("view", view === "grid" ? "list" : "grid")}>
+            <button type="button" className="ph-icon-button" aria-label={t(view === "grid" ? "workspace.listView" : "workspace.gridView")}
+              title={t(view === "grid" ? "workspace.listView" : "workspace.gridView")} onClick={() => writePreference("view", view === "grid" ? "list" : "grid")}>
               {view === "grid" ? <List size={24}/> : <LayoutGrid size={22}/>}</button>
-            <Popover className="ph-menu" label={t("Sort options")} icon={<ArrowDownAZ size={24}/>}>
+            <Popover className="ph-menu" label={t("workspace.sortOptions")} icon={<ArrowDownAZ size={24}/>}>
               {(Object.keys(sorts) as Sort[]).map((entry) => <button type="button" key={entry} role="menuitemradio" aria-checked={sort === entry}
                 onClick={() => writePreference("home-sort", entry)}>{sort === entry ? <Check size={18}/> : <i/>}{t(sorts[entry])}</button>)}
             </Popover>
-            <button type="button" className="ph-icon-button" aria-label={t("Open file picker")} title={t("Open file picker")}
+            <button type="button" className="ph-icon-button" aria-label={t("workspace.openFilePicker")} title={t("workspace.openFilePicker")}
               onClick={() => setDialog("picker")}><Folder size={22}/></button>
           </div>
         </div></div>
 
-        {error && <p className="ph-width error" role="alert">{error} <button type="button" className="icon-button" aria-label={t("Dismiss error")} onClick={() => setError("")}><X size={16}/></button></p>}
+        {error && <p className="ph-width error" role="alert">{error} <button type="button" className="icon-button" aria-label={t("workspace.dismissError")} onClick={() => setError("")}><X size={16}/></button></p>}
         {shown.length === 0 && <div className="ph-empty">
-          <strong>{searching ? format(t, "No matching {0}", plural) : format(t, "No {0} yet", plural)}</strong>
-          <p>{searching ? "" : owner === "others" ? t("Files owned by other people appear here once the workspace is connected to a server.")
-            : t("Select a blank file or choose a template above to get started.")}</p>
-          {searching && <button type="button" className="secondary" onClick={() => setQuery("")}>{t("Clear search")}</button>}
+          <strong>{searching ? t("workspace.noMatchingKinds", nounParams(plural)) : t("workspace.noKindsYet", nounParams(plural))}</strong>
+          <p>{searching ? "" : owner === "others" ? t("workspace.filesOwnedByOtherPeopleAppear")
+            : t("workspace.selectABlankFileOrChoose")}</p>
+          {searching && <button type="button" className="secondary" onClick={() => setQuery("")}>{t("workspace.clearSearch")}</button>}
         </div>}
         {shown.length > 0 && view === "grid" && <div className="ph-width ph-grid">
           {shown.map((file) => <article className="ph-card" key={file.id}>
-            <a className="ph-card-thumb" href={filePath(file)} aria-label={`Open ${file.name}`}>
+            <a className="ph-card-thumb" href={filePath(file)} aria-label={t("workspace.openName", { name: file.name })}>
               <Cover file={file}><Miniature kind={kind} templateId={file.templateId} preview={file.preview}/></Cover></a>
             <div className="ph-card-meta">
               <a className="ph-card-title" href={filePath(file)} title={file.name} tabIndex={-1}>{file.name}</a>
               <div className="ph-card-row"><ProductIcon kind={kind} size={20}/>
-                <span>{t(byOpening ? "Opened" : "Modified")} <time>{activityText(file)}</time></span></div>
+                <span>{t(byOpening ? "workspace.opened" : "workspace.modified")} <time>{activityText(file)}</time></span></div>
               {fileMenu(file)}
             </div>
           </article>)}
@@ -253,8 +253,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
           {(sort === "title" ? [{ label: "", files: shown }] : groupByDay(shown, activity)).map((section) => <Fragment key={section.label}>
             {section.label && <h3>{t(section.label)}</h3>}
             {section.files.map((file) => <div className="ph-list-row" key={file.id}>
-              <a href={filePath(file)} aria-label={`Open ${file.name}`}><ProductIcon kind={kind} size={20}/><span>{file.name}</span></a>
-              <span className="ph-list-owner">{t("me")}</span>
+              <a href={filePath(file)} aria-label={t("workspace.openName", { name: file.name })}><ProductIcon kind={kind} size={20}/><span>{file.name}</span></a>
+              <span className="ph-list-owner">{t("workspace.me")}</span>
               <time>{activityText(file)}</time>
               <span className="ph-list-more">{fileMenu(file)}</span>
             </div>)}
@@ -263,11 +263,11 @@ export default function ProductHome({ app, files }: AppPageProps) {
       </section>
     </main>
 
-    {templatesHidden && !searching && <button type="button" className="ph-fab" aria-label={format(t, "Create new {0}", label)}
-      title={format(t, "Create new {0}", label)} onClick={() => void create()}><Plus size={30}/></button>}
+    {templatesHidden && !searching && <button type="button" className="ph-fab" aria-label={t("workspace.createNewKind", nounParams(label))}
+      title={t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={30}/></button>}
     {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}
-      onSubmit={async (value) => { await updateFile(renaming.id, { name: value }); setNotice("Name saved"); }}/>}
+      onSubmit={async (value) => { await updateFile(renaming.id, { name: value }); setNotice("workspace.nameSaved"); }}/>}
     {dialog === "picker" && <FilePicker kind={kind} files={files} onClose={() => setDialog(undefined)}/>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}

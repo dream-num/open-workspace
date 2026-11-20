@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { translate, type Locale } from "../i18n";
+import { translate, translateText, type Locale } from "../i18n";
 import { filesPlace } from "../storage";
 
 /**
@@ -17,10 +17,18 @@ export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "pla
 
 export interface MenuAction<C> {
   id: string;
-  /** English source text; translated when rendered. */
+  /**
+   * English source text, translated when rendered under the id `<namespace>.menu.<id>` in the namespace of the
+   * app's messages. A label that is a name or a number, as a font or a zoom ratio, is shown as it is.
+   */
   label: string;
-  /** For entries whose wording follows the state, such as "Create a filter" and "Remove filter". Returns English source text. */
-  labelFor?: (context: C) => string;
+  /** Shows the label as it is, in every language: a function name, a size, a language's own name. */
+  literal?: boolean;
+  /**
+   * For entries whose wording follows the state, such as "Create a filter" and "Remove filter": the label's own
+   * key, which joins the entry's id, and its English source text.
+   */
+  labelFor?: (context: C) => { key: string; label: string };
   /** Display form such as "Mod+Shift+H". The editor SDK owns the actual editing shortcuts. */
   shortcut?: string;
   icon?: LucideIcon;
@@ -46,17 +54,50 @@ export function isAvailable<C>(entry: MenuAction<C>, context: C): boolean {
   return Boolean(entry.run) && !entry.blocked?.(context);
 }
 
+/** The message ids of the reasons. */
 const reasons: Record<UnavailableReason, string> = {
-  plugin: "Needs a Univer plugin that is not installed yet",
-  server: "Available once the server is connected",
-  offline: "Start the workspace server (pnpm serve) to use this",
-  files: "Available from the file list",
-  planned: "Planned for a later step",
-  unsupported: "Not supported by the Univer SDK yet",
-  pages: "Available when the document has pages",
-  pageless: "Available in pageless format",
-  local: "Files in this workspace are stored on this device and open without a connection.",
+  plugin: "workspace.unavailable.plugin",
+  server: "workspace.unavailable.server",
+  offline: "workspace.unavailable.offline",
+  files: "workspace.unavailable.files",
+  planned: "workspace.unavailable.planned",
+  unsupported: "workspace.unavailable.unsupported",
+  pages: "workspace.unavailable.pages",
+  pageless: "workspace.unavailable.pageless",
+  local: "workspace.unavailable.local",
 };
+
+/** The label of a menu entry in `locale`, under its id in the namespace of the app's messages. */
+export function entryLabel<C>(namespace: string, entry: MenuAction<C>, locale: Locale, context: C): string {
+  const variant = entry.labelFor?.(context);
+  if (entry.literal) return variant?.label ?? entry.label;
+  return variant ? translateText(`${namespace}.menu.${entry.id}.${variant.key}`, variant.label, locale) : translateText(`${namespace}.menu.${entry.id}`, entry.label, locale);
+}
+
+/**
+ * Every text a set of menus can show, as message ids with their English: the groups, the entries of every submenu,
+ * and the wording an entry has in the current state. An editor declares them when it opens, so that a language's
+ * missing texts are known before anyone opens the menu that shows them (GLB-021).
+ */
+export function menuTexts<C>(namespace: string, groups: MenuGroup<C>[], context: C): [string, string][] {
+  const found: [string, string][] = [];
+  const walk = (entries: MenuEntry<C>[]) => {
+    for (const entry of entries) {
+      if (entry === "separator") continue;
+      const variant = entry.labelFor?.(context);
+      if (!entry.literal) found.push(variant ? [`${namespace}.menu.${entry.id}.${variant.key}`, variant.label] : [`${namespace}.menu.${entry.id}`, entry.label]);
+      if (entry.children) walk(entry.children);
+    }
+  };
+  for (const group of groups) {
+    found.push([`${namespace}.menu.${group.id}`, group.label]);
+    walk(group.entries);
+  }
+  return found;
+}
+
+/** The label of a menu group, such as "File", under `<namespace>.menu.<group id>`. */
+export const groupLabel = <C>(namespace: string, group: MenuGroup<C>, locale: Locale) => translateText(`${namespace}.menu.${group.id}`, group.label, locale);
 
 export function reasonText<C>(entry: MenuAction<C>, locale: Locale, context: C) {
   const reason = (entry.run && entry.blocked?.(context)) || entry.reason || "unsupported";

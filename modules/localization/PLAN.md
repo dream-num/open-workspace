@@ -19,9 +19,11 @@ Can run beside: G4.
 
 Needs: G1, and `platform/intl` G3.
 
-1. Catalogs per module and language, built with the release; English and Simplified Chinese complete
-2. Moving the page's texts to ids, module by module, each in its own commit that changes only texts
-3. The other 17 languages in place: listed with their direction, falling back to English, marked `fallback`, not offered in the language menus
+1. Catalogs per module and language, built with the release; English and Simplified Chinese complete. Done: `messages.ts` and `messages.zh-CN.ts` in `platform/client-core/src/i18n` (the workspace), `modules/drive/client` and `modules/office/client`, which also has the menus' `menus.zh-CN.ts`; each module registers them in its manifest and a language's catalogs load when it is first used
+2. Moving the page's texts to ids, module by module. Done in one step before the work was divided, as the roadmap asks; template content and the sample files are messages too, so a new file starts in its maker's language
+3. The other 17 languages in place: listed with their direction, falling back to English, marked `fallback`, not offered in the language menus. Done in `platform/core/src/localization.ts`; the editors load Univer's packs only for the two offered, and the rest are added when the 17 are finalized
+
+Left for later: a new spreadsheet's first sheet is still named "Sheet1" in Chinese, a name Univer gives; the server's messages come with the first server text a person reads.
 
 Proves: GAT-09, GAT-10.
 

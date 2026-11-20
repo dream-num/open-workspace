@@ -14,7 +14,18 @@ export function commandBridge(univer: Univer): CommandBridge {
   };
 }
 
-export const univerLocale = (locale: Locale) => locale === "zh-CN" ? LocaleType.ZH_CN : LocaleType.EN_US;
+/**
+ * The languages whose SDK language packs the editors load: those offered (decision 0009). The other interface
+ * languages show the editors in English until their texts are finalized, when their packs are added at once.
+ */
+export type PackLanguage = "en-US" | "zh-CN";
+export const packLanguage = (locale: Locale): PackLanguage => locale === "zh-CN" ? "zh-CN" : "en-US";
+
+/** The SDK's name for a language: its tag without the hyphen, "zh-CN" as `zhCN`. */
+export function univerLocale(locale: Locale): LocaleType {
+  const type = packLanguage(locale).replace("-", "");
+  return (Object.values(LocaleType) as string[]).includes(type) ? type as LocaleType : LocaleType.EN_US;
+}
 
 /**
  * The watermark control of a session whose Univer registered `UniverWatermarkPlugin` and imported its Facade.

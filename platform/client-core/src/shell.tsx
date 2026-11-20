@@ -1,30 +1,11 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
-import { appFor, apps, type AppManifest } from "./apps";
+import { appFor, appName, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
-
-/** Chinese text sets a space between its characters and a Latin word or number next to them: "新建 PDF". */
-const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, "$1 $2");
-
-/** "New document" in English and "新建文档" in Chinese, which joins without a space and has no letter case. */
-export function phrase(t: (text: string) => string, verb: string, noun: string) {
-  if (t(verb) !== verb) return spaced(`${t(verb)}${t(noun)}`);
-  return `${verb} ${/^[A-Z]{2}/.test(noun) ? noun : noun.toLowerCase()}`;
-}
-
-/**
- * A sentence with one noun in it, such as `format(t, "Start a new {0}", "Document")`. A translation places
- * the noun where its language wants it; English lowercases it unless it is an acronym such as PDF.
- */
-export function format(t: (text: string) => string, template: string, noun: string, keepCase = false) {
-  const translated = t(template);
-  if (translated !== template) return spaced(translated.replace("{0}", t(noun)));
-  return translated.replace("{0}", keepCase || /^[A-Z]{2}/.test(noun) ? noun : noun.toLowerCase());
-}
 
 export const filePath = (file: WorkspaceFile) =>
   `#/${file.kind === "folder" ? "folder" : file.kind === "project" ? "project" : "file"}/${file.id}`;
@@ -105,10 +86,10 @@ export function Popover(props: PopoverProps) {
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
-  return <Popover className="apps" label={t("Apps")} icon={<Grip size={24}/>} offset={8}>
+  return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
       {apps().map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}>
-        <ProductIcon kind={app.id} size={40}/><span>{t(app.name)}</span>
+        <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
       </a>)}
     </div>
   </Popover>;
@@ -128,7 +109,7 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
   const field = useRef<HTMLInputElement>(null);
   const naming = action.type === "name" || action.type === "folder" || action.type === "project";
   const [value, setValue] = useState(action.type === "name" ? action.file.name
-    : action.type === "folder" ? t("Untitled folder") : action.type === "project" ? t("Untitled project") : "");
+    : action.type === "folder" ? t("workspace.untitledFolder") : action.type === "project" ? t("workspace.untitledProject") : "");
   // Where the move dialog is looking: `undefined` lists My files and the projects, `null` is the top of My files.
   const [place, setPlace] = useState<string | null | undefined>(action.type === "move" ? action.files[0].parentId : undefined);
   const [error, setError] = useState("");
@@ -147,9 +128,9 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
   const inProject = current ? [...ancestry(files, current), current][0].kind === "project" : false;
   const choices = place === undefined ? live.filter((file) => file.kind === "project")
     : live.filter((file) => file.kind === "folder" && file.parentId === place && allowed(file));
-  const title = action.type === "name" ? t("Rename") : action.type === "folder" ? t("New folder") : action.type === "project" ? t("New project")
-    : action.type === "purge" ? t("Delete forever?")
-      : moved.length === 1 ? t("Move “{0}”").replace("{0}", moved[0].name) : t("Move {0} items").replace("{0}", String(moved.length));
+  const title = action.type === "name" ? t("workspace.rename") : action.type === "folder" ? t("workspace.newFolder") : action.type === "project" ? t("workspace.newProject")
+    : action.type === "purge" ? t("workspace.deleteForever")
+      : moved.length === 1 ? t("workspace.moveName", { name: moved[0].name }) : t("workspace.moveItems", { count: moved.length });
   const unchanged = action.type === "move" && (place === undefined || moved.every((file) => file.parentId === place));
   return <Modal className="file-dialog" labelledBy="dialog-title" onClose={onClose} focus={field}>
     <form onSubmit={async (event) => {
@@ -159,29 +140,30 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
     }}>
       <h2 id="dialog-title">{title}</h2>
       {action.type === "purge" ? <p>{action.files.length === 1 ? (() => {
-        const [before, after] = t(isContainer(action.files[0].kind) ? "{0} and everything in it will be deleted forever and you won't be able to restore it."
-          : "{0} will be deleted forever and you won't be able to restore it.").split("{0}");
+        // The name is set in bold where the translation puts it.
+        const [before, after] = t(isContainer(action.files[0].kind) ? "workspace.folderWillBeDeleted"
+          : "workspace.fileWillBeDeleted", { name: "\u0000" }).split("\u0000");
         return <>{before}<strong>{action.files[0].name}</strong>{after}</>;
-      })() : t("{0} items will be deleted forever and you won't be able to restore them.").replace("{0}", String(action.files.length))}</p>
+      })() : t("workspace.itemsWillBeDeleted", { count: action.files.length })}</p>
         : action.type === "move" ? <div className="move-browser">
           <div className="move-place">
-            {place !== undefined && <button type="button" aria-label={t("Back")} title={t("Back")}
+            {place !== undefined && <button type="button" aria-label={t("workspace.back")} title={t("workspace.back")}
               onClick={() => setPlace(current && current.kind !== "project" ? current.parentId : undefined)}><ArrowLeft size={20}/></button>}
-            <strong>{place === undefined ? t("All locations") : current ? current.name : t("My files")}</strong>
+            <strong>{place === undefined ? t("workspace.allLocations") : current ? current.name : t("workspace.myFiles")}</strong>
           </div>
-          <div className="move-list" role="listbox" aria-label={t("Destination")}>
+          <div className="move-list" role="listbox" aria-label={t("workspace.destination")}>
             {place === undefined && <button type="button" role="option" aria-selected={false} onClick={() => setPlace(null)}>
-              <HardDrive size={20}/><span>{t("My files")}</span><ChevronRight size={20}/></button>}
+              <HardDrive size={20}/><span>{t("workspace.myFiles")}</span><ChevronRight size={20}/></button>}
             {choices.map((folder) => <button type="button" role="option" aria-selected={false} key={folder.id} onClick={() => setPlace(folder.id)}>
               {folder.kind === "project" ? <FolderKanban size={20}/> : <FolderClosed size={20} fill="currentColor"/>}<span>{folder.name}</span><ChevronRight size={20}/></button>)}
-            {place !== undefined && choices.length === 0 && <p>{t(inProject || current ? "No folders in here" : "No folders in My files")}</p>}
+            {place !== undefined && choices.length === 0 && <p>{t(inProject || current ? "workspace.noFoldersInHere" : "workspace.noFoldersInMyFiles")}</p>}
           </div>
         </div>
-          : <input ref={field} aria-label={t("Name")} value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus required/>}
+          : <input ref={field} aria-label={t("workspace.name")} value={value} maxLength={200} onChange={(event) => setValue(event.target.value)} autoFocus required/>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("Cancel")}</button>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button>
         <button className="text-button" disabled={busy || (naming && !value.trim()) || unchanged}>
-          {action.type === "purge" ? t("Delete forever") : action.type === "move" ? t("Move") : action.type === "name" ? t("OK") : t("Create")}
+          {action.type === "purge" ? t("workspace.deleteForever2") : action.type === "move" ? t("workspace.move") : action.type === "name" ? t("workspace.oK") : t("workspace.create")}
         </button></div>
     </form>
   </Modal>;

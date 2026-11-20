@@ -8,6 +8,7 @@
     ".": "./manifest.tsx"
   },
   "dependencies": {
-    "@open-workspace/client-core": "workspace:*"
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
   }
 }

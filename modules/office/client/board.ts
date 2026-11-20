@@ -36,7 +36,7 @@ import "@univerjs-pro/boards-table/facade";
 import "@univerjs-pro/chart-ui/facade";
 import "@univerjs-pro/docs-latex/facade";
 import "@univerjs-pro/engine-chart/facade";
-import { commandBridge } from "./commands";
+import { commandBridge, packLanguage } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
@@ -73,7 +73,7 @@ export interface BoardSession extends EditorSession {
 }
 
 export const mount: MountEditor<BoardSession> = async (container, file, data, { locale }) => {
-  const { univer, newAPI } = await createProUniver(locale, localePacks[locale]());
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
   try {
     // The Board keeps its own layout: the canvas tool strip and settings menu are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
@@ -108,7 +108,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
         });
         if (!response.ok) {
           const message: string = (await response.json().catch(() => undefined))?.message ?? `HTTP ${response.status}`;
-          throw new Error(/no exportable elements/.test(message) ? translate("The whiteboard has nothing to export yet.", locale) : message);
+          throw new Error(/no exportable elements/.test(message) ? translate("office.theWhiteboardHasNothingToExport", locale) : message);
         }
         return response.blob();
       } } },

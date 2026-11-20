@@ -32,7 +32,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | U2 | What an interface pack is built against: `InterfacePack`, the command catalog, the frames' places, the list of the components' class names | planned |
 | W10 | Entry points for an embedded file picker and editor (AT-02) | planned |
 | C1 | The context provider contribution point | planned |
-| G3 | Texts as message ids from the module catalogs; the language chosen from the resolved context, not the browser | planned |
+| G3 | Texts as message ids from the module catalogs; the language chosen from the resolved context, not the browser | message ids done (G3.1, `src/i18n`); the language still comes from the browser until G2 |
 | G5 | Logical direction, isolation of mixed text, IME composition, lengths in graphemes, the bundled fonts (GAT-23, GAT-24) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

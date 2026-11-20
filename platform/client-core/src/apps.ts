@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import type { CoverUnit } from "@open-workspace/core/api";
 import type { EditorModule } from "./editor/session";
+import { translate, translateText, type Locale } from "./i18n";
 import { containers, isContainer, type Kind, type WorkspaceFile } from "./model";
 
 /*
@@ -70,7 +71,15 @@ export interface FileKind {
 export interface AppManifest {
   /** The first part of the app's addresses: `#/<id>` and everything under it. */
   id: string;
+  /**
+   * The names in a manifest are English. They are translated under ids in the namespace of the app's messages
+   * (the app's id unless `messages` names another): `<namespace>.app.<app>.name`, `<namespace>.kind.<kind>.label`,
+   * `.plural` and `.title`, and `<namespace>.template.<kind>.<template>.name` and `.subtitle`; menu labels under
+   * `<namespace>.menu.<entry>`.
+   */
   name: string;
+  /** The namespace of the app's messages, when several apps of one module share it. */
+  messages?: string;
   color: string;
   icon: LucideIcon;
   /** An app with a mark of its own draws it here; the others get a tile in their color with the icon on it. */
@@ -80,7 +89,7 @@ export interface AppManifest {
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
   /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */
-  title?: (route: string, files: WorkspaceFile[], t: (text: string) => string) => string | undefined;
+  title?: (route: string, files: WorkspaceFile[], t: (id: string) => string) => string | undefined;
   /** The kinds of file this app makes and opens. */
   kinds?: FileKind[];
 }
@@ -111,10 +120,28 @@ export const appOfKind = (id: Kind) => kinds.get(id)?.app;
 /** The app an id names: its own id, or the id of a kind of file it makes. */
 export const appFor = (id: string) => appById(id) ?? appOfKind(id);
 
-// A file whose app is no longer installed still shows in the lists, under these names.
-const unknown = { label: "File", plural: "Files", title: "Untitled file", color: "#5f6368" };
+/** The namespace an app's names and menus are translated in. */
+export const messagesOf = (app: AppManifest) => app.messages ?? app.id;
 
-/** The names and the color of any kind: a folder, a project, a kind an app declares, or one nothing knows. */
-export function describe(kind: Kind): { label: string; plural: string; title: string; color: string } {
-  return isContainer(kind) ? containers[kind as keyof typeof containers] : kindById(kind) ?? unknown;
+/** An app's name in `locale`. */
+export const appName = (app: AppManifest, locale?: Locale) => translateText(`${messagesOf(app)}.app.${app.id}.name`, app.name, locale);
+
+/** A template's name or subtitle in `locale`. */
+export function templateText(kind: Kind, template: KindTemplate, field: "name" | "subtitle", locale?: Locale) {
+  const app = appOfKind(kind);
+  return app ? translateText(`${messagesOf(app)}.template.${kind}.${template.id}.${field}`, template[field], locale) : template[field];
+}
+
+/**
+ * The names and the color of any kind, in `locale`: a folder, a project, a kind an app declares, or one nothing
+ * knows, as a file whose app is no longer installed still shows in the lists.
+ */
+export function describe(kind: Kind, locale?: Locale): { label: string; plural: string; title: string; color: string } {
+  const field = (name: "label" | "plural" | "title") => {
+    if (isContainer(kind)) return translate(`workspace.kind.${kind}.${name}`, locale);
+    const entry = kinds.get(kind);
+    return entry ? translateText(`${messagesOf(entry.app)}.kind.${kind}.${name}`, entry.kind[name], locale) : translate(`workspace.kind.unknown.${name}`, locale);
+  };
+  const color = isContainer(kind) ? containers[kind as keyof typeof containers].color : kindById(kind)?.color ?? "#5f6368";
+  return { label: field("label"), plural: field("plural"), title: field("title"), color };
 }

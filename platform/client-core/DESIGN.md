@@ -45,4 +45,4 @@ Google's look is one interface pack among those there can be. This part defines 
 
 ## Open
 
-- Texts are one dictionary today; split by app when W1 moves the apps
+- Messages are in catalogs per module and language (G3.1). An administrator's overrides and published packs come with G3.2

@@ -47,10 +47,11 @@ export async function signOut() {
   window.location.reload();
 }
 
+/** The message ids of the reasons. */
 const reasons: Record<SignInError, string> = {
-  denied: "Signing in was cancelled.",
-  "not-allowed": "That account may not use this workspace. Ask whoever runs it to let you in.",
-  failed: "Signing in did not work. Try again.",
+  denied: "workspace.signInError.denied",
+  "not-allowed": "workspace.signInError.notAllowed",
+  failed: "workspace.signInError.failed",
 };
 
 /** Why the last attempt to sign in did not end in a session. It is read from the address and taken out of it. */

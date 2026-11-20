@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-001 to GLB-003, GLB-008, GLB-011, GLB-013 to GLB-018, GLB-021 to GLB-026 |
 | Read first | [Globalization](../../docs/design/globalization.md), [decision 0009](../../docs/decisions/0009-globalization-baseline.md), [architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
 | Depends on | `platform/*`, `modules/organization`, `modules/admin` |
-| Today | Nothing. The page keeps a language of two in the browser (`platform/client-core/src/i18n`). |
+| Today | Nothing here yet. The page's messages are in catalogs per module (G3.1, in `platform/client-core/src/i18n` and each module's client), and the page keeps its language, of two, in the browser. |
 
 ## Owns
 
@@ -30,7 +30,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | G2 | The definitions on the configuration service, resolution with its trace, the context in requests and tasks, Settings and Admin pages (GAT-01, GAT-05 to GAT-08) | planned |
-| G3.1 | Messages with ids in catalogs per module; English and Chinese complete; the other 17 of Univer's languages in place, falling back to English (GAT-09, GAT-10) | planned |
+| G3.1 | Messages with ids in catalogs per module; English and Chinese complete; the other 17 of Univer's languages in place, falling back to English (GAT-09, GAT-10) | done on the page; the server's messages come with the first server text a person reads (W8) |
 | G3.2 | Packs an administrator publishes, overrides and glossary, rollback; the other 17 finalized at once (GAT-03, GAT-08, GAT-11) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

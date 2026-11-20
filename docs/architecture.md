@@ -375,7 +375,7 @@ A change to local state and its outbox record commit in one database transaction
 
 *Answers MOD-01, MOD-02, EXT-02, EXT-04.*
 
-The default client is one composition of client packages: a shell (routing, launcher, account menu, dialogs), the Drive pages, and an editor shell that every editor mounts into (title bar, menus, toolbar, save state). Apps describe themselves in manifests, and the first script carries only the manifests; editors and the SDK load when a file opens. Texts are English keys with a Chinese dictionary. Its look and behavior are measured against Google's products and recorded in [ui/](ui/).
+The default client is one composition of client packages: a shell (routing, launcher, account menu, dialogs), the Drive pages, and an editor shell that every editor mounts into (title bar, menus, toolbar, save state). Apps describe themselves in manifests, and the first script carries only the manifests; editors and the SDK load when a file opens. Texts are messages with ids, in catalogs per module and language. Its look and behavior are measured against Google's products and recorded in [ui/](ui/).
 
 For embedding, the file picker and the editor are entry points of their own that take an embedded session and do not need the home page (MOD-02). This is not built.
 
@@ -410,7 +410,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | NFR | Partly | Session and secret handling, page size budget | Tenancy, audit, backup, task limits |
 | SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
 | SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
-| GLB globalization | No | The contracts and the Intl runtime (G1); two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
+| GLB globalization | No | The contracts and the Intl runtime (G1); the page's texts as messages with ids, English and Chinese complete (G3.1); two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
 
 ## 20. Migration
 
@@ -494,4 +494,4 @@ The interface languages are Univer's, 19 today, so that a page and the editor in
 
 Detail: [design/globalization.md](design/globalization.md). Packages G1 to G10 in the [roadmap](roadmap.md#globalization).
 
-**Today.** The contracts are in `platform/core/src/localization.ts`, with the 19 interface languages and their states, and `platform/intl` negotiates, works out a context and formats by it (G1); nothing uses them yet. The page offers English and Simplified Chinese, chosen and kept in the browser, with English sentences as keys; Univer gets `enUS` or `zhCN` and no `region`. Dates are formatted by `Intl` in the browser's time zone. The server knows no language or time zone of a person. Only two Latin fonts ship with the page. There are no regions.
+**Today.** The contracts are in `platform/core/src/localization.ts`, with the 19 interface languages and their states, and `platform/intl` negotiates, works out a context and formats by it (G1). The page's texts are ICU messages with ids in catalogs per module, English and Chinese complete and the other 17 languages showing English (G3.1). The page offers English and Simplified Chinese, chosen and kept in the browser; Univer gets `enUS` or `zhCN` and no `region`. Dates are formatted by `Intl` in the browser's time zone. The server knows no language or time zone of a person. Only two Latin fonts ship with the page. There are no regions.

@@ -5,8 +5,8 @@ import { DocSelectionManagerService } from "@univerjs/docs";
 import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
-import { templateById } from "./templates";
-import { commandBridge, univerLocale, watermarkControl } from "./commands";
+import { localTemplate } from "./templates";
+import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
@@ -29,7 +29,7 @@ export interface DocSession extends EditorSession {
  */
 export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
-  const packs = await docLocales[locale]();
+  const packs = await docLocales[packLanguage(locale)]();
   const { univer, univerAPI } = createUniver({
     theme: googleTheme,
     locale: type,
@@ -45,7 +45,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     });
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<DocumentDataModel>(file.id);
     if (!data) {
-      const [title, ...lines] = templateById(file.templateId)?.lines ?? [];
+      const [title, ...lines] = localTemplate(file.templateId, locale)?.lines ?? [];
       if (title) {
         document.insertText(0, title);
         document.findParagraphByText(title)?.setStyle({ namedStyleType: NamedStyleType.TITLE, textStyle: { fs: 28 } });

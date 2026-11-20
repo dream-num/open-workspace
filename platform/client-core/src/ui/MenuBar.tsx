@@ -2,15 +2,15 @@ import { Menu } from "@base-ui/react/menu";
 import { Menubar } from "@base-ui/react/menubar";
 import { ArrowRight, Check } from "./icons";
 import { useRef } from "react";
-import { translate, useLocale, type Locale } from "../i18n";
+import { useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
-import { isAvailable, reasonText, shortcutText, type MenuEntry, type MenuGroup } from "./menu";
+import { entryLabel, groupLabel, isAvailable, reasonText, shortcutText, type MenuEntry, type MenuGroup } from "./menu";
 import { menuIcon } from "./menuIcons";
 
 type Run = (action: () => unknown) => void;
 
 /** The entries of one menu or submenu. Base UI supplies the roles, the keyboard and the submenu timing. */
-function Entries<C>({ entries, context, run, locale }: { entries: MenuEntry<C>[]; context: C; run: Run; locale: Locale }) {
+function Entries<C>({ entries, context, run, locale, messages }: { entries: MenuEntry<C>[]; context: C; run: Run; locale: Locale; messages: string }) {
   return entries.map((entry, index) => {
     if (entry === "separator") return <Menu.Separator key={`separator-${index}`} className="ow-menu-separator"/>;
     const available = isAvailable(entry, context);
@@ -22,7 +22,7 @@ function Entries<C>({ entries, context, run, locale }: { entries: MenuEntry<C>[]
     };
     const content = <>
       <span className="ow-menu-mark">{checked ? <Check size={18}/> : Icon ? <Icon size={18}/> : null}</span>
-      <span className="ow-menu-label">{translate(entry.labelFor?.(context) ?? entry.label, locale)}</span>
+      <span className="ow-menu-label">{entryLabel(messages, entry, locale, context)}</span>
       {entry.shortcut && <kbd aria-hidden>{shortcutText(entry.shortcut)}</kbd>}
       {entry.children && <ArrowRight size={20} className="ow-menu-arrow" aria-hidden/>}
     </>;
@@ -30,7 +30,7 @@ function Entries<C>({ entries, context, run, locale }: { entries: MenuEntry<C>[]
       <Menu.SubmenuTrigger {...shared}>{content}</Menu.SubmenuTrigger>
       <Menu.Portal>
         <Menu.Positioner className="ow-layer" sideOffset={0} alignOffset={-6}>
-          <Menu.Popup className="ow-menu nested"><Entries entries={entry.children} context={context} run={run} locale={locale}/></Menu.Popup>
+          <Menu.Popup className="ow-menu nested"><Entries entries={entry.children} context={context} run={run} locale={locale} messages={messages}/></Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.SubmenuRoot>;
@@ -44,8 +44,10 @@ function Entries<C>({ entries, context, run, locale }: { entries: MenuEntry<C>[]
 }
 
 /** A menu bar in the Google editors' arrangement: click or arrow keys open, hover switches, Escape closes. */
-export function MenuBar<C>({ groups, context, run, label, onActive }: {
+export function MenuBar<C>({ groups, context, run, label, messages, onActive }: {
   groups: MenuGroup<C>[]; context: C; run: Run; label: string;
+  /** The namespace of the app's messages, under which the labels are translated. */
+  messages: string;
   /** Told when the first menu opens and when the last one has closed. */
   onActive?: (active: boolean) => void;
 }) {
@@ -68,11 +70,11 @@ export function MenuBar<C>({ groups, context, run, label, onActive }: {
       opened.current += open ? 1 : -1;
       onActive?.(opened.current > 0);
     }}>
-      <Menu.Trigger className="ow-menubar-button" data-group={group.id}>{translate(group.label, locale)}</Menu.Trigger>
+      <Menu.Trigger className="ow-menubar-button" data-group={group.id}>{groupLabel(messages, group, locale)}</Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="ow-layer" side="bottom" align="start" sideOffset={0}>
           <Menu.Popup className="ow-menu" finalFocus={done}>
-            <Entries entries={group.entries} context={context} run={run} locale={locale}/>
+            <Entries entries={group.entries} context={context} run={run} locale={locale} messages={messages}/>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

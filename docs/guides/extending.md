@@ -75,7 +75,7 @@ A kind can also declare these. All are optional.
 
 An editor for uploaded files, such as an image editor, declares `converts: ["png", "jpg", …]`. Drive's "Open with" then offers it: choosing it adds a file of this kind next to the upload, and on first open the shell hands the upload's bytes to the editor's `exchange.importFile`. The upload itself is not changed. Editing an upload in place is not supported.
 
-Icons are Material Symbols: add the name to the map in [scripts/icons.mjs](../../scripts/icons.mjs) and run the script. Interface texts are English keys; add the Chinese to [zh-CN.ts](../../platform/client-core/src/i18n/zh-CN.ts).
+Icons are Material Symbols: add the name to the map in [scripts/icons.mjs](../../scripts/icons.mjs) and run the script. Interface texts are messages: give each an id in the app's namespace, its English in the app's `messages.ts` and its Chinese in `messages.zh-CN.ts`, and register both with `registerMessages` in the manifest, as [Drive's](../../modules/drive/client/manifest.tsx) does. A menu entry's English stays in the entry; its Chinese goes into the app's menu catalog under `<namespace>.menu.<entry id>`. Names and numbers that read the same in every language are marked `literal`. `pnpm check` refuses a text without an id, and [tests/languages.spec.ts](../../tests/languages.spec.ts) lists any Chinese that is missing.
 
 ## An app without files
 
@@ -191,5 +191,5 @@ An app that needs one of these has to wait for it or bring it, and should say so
 | Notifications and unread counts | None. The launcher and the tab title show no counts |
 | Media processing | The server does no transcoding or compositing. A browser can preview; exporting a finished video needs a worker |
 | Browser storage of an app's own | One database with three stores (files, content, covers) in [storage/local.ts](../../platform/client-core/src/storage/local.ts). Stores per app are opened when an app needs them |
-| A language pack per app | The Chinese dictionary is one file that loads with the language. It is split by app once there are more of them |
+| A language pack per app | Each app has its catalogs, loaded with the language. Packs an administrator publishes and overrides per organization come with G3.2 |
 | Sharing, members, roles | Not there; see [accounts.md](accounts.md#what-is-not-there) |

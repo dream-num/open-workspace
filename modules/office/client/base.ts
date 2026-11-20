@@ -17,7 +17,7 @@ import "@univerjs/watermark/facade";
 import "@univerjs-pro/bases/facade";
 import "@univerjs-pro/bases-dashboard/facade";
 import "@univerjs-pro/bases-ui/facade";
-import { commandBridge, watermarkControl } from "./commands";
+import { commandBridge, packLanguage, watermarkControl } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
@@ -39,7 +39,7 @@ const localePacks = {
 export type BaseSession = EditorSession;
 
 export const mount: MountEditor<BaseSession> = async (container, file, data, { locale }) => {
-  const { univer, newAPI } = await createProUniver(locale, localePacks[locale]());
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
   try {
     // The Base keeps its own layout: tables, views and field tools are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", toolbar: false, footer: false });

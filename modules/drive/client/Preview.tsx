@@ -1,10 +1,10 @@
 import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
-import { appOfKind, type FileViewProps } from "@open-workspace/client-core/apps";
+import { appName, appOfKind, type FileViewProps } from "@open-workspace/client-core/apps";
 import { formatBytes, type Kind } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
-import { download, errorText, FileDialog, filePath, format, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { createFromUpload, readContent, updateFile } from "@open-workspace/client-core/storage";
 import { editorsFor, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import "./drive.css";
@@ -16,7 +16,7 @@ const Markdown = lazy(() => import("./Markdown").catch(() => ({ default: ({ sour
 const TEXT_LIMIT = 2 * 1024 * 1024;
 
 /** What the app that opens a kind of file is called. */
-const productName = (kind: Kind) => appOfKind(kind)?.name ?? "";
+const productName = (kind: Kind) => { const app = appOfKind(kind); return app ? appName(app) : ""; };
 
 /**
  * The viewer for a file Drive keeps as it was uploaded: pictures, video, audio, PDF, Markdown and text are shown,
@@ -56,7 +56,7 @@ export default function Preview({ file, files, back }: FileViewProps) {
     setError("");
     try {
       // The conversion runs on the workspace server; without it the new file could never open.
-      if (!(await serverStatus(true))?.ok) throw new Error(t("Start the workspace server (pnpm serve) to use this"));
+      if (!(await serverStatus(true))?.ok) throw new Error(t("drive.startTheWorkspaceServerPnpmServe"));
       window.location.hash = filePath(await createFromUpload(file.id, kind));
     } catch (error) {
       setError(errorText(error));
@@ -66,28 +66,28 @@ export default function Preview({ file, files, back }: FileViewProps) {
 
   return <main className="dv">
     <header className="dv-bar">
-      <a className="dv-button" href={back} aria-label={t("Close")} title={t("Close")}><ArrowLeft size={22}/></a>
+      <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22}/></a>
       <Icon size={22} className="dv-kind" aria-hidden/>
       <h1 title={file.name}>{file.name}</h1>
       {editors.length > 0 && <div className="dv-open">
         <button type="button" onClick={() => void openWith(editors[0])}>
-          <ProductIcon kind={editors[0]} size={20}/>{format(t, "Open with {0}", productName(editors[0]), true)}
+          <ProductIcon kind={editors[0]} size={20}/>{t("drive.openWithApp", { app: productName(editors[0]) })}
         </button>
         {editors.slice(1).map((kind) => <button type="button" key={kind} onClick={() => void openWith(kind)}>
           <ProductIcon kind={kind} size={20}/>{t(productName(kind))}
         </button>)}
       </div>}
       <span className="dv-space"/>
-      <button type="button" className="dv-button" aria-label={t("Download")} title={t("Download")} disabled={!blob}
+      <button type="button" className="dv-button" aria-label={t("drive.download")} title={t("drive.download")} disabled={!blob}
         onClick={() => { if (blob) download(blob, file.name); }}><Download size={21}/></button>
-      <Popover className="dv-menu" label={t("More actions")} icon={<EllipsisVertical size={21}/>}>
-        <button type="button" onClick={() => setRenaming(true)}><Pencil size={16}/> {t("Rename")}</button>
+      <Popover className="dv-menu" label={t("drive.moreActions")} icon={<EllipsisVertical size={21}/>}>
+        <button type="button" onClick={() => setRenaming(true)}><Pencil size={16}/> {t("drive.rename")}</button>
         <button type="button" onClick={() => act(() => updateFile(file.id, { starred: !file.starred }))}>
-          {file.starred ? <StarFilled size={16}/> : <Star size={16}/>} {t(file.starred ? "Remove star" : "Add star")}</button>
+          {file.starred ? <StarFilled size={16}/> : <Star size={16}/>} {t(file.starred ? "drive.removeStar" : "drive.addStar")}</button>
         <button type="button" className="destructive" onClick={() => act(async () => {
           await updateFile(file.id, { trashedAt: Date.now() });
           window.location.hash = back;
-        })}><Trash2 size={16}/> {t("Move to Trash")}</button>
+        })}><Trash2 size={16}/> {t("drive.moveToTrash2")}</button>
       </Popover>
     </header>
     {error && <p className="error dv-error" role="alert">{error}</p>}
@@ -99,16 +99,16 @@ export default function Preview({ file, files, back }: FileViewProps) {
       {viewer === "markdown" && text !== undefined && <article className="dv-paper dv-prose">
         <Suspense fallback={null}><Markdown source={text}/></Suspense></article>}
       {viewer === "text" && text !== undefined && <article className="dv-paper"><pre>{text}</pre>
-        {(blob?.size ?? 0) > TEXT_LIMIT && <p className="dv-note">{t("The preview shows the beginning of this file. Download it to see the rest.")}</p>}</article>}
+        {(blob?.size ?? 0) > TEXT_LIMIT && <p className="dv-note">{t("drive.thePreviewShowsTheBeginningOf")}</p>}</article>}
       {viewer === "none" && <div className="dv-card">
         <Icon size={56} strokeWidth={1.2}/>
-        <strong>{t("No preview available")}</strong>
+        <strong>{t("drive.noPreviewAvailable")}</strong>
         <span>{formatBytes(file.size ?? 0)}</span>
         <div>
           {editors[0] && <button type="button" className="primary" onClick={() => void openWith(editors[0])}>
-            {format(t, "Open with {0}", productName(editors[0]), true)}</button>}
+            {t("drive.openWithApp", { app: productName(editors[0]) })}</button>}
           <button type="button" className="secondary" disabled={!blob} onClick={() => { if (blob) download(blob, file.name); }}>
-            <Download size={16}/> {t("Download")}</button>
+            <Download size={16}/> {t("drive.download")}</button>
         </div>
       </div>}
     </div>

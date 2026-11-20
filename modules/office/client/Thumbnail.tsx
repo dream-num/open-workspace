@@ -1,10 +1,11 @@
 import type { CSSProperties } from "react";
 import type { MiniatureProps } from "@open-workspace/client-core/apps";
 import { PlainMiniature } from "@open-workspace/client-core/Miniature";
-import { templateById, templateStyles } from "./templates";
+import { useLocale } from "@open-workspace/client-core/i18n";
+import { localTemplate, templateStyles } from "./templates";
 
 /** A heading in a document preview: a short line that does not end like a sentence. */
-const isHeading = (line: string) => line.length < 30 && !/[.?!,:;]$/.test(line);
+const isHeading = (line: string) => line.length < 30 && !/[.?!,:;。？！，：；]$/.test(line);
 
 type Cell = string | number;
 
@@ -34,7 +35,7 @@ function display(rows: Cell[][], cell: Cell, depth = 0): Cell {
  * saved. It fills its parent, which sets the proportions: a page for Docs, a slide for Slides, and so on.
  */
 export function Thumbnail({ kind, templateId, preview }: MiniatureProps) {
-  const template = templateById(templateId);
+  const template = localTemplate(templateId, useLocale());
   const colors = template && templateStyles[template.style];
   const style = colors && { "--accent": colors.accent, "--tint": colors.tint } as CSSProperties;
 

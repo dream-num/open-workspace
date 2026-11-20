@@ -93,3 +93,37 @@ test("values are shown by the format region in the context's zone, whatever the 
   assert.equal(kolkata.day("2026-11-20T18:30:00Z"), "2026-11-21");
   assert.equal(kolkata.number(1234567), "12,34,567");
 });
+
+test("messages fill their arguments and plurals in their own language, and plain text needs no formatter (GLB-019)", async () => {
+  const { formatMessage, loadMessageRuntime } = await import("./messages.ts");
+  assert.equal(formatMessage("en-US", "Move to trash"), "Move to trash");
+  await loadMessageRuntime();
+  const items = "{count, plural, one {# item moved} other {# items moved}}";
+  assert.equal(formatMessage("en-US", items, { count: 1 }), "1 item moved");
+  assert.equal(formatMessage("en-US", items, { count: 1200 }), "1,200 items moved");
+  assert.equal(formatMessage("zh-CN", "{count, plural, other {已移动 # 项}}", { count: 3 }), "已移动 3 项");
+  // Russian has four plural forms; 21 takes the form of 1.
+  const files = "{count, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}";
+  assert.deepEqual([1, 3, 5, 21].map((count) => formatMessage("ru-RU", files, { count })), ["1 файл", "3 файла", "5 файлов", "21 файл"]);
+  // Markup in a message is text, so a translation cannot inject any.
+  assert.equal(formatMessage("en-US", "<b>{name}</b>", { name: "x" }), "<b>x</b>");
+});
+
+test("a translation that lacks a message, adds one or changes its arguments is reported (GLB-021)", async () => {
+  const { compareCatalogs } = await import("./messages.ts");
+  const source = { "drive.copyOf": "Copy of {name}", "drive.moved": "{count, plural, one {# item moved} other {# items moved}}", "drive.trash": "Trash" };
+  assert.deepEqual(await compareCatalogs(source, { "drive.copyOf": "{name} 的副本", "drive.moved": "{count, plural, other {已移动 # 项}}", "drive.trash": "回收站" }), []);
+  assert.deepEqual(await compareCatalogs(source, { "drive.copyOf": "{title} 的副本", "drive.extra": "多余", "drive.trash": "回收站" }), [
+    "drive.extra: not in the source catalog", "drive.copyOf: arguments differ (-name +title)", "drive.moved: missing",
+  ]);
+  // A language still in place reports nothing missing until it is finalized.
+  assert.deepEqual(await compareCatalogs(source, {}, false), []);
+  assert.match((await compareCatalogs(source, { "drive.copyOf": "{name 的副本" }, false))[0], /drive\.copyOf: does not parse/);
+});
+
+test("a translation may put a noun in either of its forms", async () => {
+  const { compareCatalogs, nounParams } = await import("./messages.ts");
+  assert.deepEqual(nounParams("Spreadsheet"), { noun: "Spreadsheet", lowerNoun: "spreadsheet" });
+  assert.deepEqual(nounParams("PDF"), { noun: "PDF", lowerNoun: "PDF" });
+  assert.deepEqual(await compareCatalogs({ "workspace.blankKind": "Blank {lowerNoun}" }, { "workspace.blankKind": "空白{noun}" }), []);
+});

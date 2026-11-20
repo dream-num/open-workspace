@@ -5,9 +5,9 @@ import { Select } from "@base-ui/react/select";
 import { type LucideIcon } from "lucide-react";
 import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search } from "./icons";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { translate, useLocale } from "../i18n";
+import { translate, translateText, useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
-import { isAvailable, reasonText, type MenuAction, type MenuGroup } from "./menu";
+import { entryLabel, groupLabel, isAvailable, reasonText, type MenuAction, type MenuGroup } from "./menu";
 import { palette } from "./palette";
 
 /*
@@ -24,7 +24,8 @@ export type ToolEntry<C> =
   }
   | {
     type: "select"; id: string; label: string; placeholder?: string;
-    options: readonly { value: string; label: string }[];
+    /** `literal` options show their label as it is, as font names and sizes are, rather than a message. */
+    options: readonly { value: string; label: string; literal?: boolean }[];
     /** Current value at the selection. Unknown values show the placeholder. */
     value?: (context: C) => string | undefined;
     run: (context: C, value: string) => unknown;
@@ -53,14 +54,36 @@ export type ToolEntry<C> =
     /** With this, the icon is a button of its own and a narrow arrow beside it opens the list, as Google's list
      *  and merge controls: the button does the usual thing, the list offers the variants. */
     primary?: (context: C) => unknown;
-    entries: readonly { id: string; label: string; icon?: LucideIcon; run: (context: C) => unknown }[];
+    entries: readonly { id: string; label: string; literal?: boolean; icon?: LucideIcon; run: (context: C) => unknown }[];
   }
   | "separator";
 
 type Entry<C> = Exclude<ToolEntry<C>, "separator">;
+
+/** Every text a toolbar can show, as message ids with their English, including those of its lists (see `menuTexts`). */
+export function toolTexts<C>(namespace: string, entries: readonly ToolEntry<C>[]): [string, string][] {
+  const found: [string, string][] = [];
+  const add = (key: string, english: string) => found.push([`${namespace}.menu.${key}`, english]);
+  for (const entry of entries) {
+    if (entry === "separator") continue;
+    add(entry.id, entry.label);
+    if (entry.type === "select") {
+      if (entry.placeholder) add(`${entry.id}.placeholder`, entry.placeholder);
+      for (const option of entry.options) if (!option.literal) add(`${entry.id}.${option.value}`, option.label);
+    }
+    if (entry.type === "stepper") { add(`${entry.id}.decrease`, entry.decrease); add(`${entry.id}.increase`, entry.increase); }
+    if (entry.type === "color" && entry.reset) add(`${entry.id}.reset`, entry.reset.label);
+    if (entry.type === "menu") for (const item of entry.entries) if (!item.literal) add(item.id, item.label);
+  }
+  return found;
+}
 type Of<C, T extends Entry<C>["type"]> = Extract<Entry<C>, { type: T }>;
 interface Shared<C> {
-  context: C; run: (action: () => unknown) => void; t: (text: string) => string;
+  context: C; run: (action: () => unknown) => void; locale: Locale; messages: string;
+  /** The workspace's own messages, by id. */
+  t: (id: string) => string;
+  /** A label of the app's toolbar under `<namespace>.menu.<key>`, with its English source. */
+  tl: (key: string, english: string) => string;
   /** Where focus goes when a popup closes: back into the editor, so typing carries on where it was. */
   back: () => HTMLElement | false;
 }
@@ -68,8 +91,10 @@ interface Shared<C> {
 /** The small filled triangle of the Google toolbars. */
 const Caret = () => <svg className="ow-tool-caret" viewBox="0 0 10 5" width="10" height="5" aria-hidden="true"><path d="M0 0h10L5 5z"/></svg>;
 
-export function Toolbar<C>({ entries, menus, context, run, label, modes, collapsed, onCollapse }: {
+export function Toolbar<C>({ entries, menus, context, run, label, messages, modes, collapsed, onCollapse }: {
   entries: ToolEntry<C>[]; menus: MenuGroup<C>[]; context: C; run: (action: () => unknown) => void; label: string;
+  /** The namespace of the app's messages, under which the labels are translated. */
+  messages: string;
   /** Docs has an editing mode at the right end of its toolbar; Sheets and Slides do not. */
   modes?: boolean;
   /** Whether the title and the menu bar above the toolbar are hidden, and the control that hides them. */
@@ -77,16 +102,20 @@ export function Toolbar<C>({ entries, menus, context, run, label, modes, collaps
 }) {
   const locale = useLocale();
   const { remember, back } = useEditorFocus();
-  const shared: Shared<C> = { context, run, t: (text) => translate(text, locale), back };
+  const shared: Shared<C> = {
+    context, run, locale, messages, back,
+    t: (id) => translate(id, locale),
+    tl: (key, english) => translateText(`${messages}.menu.${key}`, english, locale),
+  };
   const groups = entries.reduce<Entry<C>[][]>((all, entry) => {
     if (entry === "separator") all.push([]);
     else all[all.length - 1].push(entry);
     return all;
   }, [[]]).filter((group) => group.length);
-  const hide = shared.t(collapsed ? "Show the menus" : "Hide the menus");
+  const hide = shared.t(collapsed ? "workspace.showTheMenus" : "workspace.hideTheMenus");
 
   return <div className="ow-toolbar-bar" onPointerDownCapture={remember} onFocusCapture={remember}>
-    <MenuSearch menus={menus} locale={locale} {...shared}/>
+    <MenuSearch menus={menus} {...shared}/>
     <div className="ow-toolbar" role="toolbar" aria-label={label}>
       {groups.map((group, index) => <Fragment key={group[0].id}>
         {index > 0 && <span className="ow-toolbar-separator" role="separator"/>}
@@ -110,28 +139,28 @@ export function Toolbar<C>({ entries, menus, context, run, label, modes, collaps
 interface Found<C> { action: MenuAction<C>; label: string; path: string }
 
 /** Every entry of the menus that runs something, with the menus it sits under. */
-function flatten<C>(menus: MenuGroup<C>[], context: C, t: (text: string) => string) {
+function flatten<C>(menus: MenuGroup<C>[], context: C, messages: string, locale: Locale) {
   const found: Found<C>[] = [];
   const walk = (entries: MenuGroup<C>["entries"], path: string) => {
     for (const entry of entries) {
       if (entry === "separator") continue;
-      const label = t(entry.labelFor?.(context) ?? entry.label);
+      const label = entryLabel(messages, entry, locale, context);
       if (entry.children) walk(entry.children, `${path} › ${label}`);
       else found.push({ action: entry, label, path });
     }
   };
-  for (const group of menus) walk(group.entries, t(group.label));
+  for (const group of menus) walk(group.entries, groupLabel(messages, group, locale));
   return found;
 }
 
 /** The "Menus" box at the left end of Google's toolbars: type a few letters and run the entry (Alt+/). */
-function MenuSearch<C>({ menus, locale, context, run, t, back }: Shared<C> & { menus: MenuGroup<C>[]; locale: Parameters<typeof reasonText>[1] }) {
+function MenuSearch<C>({ menus, locale, messages, context, run, t, back }: Shared<C> & { menus: MenuGroup<C>[] }) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [focused, setFocused] = useState(false);
   const words = query.trim().toLowerCase();
-  const results = words ? flatten(menus, context, t).filter((entry) => entry.label.toLowerCase().includes(words)).slice(0, 8) : [];
+  const results = words ? flatten(menus, context, messages, locale).filter((entry) => entry.label.toLowerCase().includes(words)).slice(0, 8) : [];
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.altKey && event.code === "Slash") { event.preventDefault(); input.current?.focus(); }
@@ -152,8 +181,8 @@ function MenuSearch<C>({ menus, locale, context, run, t, back }: Shared<C> & { m
   }
   return <div className={`ow-search ${focused ? "open" : ""}`}>
     <Search size={18} aria-hidden/>
-    <input ref={input} type="text" role="combobox" aria-label={t("Search the menus")} aria-expanded={results.length > 0} aria-controls="ow-search-results"
-      aria-autocomplete="list" placeholder={focused ? t("Search the menus") : t("Menus")} title={`${t("Search the menus")} (Alt+/)`} value={query}
+    <input ref={input} type="text" role="combobox" aria-label={t("workspace.searchTheMenus")} aria-expanded={results.length > 0} aria-controls="ow-search-results"
+      aria-autocomplete="list" placeholder={focused ? t("workspace.searchTheMenus") : t("workspace.menus")} title={`${t("workspace.searchTheMenus")} (Alt+/)`} value={query}
       onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setQuery(""); }}
       onChange={(event) => { setQuery(event.target.value); setActive(0); }}
       onKeyDown={(event) => {
@@ -180,19 +209,19 @@ function MenuSearch<C>({ menus, locale, context, run, t, back }: Shared<C> & { m
 
 /** The editing mode of Google Docs. Only editing exists here: suggestions and a read-only view need more than the SDK has. */
 function Modes<C>({ t, back }: Shared<C>) {
-  const name = t("Editing mode");
+  const name = t("workspace.editingMode");
   const modes = [
-    { id: "editing", label: "Editing", note: "Edit document directly", icon: Pencil },
-    { id: "suggesting", label: "Suggesting", note: "Edits become suggestions", icon: MessageSquareDiff },
-    { id: "viewing", label: "Viewing", note: "Read or print final document", icon: Eye },
+    { id: "editing", label: "workspace.mode.editing", note: "workspace.mode.editing.note", icon: Pencil },
+    { id: "suggesting", label: "workspace.mode.suggesting", note: "workspace.mode.suggesting.note", icon: MessageSquareDiff },
+    { id: "viewing", label: "workspace.mode.viewing", note: "workspace.mode.viewing.note", icon: Eye },
   ];
   return <Menu.Root modal={false}>
-    <Menu.Trigger className="ow-tool ow-mode" aria-label={name} title={name}><Pencil size={18}/>{t("Editing")}<Caret/></Menu.Trigger>
+    <Menu.Trigger className="ow-tool ow-mode" aria-label={name} title={name}><Pencil size={18}/>{t("workspace.editing")}<Caret/></Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner className="ow-layer" side="bottom" align="end" sideOffset={2}>
         <Menu.Popup className="ow-popup ow-list" aria-label={name} finalFocus={back}>
           {modes.map((mode) => <Menu.Item key={mode.id} className="ow-list-item ow-mode-item" disabled={mode.id !== "editing"}
-            title={mode.id === "editing" ? undefined : t("Not supported by the installed editor yet")}>
+            title={mode.id === "editing" ? undefined : t("workspace.notSupportedByTheInstalledEditor")}>
             <span className="ow-list-mark"><mode.icon size={18}/></span>
             <span><b>{t(mode.label)}</b><small>{t(mode.note)}</small></span>
             {mode.id === "editing" && <Check size={18}/>}
@@ -203,8 +232,8 @@ function Modes<C>({ t, back }: Shared<C>) {
   </Menu.Root>;
 }
 
-function Button<C>({ entry, context, run, t }: Shared<C> & { entry: Of<C, "button"> }) {
-  const name = t(entry.label);
+function Button<C>({ entry, context, run, tl }: Shared<C> & { entry: Of<C, "button"> }) {
+  const name = tl(entry.id, entry.label);
   // Mouse down must not move focus, or the editor would lose its selection.
   return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`} title={name} aria-label={name}
     aria-pressed={entry.active ? Boolean(entry.active(context)) : undefined} disabled={!entry.run}
@@ -213,14 +242,14 @@ function Button<C>({ entry, context, run, t }: Shared<C> & { entry: Of<C, "butto
   </button>;
 }
 
-function Choice<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "select"> }) {
-  const name = t(entry.label);
-  const items = entry.options.map((option) => ({ value: option.value, label: t(option.label) }));
+function Choice<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C, "select"> }) {
+  const name = tl(entry.id, entry.label);
+  const items = entry.options.map((option) => ({ value: option.value, label: option.literal ? option.label : tl(`${entry.id}.${option.value}`, option.label) }));
   const current = entry.value?.(context);
   return <Select.Root items={items} modal={false} value={items.some((item) => item.value === current) ? current! : null}
     onValueChange={(value) => { if (value !== null) run(() => entry.run(context, value)); }}>
     <Select.Trigger className="ow-tool-select" aria-label={name} title={name}>
-      <span className="ow-tool-value" style={{ width: entry.width }}><Select.Value placeholder={t(entry.placeholder ?? entry.label)}/></span>
+      <span className="ow-tool-value" style={{ width: entry.width }}><Select.Value placeholder={entry.placeholder ? tl(`${entry.id}.placeholder`, entry.placeholder) : name}/></span>
       <Select.Icon className="ow-tool-arrow"><Caret/></Select.Icon>
     </Select.Trigger>
     <Select.Portal>
@@ -238,7 +267,7 @@ function Choice<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, 
   </Select.Root>;
 }
 
-function Stepper<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "stepper"> }) {
+function Stepper<C>({ entry, context, run, tl, back }: Shared<C> & { entry: Of<C, "stepper"> }) {
   const current = entry.value(context) ?? null;
   // The field holds what is being typed; the editor gets the number once it is committed.
   const [draft, setDraft] = useState(current);
@@ -251,8 +280,8 @@ function Stepper<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C,
   return <NumberField.Root className="ow-stepper" value={draft} min={entry.min} max={entry.max} disabled={current === null}
     onValueChange={setDraft} onValueCommitted={commit}>
     <NumberField.Group className="ow-stepper-group">
-      <NumberField.Decrement className="ow-step" aria-label={t(entry.decrease)} title={t(entry.decrease)}><Minus size={16}/></NumberField.Decrement>
-      <NumberField.Input className="ow-step-value" aria-label={t(entry.label)} title={t(entry.label)}
+      <NumberField.Decrement className="ow-step" aria-label={tl(`${entry.id}.decrease`, entry.decrease)} title={tl(`${entry.id}.decrease`, entry.decrease)}><Minus size={16}/></NumberField.Decrement>
+      <NumberField.Input className="ow-step-value" aria-label={tl(entry.id, entry.label)} title={tl(entry.id, entry.label)}
         onKeyDown={(event) => {
           if (event.key !== "Enter") return;
           // Leaving the field commits the number; focus goes back to the editor.
@@ -260,13 +289,13 @@ function Stepper<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C,
           if (target) target.focus();
           else event.currentTarget.blur();
         }}/>
-      <NumberField.Increment className="ow-step" aria-label={t(entry.increase)} title={t(entry.increase)}><Plus size={16}/></NumberField.Increment>
+      <NumberField.Increment className="ow-step" aria-label={tl(`${entry.id}.increase`, entry.increase)} title={tl(`${entry.id}.increase`, entry.increase)}><Plus size={16}/></NumberField.Increment>
     </NumberField.Group>
   </NumberField.Root>;
 }
 
-function Color<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "color"> }) {
-  const name = t(entry.label);
+function Color<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "color"> }) {
+  const name = tl(entry.id, entry.label);
   const [open, setOpen] = useState(false);
   const choose = (action: () => unknown) => { setOpen(false); run(action); };
   return <Popover.Root open={open} onOpenChange={setOpen}>
@@ -275,7 +304,7 @@ function Color<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "
       <Popover.Positioner className="ow-layer" side="bottom" align="start" sideOffset={4}>
         <Popover.Popup className="ow-popup ow-colors" aria-label={name} finalFocus={back}>
           {entry.reset && <button type="button" className="ow-popover-reset" onClick={() => choose(() => entry.reset!.run(context))}>
-            {t(entry.reset.label)}
+            {tl(`${entry.id}.reset`, entry.reset.label)}
           </button>}
           <div className="ow-swatches">
             {palette.flat().map((color) => <button key={color} type="button" className="ow-swatch" title={color} aria-label={color}
@@ -283,8 +312,8 @@ function Color<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "
           </div>
           {/* As in the Google editors, any other color comes from the system picker. It reports once, when the picker closes. */}
           <label className="ow-popover-custom">
-            {t("Custom")}
-            <input type="color" aria-label={t("Custom")} ref={(input) => {
+            {t("workspace.custom")}
+            <input type="color" aria-label={t("workspace.custom")} ref={(input) => {
               if (input) input.onchange = () => choose(() => entry.run(context, input.value));
             }}/>
           </label>
@@ -294,9 +323,9 @@ function Color<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "
   </Popover.Root>;
 }
 
-function Actions<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C, "menu"> }) {
-  const name = t(entry.label);
-  const options = entry.primary ? `${name}: ${t("more options")}` : name;
+function Actions<C>({ entry, context, run, t, tl, back }: Shared<C> & { entry: Of<C, "menu"> }) {
+  const name = tl(entry.id, entry.label);
+  const options = entry.primary ? `${name}: ${t("workspace.moreOptions2")}` : name;
   return <Menu.Root modal={false}>
     {entry.primary && <button type="button" className="ow-tool ow-split" title={name} aria-label={name}
       onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.primary!(context))}>
@@ -311,7 +340,7 @@ function Actions<C>({ entry, context, run, t, back }: Shared<C> & { entry: Of<C,
         <Menu.Popup className="ow-popup ow-list" aria-label={name} finalFocus={back}>
           {entry.entries.map((item) => <Menu.Item key={item.id} className="ow-list-item" onClick={() => run(() => item.run(context))}>
             <span className="ow-list-mark">{item.icon && <item.icon size={18}/>}</span>
-            {t(item.label)}
+            {item.literal ? item.label : tl(item.id, item.label)}
           </Menu.Item>)}
         </Menu.Popup>
       </Menu.Positioner>

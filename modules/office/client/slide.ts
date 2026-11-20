@@ -42,10 +42,10 @@ import "@univerjs-pro/slides-table/facade";
 import "@univerjs-pro/slides-print/facade";
 import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
 import "@univerjs-pro/slides-exchange-client/facade";
-import { templateById, templateStyles } from "./templates";
+import { localTemplate, templateStyles } from "./templates";
 import { license } from "./license";
 import { registerExchangeClient } from "./pro";
-import { commandBridge, univerLocale, watermarkControl } from "./commands";
+import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 
@@ -125,7 +125,7 @@ export type PageEdge = "left" | "center" | "right" | "top" | "middle" | "bottom"
 
 export const mount: MountEditor<SlideSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
-  const packs = await localePacks[locale]();
+  const packs = await localePacks[packLanguage(locale)]();
   const univer = new Univer({
     theme: googleTheme,
     locale: type,
@@ -155,7 +155,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
     univer.registerPlugin(UniverSlidesExchangeClientPlugin);
 
     const api = FUniver.newAPI(univer);
-    const template = templateById(file.templateId);
+    const template = localTemplate(file.templateId, locale);
     const templatePages = !data ? template?.slides?.map(({ title }) =>
       createSlideByLayout({ layoutType: SlidePageLayoutTypeEnum.Blank, name: title })) : undefined;
     const deck = api.createPresentation({

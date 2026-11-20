@@ -1,8 +1,8 @@
 import { HorizontalAlign, mergeLocales, VerticalAlign, WrapStrategy, type IWorkbookData } from "@univerjs/core";
 import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
-import { templateById, templateStyles } from "./templates";
-import { commandBridge, univerLocale, watermarkControl } from "./commands";
+import { localTemplate, templateStyles } from "./templates";
+import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
@@ -17,7 +17,7 @@ export interface SheetSession extends EditorSession {
 
 export const mount: MountEditor<SheetSession> = async (container, file, data, { locale }) => {
   const type = univerLocale(locale);
-  const packs = await sheetLocales[locale]();
+  const packs = await sheetLocales[packLanguage(locale)]();
   const { univer, univerAPI } = createUniver({
     theme: googleTheme,
     locale: type,
@@ -29,7 +29,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
   try {
     const workbook = univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
     const sheet = workbook.getActiveSheet();
-    const template = templateById(file.templateId);
+    const template = localTemplate(file.templateId, locale);
     const rows = template?.rows;
     if (!data && template && rows?.length) {
       sheet.getRange(0, 0, rows.length, rows[0].length).setValues(rows);

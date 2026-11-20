@@ -67,10 +67,8 @@ function notify() {
  * what working offline means here. Asked after the catalog was first read, which is when it is known.
  */
 export const filesPlace = () => onServer
-  ? { saved: "Saved to Drive", name: "Workspace server", kept: "Kept by the server",
-    note: "Files in this workspace are kept by the workspace server and open in any browser that reaches it." }
-  : { saved: "Saved locally", name: "Local workspace", kept: "Saved on this device",
-    note: "Files in this workspace are stored on this device and open without a connection." };
+  ? { saved: "workspace.place.server.saved", name: "workspace.place.server.name", kept: "workspace.place.server.kept", note: "workspace.place.server.note" }
+  : { saved: "workspace.place.local.saved", name: "workspace.place.local.name", kept: "workspace.place.local.kept", note: "workspace.place.local.note" };
 
 /** Calls `listener` whenever the catalog may have changed, in this tab or another. */
 export function subscribe(listener: () => void) {

@@ -1,0 +1,101 @@
+import type { LocaleTag } from "@open-workspace/core/localization";
+
+/*
+ * Messages (GLB-019, GLB-020). A message is ICU MessageFormat text under a stable id; its arguments, plurals and
+ * selections are worked out by FormatJS's `intl-messageformat` in the message's own language. Markup in a message
+ * is not interpreted: no translation can inject HTML, script or a component.
+ *
+ * The formatter loads on its own, before the first message with arguments is shown, so that it stays out of the
+ * script every visit starts with. Plain text needs no formatter at all.
+ */
+
+export type MessageParams = Record<string, string | number | boolean | Date>;
+
+type Formatter = typeof import("intl-messageformat").IntlMessageFormat;
+let Format: Formatter | undefined;
+
+/** Loads the formatter. Awaited once before anything is shown; formatting is synchronous afterwards. */
+export async function loadMessageRuntime() {
+  Format ??= (await import("intl-messageformat")).IntlMessageFormat;
+}
+
+/** Text that ICU would leave exactly as it is: no argument, no quoting, no markup. */
+const plain = (source: string) => !/[{}'<]/.test(source);
+
+const LIMIT = 2048;
+const compiled = new Map<string, { format(params?: MessageParams): unknown }>();
+
+/** A message in `locale` with its arguments filled in. */
+export function formatMessage(locale: LocaleTag, source: string, params?: MessageParams): string {
+  if (plain(source)) return source;
+  if (!Format) throw new Error("Messages with arguments need the formatter: await loadMessageRuntime() first.");
+  const key = `${locale}\u0000${source}`;
+  let message = compiled.get(key);
+  if (!message) {
+    message = new Format(source, locale, undefined, { ignoreTag: true });
+    compiled.set(key, message);
+    if (compiled.size > LIMIT) compiled.delete(compiled.keys().next().value!);
+  }
+  return String(message.format(params));
+}
+
+/**
+ * The two forms of a noun a message may put in a sentence: as it is, and the form English uses inside a sentence,
+ * lowercased unless it is an acronym such as PDF. Which one a message uses is its translation's choice.
+ */
+export function nounParams(noun: string) {
+  return { noun, lowerNoun: /^[A-Z]{2}/.test(noun) ? noun : noun.toLowerCase() };
+}
+
+/** Arguments that are forms of one value, of which a translation may use any: those of `nounParams`. */
+const interchangeable = [["noun", "lowerNoun"]];
+const form = (name: string) => interchangeable.find((names) => names.includes(name))?.[0] ?? name;
+
+/** The names of the arguments a message uses, or a syntax error. */
+export async function argumentsOf(source: string): Promise<Set<string>> {
+  const { parse, TYPE } = await import("@formatjs/icu-messageformat-parser");
+  const names = new Set<string>();
+  type Element = ReturnType<typeof parse>[number];
+  const walk = (elements: Element[]) => {
+    for (const element of elements) {
+      if (element.type === TYPE.literal || element.type === TYPE.pound) continue;
+      if (element.type === TYPE.tag) { walk(element.children); continue; }
+      names.add(element.value);
+      if (element.type === TYPE.plural || element.type === TYPE.select) for (const option of Object.values(element.options)) walk(option.value);
+    }
+  };
+  walk(parse(source, { ignoreTag: true }));
+  return names;
+}
+
+/**
+ * What is wrong with a translation of a catalog: ids it lacks or has in addition, messages that do not parse, and
+ * messages whose arguments differ from the source's. A pack with any of these is refused (GLB-021).
+ */
+export async function compareCatalogs(source: Record<string, string>, translation: Record<string, string>, complete = true): Promise<string[]> {
+  const problems: string[] = [];
+  for (const id of Object.keys(translation)) if (!(id in source)) problems.push(`${id}: not in the source catalog`);
+  for (const [id, text] of Object.entries(source)) {
+    let wanted: Set<string>;
+    try {
+      wanted = await argumentsOf(text);
+    } catch (error) {
+      problems.push(`${id}: the source does not parse: ${(error as Error).message}`);
+      continue;
+    }
+    if (!(id in translation)) {
+      if (complete) problems.push(`${id}: missing`);
+      continue;
+    }
+    try {
+      const got = await argumentsOf(translation[id]);
+      const forms = (names: Set<string>) => new Set([...names].map(form));
+      const missing = [...forms(wanted)].filter((name) => !forms(got).has(name));
+      const extra = [...forms(got)].filter((name) => !forms(wanted).has(name));
+      if (missing.length || extra.length) problems.push(`${id}: arguments differ (${[...missing.map((name) => `-${name}`), ...extra.map((name) => `+${name}`)].join(" ")})`);
+    } catch (error) {
+      problems.push(`${id}: does not parse: ${(error as Error).message}`);
+    }
+  }
+  return problems;
+}

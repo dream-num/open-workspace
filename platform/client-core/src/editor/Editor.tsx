@@ -1,17 +1,17 @@
 import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccountMenu } from "../AccountMenu";
-import { getLocale, setLocale, translate, useLocale } from "../i18n";
+import { declareMessages, getLocale, loadLocale, nounParams, setLocale, translate, translateText, useLocale } from "../i18n";
 import { coverAfterEditing } from "../covers";
-import { appOfKind, describe, kindById, type FileViewProps } from "../apps";
+import { appName, appOfKind, describe, kindById, messagesOf, type FileViewProps } from "../apps";
 import { DetailsDialog } from "../FileDetails";
 import type { Kind, WorkspaceFile } from "../model";
 import { createFile, duplicateFile, filesPlace, listFiles, readContent, saveContent, updateFile } from "../storage";
-import { isAvailable, type MenuAction, type MenuEntry } from "../ui/menu";
+import { isAvailable, menuTexts, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
-import { Toolbar } from "../ui/Toolbar";
+import { Toolbar, toolTexts } from "../ui/Toolbar";
 import "../ui/ui.css";
-import { download, FileDialog, format, Popover, ProductIcon } from "../shell";
+import { download, FileDialog, Popover, ProductIcon } from "../shell";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorModule, EditorSession, SelectionFormat } from "./session";
 
@@ -50,8 +50,11 @@ export default function EditorShell({ file, back }: FileViewProps) {
 /** The module that edits a kind of file, as the kind's app declares it. */
 async function loadEditor(kind: Kind) {
   const load = kindById(kind)?.editor;
-  if (!load) throw new Error(`No editor is installed for ${describe(kind).plural.toLowerCase()}.`);
-  return load();
+  if (!load) throw new Error(translate("workspace.noEditorInstalled", undefined, nounParams(describe(kind).plural)));
+  const module = await load();
+  // The module may have declared messages of its own, such as its menus; their translations load before it draws.
+  await loadLocale();
+  return module;
 }
 
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
@@ -198,7 +201,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
           container.replaceChildren();
         }
         if (!alive) return;
-        if (!snapshot) throw new Error(translate("The file could not be imported. Check its format and that the workspace server is running.", getLocale()));
+        if (!snapshot) throw new Error(translate("workspace.theFileCouldNotBeImported", getLocale()));
         await saveContent(entry.id, snapshot, "");
         await updateFile(entry.id, { importName: undefined });
         if (!alive) return;
@@ -265,14 +268,14 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     // A browser lets a page reach the clipboard from a menu only while the page has focus and permission.
     const clipboard = error instanceof DOMException && error.name === "NotAllowedError"
       && /clipboard|not focused|permission denied/i.test(error.message);
-    setActionError(clipboard ? t("Your browser blocked access to the clipboard. Use the keyboard shortcuts to cut, copy and paste.")
+    setActionError(clipboard ? t("workspace.yourBrowserBlockedAccessToThe")
       : error instanceof Error ? error.message : String(error));
   }
   function run(action: Control) {
     setActionError("");
     try {
       void Promise.resolve(action()).then((result) => {
-        if (result === false) setActionError(t("This action is unavailable for the current selection."));
+        if (result === false) setActionError(t("workspace.thisActionIsUnavailableForThe"));
       }).catch(handleError);
     } catch (error) {
       handleError(error);
@@ -301,11 +304,11 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const app: AppActions = {
     newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId, { name: t(describe(next).title) })).id}`),
     openFiles: () => leave(() => back),
-    makeCopy: () => leave(async () => `#/file/${(await duplicateFile(file.id, `${t("Copy of")} ${file.name}`)).id}`),
+    makeCopy: () => leave(async () => `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`),
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
-    copyLink: async () => { await navigator.clipboard.writeText(window.location.href); setNote("Link copied"); },
+    copyLink: async () => { await navigator.clipboard.writeText(window.location.href); setNote("workspace.linkCopied"); },
     trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
     download: exportFile,
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
@@ -324,9 +327,9 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       input.accept = exchange.imports.map((extension) => `.${extension}`).join(",");
       input.onchange = () => {
         const source = input.files?.[0];
-        if (source) run(() => working("Importing…", async () => {
+        if (source) run(() => working("workspace.importing", async () => {
           const data = await exchange.importFile!(source);
-          if (!data) throw new Error(t("The file could not be imported. Check its format and that the workspace server is running."));
+          if (!data) throw new Error(t("workspace.theFileCouldNotBeImported"));
           // The imported snapshot becomes a new file next to this one; the editor gives it the new file's ID when it opens.
           const created = await createFile(kind, file.parentId, { name: source.name.replace(/\.[^.]+$/, "") });
           await saveContent(created.id, data, "");
@@ -335,14 +338,14 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       };
       input.click();
     },
-    exportAs: (extension) => working("Exporting…", async () => {
+    exportAs: (extension) => working("workspace.exporting", async () => {
       const convert = loaded?.session.exchange?.exports[extension];
       if (!convert) return false;
       await flushRef.current();
       const result = await convert();
       // Each export counts against the server's monthly quota, so the next check reads it again.
       void serverStatus(true);
-      if (!result) throw new Error(t("The file could not be exported. Check that the workspace server is running and has export quota left."));
+      if (!result) throw new Error(t("workspace.theFileCouldNotBeExported"));
       download(result, `${file.name}.${extension}`);
     }),
   };
@@ -357,9 +360,16 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
   const comments = context && view ? findEntry(view.menus.flatMap((group) => group.entries), "view.comments") : undefined;
-  const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("Saving…") : t("Retry save");
+  const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving") : t("workspace.retrySave");
   const home = `#/${kind}`;
-  const homeLabel = format(t, "{0} home", appOfKind(kind)?.name ?? "", true);
+  const owner = appOfKind(kind);
+  const messages = owner ? messagesOf(owner) : "workspace";
+  const homeLabel = translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
+  // Every text the menus and toolbars can show is declared as soon as they are built, shown or not (GLB-021).
+  useEffect(() => {
+    if (context && view) declareMessages([...menuTexts(messages, view.menus, context), ...toolTexts(messages, [...view.tools, ...view.actions])]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   return <main ref={shell} className={`editor-shell editor-${kind} ${menusHidden ? "menus-hidden" : ""}`}>
     <header className="editor-header">
@@ -374,57 +384,57 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         <div className="editor-titlerow">
           {/* The hidden copy of the name gives the field the width of its text. */}
           <span className="editor-name"><span aria-hidden>{title || " "}</span>
-            <input ref={nameInput} aria-label={t("File name")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
+            <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
               onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
           </span>
-          <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "Remove star" : "Add star")}
-            aria-label={t(file.starred ? "Remove star" : "Add star")} aria-pressed={Boolean(file.starred)}
+          <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
+            aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
             onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
-          <button className="editor-tool" type="button" title={t("Move")} aria-label={t("Move")} onClick={() => app.move()}><FolderInput size={18}/></button>
+          <button className="editor-tool" type="button" title={t("workspace.move")} aria-label={t("workspace.move")} onClick={() => app.move()}><FolderInput size={18}/></button>
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
-              : saveState === "saving" ? <><CloudUpload size={18}/>{t("Saving…")}</>
-                : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("Retry save")}</button>}
+              : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
+                : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("workspace.retrySave")}</button>}
           </span>}
         </div>
         {/* While a menu is open the editor leaves the keyboard alone: one that is still settling after it opened
             would otherwise take the focus for its canvas, which closes the submenu someone has just opened. An
             editor that can hold back is asked to. One that cannot is made inert, which is cruder: a claim on
             the keyboard made against `inert` fails, and the Univer editors never made theirs again. */}
-        {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("Menu bar")}
+        {context && view && <MenuBar groups={view.menus} context={context} run={run} label={t("workspace.menuBar")} messages={messages}
           onActive={(active) => {
             if (loaded?.session.holdFocus) loaded.session.holdFocus(active);
             else if (host.current) host.current.inert = active;
           }}/>}
       </div>
       <div className="editor-header-actions">
-        <button type="button" className="editor-round" disabled aria-label={t("Version history")}
-          title={`${t("Version history")}: ${t("Available once the server is connected")}`}><History size={20}/></button>
-        {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("Comments")} title={t("Comments")}
+        <button type="button" className="editor-round" disabled aria-label={t("workspace.versionHistory")}
+          title={`${t("workspace.versionHistory")}: ${t("workspace.availableOnceTheServerIsConnected")}`}><History size={20}/></button>
+        {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} title={t("workspace.comments")}
           onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
         {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
           <button key={action.id} className="secondary" disabled={!action.run} onClick={() => run(() => action.run!(context))}>
-            <action.icon size={18}/> {t(action.label)}
+            <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
           </button>)}
-        <Popover className="editor-share" label={t("Share")} icon={<><Lock size={18}/><span>{t("Share")}</span>
+        <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
           <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
-          <button type="button" disabled title={t("Available once the server is connected")}><UserPlus size={18}/>{t("Share with others")}</button>
-          <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("Copy link")}</button>
+          <button type="button" disabled title={t("workspace.availableOnceTheServerIsConnected")}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
+          <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
         </Popover>
         <AccountMenu/>
       </div>
     </header>
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
-    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("Editing toolbar")}
+    {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
     {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
-    {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
-      <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>
-    </div> : !loaded && <div className="message editor-message" role="status">{t("Opening")} {kindLabel.toLowerCase()}…</div>}
-    <div ref={host} className="univer-host" aria-label={`${kindLabel} canvas`}/>
+    {initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
+      <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("workspace.tryAgain")}</button>
+    </div> : !loaded && <div className="message editor-message" role="status">{translate("workspace.openingKind", locale, nounParams(kindLabel))}</div>}
+    <div ref={host} className="univer-host" aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))}/>
     {note && <div className="editor-toast" role="note">{t(note)}</div>}
     {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
-      onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("File moved"); }}/>}
+      onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
     {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
   </main>;
 }

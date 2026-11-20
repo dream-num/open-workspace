@@ -28,6 +28,7 @@
     "./workspace": "./src/workspace.tsx"
   },
   "dependencies": {
-    "@open-workspace/core": "workspace:*"
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
   }
 }

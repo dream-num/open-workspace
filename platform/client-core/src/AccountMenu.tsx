@@ -30,17 +30,17 @@ export function AccountMenu() {
   const user: User = who?.principal?.user ?? { id: "local-user", name: "Local user" };
   // The local person's name is a description, so it is said in the reader's language. A real name is not.
   const name = withAccounts ? user.name : t(user.name);
-  return <Popover className="account" label={`${t("Account")}: ${name}${user.email ? ` (${user.email})` : ""}`}
+  return <Popover className="account" label={`${t("workspace.account")}: ${name}${user.email ? ` (${user.email})` : ""}`}
     icon={<Avatar user={user} name={name} size={32}/>} offset={14} inset={29}>
     <div className="account-panel">
-      <button type="button" className="account-close" aria-label={t("Close")} title={t("Close")}><X size={24}/></button>
+      <button type="button" className="account-close" aria-label={t("workspace.close")} title={t("workspace.close")}><X size={24}/></button>
       <div className="account-person">
         <Avatar user={user} name={name} size={56}/>
         <div><strong>{name}</strong><span>{user.email ?? t(filesPlace().name)}</span></div>
       </div>
       {withAccounts
-        ? <button type="button" className="account-row" onClick={() => void signOut()}><LogOut size={24}/>{t("Sign out")}</button>
-        : <p className="account-note">{t("This workspace has no accounts: everyone who opens it works as the same person.")}</p>}
+        ? <button type="button" className="account-row" onClick={() => void signOut()}><LogOut size={24}/>{t("workspace.signOut")}</button>
+        : <p className="account-note">{t("workspace.thisWorkspaceHasNoAccountsEveryone")}</p>}
     </div>
   </Popover>;
 }

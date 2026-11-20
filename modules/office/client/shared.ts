@@ -1,5 +1,5 @@
 import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
-import { localeNames, locales, translate } from "@open-workspace/client-core/i18n";
+import { localeNames, locales, translateText } from "@open-workspace/client-core/i18n";
 import { fileKinds } from "@open-workspace/client-core/apps";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
@@ -101,7 +101,7 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       "separator",
       { id: "file.details", label: "Details", run: ({ app }) => app.details() },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
-        id: `file.language.${locale}`, label: localeNames[locale],
+        id: `file.language.${locale}`, label: localeNames[locale], literal: true,
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),
       })) },
       "separator",
@@ -116,17 +116,18 @@ export function findReplace<S extends EditorSession>(session: S): MenuAction<Con
   return commandEntry(session, "edit.find", "Find and replace", "ui.operation.open-replace-dialog", { shortcut: "Mod+Shift+H" });
 }
 
-const watermarks = ["Confidential", "Draft", "Do not copy"];
+const watermarks = { confidential: "Confidential", draft: "Draft", doNotCopy: "Do not copy" };
 
 /** A display watermark over the canvas, kept per file. Products without the watermark plugin leave the entry disabled. */
 export function watermarkMenu<S extends EditorSession>(session: S): MenuAction<Context<S>> {
   const available = Boolean(session.watermark);
   return { id: "view.watermark", label: "Watermark", reason: "unsupported", children: [
     // The watermark shows the text in the language it was chosen in.
-    ...watermarks.map((text): MenuAction<Context<S>> => ({
-      id: `view.watermark.${text}`, label: text, checked: ({ file, locale }) => file.watermark === translate(text, locale),
-      run: available ? ({ app, locale }) => app.watermark(translate(text, locale)) : undefined,
-    })),
+    ...Object.entries(watermarks).map(([key, english]): MenuAction<Context<S>> => {
+      const text = (locale: string) => translateText(`office.watermark.${key}`, english, locale);
+      return { id: `view.watermark.${key}`, label: english, checked: ({ file, locale }) => file.watermark === text(locale),
+        run: available ? ({ app, locale }) => app.watermark(text(locale)) : undefined };
+    }),
     { id: "view.watermark.name", label: "File name", checked: ({ file }) => file.watermark === file.name,
       run: available ? ({ app, file }) => app.watermark(file.name) : undefined },
     "separator",
@@ -144,7 +145,7 @@ export function undoRedo<S extends EditorSession>(): MenuEntry<Context<S>>[] {
 
 export function zoomMenu<S extends EditorSession>(): MenuAction<Context<S>> {
   return { id: "view.zoom", label: "Zoom", children: zoomLevels.map((ratio) => ({
-    id: `view.zoom.${ratio}`, label: `${ratio * 100}%`,
+    id: `view.zoom.${ratio}`, label: `${ratio * 100}%`, literal: true,
     checked: (context) => context.zoom === ratio, run: ({ app }) => app.zoom(ratio),
   })) };
 }
@@ -171,7 +172,7 @@ export function historyTools<S extends EditorSession>(): ToolEntry<Context<S>>[]
 export function zoomTool<S extends EditorSession>(): ToolEntry<Context<S>> {
   return {
     type: "select", id: "tool.zoom", label: "Zoom",
-    options: zoomLevels.map((ratio) => ({ value: String(ratio), label: `${ratio * 100}%` })),
+    options: zoomLevels.map((ratio) => ({ value: String(ratio), label: `${ratio * 100}%`, literal: true })),
     value: (context) => String(context.zoom), run: ({ app }, value) => app.zoom(Number(value)),
   };
 }
@@ -195,5 +196,5 @@ export function pickImage(): Promise<string | undefined> {
   });
 }
 
-export const fontOptions = fonts.map((font) => ({ value: font, label: font }));
-export const sizeOptions = fontSizes.map((size) => ({ value: String(size), label: String(size) }));
+export const fontOptions = fonts.map((font) => ({ value: font, label: font, literal: true }));
+export const sizeOptions = fontSizes.map((size) => ({ value: String(size), label: String(size), literal: true }));

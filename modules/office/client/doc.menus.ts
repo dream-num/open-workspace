@@ -103,7 +103,7 @@ function wordCount({ session, locale }: Context) {
   const words = (text.match(ideographs)?.length ?? 0) + text.replace(ideographs, " ").split(/\s+/).filter(Boolean).length;
   const characters = Array.from(text.replace(/\s/g, "")).length;
   return session.api.showMessage({
-    content: `${translate("Words", locale)}: ${words} · ${translate("Characters", locale)}: ${characters}`,
+    content: translate("office.wordCount", locale, { words, characters }),
   });
 }
 
@@ -177,7 +177,7 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
     { id: "insert", label: "Insert", entries: [
       command("insert.image", "Image", commands.image),
       { id: "insert.table", label: "Table", children: [2, 3, 4, 5].map((size) =>
-        command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } })) },
+        ({ ...command(`insert.table.${size}`, `${size} × ${size}`, CreateDocTableCommand, { params: { rowCount: size, colCount: size } }), literal: true })) },
       // Univer's block types stand in for Google's building blocks.
       { id: "insert.blocks", label: "Building blocks", children: [
         command("insert.blocks.callout", "Callout", commands.callout),
@@ -323,7 +323,7 @@ export function toolbar(session: DocSession): ToolEntry<Context>[] {
     { type: "menu", id: "tool.list.bullet", label: "Bulleted list", icon: List, primary: execute(BulletListCommand),
       entries: bullets.map(([value, label]) => ({ id: `tool.list.bullet.${value}`, label, run: execute(BulletListCommand, { value }) })) },
     { type: "menu", id: "tool.list.ordered", label: "Numbered list", icon: ListOrdered, primary: execute(OrderListCommand),
-      entries: numberings.map(([value, label]) => ({ id: `tool.list.ordered.${value}`, label, run: execute(OrderListCommand, { value }) })) },
+      entries: numberings.map(([value, label]) => ({ id: `tool.list.ordered.${value}`, label, literal: true, run: execute(OrderListCommand, { value }) })) },
     { type: "button", id: "tool.outdent", label: "Decrease indent", icon: IndentDecrease, run: run(commands.indent, { type: -1 }) },
     { type: "button", id: "tool.indent", label: "Increase indent", icon: IndentIncrease, run: run(commands.indent, { type: 1 }) },
     { type: "button", id: "tool.clear", label: "Clear formatting", icon: RemoveFormatting, run: run(commands.clearFormatting) },

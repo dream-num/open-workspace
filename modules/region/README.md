@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-055 to GLB-060 |
 | Read first | [Globalization, section 10](../../docs/design/globalization.md#10-regions-and-residency), [decision 0009](../../docs/decisions/0009-globalization-baseline.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/admin` |
-| Today | Nothing. Every deployment is one place: its `.data` directory. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Every deployment is one place: its `.data` directory. |
 
 ## Owns
 

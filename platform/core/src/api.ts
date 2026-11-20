@@ -10,6 +10,13 @@ export const API = "/workspace-api";
 export const routes = {
   /** GET: what the server can do right now, as a `ServerStatus`. */
   status: `${API}/server`,
+  /**
+   * GET, for whatever runs the server (a container platform, a load balancer), without signing in. `live`: 200 while
+   * the process serves requests. `ready`: 200 with `{ ready: true }` while it can do its work, and 503 with
+   * `{ ready: false, reason }` while it cannot: its database does not answer, or it is shutting down.
+   */
+  live: `${API}/health/live`,
+  ready: `${API}/health/ready`,
   /** GET: the capabilities the caller may use, each with whether it can run now, as `CatalogEntry[]`. */
   capabilities: `${API}/capabilities`,
   /** POST: runs one capability. The body is its input; the answer is its output, or an `ErrorBody`. */

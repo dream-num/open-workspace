@@ -14,8 +14,26 @@ import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota } fro
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { SettingError, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION_STORAGE } from "./storage.ts";
+
+/**
+ * Where the collaboration service works on open documents. Worker threads keep a heavy document from holding up the
+ * server, and are the default. The server's own thread starts at once and uses less memory, which suits a small
+ * deployment and the tests: a worker still loading its packages when the process ends takes Node down with it
+ * (a Node 22 defect in loading ES modules from CommonJS, which termination interrupts).
+ */
+const settings: ConfigDefinition[] = [{
+  key: "exchange.unitRuntime", version: 1, type: "enum", options: ["worker", "in-process"], label: "Where documents are worked on",
+  description: "Where the collaboration service applies changes to open documents and exports read them: worker, in threads of their own, or in-process, in the server's own thread.",
+  default: "worker", scopes: [], effect: "restart",
+}, {
+  key: "exchange.unitWorkers", version: 1, type: "integer", label: "Document threads",
+  description: "How many threads work on documents when they are worked on in workers. 0 lets the collaboration service choose from the processors and memory there are.",
+  default: 0, minimum: 0, maximum: 64, scopes: [], effect: "restart",
+}];
 
 /**
  * Office and PDF conversion. It assembles the Univer Server SDK the way the official exchange example does
@@ -25,9 +43,14 @@ import { COLLABORATION_STORAGE } from "./storage.ts";
  * with the database the deployment chose (storage.ts); uploads and results are files in the data directory.
  */
 export const exchange: ServerModule = {
-  manifest: { id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE] },
+  manifest: { id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], configuration: settings },
   async start({ app, http, config, identify, allow }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
+    const configuration = services.get(CONFIGURATION);
+    const workers = await configuration.value<number>("exchange.unitWorkers") ?? 0;
+    const runtime = await configuration.value<string>("exchange.unitRuntime") === "in-process"
+      ? { execution: { mode: "in-process" as const } }
+      : { execution: { mode: "worker" as const, ...(workers ? { workerCount: workers } : {}) } };
     // The folder sits directly in the data directory, where it was before the server had modules.
     await mkdir(config.data, { recursive: true });
 
@@ -41,12 +64,13 @@ export const exchange: ServerModule = {
     // The development license is refused only when its files are damaged. A copy of the repository still
     // starts then: files are edited and kept as before, and exports run on the free tier.
     if (refused) await configureExchange({});
-    const service = new UniverCollabService({ dbAdapter: storage.database, ...(refused ? {} : { license, licenseKey }) });
+    const service = new UniverCollabService({ dbAdapter: storage.database, runtime, ...(refused ? {} : { license, licenseKey }) });
     const fileService = new UniverFileService({
       database: storage.files,
       blobStore: new LocalFileBlobStore({ directory: resolve(config.data, "files") }),
     });
-    const exchangeService = new UniverExchangeService({ collabService: service, fileService });
+    // Exports materialize documents where the collaboration service works on them.
+    const exchangeService = new UniverExchangeService({ collabService: service, fileService, runtime });
     const transport = createNodeTransport();
     // The SDK's routes are told who is asking the same way the workspace's own are.
     transport.use(async (context, next) => {
@@ -108,6 +132,8 @@ export const exchange: ServerModule = {
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and
         // is closed after the modules.
         await transport.dispose();
+        await exchangeService.dispose();
+        await fileService.dispose();
         await service.dispose();
       },
     };

@@ -1,0 +1,22 @@
+{
+  "name": "@open-workspace/organization-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Organization on the server",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "organization",
+        "order": 100
+      }
+    ]
+  }
+}

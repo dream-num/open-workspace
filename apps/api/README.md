@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ARC-01, MOD-06 |
 | Read first | [Architecture, section 3](../../docs/architecture.md#3-system-overview) |
 | Depends on | Server packages |
-| Today | `apps/api/src/server.ts` names the modules and binds what no module provides; `apps/api/src/main.ts` starts it and listens. The one process also does what the other processes will do. |
+| Today | `apps/api/src/modules.ts` lists the installed modules, written by `pnpm modules` from each module's package.json; `apps/api/src/server.ts` checks their manifests, binds what no module provides, and answers health and readiness; `apps/api/src/main.ts` starts it and listens. With `WORKSPACE_WEB_ROOT` it hands out the built page too, as the container image (`Dockerfile`) does. The one process also does what the other processes will do. |
 
 ## Owns
 

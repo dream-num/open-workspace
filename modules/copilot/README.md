@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052 |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
-| Today | Nothing. Outside assistants use the MCP endpoint. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Outside assistants use the MCP endpoint. |
 
 ## Owns
 

@@ -19,6 +19,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, posix, resolve } from "node:path";
+import { workspacePackages } from "./workspace.mjs";
 
 const root = resolve(process.argv[2] ?? fileURLToPath(new URL("..", import.meta.url)));
 const SCOPE = "@open-workspace/";
@@ -35,6 +36,7 @@ function kindOf(dir) {
   if (top === "modules" && third === "client") return { kind: "module client", side: "client", module: second };
   if (top === "modules" && third === "server") return { kind: "module server", side: "server", module: second };
   if (top === "protocols") return { kind: "protocol adapter", side: "server" };
+  if (top === "connectors") return { kind: "connector", side: "server" };
   if (top === "interfaces") return { kind: "interface pack", side: "client" };
   if (dir === "apps/web") return { kind: "web app", side: "client" };
   if (top === "apps") return { kind: "server entry", side: "server" };
@@ -57,6 +59,7 @@ function refusal(from, to) {
     "protocol adapter": ["core", "intl", "server core", "contracts"],
     "module client": ["core", "intl", "client core", "contracts"],
     "module server": ["core", "intl", "server core", "contracts"],
+    connector: ["core", "intl", "server core", "contracts"],
     "interface pack": ["core", "intl", "client core"],
     "web app": ["core", "intl", "client core", "contracts", "module client", "interface pack"],
     "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server"],
@@ -78,14 +81,8 @@ function walk(directory, out = []) {
 }
 
 const problems = [];
-const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-// The list under `packages:`, up to the next key of the file.
-const listed = [];
-for (const line of (yaml.split(/^packages:\s*$/m)[1] ?? "").split("\n")) {
-  if (/^\S/.test(line)) break;
-  const dir = /^\s+-\s+(\S+)/.exec(line)?.[1];
-  if (dir && !listed.includes(dir)) listed.push(dir);
-}
+// The packages pnpm-workspace.yaml names, by path or by pattern.
+const listed = workspacePackages(root);
 const packages = new Map();
 for (const dir of listed) {
   const where = kindOf(dir);

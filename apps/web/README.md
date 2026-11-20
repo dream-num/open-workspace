@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-01, MOD-02 |
 | Read first | [The default client](../../docs/ui/README.md) |
 | Depends on | Client packages |
-| Today | `apps/web/src/main.tsx`, `apps/web/src/apps/index.ts`, `index.html`. |
+| Today | `apps/web/src/main.tsx`, `index.html`, and `apps/web/src/apps/`: `modules.ts`, the installed apps, written by `pnpm modules` from each app's package.json, and `index.ts`, which installs them. |
 
 ## Owns
 

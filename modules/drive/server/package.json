@@ -14,5 +14,13 @@
   "dependencies": {
     "@open-workspace/core": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "files",
+        "order": 30
+      }
+    ]
   }
 }

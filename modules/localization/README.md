@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-001 to GLB-003, GLB-008, GLB-011, GLB-013 to GLB-018, GLB-021 to GLB-026 |
 | Read first | [Globalization](../../docs/design/globalization.md), [decision 0009](../../docs/decisions/0009-globalization-baseline.md), [architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
 | Depends on | `platform/*`, `modules/organization`, `modules/admin` |
-| Today | Nothing here yet. The page's messages are in catalogs per module (G3.1, in `platform/client-core/src/i18n` and each module's client), and the page keeps its language, of two, in the browser. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Nothing here yet. The page's messages are in catalogs per module (G3.1, in `platform/client-core/src/i18n` and each module's client), and the page keeps its language, of two, in the browser. |
 
 ## Owns
 

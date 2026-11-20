@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ID-01, ID-02, ID-05, ID-06, ADM-03 |
 | Read first | [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization), [Who manages](../../docs/design/permissions.md#5-who-manages) |
 | Depends on | `platform/server-core`, `modules/identity` |
-| Today | Nothing. A row belongs to a user, and no table has a workspace. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. A row belongs to a user, and no table has a workspace. |
 
 ## Owns
 

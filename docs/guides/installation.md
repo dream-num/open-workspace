@@ -28,8 +28,41 @@ The choice is made at installation ([decision 0004](../decisions/0004-postgresql
 | `WORKSPACE_SECRET_KEY` | The key the secrets kept in the database are sealed with, 32 bytes in base64 (`openssl rand -base64 32`). Without it a server keeps one in the data directory, `secret.key`. Several servers on one PostgreSQL are given the same key |
 | `WORKSPACE_CONFIG_FILE` | A JSON file of settings by key, such as `{"files.maxUploadMegabytes": 512}`, read before the variables, which override it |
 | `WORKSPACE_DATABASE_URL` | With `postgres`: the database's address, `postgres://user:password@host:5432/name`. Options such as `?sslmode=require` go at its end. It holds a password, so it goes in `.env.local` or the deployment's secrets, never in a file that is committed |
+| `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
+| `HOST`, `PORT` | Where the server listens: `127.0.0.1:3010` by default. A server reached from other machines listens on `0.0.0.0`, behind a proxy that holds the TLS certificate |
+| `UNIVER_LICENSE`, `UNIVER_LICENSE_KEY` | The deployment's own Univer license pair, both or neither. Without them the server uses the development license that comes with the repository ([decision 0007](../decisions/0007-development-license.md)) |
 
 Each module's settings are variables too, `WORKSPACE_<MODULE>_<NAME>`, such as `WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES`; Admin lists them all with their variables. A value that does not fit its setting stops the server with the reason, and a `WORKSPACE_` variable that no setting reads is reported when the server starts, with the name it was probably meant to be.
+
+## Running it in a container
+
+The repository's `Dockerfile` builds one image with the server and the built page; `compose.yaml` runs it beside PostgreSQL:
+
+```sh
+POSTGRES_PASSWORD=… docker compose up -d
+```
+
+The page is then at http://localhost:3010. The image keeps its data directory in the volume `/data`, listens on port 3010, and is built with 8 GB of memory available, which the editors' build needs. Without `WORKSPACE_DATABASE` it uses SQLite in `/data`:
+
+```sh
+docker build -t open-workspace .
+docker run -d --init -p 127.0.0.1:3010:3010 -v workspace-data:/data open-workspace
+```
+
+Both examples open the port on the machine itself only. A workspace without accounts (`WORKSPACE_AUTH=local`) lets whoever reaches it in as its owner, so a server for other people sets up accounts first ([accounts.md](accounts.md)), sits behind a proxy with TLS, and has `WORKSPACE_URL` set to the address they open.
+
+## Health and request ids
+
+Whatever runs the server asks it, without signing in:
+
+| Address | Answers |
+| --- | --- |
+| `GET /workspace-api/health/live` | 200 while the process serves requests. A process that stops answering is restarted |
+| `GET /workspace-api/health/ready` | 200 while the database answers and the server is not shutting down, otherwise 503 with the reason. Traffic goes only to a ready server |
+
+The image's own health check asks `/health/ready`. On `SIGTERM` the server answers `/health/ready` with 503, stops taking new requests, finishes those under way, closes its modules and database, and exits with 0.
+
+Every answer carries `x-request-id`: the one a proxy in front sent, when it is up to 128 letters, digits and `.`, `_`, `:` or `-`, or else one the server made. Capabilities see it as the request's id, so what they record can be found from the request.
 
 ## Setting up PostgreSQL
 

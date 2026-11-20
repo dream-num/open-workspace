@@ -12,7 +12,7 @@
     "dev:web": "vite",
     "build": "tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs",
     "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
-    "check": "tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node scripts/docs.mjs && node scripts/messages.mjs",
+    "check": "tsc --noEmit && tsc -p tsconfig.server.json && node scripts/modules.mjs --check && node scripts/boundaries.mjs && node scripts/docs.mjs && node scripts/messages.mjs",
     "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
     "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
@@ -21,10 +21,13 @@
     "license:sync": "node scripts/sync-license.mjs",
     "postgres": "node scripts/postgres.mjs",
     "db:move": "node --env-file-if-exists=.env.local --experimental-strip-types platform/database/src/tools/move.ts",
-    "admin:first": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/first-administrator.ts"
+    "admin:first": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/first-administrator.ts",
+    "modules": "node scripts/modules.mjs",
+    "new:module": "node scripts/new-module.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
+    "@fastify/static": "10.1.12",
     "@fastify/swagger": "9.9.5",
     "@fontsource-variable/dm-sans": "5.2.8",
     "@fontsource-variable/manrope": "5.2.8",

@@ -28,7 +28,7 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
   }, async (request, reply) => {
     const principal = await identify(request.raw);
     if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
-    return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http")));
+    return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
   });
 
   for (const definition of registry.definitions().filter((entry) => entry.channels.includes("http"))) {
@@ -41,7 +41,7 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
       const principal = await identify(request.raw);
       if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
       try {
-        const output = await registry.execute(definition.id, request.body ?? {}, contextFor(principal, "http"));
+        const output = await registry.execute(definition.id, request.body ?? {}, contextFor(principal, "http", request.id));
         if (output instanceof Picture) return reply.type(output.mimeType).send(Buffer.from(output.bytes));
         return reply.type("application/json").send(JSON.stringify(output ?? null));
       } catch (error) {

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | EXT-04, DRV-05 |
 | Read first | [Guide: adding apps](../../docs/guides/extending.md), [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) |
 | Depends on | `platform/*`, `modules/drive`, `engines/` |
-| Today | Nothing. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. |
 
 ## Owns
 

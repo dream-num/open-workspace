@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SITE-01 to SITE-11, GLB-053 |
 | Read first | [Sites](../../docs/design/sites.md), [Decision 0005](../../docs/decisions/0005-public-releases-only.md), [Google Sites, measured](../../docs/ui/sites.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/drive`; `modules/office` only for bound sites |
-| Today | Nothing. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
 
 ## Owns
 

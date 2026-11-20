@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import type { EventDefinition } from "@open-workspace/core/event";
 import type { Config } from "./config.ts";
 import type { Identity } from "./identity.ts";
 import type { Capability } from "./capabilities.ts";
@@ -106,6 +107,16 @@ export interface ModuleManifest {
    * when the server starts, and Admin shows them as forms; the module reads them through `CONFIGURATION`.
    */
   configuration?: ConfigDefinition[];
+  /**
+   * The kinds of event it publishes, each with a type that starts with its id (EVT-05). Checked when the server
+   * starts and listed with the module; publishing them is W7's (platform/core/src/event.ts).
+   */
+  events?: EventDefinition[];
+  /**
+   * `planned`: the module's place is made and its plan written (its README), and it does nothing yet. The server
+   * lists it and never starts it, and a deployment cannot load it.
+   */
+  state?: "planned";
 }
 
 /** A module's view of the services: only what its manifest names. */

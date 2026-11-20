@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AG-06, AG-07, AG-08, EVT-04, EVT-06, GLB-030, GLB-032 |
 | Read first | [Automation](../../docs/design/automation.md) |
 | Depends on | `platform/server-core`, `modules/authorization`, `modules/drive` |
-| Today | Nothing. Pages tell each other about changes inside one browser. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Pages tell each other about changes inside one browser. |
 
 ## Owns
 

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | COM-02, COM-08, GLB-025, GLB-049 |
 | Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Gmail, measured](../../docs/ui/mail.md) |
 | Depends on | `platform/*`, `modules/authorization` |
-| Today | Nothing. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
 
 ## Owns
 

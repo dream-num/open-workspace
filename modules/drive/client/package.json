@@ -10,5 +10,13 @@
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "drive",
+        "order": 10
+      }
+    ]
   }
 }

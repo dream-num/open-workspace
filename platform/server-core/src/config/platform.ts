@@ -23,6 +23,7 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("oidc.name", "WORKSPACE_OIDC_NAME", "string", "Provider name", "What the sign-in button calls the provider."),
   deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
   deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
+  deployment("webRoot", "WORKSPACE_WEB_ROOT", "string", "Page", "The built page the server hands to browsers. Without it the server answers its API alone."),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ];
 

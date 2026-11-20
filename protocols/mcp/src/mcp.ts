@@ -34,7 +34,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await sdk().catch(() => []);
     if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));
 
-    const context = contextFor(principal, "mcp");
+    const context = contextFor(principal, "mcp", request.id);
     const offered = toolsOf(await registry.catalog(context));
     const server = new Server({ name: "open-workspace", version: "0.1.0" }, {
       capabilities: { tools: {} },

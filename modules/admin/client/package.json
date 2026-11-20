@@ -11,5 +11,13 @@
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "admin",
+        "order": 90
+      }
+    ]
   }
 }

@@ -19,6 +19,7 @@
     "./documents": "./src/documents.ts",
     "./host": "./src/host.ts",
     "./identity": "./src/identity.ts",
+    "./manifest": "./src/manifest.ts",
     "./module": "./src/module.ts"
   },
   "dependencies": {

@@ -72,12 +72,12 @@ Every part with code is a workspace package named `@open-workspace/<name>`, list
 | `intl` | `platform/intl/` | core | Language negotiation, the localization context, formats, later messages, time and text. No interface framework |
 | `client-core` | `platform/client-core/` | core, intl | File model, storage, routing, shell, editor shell, interface components |
 | `<module>-client` | `modules/<module>/client/` | client-core, core, intl | A manifest plus the app's own pages and editors |
-| `web` | `apps/web/` | the client packages | The page. `src/apps/index.ts` is the one place that names every installed app |
+| `web` | `apps/web/` | the client packages | The page. `src/apps/modules.ts` lists the installed apps; `pnpm modules` writes it from the apps' package.json files |
 | `server-core` | `platform/server-core/` | core, intl | Settings, identity, the module contract, ports between modules |
 | `<module>-server` | `modules/<module>/server/` | server-core, core, intl | Its routes, tools and state |
 | `protocol-<name>` | `protocols/<name>/` | server-core, core, intl | One protocol's way in: today the MCP endpoint |
 | `database` | `platform/database/` | server-core, core, intl, the module servers' repository interfaces | All SQL and the migrations |
-| `api` | `apps/api/` | the server packages | The workspace server. `src/server.ts` is the one place that names every module's server side; `src/main.ts` only starts it |
+| `api` | `apps/api/` | the server packages | The workspace server. `src/modules.ts` lists the modules' server sides, written by `pnpm modules`; `src/server.ts` puts the server together and `src/main.ts` only starts it |
 
 `scripts/boundaries.mjs` checks this in `pnpm check`: the declared dependencies against the table, no cycles, no client package depending on a server package or the other way round, no module depending on another module, and every import against the declarations and the exports. Its own tests are in `scripts/boundaries.test.mjs`. What two modules both need goes into a core. Do not work around the check.
 
@@ -95,6 +95,8 @@ Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](d
 | `pnpm build` | Production build; ends by checking the size of the first script (budget 100 KB gzip) | After changing page code |
 | `pnpm test:e2e` | End-to-end tests on the production build with the installed Chrome. One file per part of the product in `tests/`, and what they share in `tests/support/workspace.ts` | Before handing over |
 | `pnpm verify` | The four above, in order | Before handing over; it must pass |
+| `pnpm new:module <id>` | Makes a module's place: its plan when it has none, its server side and its app, registered ([extending](docs/guides/extending.md#registering-a-module)) | When a module starts |
+| `pnpm modules` | Writes the lists of installed modules from each package's `openWorkspace` field; `pnpm check` fails when they are out of date | After adding or removing a module's package |
 
 `pnpm server` is a command of pnpm itself and runs no script. `pnpm serve` starts the server alone.
 
@@ -135,7 +137,7 @@ Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A packa
 - **Contracts first.** When page and server must meet, settle the routes and types in `platform/core/src/` first, commit and merge that alone, then build both sides. Contracts change by addition; changing an existing field puts page and server into one package.
 - **To touch the platform or the core**, make that part a small commit of its own that says who needs it and why it cannot live in an app or a module. It affects everyone, so run the full `pnpm verify` before merging.
 - **Leave files another package is changing alone.** A problem found elsewhere goes into the handover or becomes a new package.
-- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, `apps/web/src/apps/index.ts`, `apps/api/src/server.ts`, `platform/core/src/api.ts`, the message catalogs, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
+- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, the two generated lists (`apps/web/src/apps/modules.ts`, `apps/api/src/modules.ts`: rerun `pnpm modules` after a merge rather than resolving them by hand), `apps/api/src/server.ts`, `platform/core/src/api.ts`, the message catalogs, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
 - **Stay close to the main line.** Bring your branch up to date at least once a day and merge in small pieces. `pnpm verify` is the judge: nothing red is merged, and whoever breaks the main line repairs it before anything else.
 - **Keep the part's plan true.** When a step is merged, tick it in the part's README and correct its "Today" line, in the same merge.
 - **A question goes to a person, not into the code.** A choice the documents do not settle is written under "Open" in the design or asked of the owner. It is not decided silently in an implementation.

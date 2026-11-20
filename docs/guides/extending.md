@@ -6,11 +6,33 @@ How to extend the code as it is today. The target structure, with per-organizati
 
 | To add | Do | Example |
 | --- | --- | --- |
-| An app that makes files | A manifest and an editor module under `modules/<name>/client/`, and one line in [apps/web/src/apps/index.ts](../../apps/web/src/apps/index.ts) | An image editor, a video editor |
-| An app without files | A manifest and its own page, and the same one line | Meetings, chat, mail |
-| Something the server does | A module with a manifest under `modules/<name>/server/`, one line in `installed` in [apps/api/src/server.ts](../../apps/api/src/server.ts), and its status and routes in [platform/core/src/api.ts](../../platform/core/src/api.ts) | Signaling, message storage, transcoding |
+| An app that makes files | A manifest and an editor module under `modules/<name>/client/`, registered by its package.json | An image editor, a video editor |
+| An app without files | A manifest and its own page, registered the same way | Meetings, chat, mail |
+| Something the server does | A module with a manifest under `modules/<name>/server/`, registered by its package.json, and its status and routes in [platform/core/src/api.ts](../../platform/core/src/api.ts) | Signaling, message storage, transcoding |
 
-Run `pnpm check` afterwards. It type-checks page and server and checks the import directions: the client core imports no module, modules do not import each other, and no client code imports server code. What two modules need on the page goes into `platform/client-core/src`; what they need on the server goes into `platform/server-core/src`.
+`pnpm new:module <name>` makes the place of a new module, and [Registering a module](#registering-a-module) says what that is. Run `pnpm check` afterwards. It type-checks page and server and checks the import directions: the client core imports no module, modules do not import each other, and no client code imports server code. What two modules need on the page goes into `platform/client-core/src`; what they need on the server goes into `platform/server-core/src`.
+
+## Registering a module
+
+A module says in its own package.json that it is there, and nothing else is edited by hand:
+
+```jsonc
+// modules/meet/server/package.json
+"openWorkspace": { "server": [{ "export": "meet", "order": 145 }] }
+// modules/meet/client/package.json
+"openWorkspace": { "client": [{ "export": "meet", "order": 6 }] }
+```
+
+`export` names what the package exports: a `ServerModule` on the server, an `AppManifest` in the page; `from` names a subpath when it is not the package's main entry, and `many: true` an array of them, as Office's apps are. `order` places it: on the server the order the modules are listed in (the host still starts them in the order their needs give), in the page the order of the launcher. `pnpm modules` reads every package and writes [apps/api/src/modules.ts](../../apps/api/src/modules.ts) and [apps/web/src/apps/modules.ts](../../apps/web/src/apps/modules.ts), and adds the packages to the two apps' dependencies; `pnpm check` fails when either is out of date. Run `pnpm install` after adding a package, so that it is linked.
+
+`pnpm new:module` makes all of this for a new module, and the plan around it when there is none:
+
+```sh
+pnpm new:module tasks --server --client "Tasks" --icon ListChecks --order 70 \
+  --description "Lists of things to do, with owners and dates." --zh-name "任务"
+```
+
+It writes `README.md`, `DESIGN.md` and `PLAN.md` when they are missing (a module's plan is kept as it is), `server/` with its package, manifest and `start`, and `client/` with its package, manifest, message catalogs and their test, then registers both and sets the README's "Today" line. Files that exist are left alone, so it can add a second side later. `--planned` makes a place without the module: the server lists it as `planned` and never starts it, and naming it in `WORKSPACE_MODULES` stops the server; the launcher shows the app greyed, and its page says what is coming ([PlannedApp](../../platform/client-core/src/home/PlannedApp.tsx)). Mail, Calendar, Chat, Meet, Contacts and Sites, and every planned server module, are such places today. The first work package of a module removes `state: "planned"` from both manifests and writes what was a placeholder.
 
 ## An app that makes files
 
@@ -85,19 +107,19 @@ Such an app has pages and no kinds. The address `#/<id>` and everything under it
 // modules/meet/client/manifest.tsx
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
-import { Videocam } from "@open-workspace/client-core/ui/icons";
+import { Video } from "@open-workspace/client-core/ui/icons";
 
 export const meet: AppManifest = {
   id: "meet",
   name: "Meet",
-  color: "#00832d",
-  icon: Videocam,
+  color: "#00897b",
+  icon: Video,
   Page: lazy(() => import("./Meet")),           // receives { app, route, files }
   title: (route) => route.split("/")[2],        // what the tab shows before the app's name
 };
 ```
 
-The page can use the platform's launcher (`AppsLauncher`), account menu (`AccountMenu`), icons (`ProductIcon`), popover menus and dialogs, so its header matches the others: the launcher, then the account picture.
+The page starts with the platform's product bar (`ProductBar` from `@open-workspace/client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
 
 ## A server module
 
@@ -161,15 +183,19 @@ export const meet: ServerModule = {
 };
 ```
 
-Then add it to `installed` in [apps/api/src/server.ts](../../apps/api/src/server.ts), and write its status and routes into `ModuleStatus` and `routes` in [platform/core/src/api.ts](../../platform/core/src/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
+Then register it in its package.json ([Registering a module](#registering-a-module)), and write its status and routes into `ModuleStatus` and `routes` in [platform/core/src/api.ts](../../platform/core/src/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
 
-**What the server checks at start.** Before any module starts, the host reads every manifest and stops the server with all the reasons at once: two modules with one id, a module built for another `PLATFORM_API`, a required service that no loaded module provides and nothing binds, a service two modules provide, and modules that need each other in a circle. Then the modules start in the order their needs give and close in reverse. A module gets only what its manifest names: `services.get` for what it requires, `services.find` for what it uses when there, and `services.provide` for what it said it provides, which it has to provide while it starts. A deployment loads a subset with `WORKSPACE_MODULES`, so a module cannot count on another being there unless it requires it.
+**What the server checks at start.** Before any module starts, the server reads every manifest and stops with all the reasons at once: a setting or an event whose name does not start with the module's id, an event of the wrong form or declared twice ([manifest.ts](../../platform/server-core/src/manifest.ts)), two modules with one id, a module built for another `PLATFORM_API`, a required service that no loaded module provides and nothing binds, a service two modules provide, and modules that need each other in a circle. Then the modules start in the order their needs give and close in reverse. A module gets only what its manifest names: `services.get` for what it requires, `services.find` for what it uses when there, and `services.provide` for what it said it provides, which it has to provide while it starts. A deployment loads a subset with `WORKSPACE_MODULES`, so a module cannot count on another being there unless it requires it.
 
 **A service of one's own.** A module that offers others a service defines the interface and a token for it together, `token<Notes>("meet.notes", "the notes of a meeting")`, lists the token under `provides`, and calls `services.provide` in `start`. Another module lists the token under `requires` or `optional`. Until the contracts packages exist ([architecture, section 4](../architecture.md#4-repository-layout)), an interface that two modules share lives in `platform/server-core/src`, as `Documents` does.
 
 **Data.** A module that stores something declares a repository interface in its own folder, and its contract as tests beside it, as [Drive's](../../modules/drive/server/testing.ts) does. The SQL that answers it goes into `platform/database/src`: the numbered steps of its tables in `schema/<module>.ts`, with the SQLite and the PostgreSQL statement side by side, and the answers in `sqlite/<module>.ts` and `postgres/<module>.ts`, each of which runs the contract. [open.ts](../../platform/database/src/open.ts) hands the server entry the chosen database's answer, and [apps/api/src/server.ts](../../apps/api/src/server.ts) binds it to the repository's token, which the manifest requires. The module holds no SQL. Every method of a repository answers with a promise. What has to be stored together goes inside `repository.atomically(async (store) => { … })` and uses `store`, the repository inside the transaction; the one outside refuses to work there. `repositoryOf` in each database's `database.ts` builds a repository from its statements, and [testing/transactions.ts](../../platform/database/src/testing/transactions.ts) shows what both keep. `pnpm test:unit` starts a PostgreSQL of its own for the PostgreSQL side.
 
 **Settings.** A module declares its settings in its manifest, `configuration: [{ key: "meet.maxParticipants", type: "integer", default: 100, scopes: ["organization"], narrows: true, effect: "live", … }]`, each key starting with the module's id ([platform/core/src/configuration.ts](../../platform/core/src/configuration.ts) says what a definition holds). The deployment sets it with `WORKSPACE_MEET_MAX_PARTICIPANTS` or the deployment file, an organization in Admin where `scopes` lets it, and a limit (`narrows`) can only be made stricter below the deployment. Admin lists it with nothing to add there. The module requires `CONFIGURATION` and reads the value in effect for the caller's places, `configuration.value("meet.maxParticipants", placesOf(context.workspace, context.actor.id))`, when it needs it, so that a change in Admin holds at once; a secret is read with `configuration.secret`. It never reads `process.env`. [Drive's largest upload](../../modules/drive/server/index.ts) is an example.
+
+**Events.** A module declares the kinds of event it publishes in its manifest, beside its settings: `events: [{ type: "meet.meeting.ended", version: 1, description: "A meeting ended.", resource: "meet.meeting", data: { type: "object", properties: { meeting: { type: "string" } } } }]` ([platform/core/src/event.ts](../../platform/core/src/event.ts)). An event refers to what changed and does not carry it. The server checks the declarations at start and `workspace.module.list` lists them, so flows and subscriptions can be planned against them; publishing them through an outbox, in the transaction of the change, and delivering them comes with W7, together with the envelope (`EventEnvelope`, CloudEvents with the workspace, the actor, the request and the chain of work).
+
+**Requests.** Every request has an id: the one a proxy in front sent in `x-request-id`, or one the server makes. The answer carries it back, and a capability finds it as `context.requestId`, so that whatever a module records about a call can be found from the request.
 
 **Using the files.** Modules do not import each other. A module that works on files requires the `DOCUMENTS` token of [platform/server-core/src/documents.ts](../../platform/server-core/src/documents.ts), which the files module provides: find a file, read its snapshot with its revision, save, create. The office module is built that way, and the server does not start with `office` and without `files`.
 

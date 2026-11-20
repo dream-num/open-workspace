@@ -66,3 +66,20 @@ test("starts, finds and manages files from a product home page", async ({ page }
   await side(page, "Trash").click();
   await expect(cell(page, "Inventory")).toBeVisible();
 });
+
+test("an app that is planned is greyed in the launcher, and its page says what is coming", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Apps").click();
+  const calendar = page.locator(".apps-card").getByRole("link", { name: "Calendar", exact: true });
+  await expect(calendar).toHaveClass(/planned/);
+  await expect(calendar).toHaveAttribute("title", "Not available yet");
+  await expect(page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true })).not.toHaveClass(/planned/);
+  await calendar.click();
+  await expect(page.getByRole("heading", { name: "Calendar is coming" })).toBeVisible();
+  await expect(page.getByText("Calendars, events, availability and invitations.")).toBeVisible();
+  await expect(page.getByText("Nothing here keeps any data.")).toBeVisible();
+  // The bar is every app's: its launcher leads back to the apps that are built.
+  await page.getByLabel("Apps").click();
+  await page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+});

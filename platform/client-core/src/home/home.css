@@ -224,3 +224,9 @@
   .ph-card { width: calc(var(--ph-pitch) - 8px); margin: 0 8px 8px 0; }
   .ph-list-row { margin-right: 8px; }
 }
+
+/* The page of an app that is planned and not built yet (PlannedApp.tsx). */
+.ph-planned-body { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 680px; margin: 96px auto 0; padding: 0 24px; text-align: center; }
+.ph-planned-body h1 { margin: 12px 0 0; font: 400 28px/36px var(--ph-heading); color: var(--ph-ink); }
+.ph-planned-body p { margin: 0; font-size: 16px; line-height: 24px; color: var(--ph-variant); }
+.ph-planned-body .ph-planned-note { font-size: 14px; line-height: 20px; }

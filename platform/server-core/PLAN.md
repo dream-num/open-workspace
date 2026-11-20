@@ -43,7 +43,9 @@ Can run beside: W7.
 
 Needs: W2.
 
-1. The outbox written in the handler's transaction; the envelope
+Already there: the manifest's `events`, checked at start by `manifest.ts` and listed by `workspace.module.list`, and the `EventDefinition` and `EventEnvelope` contracts in `platform/core/src/event.ts`. The steps build on them and may change them while no module publishes.
+
+1. The outbox written in the handler's transaction; the envelope built from the definition and the `ExecutionContext`
 2. Delivery in the worker with retries, backoff, a failed state and replay
 3. Correlation and causation ids; suppression of loops
 

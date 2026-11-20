@@ -30,7 +30,17 @@ export interface WorkspaceDatabase {
   config: ConfigRepository;
   /** Opened when first asked for, so that a server without the modules that use it makes nothing for it. */
   collaboration(): Promise<CollaborationStorage>;
+  /** Answers once the database does, and fails when it does not within a few seconds: what readiness asks. */
+  ping(): Promise<void>;
   close(): Promise<void>;
+}
+
+/** How long a ping waits for the database before it counts as not answering. */
+const PING_TIMEOUT = 3_000;
+function within<T>(work: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`The database did not answer within ${milliseconds / 1000} s.`)), milliseconds); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -45,6 +55,9 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     return {
       kind, files: postgresFiles(database), accounts: postgresAccounts(database), config: postgresConfig(database),
       collaboration: () => collaboration ??= postgresCollaboration(database),
+      async ping() {
+        await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
+      },
       async close() {
         await (await collaboration?.catch(() => undefined))?.close();
         await database.close();
@@ -56,6 +69,10 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   return {
     kind, files: sqliteFiles(database), accounts: sqliteAccounts(database), config: sqliteConfig(database),
     collaboration: () => collaboration ??= sqliteCollaboration(options.directory),
+    // The file is opened in this process and answers at once, or throws once it is closed.
+    async ping() {
+      database.prepare("SELECT 1").get();
+    },
     async close() {
       await (await collaboration?.catch(() => undefined))?.close();
       database.close();

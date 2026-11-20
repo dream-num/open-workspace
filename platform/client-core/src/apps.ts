@@ -97,6 +97,13 @@ export interface AppManifest {
    * (`admin`). The launcher shows it only to them; the server refuses the others whatever the page shows.
    */
   scope?: Scope;
+  /**
+   * `planned`: the app's place in the workspace is made and its plan written, and it is not built yet. The launcher
+   * shows it greyed, as Google's shows an app that is not available, and its page (`PlannedApp`) says what it will
+   * do: `description`, in English, translated under `<namespace>.app.<id>.description`.
+   */
+  state?: "planned";
+  description?: string;
 }
 
 let installed: AppManifest[] = [];

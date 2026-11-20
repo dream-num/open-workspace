@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract } from "@open-workspace/identity-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
+import { openWorkspaceDatabase } from "../open.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
@@ -71,4 +72,11 @@ test("postgres: the Univer Server SDK keeps its tables beside the workspace's, a
   assert.ok(schemas.some((row) => row.table_schema === "public" && row.table_name === "files"));
   // A second start finds the schema and checks it.
   await postgresCollaboration(database);
+});
+
+test("postgres: the database answers a ping while it is open, and not once it is closed", async () => {
+  const database = await openWorkspaceDatabase("postgres", { directory: "", url: await server.database() });
+  await database.ping();
+  await database.close();
+  await assert.rejects(database.ping());
 });

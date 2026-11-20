@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
-import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
-import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
-import { getLocale, setLocale, translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
-import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { House, Lock, Search, X } from "@open-workspace/client-core/ui/icons";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import { House, Lock } from "@open-workspace/client-core/ui/icons";
 import "./admin.css";
 
 /*
@@ -38,7 +38,10 @@ async function capability<T>(id: string, input: object): Promise<T> {
 }
 
 /** A module's name in the left column. The platform's own settings are the server's. */
-const moduleName = (module: string) => translateText(`admin.module.${module}`, module === "workspace" ? "Server" : module === "files" ? "Drive" : module[0].toUpperCase() + module.slice(1));
+// The names people know the parts by, where a module's id is not one: the files are Drive, conversion and
+// collaboration are Office's, and the platform's own settings are the server's.
+const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", exchange: "Office" };
+const moduleName = (module: string) => translateText(`admin.module.${module}`, knownAs[module] ?? module[0].toUpperCase() + module.slice(1));
 const label = (setting: Setting) => translateText(`admin.setting.${setting.key}.label`, setting.label);
 const description = (setting: Setting) => translateText(`admin.setting.${setting.key}.description`, setting.description);
 
@@ -166,7 +169,6 @@ export default function Admin({ app, route }: AppPageProps) {
   const [settings, setSettings] = useState<Setting[]>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
-  const search = useRef<HTMLInputElement>(null);
   const module = route.split("/")[2] ?? "";
 
   const load = useCallback(() => {
@@ -190,24 +192,7 @@ export default function Admin({ app, route }: AppPageProps) {
     : setting.module === module);
 
   return <div className="ph ad-shell">
-    <header className="ph-bar">
-      <div className="ph-bar-start">
-        <a className="ph-logo" href="#/admin"><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
-      </div>
-      <form className="ph-search" role="search" onSubmit={(event) => event.preventDefault()}>
-        <button type="submit" aria-label={t("admin.search")} title={t("admin.search")}><Search size={22}/></button>
-        <input ref={search} type="search" placeholder={t("admin.searchSettings")} aria-label={t("admin.searchSettings")} value={query}
-          onChange={(event) => setQuery(event.target.value)}/>
-        {query && <button type="button" aria-label={t("admin.clearSearch")} title={t("admin.clearSearch")}
-          onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
-      </form>
-      <div className="ph-bar-end">
-        <button type="button" className="ph-language" aria-label={t("admin.language")} title={t("admin.language")}
-          onClick={() => setLocale(getLocale() === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
-        <AppsLauncher current={app.id}/>
-        <AccountMenu/>
-      </div>
-    </header>
+    <ProductBar app={app} search={{ label: t("admin.searchSettings"), value: query, onChange: setQuery }}/>
     <div className="ad-body">
       <nav className="ad-nav" aria-label={t("admin.navigation")}>
         <a href="#/admin" aria-current={!module && !words ? "page" : undefined}><House size={20}/>{t("admin.home")}</a>

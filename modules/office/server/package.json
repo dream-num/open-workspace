@@ -13,5 +13,24 @@
   "dependencies": {
     "@open-workspace/core": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "from": "./exchange",
+        "export": "exchange",
+        "order": 10
+      },
+      {
+        "from": "./covers",
+        "export": "covers",
+        "order": 20
+      },
+      {
+        "from": "./tools",
+        "export": "office",
+        "order": 40
+      }
+    ]
   }
 }

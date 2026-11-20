@@ -49,3 +49,28 @@ jobs:
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+
+  # The container image (Dockerfile): it builds from the repository as committed, starts, says it is ready, and
+  # hands out the page beside its API on one port.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t open-workspace .
+      - run: docker run -d --init --name workspace -p 127.0.0.1:3010:3010 open-workspace
+      - name: The server is ready and hands out the page
+        run: |
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:3010/workspace-api/health/ready && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3010/workspace-api/health/ready
+          curl -fsS http://127.0.0.1:3010/ | grep -q "<title>Open Workspace</title>"
+          curl -fsS -o /dev/null -w "%{http_code} %header{cache-control}\n" http://127.0.0.1:3010/
+      - name: It stops cleanly
+        run: |
+          docker stop workspace
+          test "$(docker inspect -f '{{.State.ExitCode}}' workspace)" = 0
+      - if: failure()
+        run: docker logs workspace

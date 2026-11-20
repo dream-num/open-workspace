@@ -11,9 +11,11 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md) |
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
+| What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
 | How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
+| How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
 | What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |
 | What does the default client look like and why | [ui/](ui/README.md) | Behavior of the default suite and the measures taken from Google's products |
 | How do I work in this repository | [AGENTS.md](../AGENTS.md) | Rules for people and agents. `CLAUDE.md` points to it |

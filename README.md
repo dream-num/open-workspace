@@ -41,6 +41,8 @@ Register `<WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` with the provider
 
 The server loads every module it has: `files` (the file catalog), `office` (conversion and the Office tools), `covers`, `exchange` and `admin` (the Admin console's settings). `WORKSPACE_MODULES` loads only those it lists, as in `WORKSPACE_MODULES=files`; `none` starts the host alone, which answers who is asking, its status and its list of modules. A module whose needs no loaded module provides stops the server at start and says what is missing: `office` needs `files`. The page behaves as it does without a server for whatever is not loaded: without `files` it keeps files in browser storage, and without `office` it disables import and export, with the reason.
 
+Mail, Calendar, Chat, Meet, Contacts and Sites, and the server modules of the plan without code yet, are listed as planned: the launcher shows the apps greyed, with a page that says what is coming, and the server lists the modules without starting them. `pnpm new:module` makes the place of a new module, and every module registers itself in its package.json ([docs/guides/extending.md](docs/guides/extending.md#registering-a-module)).
+
 ### Settings and Admin
 
 Each module declares its settings, read at start from `WORKSPACE_<MODULE>_<NAME>` variables or a JSON deployment file (`WORKSPACE_CONFIG_FILE`); a variable no setting reads is reported when the server starts. The Admin console in the apps launcher lists every setting with the value in effect and where it comes from, changes the organization's, and shows the deployment's as their variables set them. In a workspace of one's own its person administers it. With accounts, name the first administrator on the server's machine with `pnpm admin:first ada@example.com`; the address becomes theirs when they sign in with it. Secrets are sealed with `WORKSPACE_SECRET_KEY`, or a key the server keeps in the data directory.
@@ -48,6 +50,10 @@ Each module declares its settings, read at start from `WORKSPACE_<MODULE>_<NAME>
 ### Database
 
 The server keeps its data in SQLite in the data directory (`WORKSPACE_DATA`, `.data` by default), with nothing to install. PostgreSQL 15 or later is the other choice: `WORKSPACE_DATABASE=postgres` and `WORKSPACE_DATABASE_URL=postgres://…`. `pnpm postgres` starts one for development, and `pnpm db:move` moves an installation from SQLite to PostgreSQL. [docs/guides/installation.md](docs/guides/installation.md) says which to choose, how to set PostgreSQL up and how to back up.
+
+### Running it in a container
+
+`docker compose up -d`, with `POSTGRES_PASSWORD` set, builds the image and runs the workspace beside PostgreSQL at http://localhost:3010: one process serves the page and its API. The server answers `/workspace-api/health/live` and `/workspace-api/health/ready` without signing in. [docs/guides/installation.md](docs/guides/installation.md#running-it-in-a-container) has the rest.
 
 ### File covers
 

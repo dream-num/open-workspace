@@ -18,7 +18,7 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 
 ## What several agents can take today
 
-W1 to W3 are done. The code lives in the parts of the repository, each part with code is a package that declares what it depends on and exports, a server module says in a manifest what it needs and provides, and what it offers to programs is a capability that every channel serves. A new server module is a folder under `modules/` and one line in `installed`; a new app is a manifest and one line in `apps/web/src/apps/index.ts`. Drive (`modules/drive`) is the module done end to end that the others copy.
+W1 to W3 are done. The code lives in the parts of the repository, each part with code is a package that declares what it depends on and exports, a server module says in a manifest what it needs and provides, and what it offers to programs is a capability that every channel serves. A module registers itself by its package.json, and `pnpm new:module` makes its place; every module of the plan has one, its server side listed as planned and its app greyed in the launcher until its first work package ([extending](guides/extending.md#registering-a-module)). Drive (`modules/drive`) is the module done end to end that the others copy. What has to be prepared before and during the work, by whom, is in [preparation.md](preparation.md).
 
 One thing is still done by one hand before several agents work at once:
 
@@ -30,14 +30,14 @@ The packages that can start in parallel once CI is green, with what each touches
 
 | Package | Needs | Touches |
 | --- | --- | --- |
-| W4, workspaces and members | W3, D1 | A workspace id in every repository and table (`platform/database/src/schema`, both databases), `modules/identity`, a new organization module. It touches every repository, so it goes alone or first |
-| W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation`, `apps/worker` |
+| W4, workspaces and members | W3, D1 | A workspace id in every repository and table (`platform/database/src/schema`, both databases), `modules/identity`, `modules/organization` (its place is made). It touches every repository, so it goes alone or first |
+| W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation` (its place is made), `apps/worker`. The event contracts and the manifest's `events` are in place |
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
 | U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
 | What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
 
-W4 can start now that D1 is done, and W5 waits for W4; most later packages wait for W5. G1 and G3.1 were done by one hand before the work was divided, as G3.1 moved the page's texts to message ids and so touched every client file. W6 added `configuration` to the manifest; W7 adds its events beside it.
+W4 can start now that D1 is done, and W5 waits for W4; most later packages wait for W5. G1 and G3.1 were done by one hand before the work was divided, as G3.1 moved the page's texts to message ids and so touched every client file. W6 added `configuration` to the manifest, and the event declarations are beside it; W7 publishes and delivers them.
 
 ## Phase P0: the platform under the default suite
 

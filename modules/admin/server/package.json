@@ -10,5 +10,13 @@
   "dependencies": {
     "@open-workspace/core": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "admin",
+        "order": 90
+      }
+    ]
   }
 }

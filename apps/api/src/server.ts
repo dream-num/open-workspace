@@ -1,18 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { admin } from "@open-workspace/admin-server";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
-import { files } from "@open-workspace/drive-server";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
-import { covers } from "@open-workspace/office-server/covers";
-import { exchange } from "@open-workspace/office-server/exchange";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
-import { office } from "@open-workspace/office-server/tools";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
 import { createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
@@ -23,21 +20,30 @@ import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository
 import { sealedSecrets, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
+import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 
 /*
- * The workspace server, put together. This is the one place that names the server's modules and binds what is
- * not a module's to offer: the stores the database layer answers, and who is asking when there are no
- * accounts. To add a part to the server, write a module (platform/server-core/src/module.ts says what one is)
- * and add it to `installed`; its manifest says what it needs, and the host starts it in order (host.ts).
+ * The workspace server, put together. This is the one place that binds what is not a module's to offer: the
+ * stores the database layer answers, and who is asking when there are no accounts. To add a part to the server,
+ * write a module (platform/server-core/src/module.ts says what one is, `pnpm new:module` makes one) and say so in
+ * its package.json; `pnpm modules` adds it to `installed`, its manifest says what it needs, and the host starts it
+ * in order (host.ts).
  *
  * What the deployment loads is its choice: WORKSPACE_MODULES lists the modules, and `none` leaves the host
  * alone, with who is asking, the catalog of capabilities and the server's status (AT-25).
  */
 
-/** The modules this server has. Accounts are loaded by WORKSPACE_AUTH, not by this list. */
-export const installed: ServerModule[] = [exchange, covers, files, office, admin];
+/**
+ * The modules this server has, as each says of itself in its package.json (scripts/modules.mjs writes the list into
+ * modules.ts). Accounts are loaded by WORKSPACE_AUTH, not by this list.
+ */
+export { installed };
+
+/** The ids a request may bring in `x-request-id`: short, and nothing a log or a header could be confused by. */
+const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 export interface WorkspaceServer {
   app: ReturnType<typeof fastify>;
@@ -55,9 +61,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   const unknown = (config.modules ?? []).filter((id) => !available.some((module) => module.manifest.id === id));
   if (unknown.length) {
-    throw new SettingError(`WORKSPACE_MODULES names ${unknown.join(", ")}, which this server does not have. It has ${available.map((module) => module.manifest.id).join(", ")}, or none.`);
+    throw new SettingError(`WORKSPACE_MODULES names ${unknown.join(", ")}, which this server does not have. It has ${available.filter((module) => module.manifest.state !== "planned").map((module) => module.manifest.id).join(", ")}, or none.`);
   }
-  const loaded = config.modules ? available.filter((module) => config.modules!.includes(module.manifest.id)) : [...available];
+  // A planned module is listed and never started; naming one is a mistake worth saying.
+  const planned = (config.modules ?? []).filter((id) => available.some((module) => module.manifest.id === id && module.manifest.state === "planned"));
+  if (planned.length) throw new SettingError(`WORKSPACE_MODULES names ${planned.join(", ")}, which ${planned.length === 1 ? "is" : "are"} planned and not built yet.`);
+  const buildable = available.filter((module) => module.manifest.state !== "planned");
+  const loaded = config.modules ? buildable.filter((module) => config.modules!.includes(module.manifest.id)) : [...buildable];
 
   // The workspace's data. A module that stores something is handed the database's answer to its repository
   // interface, so the module itself holds no SQL and another database is another set of answers.
@@ -69,9 +79,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
   const all = [...available, accounts];
-  const wrong = all.flatMap(({ manifest }) => (manifest.configuration ?? []).filter((definition) => !definition.key.startsWith(`${manifest.id}.`))
-    .map((definition) => `${manifest.id} declares ${definition.key}, which does not start with its id.`));
-  if (wrong.length) throw new SettingError(wrong.join(" "));
+  const wrong = manifestProblems(all);
+  if (wrong.length) {
+    await database.close();
+    throw new SettingError(wrong.join(" "));
+  }
   const definitions = [...platformSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
   let configuration;
   try {
@@ -96,7 +108,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (config.auth === "local") bindings.bind(IDENTITY, localIdentity());
   else loaded.push(accounts);
 
-  const app = fastify();
+  const app = fastify({
+    // A request keeps the id a proxy in front of the server gave it, so that one id follows it through every log and
+    // into the capabilities it calls; otherwise it gets one. The answer carries it back.
+    genReqId: (request) => {
+      const given = request.headers["x-request-id"];
+      return typeof given === "string" && REQUEST_ID.test(given) ? given : randomUUID();
+    },
+  });
+  app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
   // Collects the schema of every route declared from here on into one description of the interface.
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
   let identity: Identity | undefined;
@@ -133,23 +153,25 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }, {
     definition: {
       ...hostQuery, id: "workspace.module.list",
-      description: "Lists the modules this server has: each with its version, whether this deployment loaded it, and the services it needs and provides.",
+      description: "Lists the modules this server has: each with its version, whether this deployment loaded it or it is only planned, the services it needs and provides, and the events it declares.",
       output: {
         type: "array",
         items: {
-          type: "object", required: ["id", "version", "state", "requires", "provides"],
+          type: "object", required: ["id", "version", "state", "requires", "provides", "events"],
           properties: {
             id: { type: "string" }, version: { type: "string" },
-            state: { type: "string", enum: ["running", "not_loaded"], description: "not_loaded: this deployment left it out (WORKSPACE_MODULES)." },
+            state: { type: "string", enum: ["running", "not_loaded", "planned"], description: "not_loaded: this deployment left it out (WORKSPACE_MODULES). planned: its plan is written and it is not built yet." },
             requires: { type: "array", items: { type: "string" } }, provides: { type: "array", items: { type: "string" } },
+            events: { type: "array", items: { type: "string" }, description: "The types of event it declares." },
           },
         },
       },
     },
     run: () => [...available, ...(config.auth === "local" ? [] : [accounts])].map(({ manifest }) => ({
       id: manifest.id, version: manifest.version,
-      state: host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
+      state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
       requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
+      events: (manifest.events ?? []).map((event) => event.type),
     })),
   }];
   try {
@@ -162,6 +184,20 @@ export async function compose(config: Config, available: ServerModule[] = instal
     throw error;
   }
 
+  // Whether the process serves, and whether it can do its work, for whatever runs it. Neither says anything about
+  // the workspace's contents, so neither needs anyone signed in.
+  let closing = false;
+  const health = { tags: ["server"] };
+  app.get(routes.live, { schema: { summary: "Whether the server process answers", ...health } }, async (_request, reply) =>
+    reply.header("Cache-Control", "no-store").send({ live: true }));
+  app.get(routes.ready, { schema: { summary: "Whether the server can do its work now", ...health } }, async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (closing) return reply.code(503).send({ ready: false, reason: "The server is shutting down." });
+    // The driver's reason may name the database's host, so the answer gives none.
+    const reachable = await database.ping().then(() => true, () => false);
+    return reachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The database does not answer." });
+  });
+
   // The page asks this before it offers what needs the server.
   app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
     reply.header("Cache-Control", "no-store").send(await status()));
@@ -171,6 +207,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     return reply.header("Cache-Control", "no-store").send(session);
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
+  // The page itself, when this server hands it out (WORKSPACE_WEB_ROOT). Its addresses are hashes (`#/sheet`), so
+  // the files are the whole of it. Built files carry their content's hash in their names and never change; the page
+  // that names them is asked for again each time.
+  if (config.webRoot) {
+    await app.register(serveFiles, {
+      root: config.webRoot, wildcard: true, preCompressed: true, schemaHide: true,
+      setHeaders: (reply, path) => reply.header("Cache-Control", /[/\\]assets[/\\]/.test(path) ? "public, max-age=31536000, immutable" : "no-cache"),
+    });
+  }
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
   serveTools(context, registry);
@@ -179,6 +224,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     app,
     notes: async () => [...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     async close() {
+      // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
+      closing = true;
       await app.close();
       await host.close();
       await database.close();

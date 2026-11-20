@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AUTH-01 to AUTH-13 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
 | Depends on | `platform/server-core`, `modules/organization` |
-| Today | Nothing. Two scopes, read and write, and files filtered by owner. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Two scopes, read and write, and files filtered by owner. |
 
 ## Owns
 

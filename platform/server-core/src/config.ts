@@ -11,6 +11,12 @@ export interface Config {
   /** The built render page that draws file covers (`pnpm build:render`). */
   renderPage: string;
   /**
+   * The built page (`pnpm build`, the `dist` folder) for the server to hand to browsers at `/`, so that one process
+   * serves the whole workspace, as in the container image. Without it the server answers its API alone and the page
+   * is served elsewhere: by Vite in development and in the tests, or by a web server in front.
+   */
+  webRoot: string | undefined;
+  /**
    * The Univer license for a browser, which the server hands to the render page that draws covers and to the
    * Univer it runs without a page: VITE_UNIVER_LICENSE, or else the development license that comes with the
    * repository (platform/core/src/license.ts).
@@ -83,6 +89,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 3010),
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
+    webRoot: env.WORKSPACE_WEB_ROOT?.trim() ? resolve(env.WORKSPACE_WEB_ROOT.trim()) : undefined,
     browserLicense: env.VITE_UNIVER_LICENSE?.trim() || BROWSER_LICENSE,
     auth: env.WORKSPACE_AUTH?.trim() || "local",
     url: env.WORKSPACE_URL?.trim() || undefined,

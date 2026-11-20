@@ -1,21 +1,14 @@
-# The parts of the repository that hold code. Each is a package; AGENTS.md says which may depend on which.
+# The parts of the repository that hold code. Each is a package; AGENTS.md says which may depend on which. A part
+# that has only its plan has no package.json yet, and is not a package until it has one.
 packages:
-  - platform/core
-  - platform/intl
-  - platform/client-core
-  - platform/server-core
-  - platform/database
-  - protocols/http
-  - protocols/mcp
-  - modules/admin/client
-  - modules/admin/server
-  - modules/drive/client
-  - modules/drive/server
-  - modules/identity/server
-  - modules/office/client
-  - modules/office/server
-  - apps/web
-  - apps/api
+  - platform/*
+  - protocols/*
+  - interfaces/*
+  - connectors/*
+  - modules/*/contracts
+  - modules/*/server
+  - modules/*/client
+  - apps/*
 
 onlyBuiltDependencies:
   # The PostgreSQL the tests start for themselves: its install script links the libraries the binaries load.

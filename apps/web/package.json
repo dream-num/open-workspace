@@ -6,8 +6,14 @@
   "description": "The page: the default client, put together from the client packages",
   "dependencies": {
     "@open-workspace/admin-client": "workspace:*",
+    "@open-workspace/calendar-client": "workspace:*",
+    "@open-workspace/chat-client": "workspace:*",
     "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/contacts-client": "workspace:*",
     "@open-workspace/drive-client": "workspace:*",
-    "@open-workspace/office-client": "workspace:*"
+    "@open-workspace/mail-client": "workspace:*",
+    "@open-workspace/meet-client": "workspace:*",
+    "@open-workspace/office-client": "workspace:*",
+    "@open-workspace/sites-client": "workspace:*"
   }
 }

@@ -26,10 +26,16 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   // What the page has asked for is kept per page load, so what is missing is gathered after each step.
   const found = new Map((await missing(page)).map((entry) => [entry.id, entry]));
   // Admin, with every module's settings and the server's own.
-  for (const address of ["/#/admin", "/#/admin/files", "/#/admin/workspace"]) {
+  for (const address of ["/#/admin", "/#/admin/files", "/#/admin/exchange", "/#/admin/workspace"]) {
     await page.goto(address);
     await expect(page.locator(".ad-main h1")).toBeVisible();
     await expect(page.locator(".ad-main [role=status]")).toHaveCount(0);
+    for (const entry of await missing(page)) found.set(entry.id, entry);
+  }
+  // The apps that are planned: the launcher's names and what each page says is coming.
+  for (const app of ["mail", "meet", "chat", "contacts", "calendar", "sites"]) {
+    await page.goto(`/#/${app}`);
+    await expect(page.locator(".ph-planned h1")).toContainText("即将推出");
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
   for (const [kind, cards] of kinds) {

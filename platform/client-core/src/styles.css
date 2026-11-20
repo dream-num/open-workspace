@@ -83,6 +83,9 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.apps .apps-card a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: 96px; margin: 0 6px; padding: 14px 2px 0; border-radius: 16px; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: #1f1f1f; text-align: center; white-space: nowrap; }
 .popover.apps .apps-card a:hover { background: #e9eef6; }
 .popover.apps .apps-card a[aria-current] { background: #d3e3fd; }
+/* An app that is planned and not built yet is greyed, as Google's launcher shows an app that is not available. */
+.popover.apps .apps-card a.planned { color: #5f6368; }
+.popover.apps .apps-card a.planned > :first-child { filter: grayscale(1); opacity: .55; }
 
 /* The account picture and its panel, with the measures of Google's: a 32px picture in a 40px button, and a
    400px panel that hangs 14px under it, its edge 29px in from the button's. */

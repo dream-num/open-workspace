@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import { openWorkspaceDatabase } from "../open.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { transactionRules } from "../testing/transactions.ts";
 import { sqliteAccounts } from "./accounts.ts";
@@ -44,4 +45,13 @@ test("sqlite: nothing else reaches the database while a transaction is open", as
   const read = files.list("me").then((all) => seen.push(`outside: ${ids(all)}`));
   await Promise.all([transaction, write, read]);
   assert.deepEqual(seen, ["inside: first", "outside: wrote", "outside: first,second"]);
+});
+
+test("sqlite: the database answers a ping while it is open, and not once it is closed", async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), "workspace-database-"));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const database = await openWorkspaceDatabase("sqlite", { directory });
+  await database.ping();
+  await database.close();
+  await assert.rejects(database.ping());
 });

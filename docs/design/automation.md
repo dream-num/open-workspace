@@ -4,15 +4,26 @@ Status: design, written on 2026-11-20. Nothing of it is built. The engine's firs
 
 This is the detail of the architecture's [section 15](../architecture.md#15-agents-mcp-and-automation) and [section 16](../architecture.md#16-events) for automation. It answers AG-06, AG-07 and AG-08, EVT-04 and EVT-06 of the [requirements](../requirements.zh-CN.md), and AT-33 and AT-34. The requirements describe the engine: triggers, conditions and actions come from the capability registry. They do not describe what a person works with. For that the reference is Google Workspace Studio, which grew out of Workspace Flows.
 
-## 1. Three kinds of automation
+Settled by the owner of the project on 2026-11-20: flows are the product for people; processes driven by records are not a category of their own; one language, JavaScript and TypeScript, down to the scripts.
 
-Google has three products for three needs. All three have a place here, and one engine under them.
+## 1. Two kinds of automation, one language
 
 | At Google | What it is | Here | When |
 | --- | --- | --- | --- |
-| Workspace Studio | Flows that a person describes in words or puts together from steps, with AI steps, across applications | **Flows**, the subject of this document | Engine W7, product P1 |
-| AppSheet Automation | Processes driven by records inside a business application | A flow whose starter is a record of a smart table: added, changed, matching a view | P1, after flows |
-| Apps Script | Code that runs against documents and services | Scripts, the requirements' UaC. They need an isolated runtime first ([decision 0002](../decisions/0002-document-tools.md)); a script is then one more kind of step | After isolation exists |
+| Workspace Studio | Flows that a person describes in words or puts together from steps, with AI steps, across applications. A visual way of arranging steps, not a programming language | **Flows**, the subject of this document | Engine W7, product P1 |
+| Apps Script | Code that runs against documents and services | **Scripts**, the requirements' UaC. They need an isolated runtime first ([decision 0002](../decisions/0002-document-tools.md)); a script is then one more kind of step | After isolation exists |
+
+Google has a third product, AppSheet Automation, for processes driven by the records of a business application. It is not a kind of its own here. A smart table contributes its record events as starters and its record operations as steps, as every module does, and a flow uses them.
+
+**One language.** The platform, its modules, its clients and its scripts are TypeScript and JavaScript ([decision 0001](../decisions/0001-stack.md)). Univer's Facade API is JavaScript, and so is Apps Script. What that means for each layer:
+
+| Layer | Written as |
+| --- | --- |
+| A flow | Data: a definition checked by the same JSON Schemas the TypeScript types come from. Nobody writes code to make a flow |
+| An expression inside a flow, for a condition or for filling an input | JavaScript's expression syntax, limited to reading earlier steps' outputs, comparing, arithmetic and a fixed list of functions. The engine has its own evaluator for it and never hands it to `eval`. A proposal, settled in step F1 |
+| A script | JavaScript or TypeScript. It is given two things: Univer's Facade for what is inside a document, and a typed client for the workspace's capabilities, generated from the registry |
+
+The same Facade code then runs in three places: in the editor in the browser, in the headless Univer on the server, which the document tools use today, and later in the isolated script runtime. It is also what Univer's skills teach an assistant to write, so a script written by an assistant and one written by a person are the same thing and run the same way.
 
 ## 2. What a flow is
 
@@ -88,5 +99,5 @@ A2A and MCP do different jobs: MCP gives an agent tools, A2A lets agents give ea
 | F1, after W5 and W7 | The flow as a file with its definition and versions; putting a flow together from steps; running as the person; run history; the Admin list | |
 | F2 | Describing a flow in words; AI steps; templates | |
 | F3 | Durable runs, approvals, schedules; organization flows with service principals | |
-| F4 | Starters and steps in smart tables; connections to outside services; calls from outside; publishing and calling agents over A2A | |
-| Later | Script steps, once an isolated runtime exists | |
+| F4 | Starters and steps contributed by smart tables; connections to outside services; calls from outside; publishing and calling agents over A2A | |
+| Later | Script steps in JavaScript and TypeScript with the Facade and the typed client, once an isolated runtime exists | |

@@ -27,7 +27,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W3 | Module manifests and DI: tokens, scopes, start-up checks, lifecycle; a host that starts without Office and Drive | server-core | W2 | AT-25, AT-31, AT-32 | planned |
 | D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `server/db/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | planned |
 | W4 | Workspaces and members: workspace id everywhere, organizations, memberships, invitations, guests | identity, organization | W3, D1 | AT-01, AT-03, AT-04, AT-23 | planned |
-| W5 | Authorization and sharing, in the three steps of [design/permissions.md](design/permissions.md): the service with roles, grants, inheritance, capabilities and batch checks; the Share dialog, guests and the permission settings of a file or folder; the editors following them | authorization, drive, office | W4 | AT-05, AT-06, AT-07, AT-19 | planned |
+| W5 | Authorization and sharing, in the three steps of [design/permissions.md](design/permissions.md): the service with roles, grants, inheritance, capabilities and batch checks; the Share dialog, guests and the permission settings of a file or folder, with the creator as its manager; the editors following them | authorization, drive, office | W4 | AT-05, AT-06, AT-07, AT-19 | planned |
 | W6 | Configuration, environment and Admin: definitions, loader, store, secrets, Admin API and generated forms, first-start command | server-core, admin | W3 | AT-39 to AT-46, AT-48, AT-49 | planned |
 | W7 | Events and one automation: outbox, envelope, delivery, a trigger in one module running a capability of another | server-core, automation | W2 | AT-21, AT-33, AT-34 | planned |
 | W8 | Collaboration: editors on the collaboration service, document tools as participants, version history, restore after restart | office | W5 | AT-08, AT-09 | planned |
@@ -35,6 +35,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W10 | Embedding and extension examples: embedded picker and editor; brand and navigation, a file action, a company rule, one of them with the public SDK | client-core, sdk | W5, W6 | AT-02, AT-11, AT-12, AT-22, AT-26 | planned |
 | W11 | Storage and Nextcloud: `BlobStorage` with local and S3 implementations; the Nextcloud contract and a read-only prototype | drive, connectors | W5 | AT-14, AT-15 | planned |
 | W12 | Worktree stays off: a switch in configuration, and a check that no entry shows it | office | W6 | AT-10, AT-47 | planned |
+| W13 | Files in Admin ([design/permissions.md](design/permissions.md#5-who-manages)): an administrator finds any document, sees its settings in effect and where they come from, changes and locks them, removes access and hands a file over, without being able to open it | drive, admin | W5, W6 | A scenario of its own for ADM-03 and AUTH-01: an administrator changes and locks a setting of a file they cannot open | planned |
 
 Still open from before and independent of the list above:
 

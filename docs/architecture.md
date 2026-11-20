@@ -223,6 +223,8 @@ Organization roles are stored as role assignments, file access as grants with pa
 
 **Grant, setting, policy.** For Drive and the editors the answer has three layers, detailed in [design/permissions.md](design/permissions.md). A grant gives a role. A setting on a file or folder says how much a role may do there: who may comment, copy content, take a whole copy (duplicate, print, download, export), see who has access and add people. A policy of the organization says how far a setting may go. Each layer only narrows the one before it, settings on a folder are ceilings for what is inside, and the editors follow the result through the SDK's own permission points while the server refuses what it can refuse.
 
+**Managing is a ladder.** Whoever creates a document manages it; above them are the managers of the folder and of the Drive, then the organization's administrators, then the deployment. An organization's administrator manages any document's settings and access from Admin, may loosen, tighten and lock them, and does not see the content: that takes an explicit takeover, which the owner is told about. There is no level for departments, because no identity standard carries one; groups from the directory take that place.
+
 **Today.** Two ways of identifying a caller exist behind one seam, `identify(request)`: a workspace of one's own, where everyone is the same local person, and accounts with OpenID Connect sign-in, sessions in a cookie and the issuer-and-subject binding. A `Principal` is a user, a kind (person or agent) and two scopes, read and write. Each person sees only their own files: the catalog is filtered by owner. There are no workspaces, memberships, groups, grants or sharing, and no action-level checks. [guides/accounts.md](guides/accounts.md) describes what exists.
 
 ## 9. Drive and files
@@ -436,7 +438,8 @@ Open, with the current proposal. These are the parameters the requirements leave
 | First MCP clients and protocol version | The version the installed MCP SDK negotiates; clients to be named and tested | Step 9 |
 | Secret store | A file-backed store for the light tier, behind `ISecretStore` | Step 6 |
 | How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
-| Sharing defaults | Editors add people and do not manage access; links for anyone off; the other defaults in [design/permissions.md](design/permissions.md) | The owner, before step 5 |
+| Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
+| Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |
 | Performance and recovery targets | Set from measurement | Step 8 |

@@ -4,6 +4,8 @@ Status: design, accepted as the target of work package W5 on 2026-11-20. None of
 
 This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.zh-CN.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
 
+Settled by the owner of the project on 2026-11-20: editors add people by default; whoever creates a document manages it; an organization's administrators manage any document's settings and access from Admin without seeing its content; they may loosen, tighten and lock; there is no level for departments.
+
 ## 1. The three layers
 
 | Layer | Who sets it | Where | Example |
@@ -93,7 +95,7 @@ Notes on the choices:
 - **One panel item became two.** "Who can view, invite and remove collaborators" is split into seeing and adding, and removing others is `manage_access`, which is fixed to managers. A viewer who could remove other viewers is hard to explain and nobody asked for it.
 - **Taking a whole copy is one setting, four actions.** A copy in Drive belongs to whoever made it, so it escapes the file's settings just as a download does. The actions stay separate underneath, because a mounted source may allow reading and forbid export (NC-04), and a policy may forbid export alone.
 - **Commenter is a role and comment is a setting.** With the default, commenters and above comment, which is the requirements' table. Set to viewer, everyone who can read may comment; set to editor, a commenter is a viewer on this file.
-- **Editors add people by default and do not manage.** This follows the requirements' default that editors cannot manage access, and the common default that an editor can bring a colleague in. It is the one default here that the owner of the project should confirm.
+- **Editors add people by default and do not manage.** This follows the requirements' default that editors cannot manage access, and the common default that an editor can bring a colleague in. The owner of the project confirmed this default.
 
 **Settings on a folder are ceilings for what is inside.** A file's effective setting is the strictest of its own value, its folders' values and the Drive's. A folder set to "only editors download" guarantees that nothing inside can be downloaded by a viewer, whatever the file says. Grants add up downwards (AUTH-03) and settings narrow downwards; neither can lower someone's role on a child, so P0 keeps the rule that access is not reduced below what a folder gives. The file's own value is stored and not rewritten: moving it out of the folder restores it, and the explanation says which folder limits it (AT-07).
 
@@ -106,19 +108,92 @@ Notes on the choices:
 | Sharing outside | Off, allowed for listed domains, or on. Caps `external` |
 | Links for anyone | Off by default (AUTH-05). When on: the highest role, whether a password is required, the longest life |
 | Guests | The highest role a guest may hold; whether a guest may add people or take copies |
-| Taking over | An administrator has no access to private files by role. Taking a file over is an action of its own, authorized, shown to the owner and audited (AUTH-01) |
+| Taking over | Whether an administrator may take a file over at all, for how long, and whether a second administrator must approve. [Section 5](#5-who-manages) |
 
 Classification, approval before sharing outside and limits on what models may read are P1, through `PolicyExtension`, which can only add limits (AUTH-12).
 
-## 5. Deciding
+## 5. Who manages
+
+Managing is a ladder, not one role. Each level manages what is below it and is bound by what is above it.
+
+| Level | Who | How someone gets there | Manages |
+| --- | --- | --- | --- |
+| Document | Its creator, and anyone made a manager of it | Creating a file makes its creator a manager of it, wherever it is created | Who has access to the document, and its settings |
+| Folder | The managers of a folder | Creating the folder, or a grant on it | Everything inside, by inheritance, and the folder's settings, which are ceilings |
+| Drive | The member, in a personal Drive. The managers of a team Drive | Being the member. Being appointed when the team Drive is made, later by its managers or an administrator | Everything in the Drive, its members, its ceilings and its defaults |
+| Organization | The owner and the administrators of the organization, a Drive administrator, and an auditor who only reads | An organization role | The policy for every file. In Admin: the settings and the access of any one document, without its content |
+| Deployment | Whoever runs the installation | Running it | The limits every organization works within. Sees no organization's documents |
+
+**The creator manages; the owner is something else.** In a personal Drive the creator is the owner: a manager who cannot be removed. In a team Drive the file belongs to the Drive, and the creator's manager role is a grant like any other, which the Drive's managers can change (DRV-02). So an editor of a team Drive decides the settings of what they create, and cannot delete it for good or keep the Drive's managers out. A team Drive that wants one hand on everything turns this off (`creators.manage`, on by default); creators then keep the role they have in the Drive.
+
+**Organization roles for files** (ADM-03). Members and guests have none of these.
+
+| Role | Reaches |
+| --- | --- |
+| Owner, administrator | All of the organization's administration, the files page included |
+| Drive administrator | The files page and the Drive policy. Not members, not other modules |
+| Auditor | Reads the files page, the policy and the audit log. Changes nothing |
+
+### What an administrator does from Admin
+
+The Drive module contributes a files page to Admin (ADM-02). An administrator does not have to be a collaborator of a document to find it there.
+
+What the page shows is about the document and never from inside it: name, kind, owner, place, size and dates; who has access and through what; links; each setting in effect and where it comes from. Looking is recorded too, because a name can say a lot.
+
+| Act | Effect | What the document's managers see |
+| --- | --- | --- |
+| Change a setting, in either direction | The administrator's value takes the place of the document's own. It stays within the organization's policy and under the folders' ceilings | "Set by an administrator", with who and when |
+| Lock a setting | The document's managers cannot change it until an administrator unlocks it | The setting is locked, by whom and why |
+| Remove someone's access, revoke a link | As a manager would | The change, marked as an administrator's |
+| Add a manager, hand the file to another owner | For a file whose owner left or cannot be reached (DRV-02) | The new manager; the previous owner is told |
+| Trash, restore, delete for good within the retention policy | As the owner would | The change, marked as an administrator's |
+| Take over | The administrator gets access to the content, for a stated reason and until a stated time | An entry in the access list, "Administrator, taken over, until …"; the owner is told |
+
+Rules:
+
+- **Managing is not reading** (AUTH-01, ADM-03). None of these acts opens the content except taking over. An administrator who gives themselves access has taken over, and it is treated as that. Giving anyone access from Admin tells the owner.
+- **An administrator may loosen, tighten and lock**, and is still bound: by the organization's policy, which is changed in its own place by its own audited act, and by the deployment's limits.
+- **Every act is a capability** that needs its organization action, runs through the same pipeline and leaves an audit record with who acted, on what, the value before and after, and for a lock or a takeover the reason. None is offered to MCP (ADM-06).
+- **Taking over is off until the organization turns it on.** Its policy says how long one may last and whether a second administrator must approve.
+
+**What a manager sees for each setting** follows from the ladder, in the form Admin uses for configuration (ADM-04):
+
+```ts
+interface SettingInEffect {
+  key: string;
+  value: Role | "none";
+  from: "default" | "document" | "folder" | "drive" | "administrator" | "policy";
+  where?: ResourceRef;                                   // the folder or Drive whose ceiling applies
+  locked?: { by: "administrator" | "policy"; reason?: string };
+  choices: { value: Role | "none"; available: boolean; excludedBy?: "folder" | "drive" | "administrator" | "policy" }[];
+}
+```
+
+### Why there is no level for departments
+
+A level between the team Drive and the organization, an administrator of one department's documents, would need a department tree with authority attached to it. The identity standards do not carry one:
+
+| Standard | Carries | Does not carry |
+| --- | --- | --- |
+| OpenID Connect, SAML | Who signed in, and whatever attributes the provider is set up to send | Any agreed attribute for a department or for administrative reach |
+| SCIM (RFC 7643) | Users and groups; in its enterprise extension a department as plain text and a reference to the person's manager | A tree of departments, or who administers one |
+| IPSIE drafts of the OpenID Foundation | That an application maps the provider's groups to its own roles | Departments |
+
+Each product that has department administrators defines them in its own way, so building one here would mean a private model that no directory could fill. The ladder therefore uses what the standards do carry, which is groups:
+
+- A group can be the subject of a grant, so a department that wants a space of its own gets a team Drive whose managers are its group.
+- An organization role (Drive administrator, auditor) can be given to a group that comes from the directory. In P0 roles are given to members one by one; mapping from groups comes with SCIM (ID-06, P1).
+
+## 6. Deciding
 
 ```text
 decide(context, resource, action)
   1  subjects   = the user, their groups, "members" if they are one, the link their session holds
   2  role       = the highest role any subject has on the resource or a folder above it
                   none: refuse, without saying whether the resource exists
-  3  line       = the action's fixed role, or the strictest of the setting on the resource,
-                  on the folders above it, and the organization's floor
+  3  line       = the action's fixed role, or the strictest of the setting on the resource
+                  (an administrator's value in place of the document's own), on the folders
+                  above it, and the organization's floor
                   role below line: refuse, naming what drew the line
   4  policy     = sharing outside, guest limits, the deployment's limits
      source     = for a mounted file, what the source answers now
@@ -145,7 +220,7 @@ interface AccessExplanation {
 
 Removing a folder's grant does not remove a grant given directly on a file inside it, and the Share dialog lists both so nobody believes access is gone when it is not. A link for anyone is a channel of its own: removing a member does not close it, and the interface says so (AUTH-10).
 
-## 6. Where it is enforced
+## 7. Where it is enforced
 
 Every way in checks (AUTH-07). A hidden button is not a check.
 
@@ -180,14 +255,14 @@ Every way in checks (AUTH-07). A hidden button is not a check.
 - On the server the collaboration service can work out, for each change, which unit permissions it needs (`enableUnitPermissionAnalysis`) and hands them to the `commitChangeset` step. The workspace's check runs there and refuses with `PERMISSION_DENIED`. Each participant is checked as themselves (DOC-05).
 - **Protected parts** are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. They are stored and evaluated by the SDK; the workspace answers who the people are. P1.
 
-## 7. Data
+## 8. Data
 
 In the workspace database, in both of its forms ([decision 0004](../decisions/0004-postgresql.md)). Every row has the workspace's id.
 
 | Table | Holds |
 | --- | --- |
 | `grants` | Resource, subject (user, group, members or link), role, who gave it and when, optional expiry. One row per subject and resource |
-| `resource_settings` | Resource, setting key, value, who changed it and when, a version for conditional writes. A missing row means the default |
+| `resource_settings` | Resource, setting key, value, who changed it and when, whether as a manager or as an administrator, whether it is locked and why, a version for conditional writes. A missing row means the default |
 | `share_links` | Resource, the hash of the link's secret, audience, role, optional password hash and expiry, who made it, when it was revoked |
 | `access_requests` | Resource, requester, role asked for, message, the document it was asked from, state, who decided |
 
@@ -195,7 +270,7 @@ Policy is configuration, not a table here. Every change to a grant, a setting or
 
 A role is resolved along the folders above a file, by a recursive query that both databases have. A list checks its folder once and adds what is granted directly on each child (AUTH-09). "Shared with me" is the grants that name the person directly on something outside the places they can browse. A permission change takes effect at the next check; an open collaboration session is told and checked again on its next change (AUTH-08).
 
-## 8. Capabilities offered
+## 9. Capabilities offered
 
 Defined once and served to the page, MCP and the CLI alike:
 
@@ -209,14 +284,17 @@ Defined once and served to the page, MCP and the CLI alike:
 | `drive.access.transfer` | Owner |
 | `drive.link.create`, `drive.link.update`, `drive.link.revoke` | `manage_access`, and policy |
 | `drive.access.request`, `drive.access.decide` | A member; `manage_access` |
+| `drive.admin.files.list`, `drive.admin.files.get` | The organization's action to see files in Admin: administrators, Drive administrators, auditors |
+| `drive.admin.settings.update`, with lock and unlock; `drive.admin.access.grant`, `drive.admin.access.revoke`; `drive.admin.owner.transfer` | The organization's action to administer files: administrators, Drive administrators |
+| `drive.admin.takeover` | Its own action, and the organization's policy |
 
-Through MCP the writing ones are off until an organization's administrator turns them on. An assistant led astray by what a document says must not be able to share it.
+Through MCP the writing ones are off until an organization's administrator turns them on. An assistant led astray by what a document says must not be able to share it. The `drive.admin` ones are not offered to MCP.
 
-## 9. The default client
+## 10. The default client
 
 The Share dialog follows Google's: people with their roles, and general access below. Its gear opens **Permission settings**, which is where this client goes beyond Google on purpose: Google has two switches there (editors may share; viewers and commenters may download, print and copy), and this panel has the settings of section 4. A choice that a folder or a policy excludes is shown locked with the reason. An entry a person may not use stays in its place, disabled, and says who drew the line: "Downloading is limited to editors by the folder Contracts." [ui/](../ui/README.md) records the layout when it is built.
 
-## 10. Order of work
+## 11. Order of work
 
 | Step | Delivers | Passes |
 | --- | --- | --- |
@@ -224,6 +302,7 @@ The Share dialog follows Google's: people with their roles, and general access b
 | W5b | The Share dialog, sharing with members and guests, "Shared with me", the P0 settings with folder ceilings and policy floors, explanation | AT-06 |
 | W5c | The editors follow the capabilities through the SDK's permission points; download, export and duplicate refused on the server | AT-05 |
 | With W8 | The collaboration service checks each participant on reading and on every change | AT-08, AT-09 |
-| P1 | Links for anyone with password and expiry, expiry on grants, access requests, activity, watermark, protected parts, classification and approval policy | |
+| W13, after W5 and W6 | The files page in Admin: finding a document, its settings in effect with their sources, changing and locking a setting, removing access, handing a file over. An administrator who is not a collaborator cannot open the content | A scenario of its own for ADM-03 and AUTH-01: an administrator changes and locks a setting of a file they cannot open |
+| P1 | Links for anyone with password and expiry, expiry on grants, access requests, activity, watermark, protected parts, classification and approval policy, taking over, organization roles from directory groups | |
 
 W5 needs W4 (workspaces and members): without members there is nobody to share with.

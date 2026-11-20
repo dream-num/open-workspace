@@ -24,7 +24,10 @@ export const routes = {
   files: `${API}/files`,
   /** PATCH a `FilePatch` (a field set to null is cleared); DELETE removes a file in Trash for good. */
   file: (id: string) => `${API}/files/${id}`,
-  /** GET a file's content; PUT `{ content, preview }` to save an editor's content. */
+  /**
+   * GET a file's content; PUT `{ content, preview, base }` to save an editor's content. `base` is the
+   * revision the content was read at; a file that was saved by someone else since answers 409.
+   */
   fileContent: (id: string) => `${API}/files/${id}/content`,
   /** POST `{ name }`: a copy of the file and its content. */
   fileCopy: (id: string) => `${API}/files/${id}/copy`,
@@ -54,6 +57,8 @@ export const COVER_CROP = "X-Cover-Crop";
 /** Says what a file's content is: `snapshot` is an editor's JSON, `bytes` a file as it was uploaded. */
 export const CONTENT_KIND = "X-Content-Kind";
 export type ContentKind = "snapshot" | "bytes";
+/** Sent with a file's content: the revision it is, which a save made from it names as its `base`. */
+export const CONTENT_REVISION = "X-Content-Revision";
 
 /** A person, as the server knows them. The address and the picture come from where they signed in, if it gives them. */
 export interface User { id: string; name: string; email?: string; picture?: string }

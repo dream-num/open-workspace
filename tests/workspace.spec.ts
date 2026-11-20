@@ -688,6 +688,19 @@ test("keeps the catalog and the content on the server, by the catalog's rules", 
   expect(content.headers()["x-content-kind"]).toBe("snapshot");
   expect((await content.json()).body.dataStream).toBe("hello\r\n");
 
+  // Content comes with its revision, and a save says which revision it was made from. One made from
+  // content that has been replaced since is refused, so the later save does not undo the earlier one.
+  const revision = Number(content.headers()["x-content-revision"]);
+  expect(revision).toBe(saved.savedAt);
+  const write = (text: string, base?: number) => request.put(`${api}/files/${doc.id}/content`, { data: { content: { id: doc.id, body: { dataStream: text } }, preview: text, base } });
+  const second = await write("second\r\n", revision).then(json);
+  expect(second.savedAt).toBeGreaterThan(revision);
+  const stale = await write("stale\r\n", revision);
+  expect(stale.status()).toBe(409);
+  expect((await stale.json()).message).toContain("This file was changed somewhere else since it was opened here.");
+  expect((await request.get(`${api}/files/${doc.id}/content`).then(json)).body.dataStream).toBe("second\r\n");
+  expect((await write("hello\r\n", second.savedAt)).ok()).toBe(true);
+
   // The rules are the catalog's own: the server refuses what the page would refuse, in the same words.
   const refused = await request.patch(`${api}/files/${folder.id}`, { data: { parentId: folder.id } });
   expect(refused.status()).toBe(409);

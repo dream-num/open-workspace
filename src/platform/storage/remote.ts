@@ -1,6 +1,6 @@
 import { sessionEnded } from "../account";
 import type { WorkspaceFile } from "../model";
-import { CONTENT_KIND, routes } from "../server";
+import { CONTENT_KIND, CONTENT_REVISION, routes } from "../server";
 import type { FileStore } from "./store";
 
 /*
@@ -26,9 +26,17 @@ async function call(path: string, init?: RequestInit) {
   throw new Error(typeof message === "string" ? message : `The workspace server answered ${response.status}.`);
 }
 
+/**
+ * The revision of each file's content as this page last read or saved it. A save names it, and the server
+ * refuses one made from content that someone else has replaced since: another tab, or a program.
+ */
+const known = new Map<string, number>();
+
 /** Whether the server has content for a file, and the content when it has. */
 async function fetchContent(id: string) {
   const response = turnedAway(await fetch(at(routes.fileContent(id)), { cache: "no-store" }));
+  const revision = response.headers.get(CONTENT_REVISION);
+  if (revision) known.set(id, Number(revision));
   // 204: the file has nothing saved yet. 404: the file itself is gone.
   if (response.status === 204 || response.status === 404) return undefined;
   if (!response.ok) throw new Error(`The workspace server answered ${response.status}.`);
@@ -57,7 +65,10 @@ export const remote: FileStore = {
     // JSON drops a field that is undefined, so null says "present and empty", as when a file leaves Trash.
     await call(routes.file(id), json("PATCH", Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value ?? null]))));
   },
-  async save(id, content, preview) { await call(routes.fileContent(id), json("PUT", { content, preview })); },
+  async save(id, content, preview) {
+    const saved: WorkspaceFile = await (await call(routes.fileContent(id), json("PUT", { content, preview, base: known.get(id) }))).json();
+    if (saved.savedAt) known.set(id, saved.savedAt);
+  },
   copy: async (id, name) => (await call(routes.fileCopy(id), json("POST", { name }))).json(),
   convert: async (id, kind) => (await call(routes.fileConversion(id), json("POST", { kind }))).json(),
   remove: async (id) => (await (await call(routes.file(id), { method: "DELETE" })).json()).removed,

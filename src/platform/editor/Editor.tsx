@@ -400,7 +400,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     {/* Products that keep the SDK's own layout, such as Base and Board, define no application toolbar. */}
     {context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.menus} context={context} run={run} label={t("Editing toolbar")}
       modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
-    {actionError && <p className="editor-error" role="alert">{actionError}</p>}
+    {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("Editor could not load")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("Try again")}</button>
     </div> : !loaded && <div className="message editor-message" role="status">{t("Opening")} {kindLabel.toLowerCase()}…</div>}

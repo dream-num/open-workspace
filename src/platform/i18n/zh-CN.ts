@@ -251,6 +251,8 @@ const messages: Record<string, string> = {
   "Studio portfolio": "工作室作品集", "Show your work": "展示作品", "Workshop deck": "研讨会幻灯片",
   "Lead a session": "主持一场讨论", "Your big idea": "你的大创意", "Make the case": "阐明理由", "Photo album": "相册",
   "Share moments": "分享瞬间",
+  "This file was changed somewhere else since it was opened here. Reload to see the changes. What was done here since then is not saved.":
+    "这个文件在此处打开之后，又在别处被改动了。请刷新页面查看最新内容；此后在这里做的修改没有保存。",
   // Accounts.
   "Account": "账号", "Local user": "本地用户", "Sign out": "退出登录", "Sign in": "登录",
   "This workspace has no accounts: everyone who opens it works as the same person.": "这个工作区没有账号：打开它的人都以同一个身份使用。",

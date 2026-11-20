@@ -4,9 +4,9 @@ import { copyFile, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { API, CONTENT_KIND, routes, type ModuleStatus } from "../../../shared/api.ts";
+import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "../../../shared/api.ts";
 import {
-  CatalogError, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
+  CatalogError, contentRevision, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "../../../shared/files.ts";
 import { WHOLE_FILE, type ServerModule, type Tool } from "../../core/module.ts";
@@ -171,23 +171,24 @@ export const files = (repository: FilesRepository): ServerModule => ({
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
         const stored = repository.content(file.id);
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
+        reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
         if (!stored) return reply.code(204).send();
-        reply.header("Cache-Control", "no-store").header(CONTENT_KIND, stored.kind);
+        reply.header(CONTENT_KIND, stored.kind);
         return stored.kind === "snapshot" ? reply.type("application/json").send(stored.body)
           : reply.type(stored.mediaType || "application/octet-stream").send(createReadStream(blob(file.id)));
       });
 
-      scope.put<WithId & { Body: { content: unknown; preview: string } }>(routes.fileContent(":id"), {
+      scope.put<WithId & { Body: { content: unknown; preview: string; base?: number } }>(routes.fileContent(":id"), {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
-          body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" } } },
+          body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
         },
       }, async (request, reply) => {
         const owner = request.principal!.user.id;
         const { id } = request.params;
         const file = repository.atomically(() => {
-          const entry = planSave(repository.list(owner), id, request.body.preview, Date.now());
+          const entry = planSave(repository.list(owner), id, request.body.preview, Date.now(), request.body.base);
           repository.put(owner, entry);
           repository.putContent(id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
           return entry;

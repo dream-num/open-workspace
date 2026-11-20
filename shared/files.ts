@@ -127,11 +127,21 @@ export function planUpdate(files: WorkspaceFile[], id: string, patch: FilePatch,
   return { ...file, ...patch, modifiedAt: patch.name || "parentId" in patch ? now : file.modifiedAt };
 }
 
-/** The entry of a file whose content was just saved. */
-export function planSave(files: WorkspaceFile[], id: string, preview: string, now: number): WorkspaceFile {
+/** What an editor is told when it saves over content it never loaded. */
+export const CHANGED_ELSEWHERE = "This file was changed somewhere else since it was opened here. Reload to see the changes. What was done here since then is not saved.";
+
+/**
+ * The entry of a file whose content was just saved. `base` is the revision of the content the save was made
+ * from (`contentRevision`): when the file has moved on since, another editor or a program saved in between,
+ * and saving over that would lose it without a word.
+ */
+export function planSave(files: WorkspaceFile[], id: string, preview: string, now: number, base?: number): WorkspaceFile {
   const file = files.find((entry) => entry.id === id);
   if (!file || isTrashed(files, file)) throw new CatalogError("The file is unavailable.");
-  return { ...file, preview, modifiedAt: now, savedAt: now };
+  if (base !== undefined && base !== contentRevision(file)) throw new CatalogError(CHANGED_ELSEWHERE);
+  // Two saves within one millisecond are still two revisions.
+  const savedAt = Math.max(now, contentRevision(file) + 1);
+  return { ...file, preview, modifiedAt: savedAt, savedAt };
 }
 
 /** The entry of a copy. Its content is the source's; an editor rewrites the unit ID inside when it opens it. */

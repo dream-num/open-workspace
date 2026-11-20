@@ -36,10 +36,9 @@ function unreadable(tokens: ResolvedTokens): { pair: string; ratio: number }[]; 
 
 ## Interface
 
-The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui/README.md). Each further pack names its own reference and keeps its measures in its own folder.
+The pack `google` follows Google Workspace, as recorded in [docs/ui/](../docs/ui/README.md). The second pack follows Microsoft 365. Each pack names its reference and keeps its measures in its own folder.
 
 ## Open
 
 - Whether the token file is written by hand or exported from a design tool
 - Which properties of Univer's own panels the theme does not reach; listed in U1
-- The second pack's reference

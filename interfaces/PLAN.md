@@ -26,10 +26,10 @@ Proves: The end-to-end tests without a change to any of them; the first script w
 
 ## U3: A second pack
 
-Needs: U2, and the owner's choice of its reference.
+Needs: U2. It waits until the default suite is complete.
 
-1. A pack with its own tokens, skin, one different arrangement and one different frame
-2. A setting of the deployment for the installed packs, and the choice among them
+1. A pack that follows Microsoft 365: its own tokens and skin, a ribbon as the arrangement of the editors, and the editor frame that holds it. Measured on the product as [docs/ui/references.md](../docs/ui/references.md) asks, without its marks
+2. Which packs an organization offers and which one its people start with, as configuration; a person's own choice among those offered, as a preference
 
 Proves: The same end-to-end tests pass with the second pack chosen.
 

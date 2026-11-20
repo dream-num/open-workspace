@@ -29,7 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | U1 | The semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check | planned |
 | U2 | Commands apart from their arrangement; the three frames; today's interface as the pack `google` | planned |
-| U3 | A second pack that looks different on purpose | planned |
+| U3 | A second pack, which follows Microsoft 365; the organization's choice among installed packs, and the person's | planned |
 | U4 | A company's brand as organization configuration, with its page in Admin | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

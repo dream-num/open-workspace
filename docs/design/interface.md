@@ -42,7 +42,7 @@ flowchart TB
 
 ## 2. The interface pack
 
-A pack is a package that brings some or all of the four layers. The default pack is Google's look, the one measured in [ui/](../ui/README.md). A second pack is a second package, and choosing between them changes no app and no module.
+A pack is a package that brings some or all of the four layers. The default pack is Google's look, the one measured in [ui/](../ui/README.md). The second pack follows Microsoft 365, and it is a second package: choosing between them changes no app and no module.
 
 A sketch of the shape, not a published interface:
 
@@ -132,6 +132,10 @@ Three steps, matching the three kinds of extension the architecture keeps apart 
 | Pack | A package installed with the deployment | Everything in sections 3 to 6 | In the deployment; an organization chooses among the installed packs |
 | Client of its own | The public client API and the embedded entries | Everything on the screen | Outside the workspace's client |
 
+**Who chooses** (the owner, 2026-11-20). The deployment installs packs. An organization decides which of them its people are offered and which one they start with. A person may change to another of the offered packs for themselves, and that choice is theirs alone.
+
+**Which comes second** (the owner, 2026-11-20). The second pack follows Microsoft 365. It waits until the default suite, the one that follows Google Workspace, is complete.
+
 A brand is applied while the page runs, as custom properties over the pack's tokens, so it needs no build. A value a brand may not set is not offered: a company can make the product its own, and cannot make it unreadable.
 
 ## 9. Rules
@@ -160,11 +164,9 @@ There is one interface, Google's, and it is not yet a pack.
 | --- | --- | --- |
 | U1 Tokens | The semantic token set; every color, font, radius and control height in the four stylesheets and in the Univer theme comes from it; a dark set to prove it; the contrast check | Nothing. It changes stylesheets only and can run beside W1 |
 | U2 The Google pack | Commands apart from their arrangement; the three frames with their places; today's interface as the first `InterfacePack` | W1 |
-| U3 A second pack | One pack that looks different on purpose, to prove the contract holds. Which one is the owner's choice | U2 |
+| U3 A second pack | A pack that follows Microsoft 365, with a ribbon where Google has a menu bar and one toolbar, which proves the contract holds; the organization's choice of packs and the person's | U2, and the default suite complete |
 | U4 Brand | A company's brand as organization configuration, with its page in Admin | W6 |
 
 ## Open
 
-- Which second interface proves the contract: one in the manner of a ribbon, or another the owner names.
-- Whether a person may choose a pack for themselves, or only the organization.
 - How far the theme alone carries into Univer's own panels. Measured in U1, and what it does not reach is listed there.

@@ -17,8 +17,9 @@ On 2026-11-21 the owner of the project brought a fourth document, on calls in Ch
    | [requirements.md](../requirements.md) | `requirements.zh-CN.md` | 1.2 |
    | [requirements-copilot-sites.md](../requirements-copilot-sites.md) | `requirements-copilot-sites.zh-CN.md` | 1.0 |
    | [requirements-globalization.md](../requirements-globalization.md) | `requirements-globalization.zh-CN.md` | 1.0 |
+   | [requirements-rtc-meet.md](../requirements-rtc-meet.md) | The owner's draft 1.0, never in the repository | 1.1 |
 
-2. **A translation changes no requirement.** Every id, priority, acceptance scenario, table, default and figure is kept, with its meaning. Where a sentence could be read two ways, the translation keeps the reading the rest of the document supports.
+2. **A translation changes no requirement.** Every id, priority, acceptance scenario, table, default and figure is kept, with its meaning. Where a sentence could be read two ways, the translation keeps the reading the rest of the document supports. The fourth document is the exception, by the owner's request: it was revised as it was translated, it says what changed and why, and [decision 0015](0015-calls-meetings-and-minutes.md) records the choices.
 3. **The Chinese originals are not kept beside the translations.** They stay in the history of the repository, in the commit that replaced them.
 4. **The requirements are still the owner's.** A change of content is a new version from the owner, as before; a correction of the English that changes no meaning is an ordinary commit.
 
@@ -26,4 +27,4 @@ On 2026-11-21 the owner of the project brought a fourth document, on calls in Ch
 
 - [docs/README.md](../README.md) loses its one exception to English, and every link to the old names is changed.
 - The adjustments that [decision 0009](0009-globalization-baseline.md) made to the globalization requirements still hold; the translation does not fold them in.
-- Requirement ids are quoted as before: `ARC-01`, `AT-01`, `SAT-01`, `GLB-001`, `GAT-01`.
+- Requirement ids are quoted as before: `ARC-01`, `AT-01`, `SAT-01`, `GLB-001`, `GAT-01`, and now `RTC-001` and `RAT-01`.

@@ -1,6 +1,6 @@
 # 0006 Chat and Meet are built here, and what is heavy is Rust
 
-Date: 2026-11-20. Status: accepted. Replaces item 2 of [0003](0003-requirements-baseline.md) for chat and meetings, and adds to [0001](0001-stack.md).
+Date: 2026-11-20. Status: accepted. Replaces item 2 of [0003](0003-requirements-baseline.md) for chat and meetings, and adds to [0001](0001-stack.md). For Meet, [0015](0015-calls-meetings-and-minutes.md) adds the media process and the engine for speech, and replaces package M2.
 
 ## Context
 

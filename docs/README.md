@@ -6,7 +6,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 
 | Question | Document | Authority |
 | --- | --- | --- |
-| What must the system do, and how is that checked | [requirements.md](requirements.md), its supplement on Copilot and Sites, [requirements-copilot-sites.md](requirements-copilot-sites.md), and the one on languages, formats, time zones and regions, [requirements-globalization.md](requirements-globalization.md) | The requirements, the owner's. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
+| What must the system do, and how is that checked | [requirements.md](requirements.md), its supplement on Copilot and Sites, [requirements-copilot-sites.md](requirements-copilot-sites.md), the one on languages, formats, time zones and regions, [requirements-globalization.md](requirements-globalization.md), and the one on calls, Meet and meeting records, [requirements-rtc-meet.md](requirements-rtc-meet.md) | The requirements, the owner's. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
 | How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md), [clients: phones and native apps](design/clients.md) |
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
@@ -39,6 +39,7 @@ Decisions so far:
 | [0012](decisions/0012-settings-and-secrets.md) | Secrets sealed in the database; Admin changes what the database keeps and shows the deployment's; the organization is the workspace until W4; the first administrator named by address |
 | [0013](decisions/0013-clients.md) | Phones through form factors registered like Univer's mobile plugins; native apps in their own repositories on published, versioned protocols; sign-in for apps comes forward |
 | [0014](decisions/0014-requirements-in-english.md) | The requirements are in English, under names without a language suffix |
+| [0015](decisions/0015-calls-meetings-and-minutes.md) | Calls shared by Chat and Meet; mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; packages R1 to R10 |
 
 ## Rules
 

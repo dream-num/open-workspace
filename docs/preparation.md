@@ -29,12 +29,15 @@ Nothing in this table is committed to the repository except the development lice
 | An S3-compatible bucket and a key for it | W11 | When W11 starts | Operations | Settings W11 declares |
 | A Nextcloud to test against, with an account | W11 | When W11 starts | The owner | Settings W11 declares |
 | A key for a model provider | C1 (Copilot), AI steps in flows (P1) | When C1 starts | The owner | A setting of type `secret`, sealed in the database |
-| A TURN server and a host with open UDP ports for the media engine | M2 (Meet), beyond one machine | Before Meet is tried across networks | Operations | Settings M2 declares |
+| A TURN server, and a host with open UDP and TCP ports for the media process | R4 (calls across networks), every deployment with calls beyond one network | Before calls are tried across networks | Operations | `WORKSPACE_RTC_*` ([requirements](requirements-rtc-meet.md#92-environment-variables)) |
+| Model files for speech recognition, fetched with their licenses recorded | R6 | When R6 starts | Operations, by the command R6 adds | `WORKSPACE_TRANSCRIPTION_MODELS` |
+| Real meeting recordings in Chinese, English and both mixed, with consent, and people to check transcripts and minutes against them | R6, R7: the quality baseline | Before R6 fixes its thresholds | The owner | Kept outside the repository |
 | A mailbox to connect to, over IMAP and SMTP or JMAP | Mail (P1) | When mail is scoped | The owner | Settings the mail module declares |
 | A container registry | Publishing the image | When images are published; CI only builds it today | The owner | The repository's settings |
 | An Apple developer team, and the app's bundle id | The iOS app; the association file that lets it open the workspace's links | When the iOS repository starts | The owner | `WORKSPACE_APPLE_APPS` as `TEAMID.bundle.id`; the signing material stays in the iOS repository's secrets |
 | A Google Play developer account, the app's package and its signing certificate's SHA-256 fingerprint | The Android app; its association file | When the Android repository starts | The owner | `WORKSPACE_ANDROID_APPS` as `package@fingerprint` |
-| An APNs key and a Firebase project for FCM | Push to the apps (K3) | When K3 starts | The owner | Settings of type `secret` the notifications module declares |
+| An APNs key, with VoIP pushes allowed for the iOS app, and a Firebase project for FCM | Push to the apps (K3), incoming calls (R10) | When K3 starts | The owner | Settings of type `secret` the notifications module declares |
+| Accounts with the phone makers' push services (Huawei, Honor, Xiaomi, OPPO, vivo) | Push to Android phones without Google's messaging, mainland China above all (K3, R10) | Before the Android app ships there | The owner | Settings of type `secret` the notifications module declares |
 
 The verification for Chat (M1.0) needs none of these: it runs Tuwunel and `matrix-js-sdk` on one machine and ends in a report.
 
@@ -60,6 +63,9 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | The first MCP clients to test against | K1, W9 | K1 |
 | The agent runtime for Copilot, and whether AG-UI is used | C1 | A comparison in C1 |
 | Chat on Matrix or written here | M1 after M1.0 | The verification M1.0 |
+| Which FFmpeg build the image ships, LGPL or GPL | R5 | R5, with the license inventory ([decision 0015](decisions/0015-calls-meetings-and-minutes.md#open)) |
+| The default sherpa-onnx models for Chinese and English | R6 | The evaluation in R6 |
+| The wrapper of libmediasoupclient the apps start from | R10 | The app repositories |
 | The Temporal implementation | G4 | The support matrix in G4 |
 | Retention of content and trash | Trash rules and version history (W8, W11) | Per delivery tier, with the owner |
 | Performance and recovery targets | W8 | Measurement in W8 |
@@ -80,7 +86,8 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | `modules/identity` | Built: OpenID Connect, sessions | W4, K1 |
 | `modules/admin` | Partly: the console laid out as Google's, with modules' pages and greyed places for what is not built; the deployment's administrators change the organization's settings | W4, W13 |
 | `modules/organization`, `authorization`, `localization`, `region`, `automation`, `copilot`, `media` | Place: server side | W4; W5; G2; G9; W7; C1; P1 |
-| `modules/mail`, `calendar`, `chat`, `meet`, `contacts`, `sites` | Place: server side and app | P1; G4 and P1; M1; M2; P1; S1 |
+| `modules/mail`, `calendar`, `chat`, `meet`, `contacts`, `sites` | Place: server side and app | P1; G4 and P1; M1; R2; P1; S1 |
+| `modules/rtc`, `recording`, `transcription`, `minutes` | Planned in [the requirements on calls](requirements-rtc-meet.md); no place yet | R1 makes them |
 | `protocols/http`, `protocols/mcp` | Built | W9 |
 | `protocols/ag-ui` | Plan | C1 |
 | `connectors/storage`, `connectors/nextcloud` | Plan | W11 |
@@ -88,7 +95,8 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | `apps/web` | Built | |
 | `apps/collab` | Partly: the SDK's endpoint is mounted and the editors do not use it | W8 |
 | `apps/worker`, `apps/cli` | Plan | W7; W9 |
-| `engines`, `interfaces` | Plan | M2; U1 |
+| `apps/media`, `apps/recorder` | Planned in [the requirements on calls](requirements-rtc-meet.md#2-runtime-architecture-and-package-boundaries); no place yet | R3; R5 |
+| `engines`, `interfaces` | Plan | A Rust engine when one is chosen; U1 |
 
 ## 6. What a package starts from
 

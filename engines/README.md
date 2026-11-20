@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | M2 first, in the [roadmap](../docs/roadmap.md) |
-| Decision | [0006](../docs/decisions/0006-chat-and-meet-built-here.md), which lists the candidates; [0001](../docs/decisions/0001-stack.md) |
+| Work packages | None yet, in the [roadmap](../docs/roadmap.md): the first Rust engine is chosen by the package that needs it |
+| Decision | [0006](../docs/decisions/0006-chat-and-meet-built-here.md), which lists the candidates; [0015](../docs/decisions/0015-calls-meetings-and-minutes.md), which records two engines that are not Rust; [0001](../docs/decisions/0001-stack.md) |
 | Depends on | Nothing in the repository |
 | Today | The only Rust the product runs is inside Univer: its formula engine and its conversion |
 
@@ -24,7 +24,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M2.1 | The evaluation of mediasoup for Meet, written down. It is an npm dependency of `modules/meet` and gets no directory here | planned |
+| Media and speech | Evaluated in [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup and sherpa-onnx come from npm with prebuilt binaries, run by `modules/rtc` and `modules/transcription`, and get no directory here. A Rust provider of media may come later | done |
 | With the first engine | How Rust is built and tested in CI, and how its binaries reach an installation | planned |
 | Later | Engines for transcoding, for search, for delivering messages, and the isolated runtime for Workspace Script, each when its module asks for it | planned |
 

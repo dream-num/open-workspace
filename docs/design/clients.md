@@ -51,11 +51,11 @@ Univer has no native SDK, so an app draws lists, navigation and notifications na
 | Health | `/workspace-api/health/live` and `/health/ready` | Built | |
 | Links | `https://<workspace>/d/<id>` for every file, folder and project; the server answers Apple's `/.well-known/apple-app-site-association` and Android's `/.well-known/assetlinks.json` for the apps the deployment names (`WORKSPACE_APPLE_APPS`, `WORKSPACE_ANDROID_APPS`) | Built | |
 | Live changes | One WebSocket per client carrying events in the envelope of [platform/core/src/event.ts](../../platform/core/src/event.ts), filtered by what the caller may read | Not built | K2, after W7 |
-| Push | A notifications module that renders a notification per recipient and sends it through APNs and FCM, with the device's token registered by the app | Not built | K3 |
+| Push | A notifications module that renders a notification per recipient and sends it through APNs and FCM, with the device's token registered by the app. For calls, a VoIP push that iOS reports to CallKit, a time-sensitive notification in mainland China where CallKit is not allowed, and the phone makers' push services where Google's messaging is missing (RTC-056) | Not built | K3, R10 |
 | Uploads | Resumable: a file is sent in parts, each acknowledged with its offset, so a phone that loses its network goes on where it stopped | One request per file | K4, with W11 |
 | Documents | The page's mobile editors in a WebView, opened with a short-lived embedded session for one file (MOD-02) | Not built | K5, with W10 |
 | Lists that change | A change feed with a cursor, so an app asks what changed since it last looked | Not built | W9 |
-| Chat and Meet | Their own protocols, written as public protocols from their first package: the chat provider's and the meeting signaling | Not built | M1, M2 |
+| Chat and calls | Their own protocols, written as public protocols from their first package: the chat provider's, and the call signaling with its conformance kit ([requirements](../requirements-rtc-meet.md#6-signaling-media-and-network)) | Not built | M1, R3, R10 |
 
 ## 3. Compatibility
 
@@ -68,4 +68,4 @@ A native app is released through app stores and lives on phones for months, so w
 
 ## 4. What a native repository receives
 
-The OpenAPI description of a release; the contract tests; the link format and how to claim it; the client registration for sign-in (K1); the event types (K2) and the push payloads (K3). Each comes with the package that builds it, and `docs/preparation.md` lists the accounts the apps need: an Apple developer team, a Google Play developer account, the APNs key and the FCM project.
+The OpenAPI description of a release; the contract tests; the link format and how to claim it; the client registration for sign-in (K1); the event types (K2), the push payloads (K3), and the call signaling with its conformance kit (R10). Each comes with the package that builds it, and `docs/preparation.md` lists the accounts the apps need: an Apple developer team, a Google Play developer account, the APNs key with VoIP pushes, the FCM project, and the phone makers' push accounts.

@@ -4,32 +4,29 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`contracts/` (models, service interface, capability and event definitions), `server/`, `client/`. The media engine is mediasoup, an npm package that brings its own prebuilt worker.
+`contracts/` (models, service interface, capability and event definitions), `server/`, `client/`. Calls, signaling and media are `modules/rtc`'s ([requirements, section 2](../../docs/requirements-rtc-meet.md#2-runtime-architecture-and-package-boundaries)); Meet keeps what makes a call a meeting.
 
 ## Contracts
 
 A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
 
 ```ts
-interface Meeting { ref: ResourceRef; code: string; host: Id<"user">; startsAt?: number; allow: { guests: boolean; recording: boolean } }
+interface Meeting { ref: ResourceRef; code: string; host: Id<"user">; occurrence?: ResourceRef; allow: { guests: boolean; recording: boolean } }
 
-interface MediaProvider {                      // mediasoup first; LiveKit possible for large installations
-  createRoom(meeting: ResourceRef): Promise<MediaRoom>;
-  admit(room: MediaRoom, participant: Participant): Promise<TransportOffer>;
-  close(room: MediaRoom): Promise<void>;
-}
+// Each time a meeting is held, Meet asks modules/rtc for a CallSession whose origin is the meeting.
+// The media provider, RtcProvider, is rtc's (requirements, 8.1), not Meet's.
 ```
 
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.
 
-- `meetings`, `meeting_participants` (meeting, user or guest, joined, left)
-- `meeting_recordings` (meeting, file ref)
+- `meetings`, `meeting_hosts`, `meeting_invitations` (meeting, user or guest, state)
+- Calls, participants and endpoints are rtc's tables; recordings are the recording module's
 
 ## How it works
 
-- Signaling goes over a WebSocket of the module's own; media goes peer to server over UDP, with a relay for networks that block it.
+- Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media process, with TURN for networks that block UDP.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 
 ## Interface
@@ -40,4 +37,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- The relay for blocked networks; recording
+- Nothing of Meet's own yet; the open points of calls are in [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md#open)

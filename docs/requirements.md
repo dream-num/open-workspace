@@ -4,7 +4,7 @@ Version: 1.2
 Date: 2026-11-20
 For: product, architecture, front end and back end, the Office engine, testing and delivery
 
-Translated from the Chinese original on 2026-11-21 ([decision 0014](decisions/0014-requirements-in-english.md)). The translation changes no requirement. Supplements: [the global Copilot, the context protocol and Sites](requirements-copilot-sites.md), [globalization](requirements-globalization.md).
+Translated from the Chinese original on 2026-11-21 ([decision 0014](decisions/0014-requirements-in-english.md)). The translation changes no requirement. Supplements: [the global Copilot, the context protocol and Sites](requirements-copilot-sites.md), [globalization](requirements-globalization.md), [calls, Meet and meeting records](requirements-rtc-meet.md).
 
 This document is for architecture review, interface design, dividing development and acceptance. The product is a pluggable workspace platform on one set of core contracts, with internal modules managed in a monorepo and business implementations put together by a Node.js server with DI. Office, Mail, Chat, Drive, Contacts, Calendar and Meet all join as modules. The capabilities modules make public all enter the one system of API, MCP and automation.
 

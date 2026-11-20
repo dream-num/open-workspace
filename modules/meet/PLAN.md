@@ -2,23 +2,26 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
-## M2.1: Evaluation
+The packages are the roadmap's R1 to R10 ([requirements](../../docs/requirements-rtc-meet.md#11-work-packages-and-phases)); this plan lists Meet's part of them.
 
-1. mediasoup against decision 0006, written down in `engines/`
+## R2: Meetings
 
-## M2.2: Meetings
+Needs: R1 (the contracts and the actions of `modules/rtc`), W4, W5; with R3 for the media.
 
-Needs: W4, W5.
+1. Instant meetings with a link; joining as a member or a guest; the waiting room
+2. Scheduled meetings, tied to the calendar module when it is installed
+3. Hosts and co-hosts, and their controls through `rtc.participant.*`
+4. The interface that follows Google Meet, measured in [ui/meet.md](../../docs/ui/meet.md), and its phone part
 
-1. A meeting with a link; lobby, joining as member or guest; audio, video, screen
+Proves: RAT-05, RAT-07, RAT-33, RAT-34.
 
-Proves: Scenarios of its own.
+## R5 to R7: A meeting's records
 
-## M2.3: Recordings
+Needs: the recording, transcription and minutes modules.
 
-Needs: M2.2.
+1. The entry to a meeting's recordings, transcripts and minutes, each with its own state and permission
 
-1. A recording becomes a file in Drive
+Proves: RAT-22, RAT-26, for what Meet shows.
 
 ## Every step
 

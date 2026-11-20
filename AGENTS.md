@@ -44,7 +44,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client: context from applications, an agent runtime behind a provider, tasks done as the person | C1, G8 |
 | [`modules/sites`](modules/sites/README.md) | Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets | S1, S2, S3, G8 |
 | [`modules/chat`](modules/chat/README.md) | People writing to people: rooms, direct conversations, messages, notifications | M1, G7 |
-| [`modules/meet`](modules/meet/README.md) | Meetings with audio, video and screen sharing | M2, G7 |
+| [`modules/meet`](modules/meet/README.md) | Meetings with audio, video and screen sharing, on the shared calls of `rtc` | R2, G7 |
 | [`modules/mail`](modules/mail/README.md) | A person's mail, connected to the mailbox they already have | P1, G7 |
 | [`modules/contacts`](modules/contacts/README.md) | People one can reach, kept apart from the members of the organization | P1, G7 |
 | [`modules/calendar`](modules/calendar/README.md) | Calendars, events, free and busy, invitations | P1, G4, G7 |
@@ -59,7 +59,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8 |
 | [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7 |
 | [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9 |
-| [`engines`](engines/README.md) | What costs performance, in Rust | M2 |
+| [`engines`](engines/README.md) | What costs performance, in Rust | The first Rust engine's package |
 | [`interfaces`](interfaces/README.md) | Tokens, skin, arrangement and frames as packs that can be exchanged; `google` is the default | U1 to U4 |
 
 ## Where the code is

@@ -21,13 +21,9 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 
 W1 to W3 are done. The code lives in the parts of the repository, each part with code is a package that declares what it depends on and exports, a server module says in a manifest what it needs and provides, and what it offers to programs is a capability that every channel serves. A module registers itself by its package.json, and `pnpm new:module` makes its place; every module of the plan has one, its server side listed as planned and its app greyed in the launcher until its first work package ([extending](guides/extending.md#registering-a-module)). Drive (`modules/drive`) is the module done end to end that the others copy. What has to be prepared before and during the work, by whom, is in [preparation.md](preparation.md).
 
-One thing is still done by one hand before several agents work at once:
+CI ran green on the shared repository on 2026-11-21, on a push and on a pull request, image included, so every merge is judged by it from here on.
 
-| First | Why |
-| --- | --- |
-| The first green run of CI on the shared repository | The workflow exists and has never run there. Every merge is judged by it |
-
-The packages that can start in parallel once CI is green, with what each touches. Two rows that share a part go to agents who talk, or one after the other:
+The packages that can start in parallel, with what each touches. Two rows that share a part go to agents who talk, or one after the other:
 
 | Package | Needs | Touches |
 | --- | --- | --- |
@@ -95,14 +91,14 @@ From the [globalization requirements](requirements-globalization.md) and [decisi
 | G4 | Time and calendars: the five time types, the clock, the policies for daylight saving time, business calendars, zoned schedules, meetings and events in their own time zone | intl, calendar, automation | G1, G2 | GAT-13 to GAT-18 | planned |
 | G5 | Text and fonts: fonts for Chinese, Japanese, Korean and Arabic shipped with the deployment, IME, direction, graphemes, collation, search per language | intl, client-core, drive | G1, G3 | GAT-23 to GAT-26 | planned |
 | G6 | Office and exchange: document settings, Univer's `locale`, `region` and `direction` from the context, CSV, XLSX and PDF, the export context; the workbook's calculation time zone and right-to-left content on the Univer release that brings them | office | G2, G4, G5 | GAT-19 to GAT-22 | planned |
-| G7 | Communication: Chat, Mail, Contacts, Calendar and Meet on the time types, a meeting shown to each participant in their own zone, notifications rendered per recipient, the providers' declared abilities | chat, mail, contacts, calendar, meet | G3, G4, G5, M1, M2 | GAT-12, GAT-27 | planned |
+| G7 | Communication: Chat, Mail, Contacts, Calendar and Meet on the time types, a meeting shown to each participant in their own zone, notifications rendered per recipient, the providers' declared abilities | chat, mail, contacts, calendar, meet | G3, G4, G5, M1, R2 | GAT-12, GAT-27 | planned |
 | G8 | Copilot and Sites: the localization context and the clock in Copilot's context, time in natural language, a site's languages and its bindings | copilot, sites | G3, G4, G6, C1, S1 | GAT-28, GAT-29 | planned |
 | G9 | Regions and operations: regions, an organization's region, residency, the checks before processing, moving an organization, the operations view | region | G1, G2, W7 | GAT-30 to GAT-32 | planned |
 | G10 | Acceptance and release: the support matrix of languages, runtimes, time zones, calendars, fonts and providers; the 32 scenarios with evidence; upgrade and recovery drills; the deployment guide | all | G3 to G9 | GAT-01 to GAT-32 | planned |
 
-## After the platform: Copilot, Sites, Chat and Meet
+## After the platform: Copilot, Sites and Chat
 
-From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat and Meet come from [decision 0006](decisions/0006-chat-and-meet-built-here.md).
+From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat comes from [decision 0006](decisions/0006-chat-and-meet-built-here.md); its calls, and Meet, are in the next section.
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
@@ -111,7 +107,23 @@ From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 
 | S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; a context provider for sites | S1 | SAT-08, SAT-10, SAT-11 | planned |
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
 | M1 | Chat, built here on Matrix ([design](../modules/chat/DESIGN.md)): first the verification of `matrix-js-sdk` with Tuwunel, which needs nothing and can start at once; then the provider, the client that follows Google Chat, file and meeting cards, notifications, search | W4, W5, W7 after the verification | AT-20, and scenarios of its own | planned |
-| M2 | Meet, built here: a meeting with a link, joining as a member or a guest, audio, video and screen through mediasoup, files as references, recordings as files | W4, W5 | AT-20, and scenarios of its own | planned |
+
+## Calls, Meet and meeting records
+
+From [the requirements on calls, Meet and meeting records](requirements-rtc-meet.md) and [decision 0015](decisions/0015-calls-meetings-and-minutes.md), which replace package M2. The media is forwarded by mediasoup from npm, in a media process of its own; speech is recognized by sherpa-onnx; the native apps call on the published protocol. R1 makes the places of the four modules it adds: `rtc`, `recording`, `transcription` and `minutes`.
+
+| Id | Package | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- |
+| R1 | Contracts and permissions: the models and their schemas, the actions and roles, the settings, the four modules' places and their features | W4, W5, W6, the task model | RAT-12, RAT-36, and the checks of RAT-10 that need no media | planned |
+| R2 | Calls and their interface: direct and group calls, ringing, several devices, Meet, call cards, the state machines; the interface that follows Google Meet; the phone part of the page | R1; M1 for calls in Chat; K2 for ringing | RAT-03 to RAT-05, RAT-07, RAT-08, RAT-33, RAT-34 | planned |
+| R3 | Media and signaling: the media process, the client, the internal RPC, negotiation, the ownership of media objects, the epoch | R1, with R2 | RAT-09, RAT-10, RAT-13, RAT-14 | planned |
+| R4 | Network and recovery: TURN, the checks of a deployment, devices, disconnects and ICE restarts | R3 | RAT-06, RAT-11, RAT-16, RAT-17 | planned |
+| R5 | Recording and playback: the recorder, separate tracks, the timeline, private storage and export | R3, R4, W7, W11 | RAT-18 to RAT-22 | planned |
+| R6 | Transcription and speakers: sherpa-onnx and the OpenAI-compatible provider, revisions and time anchors, diarization | R5 | RAT-23, RAT-24 | planned |
+| R7 | Minutes and documents: structured summaries, evidence, Docs and Markdown, a person's edits protected | R6, the `ModelProvider` of C1, T1 | RAT-25 to RAT-27 | planned |
+| R8 | Platform integration: Admin and the environment, the API, MCP and events, automation, regions | R1, W7, G9 | RAT-01, RAT-02, RAT-28 | planned |
+| R9 | Quality and production: the matrices of browsers, phones, networks and capacity, failures and recovery, the license inventory, the operations guide | R2 to R8, R10 | RAT-15, RAT-29, RAT-30, RAT-35 | planned |
+| R10 | Calls in the native apps: the protocol published with its conformance kit, incoming calls through push on iOS and Android | R3, K1, K3 | RAT-31, RAT-32 | planned |
 
 ## Clients: phones and apps of their own
 
@@ -121,7 +133,7 @@ From [design/clients.md](design/clients.md) and [decision 0013](decisions/0013-c
 | --- | --- | --- | --- | --- |
 | K1 | Sign-in for apps and programs: the workspace as an OAuth 2.1 authorization server, authorization code with PKCE for native apps (RFC 8252), refresh tokens, revocation, the client registration the apps use; MCP opened with accounts. Taken out of W9 | W3; W4 for the workspace in a token | An app signs in through the system browser and calls a capability with its token; a revoked token is refused; AT-13 for MCP | planned |
 | K2 | The live channel: one WebSocket per client carrying events in the published envelope, filtered by what the caller may read, resumed from the last event after a reconnect | W7, W5 | A change made in one client reaches another within a second; an event the reader may not see never reaches it | planned |
-| K3 | Notifications and push: a module that renders a notification for each recipient in their language and zone and sends it through APNs and FCM; devices register their tokens | K1, K2 | A mention reaches a phone that is closed; a revoked device gets nothing | planned |
+| K3 | Notifications and push: a module that renders a notification for each recipient in their language and zone and sends it through APNs and FCM, with VoIP pushes for calls on iOS and the phone makers' push services where Google's messaging is not available ([decision 0015](decisions/0015-calls-meetings-and-minutes.md)); devices register their tokens | K1, K2 | A mention reaches a phone that is closed; a revoked device gets nothing | planned |
 | K4 | Resumable uploads: a file in parts, each acknowledged with its offset | W11 | An upload broken off at half goes on from there | planned |
 | K5 | The embedded editor for apps: the page's mobile editors opened in a WebView with a short-lived session for one file (MOD-02) | W10, K1 | An app opens, edits and saves a document without a browser session | planned |
 | MW1 | Drive and the home pages on a phone, after Google's mobile web: search at the top, the list, the new button, the drawer | | The end-to-end tests at a phone's size | planned |

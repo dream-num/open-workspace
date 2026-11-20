@@ -4,7 +4,7 @@ Status: accepted as the target, 2026-11-20. The code does not match all of it ye
 
 Open Workspace is a workspace platform that modules plug into. The first set of modules is a file manager (Drive), the Office editors built on Univer, and access for AI agents. Mail, chat, contacts, calendar and meetings are modules of the same kind and are not needed for the first set to work. So are the workspace's own Copilot and Sites.
 
-**What this document is.** [requirements.md](requirements.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). A supplement, [requirements-copilot-sites.md](requirements-copilot-sites.md), adds two modules with the ids `SUP`, `COP` and `SITE` and the scenarios `SAT-01` to `SAT-12`. A second, [requirements-globalization.md](requirements-globalization.md), covers languages, formats, time zones and regions with the ids `GLB-001` to `GLB-060` and the scenarios `GAT-01` to `GAT-32`, adjusted by [decision 0009](decisions/0009-globalization-baseline.md). All three are in English ([decision 0014](decisions/0014-requirements-in-english.md)). This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
+**What this document is.** [requirements.md](requirements.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). A supplement, [requirements-copilot-sites.md](requirements-copilot-sites.md), adds two modules with the ids `SUP`, `COP` and `SITE` and the scenarios `SAT-01` to `SAT-12`. A second, [requirements-globalization.md](requirements-globalization.md), covers languages, formats, time zones and regions with the ids `GLB-001` to `GLB-060` and the scenarios `GAT-01` to `GAT-32`, adjusted by [decision 0009](decisions/0009-globalization-baseline.md). A third, [requirements-rtc-meet.md](requirements-rtc-meet.md), covers calls in Chat, Meet, recording, transcription and minutes with the ids `RTC-001` to `RTC-060` and the scenarios `RAT-01` to `RAT-36`. All four are in English ([decision 0014](decisions/0014-requirements-in-english.md)). This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
 
 ## 1. Scope and product modes
 
@@ -83,7 +83,9 @@ The server is a modular monolith. Module boundaries and process boundaries are s
 | --- | --- | --- |
 | API | HTTP API, MCP endpoint, the execution pipeline | Stateless instances |
 | Collaboration | Document sessions, operation order, persistence of operations | Routing by document (DOC-06, P1) |
-| Worker | Import and export, covers, model calls, event delivery, long tasks | Queue consumers |
+| Worker | Import and export, covers, model calls, speech recognition, event delivery, long tasks | Queue consumers |
+| Media | The media of calls: mediasoup workers, Routers, transports, behind an internal RPC ([section 25](#25-calls-meetings-and-their-records)) | Rooms placed on nodes and workers |
+| Recorder | Recording tracks of calls through a controlled RTP exit, with FFmpeg | Recording jobs |
 
 High-frequency editing operations travel over the collaboration protocol and are not turned into HTTP requests. They obey the same content rules and the same authorization (ARC-04).
 
@@ -326,6 +328,9 @@ First extension points: navigation, file menu, resource type, opener, business c
 | `WorkflowBackend` | Durable steps, approvals, recovery | One fixed execution guarantee |
 | `AgentProvider` | Runs an agent and says what it supports: streaming, tool calls, state, cancelling, resuming (COP-08) | A model, or permission to use a tool |
 | `BindingProvider` | Connects elements of a page to data in a document, Univer's sheets first (SITE-04) | A way to read as the page's author |
+| `RtcProvider` | Rooms and media for calls, mediasoup first (RTC-005) | Deciding who may join or publish |
+| `TranscriptionProvider` | Timed segments from authorized audio, sherpa-onnx first (RTC-043) | Knowing who a speaker is |
+| `SummaryProvider` | Structured minutes with evidence, through the `ModelProvider` (RTC-046) | Confirming owners, dates or decisions |
 
 A connector states what it supports: reading, writing back, conditional write, locks, versions, share management, event subscription, atomic move. What it lacks is switched off or offered plainly as copy or import. A service account that can read a share does not mean every user can (NAS-03). A module's contract and a provider's actual abilities are versioned separately, and replacing a provider runs the contract tests (COM-08).
 
@@ -410,6 +415,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | NFR | Partly | Session and secret handling, page size budget; SQLite and PostgreSQL, held together by contract tests, and the move between them | Tenancy, audit, backup tooling, task limits |
 | SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
 | SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
+| RTC calls, Meet, meeting records | No | The requirements and the decision ([section 25](#25-calls-meetings-and-their-records)) | Everything in section 25, in packages R1 to R10 |
 | GLB globalization | No | The contracts and the Intl runtime (G1); the page's texts as messages with ids, English and Chinese complete (G3.1); two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
 
 ## 20. Migration
@@ -450,7 +456,9 @@ Decided:
 | The Univer development license comes with the repository; a deployment's own licenses stay out of it | [0007](decisions/0007-development-license.md) |
 | Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators | [0008](decisions/0008-own-module-container.md) |
 | Globalization joins the requirements; the interface languages are Univer's 19; format conventions go to Univer as `region`; the time zone is one resolved setting and a meeting keeps its own; `WORKSPACE_` names; packages G1 to G10 | [0009](decisions/0009-globalization-baseline.md) |
+| Native apps in their own repositories on published, versioned protocols; phones through form factors registered like Univer's mobile plugins | [0013](decisions/0013-clients.md) |
 | The requirements are in English | [0014](decisions/0014-requirements-in-english.md) |
+| Calls: mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; the modules `rtc`, `recording`, `transcription`, `minutes`; packages R1 to R10 | [0015](decisions/0015-calls-meetings-and-minutes.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
@@ -465,7 +473,8 @@ Open, with the current proposal. These are the parameters the requirements leave
 | Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
 | First agent runtime for Copilot, and whether AG-UI is used | Chosen by the experience it gives, in a comparison against [design/copilot.md](design/copilot.md), section 7 | Package C1 |
 | The provider of Chat | Matrix: `matrix-js-sdk` and Tuwunel behind a provider, if the verification passes; otherwise written here on the workspace database | The verification, step M1.0 of [modules/chat](../modules/chat/PLAN.md) |
-| The media engine for Meet | Settled: mediasoup, because it installs with npm; LiveKit stays possible as a provider for large installations ([decision 0006](decisions/0006-chat-and-meet-built-here.md)) | Confirmed against a real meeting in package M2 |
+| The media engine for calls | Settled: mediasoup from npm, in a media process of its own behind `RtcProvider`; LiveKit or a Rust provider stay possible ([decision 0006](decisions/0006-chat-and-meet-built-here.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md)) | Confirmed against real calls in packages R3 and R9 |
+| The FFmpeg build of the recorder, and the default speech models | Proposals in [decision 0015](decisions/0015-calls-meetings-and-minutes.md#open) | Packages R5 and R6 |
 | The second interface pack, and who chooses a pack | Settled: the second pack follows Microsoft 365, after the default suite is complete. An organization decides which installed packs its people are offered, and a person may change among them ([design/interface.md](design/interface.md)) | Built in package U3 |
 | Where the file model lives | Settled: the platform's. `WorkspaceFile` and the catalog rules stay in `platform/core`, since every app that makes files uses them and both cores need them; Drive's own routes move to `modules/drive/contracts` ([decision 0011](decisions/0011-file-model-is-the-platforms.md)) | The owner, 2026-11-20 |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
@@ -507,3 +516,17 @@ Detail: [design/globalization.md](design/globalization.md). Packages G1 to G10 i
 The page has two form factors, and apps of their own run on iOS and Android, in repositories of their own. Both use only the published protocols: the capabilities over HTTP with OpenAPI, OAuth 2.1 for apps, a live channel carrying the event envelope, push through a notifications module, resumable uploads, file links the apps claim, and the page's mobile editors in a WebView for documents. The protocols change by rules: additive within a version, a new version served beside the old one for anything else. Detail: [design/clients.md](design/clients.md), [decision 0013](decisions/0013-clients.md); packages K1 to K5 and MW1, MW2 in the [roadmap](roadmap.md#clients-phones-and-apps-of-their-own).
 
 **Today.** The form factors are built, with every Office editor but PDF on Univer's mobile interface, and `/d/<id>` links with the files Apple and Android read for the apps a deployment names. Sign-in for apps, the live channel, push, resumable uploads and the embedded editor are not built.
+
+## 25. Calls, meetings and their records
+
+*Answers RTC-001 to RTC-060 of the requirements on calls, Meet and meeting records.*
+
+Calls are shared: Chat and Meet both use the `rtc` module, and each works without the other (RTC-001). `rtc` owns the call (`CallSession`, invitations, participants, endpoints) and enforces the workspace's rules on signaling and on every media object; Chat owns starting a call from a conversation, and Meet owns what makes a call a meeting. Recording, transcription and minutes are modules of their own, each a feature chosen at install, each with its own actions and states (RTC-027, RTC-060).
+
+Four processes take part. The API holds the control plane: commands, authorization, the signaling gateway over WSS, and the state in the workspace database. The media process runs mediasoup from npm: its C++ workers forward the packets, and it answers the API over an internal RPC that no client reaches (RTC-003, RTC-023). The recorder receives tracks through a controlled RTP exit and writes them with FFmpeg (RTC-038). The worker runs speech recognition with sherpa-onnx and writes minutes through the `ModelProvider` (RTC-043, RTC-046). Business ids and media ids are kept apart, a room binding with a lease and an epoch decides which node owns a call's media, and a lost media node means a new epoch and media negotiated again, shown as such (RTC-015, RTC-019, RTC-020).
+
+A callee is reached before joining by the live channel and, on a closed phone, by push through the notifications module; only an endpoint that joins opens signaling (RTC-007, RTC-056). The signaling protocol is published and versioned with the other client protocols, so the native apps join calls on libmediasoupclient without this repository (RTC-055, [design/clients.md](design/clients.md)). The default interface follows Google Meet (RTC-057).
+
+Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md); packages R1 to R10 in the [roadmap](roadmap.md#calls-meet-and-meeting-records).
+
+**Today.** Nothing of it is built. Meet and Chat have their planned places; `rtc`, `recording`, `transcription` and `minutes` get theirs from R1. The platform under them is not there yet either: organizations and authorization (W4, W5), the outbox (W7), tasks, private storage (W11), the live channel and push (K2, K3).

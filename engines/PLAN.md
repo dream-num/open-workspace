@@ -2,11 +2,9 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
-## M2.1: Media for Meet
+## Media and speech
 
-1. Write the evaluation: mediasoup first, LiveKit as the provider for large installations
-
-Proves: The evaluation is merged before code.
+Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup from npm in a media process of its own, sherpa-onnx from npm for speech. Neither is Rust and neither gets a directory here. A Rust implementation of `RtcProvider` is a later step of its own, evaluated like any engine.
 
 ## Later: Engines written here
 

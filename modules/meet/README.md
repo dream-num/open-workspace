@@ -1,34 +1,34 @@
 # Meet
 
-Meetings with audio, video and screen sharing. Built here, with the media forwarded by mediasoup, an engine that installs with the npm package.
+Meetings with audio, video and screen sharing. Built here, on the calls `modules/rtc` shares with Chat: the media is forwarded by mediasoup, installed from npm and run in a media process of its own.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
 | | |
 | --- | --- |
-| Work packages | M2, G7, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | COM-01, COM-04, COM-08, GLB-028, GLB-050 |
-| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [Google Meet, measured](../../docs/ui/meet.md) |
-| Depends on | `modules/organization`, `modules/authorization`; `modules/chat` only for the card that starts a meeting from a conversation |
+| Work packages | R2, G7, in the [roadmap](../../docs/roadmap.md#calls-meet-and-meeting-records) |
+| Requirements | COM-01, COM-04, COM-08, GLB-028, GLB-050; RTC-001, RTC-002, RTC-009, RTC-012, RTC-022, RTC-026, RTC-057 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
+| Read first | [The requirements on calls](../../docs/requirements-rtc-meet.md), [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [Google Meet, measured](../../docs/ui/meet.md) |
+| Depends on | `modules/rtc`, `modules/organization`, `modules/authorization`; `modules/calendar` for scheduled meetings, when it is installed; `modules/chat` only for the card that starts a meeting from a conversation |
 | Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
 
 ## Owns
 
-- Meetings, links, who may join, guests
-- Signaling
-- Recordings as files in Drive
+- Meetings: instant and scheduled, links, hosts and co-hosts, the waiting room, guests
+- Host controls, through the actions `modules/rtc` enforces
+- The Meet client, which follows Google Meet
+- The entry to a meeting's recordings, transcripts and minutes, each owned by its own module
 
 ## Offers to others
 
-- The meet contract with our implementation as the default provider
+- `meet.session.create`, `meet.session.join` for the API, MCP and flows
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M2.1 | The evaluation of mediasoup against decision 0006, written down | planned |
-| M2.2 | Meetings with a link, joining as a member or a guest, audio, video, screen | planned |
-| M2.3 | Recordings as files; a file opened in a meeting is a reference | planned |
+| R2 | Meetings with a link, joining as a member or a guest, the waiting room, host controls, the interface that follows Google Meet, the phone part of the page | planned |
+| R5 to R7 | The entry to a meeting's recordings, transcripts and minutes | planned |
 | G7 | A meeting keeps its own time zone, the organizer's when it is made; each participant sees it in their own; the client gets the resolved context; recording, caption, transcription and interface languages kept apart (GAT-12, GAT-27) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
@@ -36,5 +36,6 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 ## Rules here
 
 - Who may join a meeting and who may open a file are decided separately
-- The media engine sits behind a provider and can be replaced
+- A meeting is a business object; each time it is held is a call session of its own (RTC-009)
+- The media engine sits behind `RtcProvider` and can be replaced
 - The time zone is the workspace's one resolved setting. A meeting keeps its own, and a participant's time zone only changes how it is shown to them

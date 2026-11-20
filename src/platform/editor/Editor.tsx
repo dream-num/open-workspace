@@ -161,6 +161,17 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         if (alive) setRevision((revision) => revision + 1);
       });
     }
+    // What an editor does to a file while it opens is not an edit. A spreadsheet works its formulas out again
+    // and reports that as a change; saving it moved the file's date when someone had only looked at it, and made
+    // the opening of a second tab look like somebody else's change to the first. A change counts from the
+    // moment the person has done something on the page.
+    let touched = false;
+    const inputs = ["pointerdown", "keydown", "paste", "drop", "compositionstart"] as const;
+    function touch() {
+      touched = true;
+      for (const type of inputs) window.removeEventListener(type, touch, true);
+    }
+    for (const type of inputs) window.addEventListener(type, touch, true);
     function persistWhenHidden() {
       if (document.visibilityState === "hidden") void flush(true).catch(() => {});
     }
@@ -200,7 +211,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       engine = session;
       session.watermark?.(entry.watermark);
       unwatch = session.watch({
-        edited: markDirty,
+        edited: () => { if (touched) markDirty(); },
         acted: refresh,
         // An editor registers many of its commands only once it has rendered or settled.
         grew: () => { if (alive) setStage((stage) => stage + 1); },
@@ -220,6 +231,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     return () => {
       document.removeEventListener("visibilitychange", persistWhenHidden);
       window.removeEventListener("beforeunload", warnUnsaved);
+      for (const type of inputs) window.removeEventListener(type, touch, true);
       alive = false;
       const active = engine;
       try {

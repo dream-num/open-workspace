@@ -781,13 +781,13 @@ test("lets a program make documents and change what is in them, and the page sho
   await expect(page.getByRole("status")).toContainText("Saved to Drive");
 });
 
-// A program makes a spreadsheet for a case that is about what the page does with one.
+// A program makes a spreadsheet for the two cases below, which are about what the page does with one.
 async function madeSheet(request: APIRequestContext) {
   const tool = async (name: string, input: object) => JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
   })).json()).result.content[0].text);
   const book = await tool("document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"]] });
-  return { book, cell: async (range: string) => (await tool("sheet_read", { id: book.id, range })).values[0][0] };
+  return { book, cell: async (range: string) => (await tool("sheet_read", { id: book.id, range })).values[0][0], entry: async () => (await tool("files_list", {})).find((file: { id: string }) => file.id === book.id) };
 }
 
 test("takes typing after a menu was used while the spreadsheet was still opening", async ({ page, request }) => {
@@ -799,6 +799,26 @@ test("takes typing after a menu was used while the spreadsheet was still opening
   await page.keyboard.type("Typed after the menu");
   await page.keyboard.press("Enter");
   await expect.poll(() => cell("A1:A1")).toBe("Typed after the menu");
+});
+
+test("opening a spreadsheet does not save it, so a second tab does not stand in the way of the first", async ({ page, request }) => {
+  const { book, cell, entry } = await madeSheet(request);
+  const before = (await entry()).modifiedAt;
+  await page.goto(`/#/file/${book.id}`);
+  await expect(page.locator(".univer-host canvas").last()).toBeVisible();
+  // The file opens in a second tab too, and both have settled: neither has saved anything.
+  const second = await page.context().newPage();
+  await second.goto(`/#/file/${book.id}`);
+  await expect(second.locator(".univer-host canvas").last()).toBeVisible();
+  await second.waitForTimeout(1500);
+  expect((await entry()).modifiedAt).toBe(before);
+  // What is typed in the first is saved, where the second tab's opening used to make it a change from elsewhere.
+  await page.bringToFront();
+  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.keyboard.type("Typed in the first tab");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => cell("A1:A1")).toBe("Typed in the first tab");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("keeps the catalog and the content on the server, by the catalog's rules", async ({ request }) => {

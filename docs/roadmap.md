@@ -22,7 +22,6 @@ The parts of the repository are documents so far. The code is still one package 
 
 | First | Why the others wait for it |
 | --- | --- |
-| T3 and T4 | `pnpm verify` is the judge between agents, and it has to be one that can be trusted. One test waits around T4 today |
 | The first green run of CI on the shared repository | The workflow exists and has never run on this branch |
 | W1 | Until the folders are packages, a part is a document and not a place a change can be kept inside. With it, the 19 tests that share one file of 890 lines are divided by part, so that a package adds a file instead of editing one |
 | W2 and W3 | Until capabilities register themselves and modules have manifests, adding a module means editing `server/main.ts`, `shared/api.ts` and `src/apps/index.ts`. After them, one module done end to end is the pattern the others copy |
@@ -64,8 +63,8 @@ Still open from before and independent of the list above:
 | --- | --- | --- | --- |
 | T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | planned |
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
-| T3 | Opening a file must not save it. Seen with spreadsheets, the other editors are to be checked: the page saves a spreadsheet once about three seconds after it opens, untouched. Its "last modified" time moves, and with the same file open in two tabs, what is typed in the first is refused as changed somewhere else because the second one opened it. Find what the editor reports as an edit on opening and stop counting it, with a test for both | editor shell, office app | planned |
-| T4 | A menu used right after a spreadsheet opens must not leave it deaf to typing. Today it does when the menu is used before the editor has taken the keyboard, in the first two seconds or so: afterwards nothing typed into any cell arrives, by clicking, double clicking or leaving and coming back, until the page is loaded again. The cause is in the editor shell: while a menu is open it makes the editor `inert`, so that an editor that is still settling does not take the focus and close the menu, and the SDK's first claim of the focus fails without a second try. With `inert` taken away the typing is kept every time. The SDK has a switch of its own for this, `DISABLE_AUTO_FOCUS_KEY`, which is the place to start. A test waits around it until then (`takesTyping` in tests/workspace.spec.ts) | editor shell, office app | planned |
+| T3 | Opening a file does not save it. A spreadsheet works its formulas out again when it opens and reported that as an edit, so the page saved it: the file's date moved when it was only looked at, and with the file open in two tabs the first could not save. A change now counts from the moment the person has done something on the page | editor shell | done |
+| T4 | A menu used while a spreadsheet is still opening no longer leaves it deaf to typing. The shell made the editor `inert` while a menu was open, the SDK's one claim on the keyboard failed against that and was not made again. The shell now asks the editor to hold back, through the SDK's own switch, and uses `inert` only for an editor that cannot | editor shell, office app | done |
 
 ## The interface as a pack
 

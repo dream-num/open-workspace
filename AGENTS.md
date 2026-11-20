@@ -60,7 +60,7 @@ A piece of work is done when all of these hold:
 - **The server runs no code a client sends** ([decision 0002](docs/decisions/0002-document-tools.md)).
 - **Texts.** Interface texts are English keys; Chinese goes into `src/platform/i18n/zh-CN.ts`. Code comments are English and say why. Documents are English.
 - **Icons** are Material Symbols: add the name to the map in `scripts/icons.mjs` and run it. Do not redraw Google's trademarks.
-- **Dependencies** need a reason, given in the commit message. Use what the platform has before adding.
+- **Dependencies** need a reason, given in the commit message. Use what the platform has before adding. Only released versions from the public registry: no private registry and no pre-release ([decision 0005](docs/decisions/0005-public-releases-only.md)). What costs performance is a Rust engine behind a TypeScript interface ([decision 0006](docs/decisions/0006-chat-and-meet-built-here.md)).
 - **Settings** are read in `server/core/config.ts` and nowhere else, and start with `WORKSPACE_`.
 - **Secrets.** License keys and client secrets live in `.env.local` only: never committed, printed, logged or written into a document.
 

@@ -31,14 +31,14 @@ A site's code is written by an agent and is treated as untrusted (SITE-10).
 
 A site needs no binding and then needs no Office module (SITE-03, SAT-06). With a binding, a page shows a sheet's data, changes it where the visitor may, and offers downloads where allowed.
 
-**The basis.** The supplement builds on Univer's existing two-way binding. That is Univer's HTML View SDK (`@univerjs-labs/html-view`, `html-view-renderer`, `binding-engine`), which the univer-workspace product uses: elements of a page declare the cells they show or edit, and a binding engine in each visitor's browser holds a workbook with the formula engine and is connected to the collaboration service, so a change on the page and a change in the sheet reach each other, and formulas stay in the sheet.
+**The basis.** The supplement builds on "Univer's existing two-way binding". In the univer-workspace product that is Univer's HTML View SDK: elements of a page declare the cells they show or edit, and a binding engine in each visitor's browser holds a workbook with the formula engine and is connected to the collaboration service, so a change on the page and a change in the sheet reach each other, and formulas stay in the sheet.
 
-Two facts about it decide the plan:
+That SDK is a pre-release on Univer's insider registry, and this project uses only public releases ([decision 0005](../decisions/0005-public-releases-only.md)). So the binding is **built here on Univer's public API**, in the same shape, with the pages of the owner's `workspace-dev` repository as the reference. Two things follow:
 
-- **It is not on the public registry.** The packages are pre-releases from Univer's insider registry and are not installed here. Whether and when this project can use them is open.
+- **The binding host is part of this project's work**: what reads a page's declarations, keeps them in step with a sheet, and sends a visitor's change back.
 - **It writes through collaboration.** That is what SITE-05 asks for, and it means two-way binding needs the collaboration write path (W8), which the editors do not use yet.
 
-**A stable contract on top** (SITE-04). The SDK addresses a cell as unit, sheet and position. The supplement forbids keeping only positions that drift when rows are inserted or sorted. So a `DataBinding` stores what stays: the source document and sheet, a named range, a table column or a record set, the field mapping, the direction, the actions allowed. It is resolved to positions when a page is served, and marked broken, with a way to repair it, when it cannot be resolved. What the SDK offers for this is to be verified.
+**A stable contract on top** (SITE-04). Univer addresses a cell as unit, sheet and position. The supplement forbids keeping only positions that drift when rows are inserted or sorted. So a `DataBinding` stores what stays: the source document and sheet, a named range, a table column or a record set, the field mapping, the direction, the actions allowed. It is resolved to positions when a page is served, and marked broken, with a way to repair it, when it cannot be resolved. Which of these Univer's public API can follow through edits is to be verified.
 
 Writes carry an operation id, concurrent writes have a stated outcome, and a change that came from the page is not sent back to it (SAT-07). Not saved, saved and synced are different states. Univer is the first binding provider behind a general binding contract; the sheet engine is not imported into the core.
 
@@ -71,7 +71,7 @@ A release fixes the source, the assets and the binding configuration, and by def
 | Step | Delivers | Needs | Passes |
 | --- | --- | --- | --- |
 | S1 | Projects, drafts, previews on the separate origin, releases; static sites without binding; the bridge | W5, W6 | SAT-06, SAT-12 |
-| S2 | Binding through the SDK: seeing, writing and downloading as the visitor; the stable `DataBinding` contract | W8, and the binding SDK being available | SAT-07, SAT-08, SAT-10, SAT-11 |
+| S2 | The binding host, built here: seeing, writing and downloading as the visitor; the stable `DataBinding` contract | W8 | SAT-07, SAT-08, SAT-10, SAT-11 |
 | Later | Grants on a binding for visitors without access to the source; anonymous sites; data snapshots; builds, once an isolated runtime exists | | SAT-09 |
 
-Open: how this project gets the binding SDK; the domains for previews and published sites; which files and frameworks the first version states as supported.
+Open: what the pages of `workspace-dev` do and how much of it carries over, which is still to be read; the domains for previews and published sites; which files and frameworks the first version states as supported.

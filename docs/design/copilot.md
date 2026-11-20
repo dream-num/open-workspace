@@ -61,7 +61,21 @@ Nothing of Copilot exists. An outside assistant can already use fifteen tools th
 
 | Step | Delivers | Passes |
 | --- | --- | --- |
-| C1, after W5, W6 and W9 | The module with its contracts; one agent provider; the context protocol with a provider for sheets; profiles for the organization and the person; the AG-UI adapter | SAT-01 to SAT-05 |
+| C1, after W5, W6 and W9 | The module with its contracts; one agent provider, chosen as section 7 says; the context protocol with a provider for sheets; profiles for the organization and the person; an interaction adapter | SAT-01 to SAT-05 |
 | Later | Providers for more applications and more agent runtimes | |
 
-Open: which agent runtime is the first provider, and which AG-UI version is the target.
+## 7. What the experience has to be
+
+The owner's measure for the agent runtime and for AG-UI is the experience: what most people need from an assistant in their workspace. That is settled first, and a runtime is chosen by how well it delivers it.
+
+| A person expects | Which means |
+| --- | --- |
+| It knows what I am looking at | Context providers, and saying so when it does not know (COP-03) |
+| I see what it is doing | Text as it is written; every tool call shown with its target as it happens |
+| It asks before doing what cannot be undone or what leaves the workspace | Confirmation on steps marked `external` or `destructive` |
+| Its changes appear in the document I have open | Writing through the collaboration path, as a participant |
+| I can stop it and take a change back | Cancelling a run; each change by an agent is one step in the version history |
+| It works across applications | The capability registry, not a list per application |
+| A simple question gets a quick answer | No agent loop where one answer does |
+
+Candidates for the first runtime, Codex among them, are compared against this table when package C1 starts. AG-UI is adopted if it shortens the way to this experience and left out if it does not. Both sit behind `AgentProvider` and the interaction adapter, so either choice can change later.

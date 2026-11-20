@@ -1,6 +1,6 @@
 # 0003 The requirements document governs
 
-Date: 2026-11-20. Status: accepted. Item 5 is replaced by [0004](0004-postgresql.md).
+Date: 2026-11-20. Status: accepted. Item 5 is replaced by [0004](0004-postgresql.md). Item 2 is replaced for chat and meetings by [0006](0006-chat-and-meet-built-here.md).
 
 ## Context
 

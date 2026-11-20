@@ -26,6 +26,8 @@ Decisions so far:
 | [0002](decisions/0002-document-tools.md) | Programs change documents through named inputs; no client code runs on the server |
 | [0003](decisions/0003-requirements-baseline.md) | The requirements govern; connectors first; `WORKSPACE_` prefix; English documentation; staged migration |
 | [0004](decisions/0004-postgresql.md) | SQLite by default, PostgreSQL as a supported choice at installation |
+| [0005](decisions/0005-public-releases-only.md) | Only publicly released packages from the public registry |
+| [0006](decisions/0006-chat-and-meet-built-here.md) | Chat and Meet are built here; what is heavy is Rust |
 
 ## Rules
 

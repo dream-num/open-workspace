@@ -24,7 +24,7 @@ The smallest host starts without Office and without Drive (MOD-06). It has modul
 
 **The default client follows Google Workspace's layout.** Its menus, toolbars and measures are taken from the corresponding Google product, and what the SDK cannot do is shown disabled with the reason. This is a rule of the default client, kept in [ui/](ui/). It is not a rule of the platform: the interface is replaceable, and the backend never assumes it.
 
-**Direction for the modules beyond the first set** ([decision 0003](decisions/0003-requirements-baseline.md)): communication modules get their contracts first and connect to services a customer already has; self-hosted implementations come later and only on demand. An image editor and a video editor are ordinary modules that register resource types and openers.
+**Direction for the modules beyond the first set** ([decision 0003](decisions/0003-requirements-baseline.md), [decision 0006](decisions/0006-chat-and-meet-built-here.md)): Chat and Meet are built by this project, with what is heavy in them as Rust engines. Mail, contacts and calendar get their contracts first and connect to services a customer already has. An image editor and a video editor are ordinary modules that register resource types and openers.
 
 ## 2. Principles
 
@@ -396,12 +396,12 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | ADM, CFG, ENV | Partly | One reader for settings, start-up refusal | Definitions, scopes, store, secrets, Admin |
 | CON, NAS, NC | Partly | Application-owned directory | Provider interfaces, S3, Nextcloud prototype |
 | AG, MCP | Partly | Global endpoint, 15 tools | Authorization for programs, delegation, tasks, paging, CLI |
-| COM modules | Partly | The file suite works with no mail, chat or meetings | Module contracts |
+| COM modules | Partly | The file suite works with no mail, chat or meetings | Module contracts; Chat and Meet, which are built here |
 | STD standards | Partly | OpenID Connect, OpenAPI, MCP | OAuth for applications, CloudEvents envelope |
 | EVT events | No | | Outbox, envelope, delivery |
 | NFR | Partly | Session and secret handling, page size budget | Tenancy, audit, backup, task limits |
 | SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
-| SITE Sites | No | | The module; for binding, the collaboration write path and Univer's binding SDK |
+| SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
 
 ## 20. Migration
 
@@ -431,6 +431,8 @@ Decided:
 | Programs change documents through tools with named inputs; the server runs no client code | [0002](decisions/0002-document-tools.md) |
 | The requirements document governs; connectors before self-hosted communication modules; media editors as ordinary modules; the `WORKSPACE_` prefix stays; all documents in English | [0003](decisions/0003-requirements-baseline.md) |
 | SQLite by default and PostgreSQL as a supported choice at installation; repositories asynchronous, written once per database, held together by contract tests | [0004](decisions/0004-postgresql.md) |
+| Only publicly released packages from the public registry; what exists only unpublished is built here or waits | [0005](decisions/0005-public-releases-only.md) |
+| Chat and Meet are built here; whatever is heavy is a Rust engine behind a TypeScript interface | [0006](decisions/0006-chat-and-meet-built-here.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
@@ -443,8 +445,8 @@ Open, with the current proposal. These are the parameters the requirements leave
 | Secret store | A file-backed store for the light tier, behind `ISecretStore` | Step 6 |
 | How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
 | Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
-| First agent runtime for Copilot, and the AG-UI version | To be named | The owner, before package C1 |
-| Getting Univer's binding SDK | It is a pre-release on Univer's insider registry and not on the public one | The owner, before package S2 |
+| First agent runtime for Copilot, and whether AG-UI is used | Chosen by the experience it gives, in a comparison against [design/copilot.md](design/copilot.md), section 7 | Package C1 |
+| The media engine for Meet | A Rust engine from the candidates of decision 0006, with LiveKit as the fallback | An evaluation when the Meet package starts |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |
@@ -458,6 +460,6 @@ Two more modules of the ordinary kind. Each registers its capabilities, events, 
 
 **Copilot** is the workspace's own assistant in the client. It is one more client of the capability registry, next to outside assistants on MCP and to flows, and not a gate that agents pass through. Applications tell it what the person is looking at through context providers, and what a page reports is checked on the server. It acts as the person, by delegation. Its agent runtime is a provider, and AG-UI is an optional adapter for showing a run. Chat stays a tool for people and depends on none of this. Detail: [design/copilot.md](design/copilot.md).
 
-**Sites** holds pages that an agent writes as HTML, with drafts, previews and releases. Generated code is untrusted: it runs on a separate origin without credentials and reaches data through a bridge. A page can be bound to a sheet in both directions through Univer's binding SDK, and data is always read as the visitor, never as the author. Editing a site and editing its data are different permissions. Detail: [design/sites.md](design/sites.md).
+**Sites** holds pages that an agent writes as HTML, with drafts, previews and releases. Generated code is untrusted: it runs on a separate origin without credentials and reaches data through a bridge. A page can be bound to a sheet in both directions, through a binding built here on Univer's public API, and data is always read as the visitor, never as the author. Editing a site and editing its data are different permissions. Detail: [design/sites.md](design/sites.md).
 
 **Today.** Neither exists. Both wait for the platform under them: authorization, configuration and delegation, and for two-way binding the collaboration write path.

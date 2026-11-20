@@ -2,7 +2,7 @@
 
 Date: 2026-11-20. Status: accepted. Fastify is in. Moving to Node 24 has not happened: the machines used for development and verification still run Node 22, and `engines` stays as it is until they change.
 
-Later records add to this one: [0003](0003-requirements-baseline.md) confirms SQLite first against the requirements' recommendation of PostgreSQL, and [0004](0004-postgresql.md) makes PostgreSQL a supported choice at installation. The requirements also ask for dependency injection on the server, which this record did not foresee; the note on NestJS below explains why it has to be one without decorators.
+Later records add to this one: [0003](0003-requirements-baseline.md) confirms SQLite first against the requirements' recommendation of PostgreSQL, and [0004](0004-postgresql.md) makes PostgreSQL a supported choice at installation. [0005](0005-public-releases-only.md) allows only public releases, and [0006](0006-chat-and-meet-built-here.md) makes Rust the rule for what is heavy. The requirements also ask for dependency injection on the server, which this record did not foresee; the note on NestJS below explains why it has to be one without decorators.
 
 ## Decision
 

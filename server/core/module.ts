@@ -29,7 +29,7 @@ export interface ServerContext {
   /** The HTTP server itself, for a module that upgrades connections, as a WebSocket endpoint does. */
   http: Server;
   /** Who a request acts for, or `undefined` when the caller has to sign in first (server/core/identity.ts). */
-  identify(request?: IncomingMessage): Principal | undefined;
+  identify(request?: IncomingMessage): Promise<Principal | undefined>;
   /**
    * Guards a route, as its `preHandler`: the request goes on only when its principal has the scope, with the
    * principal in `request.principal`. Without a principal the answer is 401, without the scope 403.
@@ -91,7 +91,7 @@ export function createContext(config: Config, app: FastifyInstance, identity: Id
     config, app, http: app.server,
     identify: (request) => identity.identify(request),
     allow: (scope) => async (request, reply) => {
-      const principal = identity.identify(request.raw);
+      const principal = await identity.identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
       if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
       request.principal = principal;

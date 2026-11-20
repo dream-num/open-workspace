@@ -13,8 +13,9 @@
     "build": "tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs",
     "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
     "check": "tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node scripts/docs.mjs",
-    "verify": "pnpm check && pnpm build && pnpm test:e2e",
+    "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
+    "test:unit": "node --experimental-strip-types --test \"server/**/*.test.ts\"",
     "test:e2e": "playwright test",
     "serve": "node --env-file-if-exists=.env.local --experimental-strip-types server/main.ts",
     "license:sync": "node scripts/sync-license.mjs"

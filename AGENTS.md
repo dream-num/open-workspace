@@ -80,9 +80,10 @@ Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](d
 | --- | --- | --- |
 | `pnpm dev` | Starts the workspace server and the page together | While developing |
 | `pnpm check` | Type-checks page and server, checks import directions and document links | After every change; it takes seconds |
+| `pnpm test:unit` | The server's own tests (`server/**/*.test.ts`), by Node's test runner, without a browser | After changing server code; it takes a second |
 | `pnpm build` | Production build; ends by checking the size of the first script (budget 100 KB gzip) | After changing page code |
 | `pnpm test:e2e` | End-to-end tests on the production build with the installed Chrome | Before handing over |
-| `pnpm verify` | The three above, in order | Before handing over; it must pass |
+| `pnpm verify` | The four above, in order | Before handing over; it must pass |
 
 `pnpm server` is a command of pnpm itself and runs no script. `pnpm serve` starts the server alone.
 

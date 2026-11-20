@@ -18,6 +18,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Types on both sides, import boundaries, guide links.
       - run: pnpm check
+      # The server's own tests, by Node's test runner. They need no browser and no build.
+      - run: pnpm test:unit
       # The production build, ending with the entry-size budget.
       - run: pnpm build
       # File covers are drawn by the render page; the tests that need them skip themselves without it.

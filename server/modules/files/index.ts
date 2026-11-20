@@ -36,12 +36,12 @@ export const files = (repository: FilesRepository): ServerModule => ({
   async start({ app, config, allow, directory }) {
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
-    const mine = (owner: string, id: string) => repository.list(owner).find((file) => file.id === id);
+    const mine = async (owner: string, id: string) => (await repository.list(owner)).find((file) => file.id === id);
 
     /** Changes one entry by the catalog's rules and stores the outcome. */
-    const change = (owner: string, id: string, patch: FilePatch) => repository.atomically(() => {
-      const entry = planUpdate(repository.list(owner), id, patch, Date.now());
-      repository.put(owner, entry);
+    const change = (owner: string, id: string, patch: FilePatch) => repository.atomically(async (store) => {
+      const entry = planUpdate(await store.list(owner), id, patch, Date.now());
+      await store.put(owner, entry);
       return entry;
     });
     // What a tool says of an entry: what a program needs to find it again, without the picture of its first page.
@@ -54,15 +54,15 @@ export const files = (repository: FilesRepository): ServerModule => ({
 
     /** Stores the entry `plan` gives next to `source`, with a copy of the source's content. */
     async function derive(owner: string, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
-      const stored = mine(owner, source) && repository.content(source);
+      const stored = await mine(owner, source) && await repository.content(source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
       const id = randomUUID();
       if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
       try {
-        return repository.atomically(() => {
-          const entry = plan(repository.list(owner), id);
-          repository.put(owner, entry);
-          if (stored) repository.putContent(id, stored);
+        return await repository.atomically(async (store) => {
+          const entry = plan(await store.list(owner), id);
+          await store.put(owner, entry);
+          if (stored) await store.putContent(id, stored);
           return entry;
         });
       } catch (error) {
@@ -79,7 +79,7 @@ export const files = (repository: FilesRepository): ServerModule => ({
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 
       scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
-        (request, reply) => reply.header("Cache-Control", "no-store").send(repository.list(request.principal!.user.id)));
+        async (request, reply) => reply.header("Cache-Control", "no-store").send(await repository.list(request.principal!.user.id)));
 
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
         preHandler: allow("write"),
@@ -94,11 +94,11 @@ export const files = (repository: FilesRepository): ServerModule => ({
             },
           },
         },
-      }, (request, reply) => {
+      }, async (request, reply) => {
         const owner = request.principal!.user.id;
-        const file = repository.atomically(() => {
-          const entry = planCreate(repository.list(owner), { ...request.body, id: randomUUID() }, Date.now());
-          repository.put(owner, entry);
+        const file = await repository.atomically(async (store) => {
+          const entry = planCreate(await store.list(owner), { ...request.body, id: randomUUID() }, Date.now());
+          await store.put(owner, entry);
           return entry;
         });
         return reply.code(201).send(file);
@@ -110,7 +110,7 @@ export const files = (repository: FilesRepository): ServerModule => ({
       }, async (request, reply) => {
         const owner = request.principal!.user.id;
         const { id } = request.params;
-        const file = mine(owner, id);
+        const file = await mine(owner, id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
         // The bytes land under a name nothing reads, and take the file's name only once they are all here.
         const arriving = blob(`${id}.part`);
@@ -119,9 +119,9 @@ export const files = (repository: FilesRepository): ServerModule => ({
           await pipeline(request.body, target);
           await rename(arriving, blob(id));
           const entry = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
-          repository.atomically(() => {
-            repository.put(owner, entry);
-            repository.putContent(id, { kind: "bytes", mediaType: file.mediaType });
+          await repository.atomically(async (store) => {
+            await store.put(owner, entry);
+            await store.putContent(id, { kind: "bytes", mediaType: file.mediaType });
           });
           return reply.send(entry);
         } finally {
@@ -142,21 +142,21 @@ export const files = (repository: FilesRepository): ServerModule => ({
             },
           },
         },
-      }, (request, reply) => {
+      }, async (request, reply) => {
         const owner = request.principal!.user.id;
         // JSON has no way to say "present and empty", so null stands for it; only a parent can really be null.
         const patch = Object.fromEntries(Object.entries(request.body)
           .map(([key, value]) => [key, value === null && key !== "parentId" ? undefined : value])) as FilePatch;
-        return reply.send(change(owner, request.params.id, patch));
+        return reply.send(await change(owner, request.params.id, patch));
       });
 
       scope.delete<WithId>(routes.file(":id"), {
         preHandler: allow("write"), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
       }, async (request, reply) => {
         const owner = request.principal!.user.id;
-        const removed = repository.atomically(() => {
-          const ids = planRemoval(repository.list(owner), request.params.id);
-          repository.remove(owner, ids);
+        const removed = await repository.atomically(async (store) => {
+          const ids = planRemoval(await store.list(owner), request.params.id);
+          await store.remove(owner, ids);
           return ids;
         });
         await Promise.all(removed.map((id) => rm(blob(id), { force: true })));
@@ -166,10 +166,10 @@ export const files = (repository: FilesRepository): ServerModule => ({
       scope.get<WithId>(routes.fileContent(":id"), {
         preHandler: allow("read"),
         schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file. A file with nothing saved yet answers 204.`, tags, params: idParams },
-      }, (request, reply) => {
-        const file = mine(request.principal!.user.id, request.params.id);
+      }, async (request, reply) => {
+        const file = await mine(request.principal!.user.id, request.params.id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
-        const stored = repository.content(file.id);
+        const stored = await repository.content(file.id);
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
         reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
         if (!stored) return reply.code(204).send();
@@ -187,10 +187,10 @@ export const files = (repository: FilesRepository): ServerModule => ({
       }, async (request, reply) => {
         const owner = request.principal!.user.id;
         const { id } = request.params;
-        const file = repository.atomically(() => {
-          const entry = planSave(repository.list(owner), id, request.body.preview, Date.now(), request.body.base);
-          repository.put(owner, entry);
-          repository.putContent(id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
+        const file = await repository.atomically(async (store) => {
+          const entry = planSave(await store.list(owner), id, request.body.preview, Date.now(), request.body.base);
+          await store.put(owner, entry);
+          await store.putContent(id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
           return entry;
         });
         // An Office file that waited here to be converted has become the snapshot just saved.
@@ -216,17 +216,17 @@ export const files = (repository: FilesRepository): ServerModule => ({
       scope.post<{ Body: { files: WorkspaceFile[] } }>(routes.catalogImport, {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
         schema: { summary: "Take over a browser's catalog", description: "Stores the entries as they are, dates included. An id another file already has is replaced, and the answer maps each such id to its new one. Only an empty catalog accepts them.", tags, body: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "object" } } } } },
-      }, (request, reply) => {
+      }, async (request, reply) => {
         const owner = request.principal!.user.id;
         if (request.body.files.some((file) => !new RegExp(ID).test(String(file.id)))) return reply.code(400).send({ message: "A file has an id that cannot be stored." });
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
         const ids: Record<string, string> = {};
-        repository.atomically(() => {
-          if (repository.list(owner).length) throw new CatalogError("This workspace already has files.");
-          for (const id of repository.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
+        await repository.atomically(async (store) => {
+          if ((await store.list(owner)).length) throw new CatalogError("This workspace already has files.");
+          for (const id of await store.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
           for (const file of request.body.files) {
-            repository.put(owner, { ...file, id: ids[file.id] ?? file.id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+            await store.put(owner, { ...file, id: ids[file.id] ?? file.id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
           }
         });
         return reply.send({ ids });
@@ -235,10 +235,10 @@ export const files = (repository: FilesRepository): ServerModule => ({
       scope.put<WithId & { Body: unknown }>(routes.importedSnapshot(":id"), {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
         schema: { summary: "The snapshot of an imported file", description: "Stores an editor's content for an entry that came with an imported catalog. The entry keeps its dates.", tags, params: idParams },
-      }, (request, reply) => {
-        const file = mine(request.principal!.user.id, request.params.id);
+      }, async (request, reply) => {
+        const file = await mine(request.principal!.user.id, request.params.id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
-        repository.putContent(file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
+        await repository.putContent(file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
         return reply.code(204).send();
       });
 
@@ -246,8 +246,8 @@ export const files = (repository: FilesRepository): ServerModule => ({
       if (config.testing) {
         scope.post(`${API}/testing/reset`, { preHandler: allow("write"), schema: { hide: true } }, async (request, reply) => {
           const owner = request.principal!.user.id;
-          const ids = repository.list(owner).map((file) => file.id);
-          repository.atomically(() => repository.remove(owner, ids));
+          const ids = (await repository.list(owner)).map((file) => file.id);
+          await repository.atomically((store) => store.remove(owner, ids));
           await Promise.all(ids.map((id) => rm(blob(id), { force: true })));
           return reply.code(204).send();
         });
@@ -259,8 +259,8 @@ export const files = (repository: FilesRepository): ServerModule => ({
       description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
       input: { type: "object" },
       scope: "read",
-      call(_input, principal) {
-        const all = repository.list(principal.user.id);
+      async call(_input, principal) {
+        const all = await repository.list(principal.user.id);
         return { text: JSON.stringify(all.filter((file) => !isTrashed(all, file))
           .map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }))) };
       },
@@ -270,9 +270,9 @@ export const files = (repository: FilesRepository): ServerModule => ({
       input: { type: "object", properties: { id: { type: "string", description: "The file's id." } }, required: ["id"] },
       scope: "read",
       async call({ id }, principal) {
-        const file = mine(principal.user.id, String(id));
+        const file = await mine(principal.user.id, String(id));
         if (!file) throw new Error("There is no file with that id. Use files_list to see the ids.");
-        const stored = repository.content(file.id);
+        const stored = await repository.content(file.id);
         if (!stored) return { text: `${file.name} has no content yet: it has not been opened since it was made.` };
         if (stored.kind === "snapshot") return { text: stored.body ?? "" };
         if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return { text: await readFile(blob(file.id), "utf8") };
@@ -292,12 +292,12 @@ export const files = (repository: FilesRepository): ServerModule => ({
         },
       },
       scope: "write",
-      call({ name, folder, project }, principal) {
+      async call({ name, folder, project }, principal) {
         const owner = principal.user.id;
-        return described(repository.atomically(() => {
-          const entry = planCreate(repository.list(owner),
+        return described(await repository.atomically(async (store) => {
+          const entry = planCreate(await store.list(owner),
             { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder === undefined ? null : String(folder) }, Date.now());
-          repository.put(owner, entry);
+          await store.put(owner, entry);
           return entry;
         }));
       },
@@ -314,25 +314,25 @@ export const files = (repository: FilesRepository): ServerModule => ({
         },
       },
       scope: "write",
-      call({ id, name, folder, starred }, principal) {
+      async call({ id, name, folder, starred }, principal) {
         const patch: FilePatch = {};
         if (name !== undefined) patch.name = named(name);
         if (folder !== undefined) patch.parentId = folder === null ? null : String(folder);
         if (starred !== undefined) patch.starred = Boolean(starred) || undefined;
-        return described(change(principal.user.id, String(id), patch));
+        return described(await change(principal.user.id, String(id), patch));
       },
     }, {
       name: "file_trash",
       description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and file_restore brings it back.",
       input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder." } } },
       scope: "write",
-      call: ({ id }, principal) => described(change(principal.user.id, String(id), { trashedAt: Date.now() })),
+      call: async ({ id }, principal) => described(await change(principal.user.id, String(id), { trashedAt: Date.now() })),
     }, {
       name: "file_restore",
       description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
       input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
       scope: "write",
-      call: ({ id }, principal) => described(change(principal.user.id, String(id), { trashedAt: undefined })),
+      call: async ({ id }, principal) => described(await change(principal.user.id, String(id), { trashedAt: undefined })),
     }, {
       name: "file_copy",
       description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
@@ -346,7 +346,7 @@ export const files = (repository: FilesRepository): ServerModule => ({
       scope: "write",
       async call({ id, name }, principal) {
         const owner = principal.user.id;
-        const source = mine(owner, String(id));
+        const source = await mine(owner, String(id));
         if (!source) throw new Error("There is no file with that id. Use files_list to see the ids.");
         return described(await derive(owner, source.id,
           (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now())));

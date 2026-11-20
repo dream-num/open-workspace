@@ -19,7 +19,7 @@ import type { Principal, SignInMethod } from "../../shared/api.ts";
  */
 export interface Identity {
   /** The principal a request acts for, or `undefined` when the caller has to sign in first. */
-  identify(request?: IncomingMessage): Principal | undefined;
+  identify(request?: IncomingMessage): Promise<Principal | undefined>;
   /** How people can sign in, for the page that asks them to. */
   methods(): SignInMethod[];
 }
@@ -34,7 +34,7 @@ export const LOCAL_USER = "local-user";
 export function localIdentity(): Identity {
   const person: Principal = { user: { id: LOCAL_USER, name: "Local user" }, kind: "person", scopes: ["read", "write"] };
   return {
-    identify: () => person,
+    identify: async () => person,
     methods: () => [{ id: "local", kind: "local", name: "Local workspace" }],
   };
 }

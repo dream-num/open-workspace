@@ -41,8 +41,8 @@ export function office(documents: Documents): ServerModule {
       const license = config.browserLicense ?? "";
 
       /** The file a tool was pointed at, if it is the caller's and of a kind the tool works on. */
-      function fileOf(principal: Principal, given: unknown, ...wanted: OfficeKind[]) {
-        const file = documents.find(principal.user.id, String(given));
+      async function fileOf(principal: Principal, given: unknown, ...wanted: OfficeKind[]) {
+        const file = await documents.find(principal.user.id, String(given));
         if (!file) throw new Error("There is no file with that id. Use files_list to see the ids.");
         if (!wanted.includes(file.kind as OfficeKind)) throw new Error(`${file.name} is a ${file.kind} file. This tool works on ${wanted.join(" and ")} files.`);
         return file;
@@ -62,15 +62,15 @@ export function office(documents: Documents): ServerModule {
       }
 
       /** Opens a spreadsheet without a page, lets `work` use it, and saves it when `work` changed it. */
-      function inWorkbook<T>(principal: Principal, given: unknown, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
+      async function inWorkbook<T>(principal: Principal, given: unknown, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
         const owner = principal.user.id;
-        const file = fileOf(principal, given, "sheet");
+        const file = await fileOf(principal, given, "sheet");
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
           // Read here, once it is this call's turn, so that it sees what the call before it saved.
-          const { snapshot: before, revision } = documents.read(owner, file.id);
+          const { snapshot: before, revision } = await documents.read(owner, file.id);
           const workbook = openWorkbook(api, file.id, file.name, before);
           const result = await work(api, workbook);
-          if (saves) documents.save(owner, file.id, { snapshot: keepResources(workbook.save(), before), preview: sheetPreview(workbook) }, revision);
+          if (saves) await documents.save(owner, file.id, { snapshot: keepResources(workbook.save(), before), preview: sheetPreview(workbook) }, revision);
           return result;
         }));
       }
@@ -99,7 +99,7 @@ export function office(documents: Documents): ServerModule {
           const file = { id: randomUUID(), kind: made, name: title, parentId: folder === undefined ? null : String(folder) };
           const owner = principal.user.id;
           // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
-          if (rows === undefined && text(content) === undefined) return answer(documents.create(owner, file));
+          if (rows === undefined && text(content) === undefined) return answer(await documents.create(owner, file));
           return answer(await withUniver(license, { id: file.id, type: kinds[made] }, async (api) => {
             if (made === "sheet") {
               const workbook = openWorkbook(api, file.id, title, undefined);
@@ -156,9 +156,9 @@ export function office(documents: Documents): ServerModule {
         description: "Reads the text of a doc or a smart doc, a paragraph per line. Headings start with #. Lists and tables come as plain lines, a line per item or cell.",
         input: { type: "object", required: ["id"], properties: { id } },
         scope: "read",
-        call({ id: given }, principal) {
-          const file = fileOf(principal, given, "doc", "smartdoc");
-          const { snapshot } = documents.read(principal.user.id, file.id);
+        async call({ id: given }, principal) {
+          const file = await fileOf(principal, given, "doc", "smartdoc");
+          const { snapshot } = await documents.read(principal.user.id, file.id);
           return { text: snapshot === undefined ? `${file.name} is empty: nothing has been written in it yet.` : textOf(snapshot) || `${file.name} is empty.` };
         },
       }, {
@@ -169,14 +169,14 @@ export function office(documents: Documents): ServerModule {
           properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace"], description: "Left out, it is append." } },
         },
         scope: "write",
-        call({ id: given, text: content, mode = "append" }, principal) {
+        async call({ id: given, text: content, mode = "append" }, principal) {
           const written = text(content);
           if (written === undefined) throw new Error("There is no text to write.");
           if (mode !== "append" && mode !== "replace") throw new Error("mode must be append or replace.");
           const owner = principal.user.id;
-          const file = fileOf(principal, given, "doc", "smartdoc");
+          const file = await fileOf(principal, given, "doc", "smartdoc");
           return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
-            const { snapshot: before, revision } = documents.read(owner, file.id);
+            const { snapshot: before, revision } = await documents.read(owner, file.id);
             // A file keeps the format it has. One with nothing in it yet takes the format of its kind.
             const modern = before === undefined ? file.kind === "smartdoc" : isModern(before);
             let document;
@@ -189,7 +189,7 @@ export function office(documents: Documents): ServerModule {
             }
             // What is replaced is the text; what else the file carried, such as its comments, stays with it.
             const snapshot = keepResources(document.save(), before);
-            documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
+            await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
             return { text: textOf(snapshot) };
           }));
         },

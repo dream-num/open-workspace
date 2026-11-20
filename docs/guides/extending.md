@@ -114,9 +114,9 @@ export const meet: ServerModule = {
   async start({ app, http, identify, allow, directory }) {
     const rooms = new Map();
     const sockets = new WebSocketServer({ noServer: true });
-    http.on("upgrade", (request, socket, head) => {
+    http.on("upgrade", async (request, socket, head) => {
       if (!request.url?.startsWith(`${API}/meet/`)) return;
-      const who = identify(request);            // undefined when the caller has to sign in first
+      const who = await identify(request);      // undefined when the caller has to sign in first
       sockets.handleUpgrade(request, socket, head, (peer) => { /* signaling */ });
     });
     // allow("write") answers 401 to nobody and 403 to someone without the scope;
@@ -143,7 +143,7 @@ export const meet: ServerModule = {
 
 Then add it to `modules` in [server/main.ts](../../server/main.ts), and write its status and routes into `ModuleStatus` and `routes` in [shared/api.ts](../../shared/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
 
-**Data.** A module that stores something declares a repository interface in its own folder. The SQL that answers it goes into `server/db/sqlite/`, with numbered migrations, and `server/main.ts` hands the answer to the module. The module holds no SQL.
+**Data.** A module that stores something declares a repository interface in its own folder. The SQL that answers it goes into `server/db/sqlite/`, with numbered migrations, and `server/main.ts` hands the answer to the module. The module holds no SQL. Every method of a repository answers with a promise, so that PostgreSQL can answer the same interface. What has to be stored together goes inside `repository.atomically(async (store) => { … })` and uses `store`, the repository inside the transaction; the one outside refuses to work there. `repositoryOf` in [server/db/sqlite/database.ts](../../server/db/sqlite/database.ts) builds a repository from its statements, and the tests next to it show what it keeps.
 
 **Using the files.** Modules do not import each other. A module that works on files asks `server/main.ts` for the `Documents` port in [server/core/documents.ts](../../server/core/documents.ts): find a file, read its snapshot with its revision, save, create. The office module is built that way: `office(documentsOf(fileStore))`.
 

@@ -66,8 +66,8 @@ async function status() {
 app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
   reply.header("Cache-Control", "no-store").send(await status()));
 // Who the caller is, and how people sign in when they have to.
-app.get(routes.session, { schema: { summary: "Who is asking, and how people sign in", tags: ["server"] } }, (request, reply) => {
-  const session: Session = { principal: identity.identify(request.raw) ?? null, methods: identity.methods() };
+app.get(routes.session, { schema: { summary: "Who is asking, and how people sign in", tags: ["server"] } }, async (request, reply) => {
+  const session: Session = { principal: await identity.identify(request.raw) ?? null, methods: identity.methods() };
   return reply.header("Cache-Control", "no-store").send(session);
 });
 app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());

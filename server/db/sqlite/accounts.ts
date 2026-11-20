@@ -1,6 +1,6 @@
 import type { User } from "../../../shared/api.ts";
 import type { AccountsRepository, SignInAttempt } from "../../modules/identity/repository.ts";
-import type { Migration, SqliteDatabase } from "./database.ts";
+import { repositoryOf, type Migration, type SqliteDatabase } from "./database.ts";
 
 export const accountsMigrations: Migration[] = [{
   id: 2,
@@ -62,9 +62,8 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const removeAttempt = database.prepare("DELETE FROM sign_in_attempts WHERE state = ?");
   const endedSessions = database.prepare("DELETE FROM sessions WHERE expires_at <= ?");
   const staleAttempts = database.prepare("DELETE FROM sign_in_attempts WHERE created_at < ?");
-  const atomically: AccountsRepository["atomically"] = (change) => database.transaction(change)();
 
-  return {
+  return repositoryOf<AccountsRepository>(database, {
     countUsers: () => (count.get() as { users: number }).users,
     userOf: (issuer, subject) => person(userOf.get(issuer, subject) as UserRow | undefined),
     putUser: (user, now) => void putUser.run(user.id, user.name, user.email ?? null, user.picture ?? null, now),
@@ -73,16 +72,16 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     sessionUser: (id, now) => person(sessionUser.get(id, now) as UserRow | undefined),
     removeSession: (id) => void removeSession.run(id),
     putAttempt: (entry) => void putAttempt.run(entry.state, entry.method, entry.memo, entry.returnTo, entry.createdAt),
-    takeAttempt: (state) => atomically(() => {
+    // Read and removed within one turn, so the attempt cannot be handed out a second time in between.
+    takeAttempt(state) {
       const row = attempt.get(state) as { state: string; method: string; memo: string; return_to: string; created_at: number } | undefined;
       if (!row) return undefined;
       removeAttempt.run(state);
       return { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at } satisfies SignInAttempt;
-    }),
+    },
     sweep(now, attemptsBefore) {
       endedSessions.run(now);
       staleAttempts.run(attemptsBefore);
     },
-    atomically,
-  };
+  });
 }

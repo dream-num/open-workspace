@@ -2,7 +2,7 @@ import type { User } from "../../../shared/api.ts";
 
 /*
  * What the identity module asks of a database. The SQL that answers it lives with each database
- * (server/db/sqlite/accounts.ts).
+ * (server/db/sqlite/accounts.ts). Every answer is a promise, as in the files module's repository.
  */
 
 /** Someone a way of signing in vouches for: `subject` is that person's name with `issuer`, and it never changes. */
@@ -29,26 +29,29 @@ export interface SignInAttempt {
 }
 
 export interface AccountsRepository {
-  countUsers(): number;
+  countUsers(): Promise<number>;
   /** The user an identity belongs to, when it has signed in before. */
-  userOf(issuer: string, subject: string): User | undefined;
+  userOf(issuer: string, subject: string): Promise<User | undefined>;
   /** Adds a user, or replaces the name, address and picture of the one with the same id. */
-  putUser(user: User, now: number): void;
+  putUser(user: User, now: number): Promise<void>;
   /** Says that an identity is this user. */
-  link(issuer: string, subject: string, userId: string): void;
+  link(issuer: string, subject: string, userId: string): Promise<void>;
 
   /** `id` is the SHA-256 of the session's token, so a copy of the database signs nobody in. */
-  putSession(id: string, userId: string, now: number, expiresAt: number): void;
+  putSession(id: string, userId: string, now: number, expiresAt: number): Promise<void>;
   /** Whose session this is, unless it has ended. */
-  sessionUser(id: string, now: number): User | undefined;
-  removeSession(id: string): void;
+  sessionUser(id: string, now: number): Promise<User | undefined>;
+  removeSession(id: string): Promise<void>;
 
-  putAttempt(attempt: SignInAttempt): void;
+  putAttempt(attempt: SignInAttempt): Promise<void>;
   /** Hands an attempt out once: it is gone afterwards. */
-  takeAttempt(state: string): SignInAttempt | undefined;
+  takeAttempt(state: string): Promise<SignInAttempt | undefined>;
 
   /** Drops the sessions that ended and the attempts begun before `attemptsBefore`. */
-  sweep(now: number, attemptsBefore: number): void;
-  /** Runs `change` so that either all of what it stores is kept or none of it. */
-  atomically<T>(change: () => T): T;
+  sweep(now: number, attemptsBefore: number): Promise<void>;
+  /**
+   * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes
+   * through the repository it is handed, which works inside the transaction. The one outside does not.
+   */
+  atomically<T>(change: (store: AccountsRepository) => Promise<T>): Promise<T>;
 }

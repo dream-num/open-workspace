@@ -47,11 +47,12 @@ For local development, `pnpm license:sync` writes the development licenses that 
 
 ```sh
 pnpm check
+pnpm test:unit
 pnpm build
 pnpm test:e2e
 ```
 
-`pnpm check` type-checks the page and the server and verifies the import boundaries below; `pnpm build` ends by checking the size of the script every visit starts with.
+`pnpm check` type-checks the page and the server and verifies the import boundaries below; `pnpm test:unit` runs the server's own tests with Node's test runner; `pnpm build` ends by checking the size of the script every visit starts with.
 
 ## Structure
 

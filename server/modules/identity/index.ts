@@ -79,28 +79,28 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
   const inside = (value: unknown) => typeof value === "string" && value.length < 512 && /^#\/[\w\-./~%]*$/.test(value) ? value : "";
 
   /** Lets a person in: finds their account or opens one. */
-  function admit(who: ExternalIdentity, now: number): User {
+  async function admit(who: ExternalIdentity, now: number): Promise<User> {
     if (domains.length) {
       const domain = who.emailVerified ? who.email?.split("@").pop()?.toLowerCase() : undefined;
       if (!domain || !domains.includes(domain)) throw new Refused("not-allowed");
     }
-    return repository.atomically(() => {
-      const known = repository.userOf(who.issuer, who.subject);
+    return repository.atomically(async (store) => {
+      const known = await store.userOf(who.issuer, who.subject);
       // The first account takes over the local person's id, and with it the files of the workspace as it
       // was before it had accounts.
-      const id = known?.id ?? (repository.countUsers() ? randomUUID() : LOCAL_USER);
+      const id = known?.id ?? (await store.countUsers() ? randomUUID() : LOCAL_USER);
       const user: User = { id, name: who.name, email: who.email, picture: who.picture };
-      repository.putUser(user, now);
-      if (!known) repository.link(who.issuer, who.subject, id);
+      await store.putUser(user, now);
+      if (!known) await store.link(who.issuer, who.subject, id);
       return user;
     });
   }
 
   const identity: Identity = {
-    identify(request) {
+    async identify(request) {
       if (!request || foreign(request)) return undefined;
       const token = readCookie(request.headers.cookie, sessionCookie);
-      const user = token ? repository.sessionUser(hash(token), Date.now()) : undefined;
+      const user = token ? await repository.sessionUser(hash(token), Date.now()) : undefined;
       return user && { user, kind: "person", scopes: ["read", "write"] };
     },
     methods: () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) })),
@@ -126,8 +126,8 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
         try {
           const now = Date.now();
           const { url, state, memo } = await way.begin(page.origin + routes.signInReturn(way.id));
-          repository.sweep(now, now - ATTEMPT_LIFE);
-          repository.putAttempt({ state, method: way.id, memo, returnTo, createdAt: now });
+          await repository.sweep(now, now - ATTEMPT_LIFE);
+          await repository.putAttempt({ state, method: way.id, memo, returnTo, createdAt: now });
           // The cookie ties the attempt to this browser: an answer that arrives in another one is not taken.
           return reply.header("Set-Cookie", cookie(attemptCookie, state, { seconds: ATTEMPT_LIFE / 1000, secure })).redirect(url);
         } catch (error) {
@@ -145,7 +145,7 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
         // The address as the provider was given it, whatever stands between the browser and this server.
         const answer = new URL(request.url, page.origin);
         const state = readCookie(request.headers.cookie, attemptCookie);
-        const attempt = state && answer.searchParams.get("state") === state ? repository.takeAttempt(state) : undefined;
+        const attempt = state && answer.searchParams.get("state") === state ? await repository.takeAttempt(state) : undefined;
         const forget = cookie(attemptCookie, "", { seconds: 0, secure });
         reply.header("Cache-Control", "no-store");
         if (!state || !attempt || attempt.method !== way.id || now - attempt.createdAt > ATTEMPT_LIFE) {
@@ -153,9 +153,9 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
         }
         try {
           if (answer.searchParams.get("error") === "access_denied") throw new Refused("denied");
-          const user = admit(await way.complete(answer, state, attempt.memo), now);
+          const user = await admit(await way.complete(answer, state, attempt.memo), now);
           const token = randomBytes(32).toString("base64url");
-          repository.putSession(hash(token), user.id, now, now + SESSION_LIFE);
+          await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE);
           return reply.header("Set-Cookie", [forget, cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure })])
             .redirect(pageAt(attempt.returnTo));
         } catch (error) {
@@ -164,10 +164,10 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
         }
       });
 
-      app.post(routes.signOut, { schema: { summary: "Sign out", description: "Ends the caller's session.", tags: ["identity"] } }, (request, reply) => {
+      app.post(routes.signOut, { schema: { summary: "Sign out", description: "Ends the caller's session.", tags: ["identity"] } }, async (request, reply) => {
         if (foreign(request.raw)) return reply.code(403).send({ message: "Only the workspace's own page can sign someone out." });
         const token = readCookie(request.headers.cookie, sessionCookie);
-        if (token) repository.removeSession(hash(token));
+        if (token) await repository.removeSession(hash(token));
         return reply.header("Set-Cookie", cookie(sessionCookie, "", { seconds: 0, secure })).code(204).send();
       });
 

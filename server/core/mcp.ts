@@ -35,7 +35,7 @@ export function serveTools({ app, config, identify }: ServerContext, tools: () =
 
   const schema = { summary: "Model Context Protocol endpoint", description: "Streamable HTTP without sessions: each POST carries one JSON-RPC request.", tags: ["mcp"] };
   app.post(routes.mcp, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
-    const principal = identify(request.raw);
+    const principal = await identify(request.raw);
     if (!principal) return reply.code(401).send(failure("Sign in to use the workspace."));
     const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await sdk().catch(() => []);
     if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));

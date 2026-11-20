@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import Database from "libsql";
@@ -28,3 +29,59 @@ export function openDatabase(directory: string, migrations: Migration[]) {
 }
 
 export type SqliteDatabase = ReturnType<typeof openDatabase>;
+
+/*
+ * The driver answers at once, and a repository answers with a promise, because PostgreSQL can do nothing
+ * else. Here one connection serves everything, so the work takes turns. A transaction keeps its turn from
+ * BEGIN to COMMIT, whatever it waits for in between, and nothing else reaches the connection until it ends.
+ */
+const turns = new WeakMap<SqliteDatabase, Promise<unknown>>();
+/** The database whose transaction the running code is inside of. */
+const transacting = new AsyncLocalStorage<SqliteDatabase>();
+
+function inTurn<T>(database: SqliteDatabase, work: () => T | Promise<T>): Promise<T> {
+  // A turn asked for inside a transaction would wait for that transaction, which is waiting for this.
+  if (transacting.getStore() === database) return Promise.reject(new Error("Inside `atomically`, use the repository it hands over."));
+  const result = (turns.get(database) ?? Promise.resolve()).then(work);
+  turns.set(database, result.catch(() => undefined));
+  return result;
+}
+
+function transaction<T>(database: SqliteDatabase, work: () => Promise<T>): Promise<T> {
+  return inTurn(database, async () => {
+    // The write lock is taken at once. Should another process have the file open, what the work reads still
+    // holds when it writes.
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = await transacting.run(database, work);
+      database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      // After some failures SQLite has ended the transaction itself, and there is nothing left to undo.
+      try { database.exec("ROLLBACK"); } catch { /* ended already */ }
+      throw error;
+    }
+  });
+}
+
+/** A repository's methods as the driver runs them: asked once, answered at once. */
+type Statements<R> = { [K in Exclude<keyof R, "atomically">]: R[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => O : never };
+interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T> }
+
+/**
+ * Makes a module's repository from its statements. A call takes a turn of its own. `atomically` takes one turn
+ * for a whole transaction and hands `change` the repository that works inside it.
+ */
+export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>): R {
+  const methods = (run: (work: () => unknown) => Promise<unknown>) => Object.fromEntries(
+    Object.entries(statements as Record<string, (...input: unknown[]) => unknown>)
+      .map(([name, statement]) => [name, (...input: unknown[]) => run(() => statement(...input))]));
+  // Inside a transaction the turn is taken already, and a transaction asked for there is part of it. Kept
+  // past its transaction, this repository would write in the middle of someone else's turn, so it refuses.
+  const during = async (work: () => unknown) => {
+    if (transacting.getStore() !== database) throw new Error("This repository belongs to a transaction that has ended.");
+    return work();
+  };
+  const inside: R = { ...methods(during), atomically: (change: (store: R) => unknown) => change(inside) } as unknown as R;
+  return { ...methods((work) => inTurn(database, work)), atomically: (change: (store: R) => Promise<unknown>) => transaction(database, () => change(inside)) } as unknown as R;
+}

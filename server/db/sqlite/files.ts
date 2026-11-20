@@ -1,6 +1,6 @@
 import type { WorkspaceFile } from "../../../shared/files.ts";
 import type { FilesRepository, StoredContent } from "../../modules/files/repository.ts";
-import type { Migration, SqliteDatabase } from "./database.ts";
+import { repositoryOf, type Migration, type SqliteDatabase } from "./database.ts";
 
 // Text ids, integer milliseconds and plain columns: nothing here that PostgreSQL would not take as it is.
 export const filesMigrations: Migration[] = [{
@@ -73,7 +73,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     INSERT INTO file_contents (file_id, kind, body, media_type) VALUES (?, ?, ?, ?)
     ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, body = excluded.body, media_type = excluded.media_type
   `);
-  return {
+  return repositoryOf<FilesRepository>(database, {
     list: (owner) => (list.all(owner) as Row[]).map(entry),
     put(owner, file) {
       put.run({
@@ -92,6 +92,5 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       return row && { kind: row.kind, body: optional(row.body), mediaType: optional(row.media_type) };
     },
     putContent: (id, stored) => void putContent.run(id, stored.kind, stored.body ?? null, stored.mediaType ?? null),
-    atomically: (change) => database.transaction(change)(),
-  };
+  });
 }

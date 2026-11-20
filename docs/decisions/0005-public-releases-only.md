@@ -18,5 +18,5 @@ Asked whether this project may use that registry, the owner of the project decid
 ## Consequences
 
 - Anyone can install and build the project with public access, and CI needs no credentials for packages.
-- The package for bound sites (S2) is larger: it includes the part that connects a page's elements to a sheet, in both directions. It still needs the collaboration write path (W8).
+- The work for bound sites is larger: it includes the part that connects a page's elements to a sheet, in both directions. [design/sites.md](../design/sites.md) splits it: first on the server, with the headless Univer that is already installed, then in the browser once the collaboration write path (W8) is there.
 - The rule is worth a check: that the lockfile resolves only from the public registry and that no Univer package is a pre-release. It is not written yet.

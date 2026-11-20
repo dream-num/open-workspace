@@ -31,12 +31,23 @@ A site's code is written by an agent and is treated as untrusted (SITE-10).
 
 A site needs no binding and then needs no Office module (SITE-03, SAT-06). With a binding, a page shows a sheet's data, changes it where the visitor may, and offers downloads where allowed.
 
-**The basis.** The supplement builds on "Univer's existing two-way binding". In the univer-workspace product that is Univer's HTML View SDK: elements of a page declare the cells they show or edit, and a binding engine in each visitor's browser holds a workbook with the formula engine and is connected to the collaboration service, so a change on the page and a change in the sheet reach each other, and formulas stay in the sheet.
+**The reference.** The supplement builds on "Univer's existing two-way binding". That is the Pages feature of the univer-workspace product, read in the owner's `workspace-dev` checkout on 2026-11-20. How it works there:
 
-That SDK is a pre-release on Univer's insider registry, and this project uses only public releases ([decision 0005](../decisions/0005-public-releases-only.md)). So the binding is **built here on Univer's public API**, in the same shape, with the pages of the owner's `workspace-dev` repository as the reference. Two things follow:
+- A page is an HTML file kept with the other files. Its elements declare what they are bound to: a cell to show, a cell that an input edits in both directions, a cell or a range a chart subscribes to. Scripts write through a small binding object and flush. A cell is addressed by document, sheet and position.
+- The page runs in a sandboxed frame with an opaque origin and no credentials. Around it sits a host that loads, for each source document, an **engine in the visitor's browser**: a workbook with the formula engine, joined to the collaboration service. A change on the page is a change in that workbook and goes out through collaboration; a change by anyone else arrives the same way; formulas are computed in the sheet and never rewritten in the page.
+- The host authorizes each source document for the visitor before loading it. A visitor who may not edit stays live and read-only; a write is refused with the reason. Where the host allows it, such a visitor can still try values: the engine then leaves collaboration and the changes stay in the browser, unsaved and said to be so.
+- Before a page is left, pending drafts and writes are committed and confirmed. An inspection view shows which cells each element is bound to. A validator checks a page's bindings before it is published.
 
-- **The binding host is part of this project's work**: what reads a page's declarations, keeps them in step with a sheet, and sends a visitor's change back.
-- **It writes through collaboration.** That is what SITE-05 asks for, and it means two-way binding needs the collaboration write path (W8), which the editors do not use yet.
+The parts that do this are a pre-release on Univer's insider registry, and this project uses only public releases ([decision 0005](../decisions/0005-public-releases-only.md)). So the binding is **built here on Univer's public API**, and the reference is followed for its design.
+
+**Two ways to serve bound data.** The reference loads the whole source document into the visitor's browser. That is right for a visitor who may read the source. It cannot serve a visitor who may see only a range (SITE-08), and it cannot keep a download to the bound fields (SITE-09), because the browser already holds everything. So there are two paths behind one contract:
+
+| Path | For | How | Needs |
+| --- | --- | --- | --- |
+| On the server | Every visitor; the only path for a visitor who has a grant on the binding and not on the source | The bridge calls `sites.binding.query`, `mutate` and `export`. The server works on the sheet with the headless Univer it already has, checks the visitor, the site, the source and the range on every call, and answers with the bound cells and nothing else | Authorization (W5). Reading and downloading work on what exists today; a write goes the way the document tools write until collaboration is there |
+| In the browser | A visitor who may read the whole source | The reference's way: an engine in the browser joined to collaboration, so values and formulas update as they change, and a visitor can try values without saving | The collaboration write path (W8) |
+
+The server path comes first: it enforces the range, it uses only packages that are installed, and it is what the supplement's capabilities describe. The browser path is added for liveness. SITE-05 in full, with writes through collaboration and no echo, holds once W8 is there.
 
 **A stable contract on top** (SITE-04). Univer addresses a cell as unit, sheet and position. The supplement forbids keeping only positions that drift when rows are inserted or sorted. So a `DataBinding` stores what stays: the source document and sheet, a named range, a table column or a record set, the field mapping, the direction, the actions allowed. It is resolved to positions when a page is served, and marked broken, with a way to repair it, when it cannot be resolved. Which of these Univer's public API can follow through edits is to be verified.
 
@@ -71,7 +82,8 @@ A release fixes the source, the assets and the binding configuration, and by def
 | Step | Delivers | Needs | Passes |
 | --- | --- | --- | --- |
 | S1 | Projects, drafts, previews on the separate origin, releases; static sites without binding; the bridge | W5, W6 | SAT-06, SAT-12 |
-| S2 | The binding host, built here: seeing, writing and downloading as the visitor; the stable `DataBinding` contract | W8 | SAT-07, SAT-08, SAT-10, SAT-11 |
+| S2 | Binding on the server: the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor; the validator | S1 | SAT-08, SAT-10, SAT-11 |
+| S3 | Binding in the browser: an engine joined to collaboration, live values and formulas, trying values without saving, the inspection view | S2, W8 | SAT-07 |
 | Later | Grants on a binding for visitors without access to the source; anonymous sites; data snapshots; builds, once an isolated runtime exists | | SAT-09 |
 
-Open: what the pages of `workspace-dev` do and how much of it carries over, which is still to be read; the domains for previews and published sites; which files and frameworks the first version states as supported.
+Open: whether the declarations in a page use the same names as the reference's, so that pages carry over; the domains for previews and published sites; which files and frameworks the first version states as supported.

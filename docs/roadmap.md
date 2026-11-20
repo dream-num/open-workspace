@@ -46,13 +46,14 @@ Still open from before and independent of the list above:
 
 ## After the platform: Copilot, Sites, Chat and Meet
 
-From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch is C1, S1 and S2. Where they fall is decided by what they need; the supplement does not move the packages above. Chat and Meet come from [decision 0006](decisions/0006-chat-and-meet-built-here.md).
+From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat and Meet come from [decision 0006](decisions/0006-chat-and-meet-built-here.md).
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
 | C1 | Copilot ([design/copilot.md](design/copilot.md)): the module and its contracts, one agent provider, the context protocol with a provider for sheets, profiles (`agent.md`) for the organization and the person, the AG-UI adapter | W5, W6, W9 | SAT-01 to SAT-05 | planned |
 | S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files | W5, W6 | SAT-06, SAT-12 | planned |
-| S2 | Sites bound to sheets: seeing, writing and downloading as the visitor through a binding host built here on Univer's public API ([decision 0005](decisions/0005-public-releases-only.md)); the stable `DataBinding` contract; a context provider for sites | S1, W8 | SAT-07, SAT-08, SAT-10, SAT-11 | planned |
+| S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; a context provider for sites | S1 | SAT-08, SAT-10, SAT-11 | planned |
+| S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
 | M1 | Chat, built here: rooms and direct conversations among members and guests, messages with files as references, notifications and unread counts, the live channel other modules can use | W4, W5, W7 | AT-20, and scenarios of its own | planned |
 | M2 | Meet, built here: a meeting with a link, joining as a member or a guest, audio, video and screen through a Rust media engine chosen by evaluation, files as references, recordings as files | M1, W5 | AT-20, and scenarios of its own | planned |
 

@@ -36,11 +36,10 @@ The packages that can start in parallel once CI is green, with what each touches
 | W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation`, `apps/worker` |
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
 | U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
-| G1, the contracts of globalization | W2 | New files in `platform/core`, the new `platform/intl` |
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
 | What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
 
-W4 waits for D1, and W5 for W4; most later packages wait for W5. G3 moves the page's texts to message ids and so touches every client file: it goes one module at a time, in commits that change only texts, and the agents working in that module are told first. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
+W4 waits for D1, and W5 for W4; most later packages wait for W5. G1 and G3.1 are done by one hand before the work is divided: G3.1 moves the page's texts to message ids and so touches every client file. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
 
 ## Phase P0: the platform under the default suite
 
@@ -89,9 +88,9 @@ From the [globalization requirements](requirements-globalization.zh-CN.md) and [
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
-| G1 | Common contracts: `LocaleTag`, `TimeZoneId`, the preferences, the context and the time types with their schemas; the context in `ExecutionContext`; the `platform/intl` package with negotiation, fallback and the support matrix | core, intl | W2 | GAT-04; GAT-13 for the types | planned |
+| G1 | Common contracts: `LocaleTag`, `TimeZoneId`, the preferences, the context and the time types with their schemas; the context in `ExecutionContext`; the `platform/intl` package with negotiation, fallback and the support matrix | core, intl | W2 | GAT-04; GAT-13 for the types | in progress: branch `feat/six-products`, since 2026-11-20 |
 | G2 | Settings and Admin: the definitions on the configuration service, resolution field by field with its trace, Settings › Language and region, the Admin pages of the organization and the deployment, the `WORKSPACE_I18N_…` variables, events when they change | localization, admin | G1, W4, W6, W7 | GAT-01, GAT-05 to GAT-08 | planned |
-| G3 | Messages and language packs: ICU messages with ids, extraction, the page's texts moved, catalogs per module, overrides and glossary, publishing and rollback; Univer's 19 languages, the first ten reviewed | intl, localization, every client | G1, G2 | GAT-03, GAT-08 to GAT-11 | planned |
+| G3 | Messages and language packs, in two steps. G3.1: ICU messages with ids, extraction, the page's texts moved to catalogs per module; English and Chinese complete, the other 17 of Univer's languages in place and falling back to English. G3.2: overrides and glossary, packs an administrator publishes, rollback; the other 17 finalized at once | intl, localization, every client | G1; G2 for G3.2 | GAT-09 and GAT-10 for G3.1; GAT-03, GAT-08, GAT-11 for G3.2 | G3.1 in progress: branch `feat/six-products`, since 2026-11-20 |
 | G4 | Time and calendars: the five time types, the clock, the policies for daylight saving time, business calendars, zoned schedules, meetings and events in their own time zone | intl, calendar, automation | G1, G2 | GAT-13 to GAT-18 | planned |
 | G5 | Text and fonts: fonts for Chinese, Japanese, Korean and Arabic shipped with the deployment, IME, direction, graphemes, collation, search per language | intl, client-core, drive | G1, G3 | GAT-23 to GAT-26 | planned |
 | G6 | Office and exchange: document settings, Univer's `locale`, `region` and `direction` from the context, CSV, XLSX and PDF, the export context; the workbook's calculation time zone and right-to-left content on the Univer release that brings them | office | G2, G4, G5 | GAT-19 to GAT-22 | planned |

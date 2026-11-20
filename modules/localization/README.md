@@ -30,7 +30,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | G2 | The definitions on the configuration service, resolution with its trace, the context in requests and tasks, Settings and Admin pages (GAT-01, GAT-05 to GAT-08) | planned |
-| G3 | Catalogs per module and language, overrides, validation, publishing and rollback; the 19 languages of Univer with their states (GAT-03, GAT-08 to GAT-11) | planned |
+| G3.1 | Messages with ids in catalogs per module; English and Chinese complete; the other 17 of Univer's languages in place, falling back to English (GAT-09, GAT-10) | planned |
+| G3.2 | Packs an administrator publishes, overrides and glossary, rollback; the other 17 finalized at once (GAT-03, GAT-08, GAT-11) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

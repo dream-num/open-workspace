@@ -15,16 +15,25 @@ Proves: GAT-01, GAT-05 to GAT-08.
 
 Can run beside: G4.
 
-## G3: Language packs
+## G3.1: Messages with ids
 
-Needs: G1, G2, and `platform/intl` G3.
+Needs: G1, and `platform/intl` G3.
 
-1. Catalogs per module and language, built with the release (`bundled`) or published by an administrator (`managed`)
+1. Catalogs per module and language, built with the release; English and Simplified Chinese complete
+2. Moving the page's texts to ids, module by module, each in its own commit that changes only texts
+3. The other 17 languages in place: listed with their direction, falling back to English, marked `fallback`, not offered in the language menus
+
+Proves: GAT-09, GAT-10.
+
+## G3.2: Managed packs
+
+Needs: G3.1, G2.
+
+1. Packs an administrator publishes (`managed`), with versions and rollback
 2. Overrides and a glossary per organization, validated like a pack
-3. Moving the page's texts to ids, module by module, each in its own commit that changes only texts
-4. The 19 languages with their states; the ten of the first batch reviewed
+3. The other 17 languages finalized at once, reviewed, and offered
 
-Proves: GAT-03, GAT-08 to GAT-11.
+Proves: GAT-03, GAT-08, GAT-11.
 
 ## Every step
 

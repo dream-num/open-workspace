@@ -467,7 +467,7 @@ Open, with the current proposal. These are the parameters the requirements leave
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | A calculation time zone and right-to-left content in Univer | Settled: Univer adds a time zone and an injectable clock per workbook, and right-to-left in the rendering layer; the workspace is built for them and moves to the release that has them ([design/globalization.md](design/globalization.md#11-what-comes-from-univer)) | The owner, 2026-11-20 |
-| Who reviews translations | Machine translations are drafts; a language is `complete` only after a person reviewed it. The first ten are named in decision 0009 | The owner, before G3 ends |
+| The order of the languages | Settled: English and Simplified Chinese first and complete; the other 17 in place, falling back to English and not offered, then finalized and reviewed all at once (decision 0009) | The owner, 2026-11-20 |
 | The Temporal implementation | Native where a runtime has it, otherwise a published polyfill behind one adapter | The support matrix in G4 |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |
 | Performance and recovery targets | Set from measurement | Step 8 |

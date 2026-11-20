@@ -30,4 +30,4 @@ interface ILocalizationService {
 
 ## Open
 
-- Who reviews translations so that a language can be `complete`. Until someone does, every language but English and Simplified Chinese stays `partial`
+- Settled: English and Simplified Chinese first; the other 17 in place and falling back to English, finalized at once later ([decision 0009](../../docs/decisions/0009-globalization-baseline.md))

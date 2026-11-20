@@ -21,7 +21,7 @@ A document, an event, a site or a scheduled task keeps its own settings, fixed w
 
 **Supported.** Univer's `LocaleType`: 19 languages in 1.5.2 (en-US, zh-CN, zh-TW, zh-HK, ja-JP, ko-KR, fr-FR, de-DE, es-ES, ca-ES, it-IT, pt-BR, ru-RU, pl-PL, sk-SK, id-ID, vi-VN, ar-SA, fa-IR). The list follows Univer's: one language is added in both or in neither, so that a workspace page and the editor inside it never speak two languages. A deployment narrows the list with `WORKSPACE_I18N_SUPPORTED_UI_LOCALES`.
 
-**How complete.** Each module states, per language, `complete`, `partial` or `fallback` (GLB-024). `complete` needs a review by a person; a machine translation is a draft. The first ten to be reviewed are en-US, zh-CN, zh-TW, ja-JP, ko-KR, de-DE, fr-FR, es-ES, pt-BR and ar-SA. The interface shows the state where a language is chosen, so a partial language is never presented as finished.
+**How complete.** Each module states, per language, `complete`, `partial` or `fallback` (GLB-024). `complete` needs a review by a person; a machine translation is a draft. English and Simplified Chinese come first and complete. The other 17 are in place from the start, marked `fallback` and showing English, and are left out of the language menus until their texts are finalized, all 17 at once. The interface shows the state where a language is chosen, so a partial language is never presented as finished.
 
 **Falling back.** Per message, along a chain that keeps the script: zh-HK falls back to zh-TW before English, never to zh-CN. A missing message is recorded; a message whose placeholders do not match is refused when the pack is published, not patched at run time (GLB-021).
 

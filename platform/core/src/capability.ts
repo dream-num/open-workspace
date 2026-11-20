@@ -1,0 +1,60 @@
+import type { Scope } from "./api.ts";
+
+/*
+ * A capability is something a module offers to the outside: a query or a command, described once and served
+ * through every channel it names. The HTTP API, MCP, the CLI and automation are adapters over the same
+ * definition and the same implementation (architecture.md, section 7). Internal classes, methods and editor
+ * commands are never published by themselves: a module contributes its capabilities explicitly.
+ */
+
+/** A JSON Schema. It is what Fastify validates with, what OpenAPI is made of and what MCP tools carry. */
+export type JsonSchema = { [keyword: string]: unknown };
+
+/** The ways in that can serve a capability. */
+export type Channel = "http" | "mcp" | "cli" | "automation";
+
+export interface CapabilityDefinition {
+  /** `<module>.<noun>.<verb>` in lower case, such as `drive.file.list`. Stable: a new meaning gets a new id or version. */
+  id: string;
+  /** Raised when the input or the output changes in a way an existing caller would notice. */
+  version: number;
+  /** The module that offers it, which is also the first part of its id. */
+  module: string;
+  /** A query changes nothing; a command may. */
+  kind: "query" | "command";
+  /** Written for a model and for a person: what it does, what it answers with, and what it needs. */
+  description: string;
+  input: JsonSchema & { type: "object" };
+  output: JsonSchema;
+  channels: readonly Channel[];
+  /** What the caller must be allowed. Actions on resources come with authorization (W5). */
+  requires: { scopes: readonly Scope[] };
+  /** What running it does outside the answer, so that a client can ask before it runs a destructive one. */
+  effect: "none" | "write" | "external" | "destructive";
+  /** `task` answers with a task to follow instead of the result. */
+  execution: "inline" | "task";
+  /** Whether running it twice with the same input does what running it once does. */
+  idempotent: boolean;
+}
+
+/**
+ * Whether a capability can run now, and if not, why. Each state is its own answer (CAP-06): a capability that
+ * is missing, switched off, not set up or out of reach for a moment is never reported as ready.
+ */
+export type AvailabilityState = "ready" | "not_enabled" | "not_configured" | "unavailable" | "unsupported";
+export interface Availability {
+  state: AvailabilityState;
+  /** For a person who can do something about it: what is missing and how to put it right. */
+  reason?: string;
+}
+
+/** A capability as the catalog shows it to one caller. */
+export interface CatalogEntry extends CapabilityDefinition {
+  availability: Availability;
+}
+
+/** The form of a capability's id. */
+export const CAPABILITY_ID = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/;
+
+/** The name of a capability as an MCP tool. Some clients take only letters, digits, `_` and `-` in a tool's name. */
+export const toolName = (id: string) => id.replaceAll(".", "_");

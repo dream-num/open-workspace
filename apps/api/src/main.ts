@@ -3,8 +3,10 @@ import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { readConfig } from "@open-workspace/server-core/config";
 import { localIdentity } from "@open-workspace/server-core/identity";
+import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
-import { createContext, SettingError, type RunningModule, type ServerModule, type Tool } from "@open-workspace/server-core/module";
+import { CapabilityRuleError, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
+import { createContext, SettingError, type RunningModule, type ServerModule } from "@open-workspace/server-core/module";
 import { accountsMigrations, sqliteAccounts } from "@open-workspace/database/sqlite/accounts";
 import { openDatabase } from "@open-workspace/database/sqlite/database";
 import { filesMigrations, sqliteFiles } from "@open-workspace/database/sqlite/files";
@@ -19,7 +21,8 @@ import { office } from "@open-workspace/office-server/tools";
  * The local server of the workspace. It is put together from modules, and this file only starts them, answers
  * who is asking and what the server can do, and listens. To add a part to the server, write a module
  * (platform/server-core/src/module.ts says what one is), add it to this list, and give its status a line in platform/core/src/api.ts.
- * The module's routes serve the page and its tools serve MCP clients; both are told who is asking.
+ * The module's routes serve the page, and its capabilities are served over HTTP and MCP from the one catalog
+ * built here; every way in is told who is asking.
  */
 const config = (() => {
   try {
@@ -58,16 +61,9 @@ const app = fastify();
 // Collects the schema of every route declared from here on into one description of the interface.
 await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
 const context = createContext(config, app, identity);
+// The catalog of capabilities. In the tests every output is checked against its schema as well.
+const registry = createRegistry({ checkOutputs: config.testing });
 const running: { name: string; module: RunningModule }[] = [];
-for (const module of modules) {
-  try {
-    running.push({ name: module.name, module: await module.start(context) });
-  } catch (error) {
-    if (!(error instanceof SettingError)) throw error;
-    console.error(`Workspace server did not start: ${error.message}`);
-    process.exit(1);
-  }
-}
 
 async function status() {
   const report: ServerStatus = { ok: true, modules: {} };
@@ -75,6 +71,32 @@ async function status() {
     if (module.status) (report.modules as Record<string, unknown>)[name] = await module.status();
   }
   return report;
+}
+
+// The server's own capability tells a program what it can ask for; the rest are the modules'.
+const about: Capability = {
+  definition: {
+    id: "workspace.status.get", version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true,
+    channels: ["http", "mcp"], execution: "inline", requires: { scopes: ["read"] },
+    description: "Reports which parts of this workspace server are running and what each can do right now, such as whether Office files can be converted and whether pages can be drawn.",
+    input: { type: "object" },
+    output: { type: "object", properties: { ok: { type: "boolean" }, modules: { type: "object" } }, required: ["ok", "modules"] },
+  },
+  run: () => status(),
+};
+registry.register([about]);
+
+for (const module of modules) {
+  try {
+    const started = await module.start(context);
+    running.push({ name: module.name, module: started });
+    // A capability that breaks the catalog's rules stops the server here, with the reasons.
+    registry.register(started.capabilities ?? []);
+  } catch (error) {
+    if (!(error instanceof SettingError) && !(error instanceof CapabilityRuleError)) throw error;
+    console.error(`Workspace server did not start: ${error.message}`);
+    process.exit(1);
+  }
 }
 
 // The page asks this before it offers what needs the server.
@@ -87,15 +109,9 @@ app.get(routes.session, { schema: { summary: "Who is asking, and how people sign
 });
 app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
 
-// The server's own tool tells a program what it can ask for; the rest are the modules'.
-const about: Tool = {
-  name: "workspace_status",
-  description: "Reports which parts of this workspace server are running and what each can do right now, such as whether Office files can be converted and whether pages can be drawn.",
-  input: { type: "object" },
-  scope: "read",
-  call: async () => ({ text: JSON.stringify(await status()) }),
-};
-serveTools(context, () => [about, ...running.flatMap(({ module }) => module.tools ?? [])]);
+// The capabilities over HTTP and to MCP clients.
+serveCapabilities(context, registry);
+serveTools(context, registry);
 
 try {
   await app.listen({ port: config.port, host: config.host });

@@ -419,6 +419,9 @@ importers:
       '@univerjs/watermark':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       fastify:
         specifier: 5.12.8
         version: 5.12.8
@@ -498,6 +501,9 @@ importers:
       '@open-workspace/office-server':
         specifier: workspace:*
         version: link:../../modules/office/server
+      '@open-workspace/protocol-http':
+        specifier: workspace:*
+        version: link:../../protocols/http
       '@open-workspace/protocol-mcp':
         specifier: workspace:*
         version: link:../../protocols/mcp
@@ -584,6 +590,15 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../core
+
+  protocols/http:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   protocols/mcp:
     dependencies:

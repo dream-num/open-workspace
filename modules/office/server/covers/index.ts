@@ -1,4 +1,6 @@
 import { COVER_CROP, coverUnits, routes, type CoverUnit, type ModuleStatus } from "@open-workspace/core/api";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { Picture, type Capability } from "@open-workspace/server-core/capabilities";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
 
@@ -35,32 +37,46 @@ export const covers: ServerModule = {
       }
     });
 
-    return {
-      tools: [{
-        name: "render_first_page",
-        description: "Draws the first page of a spreadsheet, document, presentation, whiteboard or smart table as a PNG, exactly as the editor shows it. Give the content as a Univer snapshot, the JSON that File › Download › Univer snapshot saves.",
+    /** Why covers cannot be drawn here, for a person who can do something about it. */
+    const missing = (reason: "page" | "browser" | undefined) => reason === "page"
+      ? "File covers are off: run `pnpm build:render` once to build the render page."
+      : "File covers are off: no Chrome, Chromium or Edge was found. Set UNIVER_RENDER_BROWSER to a browser executable.";
+
+    const render: Capability<{ unit: CoverUnit; content: Record<string, unknown> }> = {
+      definition: {
+        id: "office.page.render", version: 1, module: "office", kind: "query", effect: "none", idempotent: true,
+        channels: ["http", "mcp"], execution: "inline", requires: { scopes: ["read"] },
+        description: "Draws the first page of a spreadsheet, document, presentation, whiteboard or smart table as a PNG, exactly as the editor shows it. Give the content as a Univer snapshot, the JSON drive.file.read answers with for an editor's file.",
         input: {
-          type: "object",
+          type: "object", required: ["unit", "content"],
           properties: {
             unit: { type: "string", enum: [...coverUnits], description: "What the content is: sheet, doc, slide, board, or base for a smart table." },
             content: { type: "object", description: "The Univer snapshot to draw." },
           },
-          required: ["unit", "content"],
         },
-        scope: "read",
-        async call({ unit, content }) {
-          if (!coverUnits.includes(unit as CoverUnit)) throw new Error(`unit must be one of ${coverUnits.join(", ")}.`);
-          if (!content || typeof content !== "object") throw new Error("content must be a Univer snapshot.");
-          const image = await renderer.render(unit as CoverUnit, content as Record<string, unknown>);
-          return { image: image.bytes, mimeType: "image/png" };
-        },
-      }],
+        output: { type: "string", description: "A PNG picture." },
+      },
+      // It can run where covers can be drawn: the render page is built and a browser is there.
+      async availability() {
+        const { ready, reason } = await renderer.status();
+        return ready ? { state: "ready" } : { state: "not_configured", reason: missing(reason) };
+      },
+      async run({ unit, content }) {
+        try {
+          return new Picture((await renderer.render(unit, content)).bytes, "image/png");
+        } catch (error) {
+          if (isContentError(error)) throw new WorkspaceError("invalid_input", error instanceof Error ? error.message : String(error));
+          throw new WorkspaceError("unavailable", error instanceof Error ? error.message : String(error));
+        }
+      },
+    };
+
+    return {
+      capabilities: [render as Capability],
       status: (): Promise<ModuleStatus["covers"]> => renderer.status(),
       async notes() {
         const { ready, reason } = await renderer.status();
-        if (ready) return [];
-        return [reason === "page" ? "File covers are off: run `pnpm build:render` once to build the render page."
-          : "File covers are off: no Chrome, Chromium or Edge was found. Set UNIVER_RENDER_BROWSER to a browser executable."];
+        return ready ? [] : [missing(reason)];
       },
       close: () => renderer.close(),
     };

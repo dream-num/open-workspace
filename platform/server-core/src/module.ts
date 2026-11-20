@@ -5,15 +5,16 @@ import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
 import type { Config } from "./config.ts";
 import type { Identity } from "./identity.ts";
+import type { Capability } from "./capabilities.ts";
 
 /*
  * The server is put together from modules: document conversion is one, file covers another, and a meeting
  * room's signaling or a mailbox would each be one more. A module adds its routes when the server starts, says
- * what it can do when the page asks, and names the tools it offers to programs. apps/api/src/main.ts lists the
- * modules; nothing else knows them all, and a module does not import another.
+ * what it can do when the page asks, and contributes the capabilities it offers to programs. apps/api/src/main.ts
+ * lists the modules; nothing else knows them all, and a module does not import another.
  *
  * A module has two kinds of caller and serves both from the same code: the page, through HTTP routes, and
- * programs such as an AI assistant, through tools (the Model Context Protocol; protocols/mcp/src/mcp.ts). Each is
+ * programs such as an AI assistant or a flow, through capabilities that the protocol adapters serve. Each is
  * told who is asking, as a Principal, and neither is a second way around the rules of the other.
  */
 
@@ -45,28 +46,14 @@ export interface ServerContext {
   directory(name: string): Promise<string>;
 }
 
-/** What a tool answers with: text, or a picture with an optional line about it. */
-export type ToolOutput = { text: string } | { image: Uint8Array; mimeType: string; text?: string };
-
-/**
- * Something a program can ask the module to do. The fields are what MCP lists for a tool, so a client reads
- * `description` and `input` to decide when and how to call it.
- */
-export interface Tool {
-  /** In snake_case, and not used by any other module. */
-  name: string;
-  description: string;
-  /** The JSON Schema of the arguments. */
-  input: { type: "object"; properties?: Record<string, object>; required?: string[] };
-  /** What the caller must be allowed to do. A principal without the scope does not see the tool. */
-  scope: Scope;
-  call(input: Record<string, unknown>, principal: Principal): ToolOutput | Promise<ToolOutput>;
-}
-
 /** What a started module gives back. Every part is optional. */
 export interface RunningModule {
-  /** The module's tools, offered to MCP clients at POST /workspace-api/mcp. */
-  tools?: Tool[];
+  /**
+   * What the module offers to programs and to automation, each described once (capabilities.ts). The server
+   * registers them in its catalog, and the protocol adapters serve them: over HTTP at /workspace-api/capabilities
+   * and to MCP clients at /workspace-api/mcp.
+   */
+  capabilities?: Capability[];
   /** What the page may know about the module, reported under its name by GET /workspace-api/server. */
   status?(): unknown;
   /** Lines to print once the server listens, for anything a person should set up before the module is of use. */

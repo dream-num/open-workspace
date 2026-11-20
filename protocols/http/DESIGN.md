@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`@open-workspace/protocol-http`: `routes.ts` turns definitions into Fastify routes, `openapi.ts` builds the document, `errors.ts` maps the error set to statuses.
+`@open-workspace/protocol-http`: `src/http.ts` turns definitions into Fastify routes, serves the catalog and maps the error set to statuses. The OpenAPI document is built by `@fastify/swagger` from the routes' schemas.
 
 ## Contracts
 
@@ -12,7 +12,7 @@ A sketch of the shape, not a published interface. Names are settled when the ste
 
 ```ts
 function registerRoutes(app: FastifyInstance, registry: CapabilityRegistry, pipeline: Pipeline): void;
-// POST /workspace-api/c/<capability id> for commands, GET for queries; the routes that exist keep their addresses as aliases.
+// POST /workspace-api/capabilities/<id> for every capability: a query takes its input in the body too, because inputs can be nested.
 ```
 
 ## How it works

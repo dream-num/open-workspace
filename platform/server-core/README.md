@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06 |
 | Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
 | Depends on | `platform/core`, `platform/database` |
-| Today | `platform/server-core/src/`: settings, the identity seam, the module contract, ports between modules. |
+| Today | `platform/server-core/src/`: settings, the identity seam, the module contract, the capability registry and its pipeline, ports between modules. |
 
 ## Owns
 
@@ -27,7 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| W2 | Registry and pipeline; existing routes and tools become capabilities (AT-27, AT-37) | planned |
+| W2 | Registry and pipeline; the tools become capabilities (AT-27, AT-37). The page's routes follow in W5 | done |
 | W3 | Manifests, tokens, scopes, start-up checks; a host that starts without Office and Drive (AT-25, AT-31, AT-32) | planned |
 | W6 | Configuration definitions, loader, store, secrets (AT-39 to AT-46, AT-48, AT-49); with `modules/admin` | planned |
 | W7 | Outbox, envelope, delivery, loop control (AT-21, AT-33, AT-34); with `modules/automation` | planned |

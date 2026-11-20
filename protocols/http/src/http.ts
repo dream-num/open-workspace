@@ -1,0 +1,53 @@
+import { routes } from "@open-workspace/core/api";
+import { isWorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
+
+/*
+ * The capabilities over HTTP. Each capability that names the channel `http` gets a route of its own,
+ * POST /workspace-api/capabilities/<id>, whose body is its input: a query takes its input in the body too,
+ * because inputs can be nested. GET /workspace-api/capabilities is the catalog a caller may use, each entry with
+ * whether it can run now and why not. The routes carry the capabilities' schemas, so the OpenAPI document at
+ * /workspace-api/openapi.json describes them.
+ *
+ * A route checks nothing itself and decides nothing: the pipeline does (server-core, capabilities.ts). This is
+ * only how a request becomes a call and an answer becomes a response.
+ */
+
+/** The status each kind of refusal is sent with. */
+export const statusOf: Record<ErrorCode, number> = {
+  invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412,
+  unsupported: 501, not_enabled: 403, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
+};
+
+const refusal = (code: ErrorCode, message: string): ErrorBody => ({ code, message });
+
+export function serveCapabilities({ app, identify }: ServerContext, registry: CapabilityRegistry) {
+  app.get(routes.capabilities, {
+    schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
+  }, async (request, reply) => {
+    const principal = await identify(request.raw);
+    if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+    return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http")));
+  });
+
+  for (const definition of registry.definitions().filter((entry) => entry.channels.includes("http"))) {
+    app.post<{ Body: unknown }>(routes.capability(definition.id), {
+      bodyLimit: WHOLE_FILE,
+      schema: { summary: definition.description.split(/(?<=\.)\s/)[0], description: definition.description, tags: [definition.module], body: definition.input },
+      // The schema is here for the description of the interface. The pipeline checks the input, the same way for every channel.
+      validatorCompiler: () => (data) => ({ value: data }),
+    }, async (request, reply) => {
+      const principal = await identify(request.raw);
+      if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+      try {
+        const output = await registry.execute(definition.id, request.body ?? {}, contextFor(principal, "http"));
+        if (output instanceof Picture) return reply.type(output.mimeType).send(Buffer.from(output.bytes));
+        return reply.type("application/json").send(JSON.stringify(output ?? null));
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        return reply.code(statusOf[error.code]).send(refusal(error.code, error.message));
+      }
+    });
+  }
+}

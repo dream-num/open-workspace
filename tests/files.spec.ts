@@ -63,10 +63,10 @@ test("keeps the catalog and the content on the server, by the catalog's rules", 
   const call = async (name: string, args: object) => (await request.post(`${api}/mcp`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
   })).json();
-  const listed = JSON.parse((await call("files_list", {})).result.content[0].text);
+  const listed = JSON.parse((await call("drive_file_list", {})).result.content[0].text);
   expect(listed.map((file: { name: string }) => file.name).sort()).toEqual(["Copy of Minutes", "Minutes", "Plans", "table", "table.csv"]);
-  expect(JSON.parse((await call("file_read", { id: doc.id })).result.content[0].text).body.dataStream).toBe("hello\r\n");
-  expect((await call("file_read", { id: upload.id })).result.content[0].text).toBe("a,b\n1,2\n");
+  expect(JSON.parse((await call("drive_file_read", { id: doc.id })).result.content[0].text).body.dataStream).toBe("hello\r\n");
+  expect((await call("drive_file_read", { id: upload.id })).result.content[0].text).toBe("a,b\n1,2\n");
 
   // Deleting for good needs Trash first, and takes what is inside along.
   expect((await request.delete(`${api}/files/${folder.id}`)).status()).toBe(409);

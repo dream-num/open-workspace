@@ -4,6 +4,7 @@ packages:
   - platform/client-core
   - platform/server-core
   - platform/database
+  - protocols/http
   - protocols/mcp
   - modules/drive/client
   - modules/drive/server

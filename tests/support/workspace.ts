@@ -50,6 +50,6 @@ export async function madeSheet(request: APIRequestContext) {
   const tool = async (name: string, input: object) => JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
   })).json()).result.content[0].text);
-  const book = await tool("document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"]] });
-  return { book, read: async (range: string) => (await tool("sheet_read", { id: book.id, range })).values[0][0], entry: async () => (await tool("files_list", {})).find((file: { id: string }) => file.id === book.id) };
+  const book = await tool("office_document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"]] });
+  return { book, read: async (range: string) => (await tool("office_sheet_read", { id: book.id, range })).values[0][0], entry: async () => (await tool("drive_file_list", {})).find((file: { id: string }) => file.id === book.id) };
 }

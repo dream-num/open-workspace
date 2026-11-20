@@ -10,6 +10,7 @@
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
+    "@open-workspace/protocol-http": "workspace:*",
     "@open-workspace/protocol-mcp": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   }

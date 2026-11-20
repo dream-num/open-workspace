@@ -3,8 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "What every server module is built on: settings, identity, the module contract, ports between modules",
+  "description": "What every server module is built on: settings, identity, the module contract, the capability registry and its pipeline, ports between modules",
   "exports": {
+    "./capabilities": "./src/capabilities.ts",
     "./config": "./src/config.ts",
     "./cookies": "./src/cookies.ts",
     "./documents": "./src/documents.ts",

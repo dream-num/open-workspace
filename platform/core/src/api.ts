@@ -10,6 +10,10 @@ export const API = "/workspace-api";
 export const routes = {
   /** GET: what the server can do right now, as a `ServerStatus`. */
   status: `${API}/server`,
+  /** GET: the capabilities the caller may use, each with whether it can run now, as `CatalogEntry[]`. */
+  capabilities: `${API}/capabilities`,
+  /** POST: runs one capability. The body is its input; the answer is its output, or an `ErrorBody`. */
+  capability: (id: string) => `${API}/capabilities/${id}`,
   /** GET: who the caller is and how people sign in, as a `Session`. */
   session: `${API}/session`,
   /** GET: sends the browser to a way of signing in. `?return=` is the page address to come back to, as `#/…`. */

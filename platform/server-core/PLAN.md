@@ -8,8 +8,8 @@ Needs: W1, and the models of `platform/core`.
 
 1. The capability registry: ids, schemas, versions, channels, checked at registration
 2. The pipeline with context, validation and handler first; availability, authorization, idempotency and audit join as their parts arrive, each behind an interface that allows everything until then
-3. Convert the files and office routes and tools to capability definitions, one module at a time, behavior unchanged
-4. Tool names follow the namespace rule; the old names stay as aliases for one release
+3. Convert the files and office tools to capability definitions, behavior unchanged. The page's routes are converted in W5, when authorization needs each to name its resources
+4. Tool names follow the namespace rule. The old names are not kept: nothing had been released with them
 
 Proves: Every converted route and tool keeps its end-to-end test; AT-27 and AT-37 as new tests.
 

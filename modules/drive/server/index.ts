@@ -6,10 +6,13 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import {
-  CatalogError, contentRevision, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
+  CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
-import { WHOLE_FILE, type ServerModule, type Tool } from "@open-workspace/server-core/module";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import type { FilesRepository } from "./repository.ts";
 
 /*
@@ -44,11 +47,11 @@ export const files = (repository: FilesRepository): ServerModule => ({
       await store.put(owner, entry);
       return entry;
     });
-    // What a tool says of an entry: what a program needs to find it again, without the picture of its first page.
-    const described = ({ preview: _preview, ...entry }: WorkspaceFile) => ({ text: JSON.stringify(entry) });
+    // What a program is told of an entry: what it needs to find it again, without the text of its first page.
+    const described = ({ preview: _preview, ...entry }: WorkspaceFile) => entry;
     function named(value: unknown) {
       const name = typeof value === "string" ? value.trim() : "";
-      if (!name) throw new CatalogError("A name is needed.");
+      if (!name) throw new WorkspaceError("invalid_input", "A name is needed.");
       return name;
     }
 
@@ -254,104 +257,112 @@ export const files = (repository: FilesRepository): ServerModule => ({
       }
     });
 
-    const tools: Tool[] = [{
-      name: "files_list",
-      description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
-      input: { type: "object" },
-      scope: "read",
-      async call(_input, principal) {
-        const all = await repository.list(principal.user.id);
-        return { text: JSON.stringify(all.filter((file) => !isTrashed(all, file))
-          .map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }))) };
-      },
-    }, {
-      name: "file_read",
-      description: "Reads one file by the id that files_list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
-      input: { type: "object", properties: { id: { type: "string", description: "The file's id." } }, required: ["id"] },
-      scope: "read",
-      async call({ id }, principal) {
-        const file = await mine(principal.user.id, String(id));
-        if (!file) throw new Error("There is no file with that id. Use files_list to see the ids.");
+    // What programs and flows can do with the files: the capabilities of Drive. They go by the rules the page's
+    // routes go by (core/files.ts), so a program can do what a person can do in Drive and nothing else. Deleting
+    // for good is left to people.
+    const id = { type: "string", description: "The id of the file or folder, as drive.file.list gives it." };
+    const base = { version: 1, module: "drive", channels: ["http", "mcp", "automation"], execution: "inline" } as const;
+    const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
+    const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
+    const unknownFile = () => new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
+    const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({ definition, run } as Capability);
+
+    const capabilities: Capability[] = [
+      capability({
+        ...query, id: "drive.file.list",
+        description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
+        input: { type: "object" },
+        output: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, modifiedAt: { type: "number" } }, required: ["id", "name", "kind", "parentId", "modifiedAt"] } },
+      }, async (_input, context) => {
+        const all = await repository.list(context.actor.id);
+        return all.filter((file) => !isTrashed(all, file)).map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }));
+      }),
+      capability<{ id: string }>({
+        ...query, id: "drive.file.read",
+        description: "Reads one file by the id that drive.file.list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
+        input: { type: "object", properties: { id }, required: ["id"] },
+        output: { type: "string", description: "The snapshot as JSON text, the file's text, or a sentence about the file." },
+      }, async ({ id }, context) => {
+        const file = await mine(context.actor.id, id);
+        if (!file) throw unknownFile();
         const stored = await repository.content(file.id);
-        if (!stored) return { text: `${file.name} has no content yet: it has not been opened since it was made.` };
-        if (stored.kind === "snapshot") return { text: stored.body ?? "" };
-        if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return { text: await readFile(blob(file.id), "utf8") };
-        return { text: `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.` };
-      },
-    }, {
-      // The tools below change the catalog by the rules the page's routes go by (platform/core/src/files.ts), so a
-      // program can do what a person can do in Drive and nothing else. Deleting for good is left to people.
-      name: "folder_create",
-      description: "Makes a folder, or a project: a top-level place for a team's files, next to My files. Answers with the new entry.",
-      input: {
-        type: "object", required: ["name"],
-        properties: {
-          name: { type: "string", description: "What to call it." },
-          folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
-          project: { type: "boolean", description: "True makes a project instead of a folder. A project is always at the top." },
+        if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
+        if (stored.kind === "snapshot") return stored.body ?? "";
+        if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return readFile(blob(file.id), "utf8");
+        return `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.`;
+      }),
+      capability<{ name: string; folder?: string; project?: boolean }>({
+        ...command, id: "drive.folder.create", idempotent: false,
+        description: "Makes a folder, or a project: a top-level place for a team's files, next to My files. Answers with the new entry.",
+        input: {
+          type: "object", required: ["name"],
+          properties: {
+            name: { type: "string", description: "What to call it." },
+            folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
+            project: { type: "boolean", description: "True makes a project instead of a folder. A project is always at the top." },
+          },
         },
-      },
-      scope: "write",
-      async call({ name, folder, project }, principal) {
-        const owner = principal.user.id;
+        output: fileEntrySchema,
+      }, async ({ name, folder, project }, context) => {
+        const owner = context.actor.id;
         return described(await repository.atomically(async (store) => {
           const entry = planCreate(await store.list(owner),
-            { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder === undefined ? null : String(folder) }, Date.now());
+            { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null }, Date.now());
           await store.put(owner, entry);
           return entry;
         }));
-      },
-    }, {
-      name: "file_update",
-      description: "Renames a file or folder, moves it, or stars it. Give the id and only what should change. Answers with the entry as it is afterwards.",
-      input: {
-        type: "object", required: ["id"],
-        properties: {
-          id: { type: "string", description: "The id of the file or folder, as files_list gives it." },
-          name: { type: "string", description: "The new name." },
-          folder: { type: ["string", "null"], description: "The id of the folder or project to move it into, or null for the top." },
-          starred: { type: "boolean", description: "Whether it is starred." },
+      }),
+      capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
+        ...command, id: "drive.file.update", idempotent: true,
+        description: "Renames a file or folder, moves it, or stars it. Give the id and only what should change. Answers with the entry as it is afterwards.",
+        input: {
+          type: "object", required: ["id"],
+          properties: {
+            id,
+            name: { type: "string", description: "The new name." },
+            folder: { type: ["string", "null"], description: "The id of the folder or project to move it into, or null for the top." },
+            starred: { type: "boolean", description: "Whether it is starred." },
+          },
         },
-      },
-      scope: "write",
-      async call({ id, name, folder, starred }, principal) {
+        output: fileEntrySchema,
+      }, async ({ id, name, folder, starred }, context) => {
         const patch: FilePatch = {};
         if (name !== undefined) patch.name = named(name);
-        if (folder !== undefined) patch.parentId = folder === null ? null : String(folder);
-        if (starred !== undefined) patch.starred = Boolean(starred) || undefined;
-        return described(await change(principal.user.id, String(id), patch));
-      },
-    }, {
-      name: "file_trash",
-      description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and file_restore brings it back.",
-      input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder." } } },
-      scope: "write",
-      call: async ({ id }, principal) => described(await change(principal.user.id, String(id), { trashedAt: Date.now() })),
-    }, {
-      name: "file_restore",
-      description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
-      input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
-      scope: "write",
-      call: async ({ id }, principal) => described(await change(principal.user.id, String(id), { trashedAt: undefined })),
-    }, {
-      name: "file_copy",
-      description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
-      input: {
-        type: "object", required: ["id"],
-        properties: {
-          id: { type: "string", description: "The id of the file to copy." },
-          name: { type: "string", description: "The copy's name. Left out, it is \"Copy of\" and the original's name." },
+        if (folder !== undefined) patch.parentId = folder;
+        if (starred !== undefined) patch.starred = starred || undefined;
+        return described(await change(context.actor.id, id, patch));
+      }),
+      capability<{ id: string }>({
+        ...command, id: "drive.file.trash", idempotent: true,
+        description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and drive.file.restore brings it back.",
+        input: { type: "object", required: ["id"], properties: { id } },
+        output: fileEntrySchema,
+      }, async ({ id }, context) => described(await change(context.actor.id, id, { trashedAt: Date.now() }))),
+      capability<{ id: string }>({
+        ...command, id: "drive.file.restore", idempotent: true,
+        description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
+        input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
+        output: fileEntrySchema,
+      }, async ({ id }, context) => described(await change(context.actor.id, id, { trashedAt: undefined }))),
+      capability<{ id: string; name?: string }>({
+        ...command, id: "drive.file.copy", idempotent: false,
+        description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
+        input: {
+          type: "object", required: ["id"],
+          properties: {
+            id: { type: "string", description: "The id of the file to copy." },
+            name: { type: "string", description: "The copy's name. Left out, it is \"Copy of\" and the original's name." },
+          },
         },
-      },
-      scope: "write",
-      async call({ id, name }, principal) {
-        const owner = principal.user.id;
-        const source = await mine(owner, String(id));
-        if (!source) throw new Error("There is no file with that id. Use files_list to see the ids.");
+        output: fileEntrySchema,
+      }, async ({ id, name }, context) => {
+        const owner = context.actor.id;
+        const source = await mine(owner, id);
+        if (!source) throw unknownFile();
         return described(await derive(owner, source.id,
           (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now())));
-      },
-    }];
-    return { status: (): ModuleStatus["files"] => ({ ready: true }), tools };
+      }),
+    ];
+    return { status: (): ModuleStatus["files"] => ({ ready: true }), capabilities };
   },
 });

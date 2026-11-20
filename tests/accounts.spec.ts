@@ -22,12 +22,14 @@ test("serves nobody who has not signed in, and no page from another site", async
   const session = await request.get(`${SERVER}/workspace-api/session`).then((response) => response.json());
   expect(session).toEqual({ principal: null, methods: [{ id: "oidc", kind: "oidc", name: "Test directory", start: "/workspace-api/sign-in/oidc" }] });
 
-  // The routes of the page, the tools of programs and the Univer SDK's own routes all ask who is there.
+  // The routes of the page, the capabilities over HTTP and MCP, and the Univer SDK's own routes all ask who is there.
   expect((await request.get(`${SERVER}/workspace-api/files`)).status()).toBe(401);
   expect((await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "folder", name: "Nobody's", parentId: null } })).status()).toBe(401);
   expect((await request.post(`${SERVER}/workspace-api/mcp`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
   })).status()).toBe(401);
+  expect((await request.get(`${SERVER}/workspace-api/capabilities`)).status()).toBe(401);
+  expect((await request.post(`${SERVER}/workspace-api/capabilities/drive.file.list`, { data: {} })).status()).toBe(401);
   expect((await request.get(`${SERVER}/universer-api/exchange/task/none`)).status()).toBe(401);
 
   // An answer that no attempt in this browser asked for signs nobody in.

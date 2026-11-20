@@ -1,4 +1,4 @@
-# Adding apps, server modules and tools
+# Adding apps, server modules and capabilities
 
 How to extend the code as it is today. The target structure, with packages, manifests that are checked at start and per-organization installation, is in [architecture.md](../architecture.md); this guide follows the code and changes when the code does.
 
@@ -18,9 +18,9 @@ The manifest declares the app and its kinds of file. From it the platform puts t
 
 ```tsx
 // modules/video/client/manifest.tsx
-import type { AppManifest } from "../../../platform/client-core/src/apps";
-import { FileAppHome } from "../../../platform/client-core/src/home";
-import { Clapperboard } from "../../../platform/client-core/src/ui/icons";
+import type { AppManifest } from "@open-workspace/client-core/apps";
+import { FileAppHome } from "@open-workspace/client-core/home";
+import { Clapperboard } from "@open-workspace/client-core/ui/icons";
 
 export const video: AppManifest = {
   id: "video",                 // the address is #/video
@@ -43,7 +43,7 @@ The editor module implements the interface in [platform/client-core/src/editor/s
 
 ```ts
 // modules/video/client/editor.ts
-import type { EditorModule } from "../../../platform/client-core/src/editor/session";
+import type { EditorModule } from "@open-workspace/client-core/editor/session";
 
 export const editor: EditorModule = {
   async mount(container, file, data, { locale }) {
@@ -84,8 +84,8 @@ Such an app has pages and no kinds. The address `#/<id>` and everything under it
 ```tsx
 // modules/meet/client/manifest.tsx
 import { lazy } from "react";
-import type { AppManifest } from "../../../platform/client-core/src/apps";
-import { Videocam } from "../../../platform/client-core/src/ui/icons";
+import type { AppManifest } from "@open-workspace/client-core/apps";
+import { Videocam } from "@open-workspace/client-core/ui/icons";
 
 export const meet: AppManifest = {
   id: "meet",
@@ -105,14 +105,33 @@ A module is handed a context when the server starts: the settings, the Fastify a
 
 ```ts
 // modules/meet/server/index.ts (a sketch; `ws` would have to be added as a dependency)
+import { randomUUID } from "node:crypto";
 import { WebSocketServer } from "ws";
-import { API } from "../../../platform/core/src/api.ts";
-import type { ServerModule } from "../../../platform/server-core/src/module.ts";
+import { API } from "@open-workspace/core/api";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ServerModule } from "@open-workspace/server-core/module";
+
+const rooms = new Map<string, { title: string; host: string }>();
+
+// What programs and flows can do: described once, served by every channel it names.
+const createRoom: Capability<{ title?: string }> = {
+  definition: {
+    id: "meet.room.create", version: 1, module: "meet", kind: "command", effect: "write", idempotent: false,
+    description: "Creates a meeting room and answers with the link to join it.",
+    input: { type: "object", properties: { title: { type: "string", description: "What the meeting is about." } } },
+    output: { type: "object", properties: { link: { type: "string" } }, required: ["link"] },
+    channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] }, execution: "inline",
+  },
+  run: ({ title }, context) => {
+    const id = randomUUID();
+    rooms.set(id, { title: title ?? "", host: context.actor.id });
+    return { link: `${API}/meet/rooms/${id}` };
+  },
+};
 
 export const meet: ServerModule = {
   name: "meet",
   async start({ app, http, identify, allow, directory }) {
-    const rooms = new Map();
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", async (request, socket, head) => {
       if (!request.url?.startsWith(`${API}/meet/`)) return;
@@ -128,13 +147,7 @@ export const meet: ServerModule = {
     }, async (request) => { /* make the room */ });
     return {
       status: () => ({ rooms: rooms.size }),    // the page reads it as modules.meet from serverStatus()
-      tools: [{                                 // what MCP clients see and call
-        name: "meet_create_room",
-        description: "Creates a meeting room and returns the link to join it.",
-        input: { type: "object", properties: { title: { type: "string" } } },
-        scope: "write",
-        call: async ({ title }, principal) => ({ text: createRoom(String(title ?? ""), principal.user).link }),
-      }],
+      capabilities: [createRoom],             // served over HTTP, to MCP clients and to flows
       close: () => sockets.close(),
     };
   },
@@ -149,11 +162,13 @@ Then add it to `modules` in [apps/api/src/main.ts](../../apps/api/src/main.ts), 
 
 **Syntax.** Node runs the server's TypeScript as it is, so only syntax that can be erased is allowed: no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`. `tsconfig.server.json` checks this.
 
-## Tools
+## Capabilities
 
-A tool is what a program can ask a module to do. Its fields are what MCP lists: a name in snake_case that no other module uses, a description written for a model, the JSON Schema of its input, the scope the caller needs, and the implementation. A caller without the scope does not see the tool. A tool that cannot do what was asked throws an error whose message says why; the caller receives it as the tool's result.
+A capability is what a program or a flow can ask a module to do (platform/core/src/capability.ts, platform/server-core/src/capabilities.ts). Its definition says it once: an id `<module>.<noun>.<verb>`, a version, a description written for a model and for a person, the JSON Schema of its input and of its output, the channels it is served over (`http`, `mcp`, `automation`), the scopes it needs, its effect, and whether running it twice does the same as once. Its implementation takes the input and an `ExecutionContext`, never a current user kept somewhere. An `availability` function says when it cannot run now and why, so that nothing is offered that would fail for want of setup.
 
-A tool goes by the same rules as the routes of its module. The files module's tools call the catalog rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), exactly as its routes do. [mcp.md](mcp.md) lists the tools that exist.
+The server checks every definition when the module starts and stops with the reasons when one breaks a rule. Every call, whatever the channel, goes through one pipeline: the channel, the scopes, availability, the input against its schema, authorization of the resources it points at, the implementation. A refusal is a `WorkspaceError` with a code from platform/core/src/errors.ts. Over HTTP the capability is `POST /workspace-api/capabilities/<id>`; to MCP clients it is the tool `<module>_<noun>_<verb>`. Nothing needs to be added to either adapter.
+
+A capability goes by the same rules as the routes of its module. Drive's capabilities call the catalog rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), exactly as its routes do. [mcp.md](mcp.md) lists the capabilities that exist.
 
 ## What the platform does not offer an app yet
 

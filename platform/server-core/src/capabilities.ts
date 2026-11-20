@@ -1,0 +1,174 @@
+import { randomUUID } from "node:crypto";
+import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
+import type { Principal } from "@open-workspace/core/api";
+import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { CatalogError } from "@open-workspace/core/files";
+import type { ResourceRef } from "@open-workspace/core/resource";
+
+/*
+ * The capability registry and the pipeline every call goes through, whichever way it came in (architecture.md,
+ * section 7). A module contributes capabilities when it starts; the registry checks them and keeps the global
+ * catalog. The protocol adapters (protocols/http, protocols/mcp) and, later, automation and the CLI turn a
+ * request into an `ExecutionContext` and an input, and hand both to `execute`:
+ *
+ *   1. the context, from the verified session or token, built by the adapter;
+ *   2. the channel: a capability is served only where it says it is;
+ *   3. the caller's scopes;
+ *   4. availability: missing, switched off, not set up or out of reach, each with its reason;
+ *   5. the input, against the capability's schema;
+ *   6. the resources the input points at, handed to authorization (today the scopes; per resource with W5);
+ *   7. the implementation;
+ *   8. in testing, the output against its schema, so that no schema says one thing while the code does another.
+ *
+ * Audit records and events for what a command changed come with W7.
+ */
+
+/** A capability as a module contributes it: its definition and its implementation. */
+export interface Capability<Input = Record<string, unknown>, Output = unknown> {
+  definition: CapabilityDefinition;
+  /** Whether it can run now. Absent: whenever its module runs. */
+  availability?(): Availability | Promise<Availability>;
+  /** The resources an input points at, for authorization. */
+  resources?(input: Input, context: ExecutionContext): ResourceRef[];
+  run(input: Input, context: ExecutionContext): Output | Promise<Output>;
+}
+
+/** What `register` throws: capabilities that break the rules of the catalog, with every reason. */
+export class CapabilityRuleError extends Error {}
+
+/** An output that is a picture. Adapters send its bytes as they are, where other outputs go as JSON. */
+export class Picture {
+  readonly bytes: Uint8Array;
+  readonly mimeType: string;
+  constructor(bytes: Uint8Array, mimeType: string) {
+    this.bytes = bytes;
+    this.mimeType = mimeType;
+  }
+}
+
+export interface CapabilityRegistry {
+  /** Adds a module's capabilities. It throws, with the reasons, when one of them breaks a rule of the catalog. */
+  register(capabilities: Capability[]): void;
+  /** Every definition, in the order they were registered, for an adapter that sets up its routes at start. */
+  definitions(): CapabilityDefinition[];
+  /** The capabilities a caller may use, with whether each can run now. */
+  catalog(context: ExecutionContext): Promise<CatalogEntry[]>;
+  /** Runs one capability through the pipeline. A refusal is a `WorkspaceError`. */
+  execute(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
+}
+
+export interface RegistryOptions {
+  /** Checks every output against its schema. On in the tests; a mismatch is then an error. */
+  checkOutputs?: boolean;
+  /** Decides whether the context may act on the resources a call points at. Today nothing beyond scopes does. */
+  authorize?(context: ExecutionContext, definition: CapabilityDefinition, resources: ResourceRef[]): void | Promise<void>;
+}
+
+/** The context of one call from a principal, as an adapter builds it. */
+export function contextFor(principal: Principal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
+  const { user, kind, scopes } = principal;
+  return { workspace: DEFAULT_WORKSPACE, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId };
+}
+
+/** Says in words what is wrong with an input, the way a person would put it. */
+function described(errors: ErrorObject[] | null | undefined) {
+  return (errors ?? []).map((error) => {
+    const where = error.instancePath ? error.instancePath.slice(1).replaceAll("/", ".") : "the input";
+    if (error.keyword === "required") return `${error.params.missingProperty} is needed.`;
+    if (error.keyword === "enum") return `${where} must be one of ${(error.params.allowedValues as unknown[]).join(", ")}.`;
+    if (error.keyword === "type") return `${where} must be ${[error.params.type].flat().join(" or ")}.`;
+    return `${where} ${error.message}.`;
+  }).join(" ");
+}
+
+const known = (state: Availability["state"]): ErrorCode => state === "ready" ? "internal" : state;
+
+export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
+  // Union types (`["string", "null"]`) are how the inputs say "this or empty"; other unknown keywords are mistakes.
+  const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
+  const entries = new Map<string, { capability: Capability; input: ValidateFunction; output: ValidateFunction }>();
+
+  function problems(definition: CapabilityDefinition) {
+    const found: string[] = [];
+    const { id, module } = definition;
+    if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);
+    if (!id.startsWith(`${module}.`)) found.push(`${id}: the id must start with its module, ${module}`);
+    if (entries.has(id)) found.push(`${id}: registered twice`);
+    if (!Number.isInteger(definition.version) || definition.version < 1) found.push(`${id}: the version is a whole number from 1`);
+    if (!definition.description.trim()) found.push(`${id}: it needs a description`);
+    if (!definition.channels.length) found.push(`${id}: it names no channel`);
+    if (definition.input.type !== "object") found.push(`${id}: the input is an object`);
+    if (definition.kind === "query" && definition.effect !== "none") found.push(`${id}: a query changes nothing, so its effect is none`);
+    return found;
+  }
+
+  async function availabilityOf(capability: Capability): Promise<Availability> {
+    try {
+      return (await capability.availability?.()) ?? { state: "ready" };
+    } catch (error) {
+      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  return {
+    register(capabilities) {
+      const found: string[] = [];
+      const compiled: [Capability, ValidateFunction, ValidateFunction][] = [];
+      const ids = new Set<string>();
+      for (const capability of capabilities) {
+        const { definition } = capability;
+        const mine = problems(definition);
+        if (ids.has(definition.id)) mine.push(`${definition.id}: registered twice`);
+        ids.add(definition.id);
+        try {
+          compiled.push([capability, ajv.compile(definition.input), ajv.compile(definition.output)]);
+        } catch (error) {
+          mine.push(`${definition.id}: its schema is not valid: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        found.push(...mine);
+      }
+      if (found.length) throw new CapabilityRuleError(`Capabilities that break the rules of the catalog:\n  ${found.join("\n  ")}`);
+      for (const [capability, input, output] of compiled) entries.set(capability.definition.id, { capability, input, output });
+    },
+
+    definitions: () => [...entries.values()].map(({ capability }) => capability.definition),
+
+    async catalog(context) {
+      const allowed = [...entries.values()].filter(({ capability }) => capability.definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
+      return Promise.all(allowed.map(async ({ capability }) => ({ ...capability.definition, availability: await availabilityOf(capability) })));
+    },
+
+    async execute(id, input, context) {
+      const entry = entries.get(id);
+      if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
+      const { capability, input: validInput, output: validOutput } = entry;
+      const { definition } = capability;
+      if (context.channel !== "page" && !definition.channels.includes(context.channel as Channel)) {
+        throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
+      }
+      const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
+      if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
+      const availability = await availabilityOf(capability);
+      if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
+      const given = input ?? {};
+      if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
+      await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
+      let output: unknown;
+      try {
+        output = await capability.run(given as Record<string, unknown>, context);
+      } catch (error) {
+        if (error instanceof WorkspaceError) throw error;
+        // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
+        if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
+        throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
+      }
+      // What a caller receives is the output as JSON, so that is what is checked: a field left undefined is absent.
+      if (options.checkOutputs && !(output instanceof Picture) && !validOutput(output === undefined ? output : JSON.parse(JSON.stringify(output)))) {
+        throw new WorkspaceError("internal", `${id} answered with something its output schema does not allow: ${described(validOutput.errors)}`);
+      }
+      return output;
+    },
+  };
+}

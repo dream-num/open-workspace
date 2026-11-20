@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The Model Context Protocol endpoint",
+  "description": "The Model Context Protocol endpoint: the capabilities as tools",
   "exports": {
     ".": "./src/mcp.ts"
   },

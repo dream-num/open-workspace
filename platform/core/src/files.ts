@@ -171,3 +171,31 @@ export function planRemoval(files: WorkspaceFile[], id: string): string[] {
   return files.filter((candidate) => candidate.id === id || ancestry(files, candidate).some((parent) => parent.id === id))
     .map((candidate) => candidate.id);
 }
+
+/**
+ * A file's entry as programs receive it, as a JSON Schema. The capabilities of Drive and Office answer with it;
+ * `preview` comes only with a file that was just made from content.
+ */
+export const fileEntrySchema = {
+  type: "object",
+  description: "A file, folder or project as Drive keeps it.",
+  properties: {
+    id: { type: "string", description: "The id the other capabilities take." },
+    name: { type: "string" },
+    kind: { type: "string", description: "folder, project, upload, or the kind of an editor's file: sheet, doc, smartdoc, slide, base, board, pdf." },
+    parentId: { type: ["string", "null"], description: "The folder or project it is in, or null at the top." },
+    createdAt: { type: "number", description: "Milliseconds since 1970." },
+    modifiedAt: { type: "number" },
+    openedAt: { type: "number" },
+    trashedAt: { type: "number", description: "Set while it is in Trash." },
+    savedAt: { type: "number", description: "When its content was last saved." },
+    starred: { type: "boolean" },
+    templateId: { type: "string" },
+    watermark: { type: "string" },
+    importName: { type: "string", description: "The Office or PDF file it is converted from, until its editor has opened it." },
+    mediaType: { type: "string" },
+    size: { type: "number", description: "Bytes, for an upload." },
+    preview: { type: "string", description: "A few lines of its text." },
+  },
+  required: ["id", "name", "kind", "parentId", "createdAt", "modifiedAt"],
+} as const;

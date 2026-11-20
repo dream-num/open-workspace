@@ -1,4 +1,6 @@
 import { resolve } from "node:path";
+import { UNIVER_LICENSE as BROWSER_LICENSE } from "../../shared/license.ts";
+import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /** Everything the server takes from its environment, read in one place. */
 export interface Config {
@@ -8,8 +10,18 @@ export interface Config {
   data: string;
   /** The built render page that draws file covers (`pnpm build:render`). */
   renderPage: string;
-  /** Passed to the render page at start so covers carry no watermark. It is never written into built files. */
-  browserLicense: string | undefined;
+  /**
+   * The Univer license for a browser, which the server hands to the render page that draws covers and to the
+   * Univer it runs without a page: VITE_UNIVER_LICENSE, or else the development license that comes with the
+   * repository (shared/license.ts).
+   */
+  browserLicense: string;
+  /**
+   * The pair the server-side Univer SDKs verify: UNIVER_LICENSE and UNIVER_LICENSE_KEY, set together, or else
+   * the development pair that comes with the repository (server/core/license.ts), and `development` says
+   * which of the two it is. The pair never leaves the server.
+   */
+  serverLicense: { license: string; licenseKey: string; development: boolean };
   /** How people sign in: `local` for a workspace of one's own, `oidc` for accounts (server/core/identity.ts). */
   auth: string;
   /**
@@ -27,8 +39,15 @@ export interface Config {
   database: string;
   /** Adds what the end-to-end tests need, such as emptying the workspace between cases. Never set otherwise. */
   testing: boolean;
-  /** Whether a Univer server license pair is set. The SDK reads the pair itself; it never leaves the server. */
-  licensed: boolean;
+}
+
+/** A deployment's own pair replaces the development pair as a whole: half a pair is a mistake, not a choice. */
+function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
+  const license = env.UNIVER_LICENSE?.trim();
+  const licenseKey = env.UNIVER_LICENSE_KEY?.trim();
+  if (!license && !licenseKey) return { license: UNIVER_LICENSE, licenseKey: UNIVER_LICENSE_KEY, development: true };
+  if (!license || !licenseKey) throw new Error("UNIVER_LICENSE and UNIVER_LICENSE_KEY are a pair: set both, or neither to use the development license.");
+  return { license, licenseKey, development: false };
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -37,7 +56,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 3010),
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../dist-render"),
-    browserLicense: env.VITE_UNIVER_LICENSE?.trim() || undefined,
+    browserLicense: env.VITE_UNIVER_LICENSE?.trim() || BROWSER_LICENSE,
     auth: env.WORKSPACE_AUTH?.trim() || "local",
     url: env.WORKSPACE_URL?.trim() || undefined,
     oidc: {
@@ -49,6 +68,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
     testing: env.WORKSPACE_TESTING === "1",
-    licensed: Boolean(env.UNIVER_LICENSE?.trim() && env.UNIVER_LICENSE_KEY?.trim()),
+    serverLicense: serverLicense(env),
   };
 }

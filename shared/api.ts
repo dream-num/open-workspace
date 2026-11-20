@@ -107,7 +107,7 @@ export interface Session {
  */
 export interface ModuleStatus {
   exchange: {
-    /** Whether the server has a Univer license pair; without one the SDK allows ten exports a month. */
+    /** Whether the server's Univer license is in order. When it is not, the SDK allows ten exports a month. */
     licensed: boolean;
     exportQuota: { limit: number | null; remaining: number | null } | null;
   };

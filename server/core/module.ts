@@ -17,6 +17,12 @@ import type { Identity } from "./identity.ts";
  * told who is asking, as a Principal, and neither is a second way around the rules of the other.
  */
 
+/**
+ * A setting that has to be put right before the server can start. A module throws it from `start`, and
+ * server/main.ts prints its message on one line and stops, where any other failure shows where it came from.
+ */
+export class SettingError extends Error {}
+
 /** What the server hands every module when it starts. */
 export interface ServerContext {
   config: Config;

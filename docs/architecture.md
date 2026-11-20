@@ -291,7 +291,7 @@ Objects and arrays are replaced whole. Constraints are not ordinary settings: fo
 
 **First start.** The first administrator is created by a deployment-side command or a one-time credential, and the entry closes afterwards (ENV-05).
 
-**Today.** `server/core/config.ts` reads every setting from the environment in one place, with the `WORKSPACE_` prefix, and the server refuses to start when the settings for a chosen way of signing in or database are incomplete, saying which. There are no definitions, no scopes, no configuration store, no secret store and no Admin. The Univer licenses and the OpenID Connect client secret come from a git-ignored `.env.local`. `.env.example` lists the variables without values. Nothing reports unknown variables.
+**Today.** `server/core/config.ts` reads every setting from the environment in one place, with the `WORKSPACE_` prefix, and the server refuses to start when the settings for a chosen way of signing in or database are incomplete, saying which. There are no definitions, no scopes, no configuration store, no secret store and no Admin. The Univer development license comes with the repository ([decision 0007](decisions/0007-development-license.md)). A deployment's own licenses and the OpenID Connect client secret come from a git-ignored `.env.local`. `.env.example` lists the variables without values. Nothing reports unknown variables.
 
 ## 13. Extensibility
 
@@ -435,6 +435,7 @@ Decided:
 | SQLite by default and PostgreSQL as a supported choice at installation; repositories asynchronous, written once per database, held together by contract tests | [0004](decisions/0004-postgresql.md) |
 | Only publicly released packages from the public registry; what exists only unpublished is built here or waits | [0005](decisions/0005-public-releases-only.md) |
 | Chat and Meet are built here; whatever is heavy is a Rust engine behind a TypeScript interface | [0006](decisions/0006-chat-and-meet-built-here.md) |
+| The Univer development license comes with the repository; a deployment's own licenses stay out of it | [0007](decisions/0007-development-license.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 

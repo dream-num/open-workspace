@@ -43,6 +43,7 @@ import "@univerjs-pro/slides-print/facade";
 import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
 import "@univerjs-pro/slides-exchange-client/facade";
 import { templateById, templateStyles } from "./templates";
+import { license } from "./license";
 import { registerExchangeClient } from "./pro";
 import { commandBridge, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
@@ -133,7 +134,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
 
   try {
     // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
-    univer.registerPlugin(UniverLicensePlugin, { license: import.meta.env.VITE_UNIVER_LICENSE });
+    univer.registerPlugin(UniverLicensePlugin, { license });
     univer.registerPlugin(UniverRenderEnginePlugin);
     univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
     univer.registerPlugin(UniverDocsPlugin);

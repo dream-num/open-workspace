@@ -29,6 +29,7 @@ Decisions so far:
 | [0004](decisions/0004-postgresql.md) | SQLite by default, PostgreSQL as a supported choice at installation |
 | [0005](decisions/0005-public-releases-only.md) | Only publicly released packages from the public registry |
 | [0006](decisions/0006-chat-and-meet-built-here.md) | Chat and Meet are built here; what is heavy is Rust |
+| [0007](decisions/0007-development-license.md) | The Univer development license comes with the repository; a deployment's own stay out of it |
 
 ## Rules
 

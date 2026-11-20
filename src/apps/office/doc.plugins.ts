@@ -60,6 +60,7 @@ import "@univerjs-pro/docs-table/facade";
 import "@univerjs-pro/engine-chart/facade";
 import "@univerjs/watermark/facade";
 import "@univerjs/ui/facade";
+import { license } from "./license";
 
 // Every Docs capability Univer 1.5.2 ships that runs without a server. The presets come first, in the order
 // of the Univer `all-unit` example; the Pro block plugins that have no preset follow, each runtime before its UI.
@@ -69,7 +70,7 @@ export const docPresets = (container: HTMLElement) => [
   UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false }),
   UniverDocsDrawingPreset(),
   UniverDocsHyperLinkPreset(),
-  UniverDocsAdvancedPreset({ license: import.meta.env.VITE_UNIVER_LICENSE, universerEndpoint: window.location.origin }),
+  UniverDocsAdvancedPreset({ license, universerEndpoint: window.location.origin }),
   UniverDocsThreadCommentPreset(),
 ];
 

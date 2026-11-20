@@ -112,7 +112,7 @@ A piece of work is done when all of these hold:
 - **Icons** are Material Symbols: add the name to the map in `scripts/icons.mjs` and run it. Do not redraw Google's trademarks.
 - **Dependencies** need a reason, given in the commit message. Use what the platform has before adding. Only released versions from the public registry: no private registry and no pre-release ([decision 0005](docs/decisions/0005-public-releases-only.md)). What costs performance is a Rust engine behind a TypeScript interface ([decision 0006](docs/decisions/0006-chat-and-meet-built-here.md)).
 - **Settings** are read in `server/core/config.ts` and nowhere else, and start with `WORKSPACE_`.
-- **Secrets.** License keys and client secrets live in `.env.local` only: never committed, printed, logged or written into a document.
+- **Secrets.** Client secrets and a deployment's own license keys live in `.env.local` only: never committed, printed, logged or written into a document. One thing is committed by permission: the Univer development license in `shared/license.ts` and `server/core/license.ts` ([decision 0007](docs/decisions/0007-development-license.md)). `pnpm license:sync` writes those two files and nobody edits them by hand. Their content is still never printed, logged or written anywhere else.
 
 ## Several agents at once
 

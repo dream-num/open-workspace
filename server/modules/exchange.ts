@@ -13,11 +13,11 @@ import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
 import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
-import { ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
+import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "../../shared/api.ts";
-import { WHOLE_FILE, type ServerModule } from "../core/module.ts";
+import { SettingError, WHOLE_FILE, type ServerModule } from "../core/module.ts";
 
 /**
  * Office and PDF conversion. It assembles the Univer Server SDK the way the official exchange example does
@@ -34,8 +34,18 @@ export const exchange: ServerModule = {
     // A database written by an older SDK is migrated in place; the SDK backs it up first.
     if (existsSync(filename)) await migrateSQLiteCore({ filename });
 
+    // The SDKs are handed the license here, the deployment's own or the development one that comes with
+    // the repository.
+    const { license, licenseKey, development } = config.serverLicense;
+    const refused = await configureExchange({ license, licenseKey }).then(() => undefined,
+      (error: unknown) => (error as { code?: string }).code ?? (error instanceof Error ? error.message : String(error)));
+    // A deployment's own pair that the SDK refuses was typed wrong, and is put right before anything runs.
+    if (refused && !development) throw new SettingError(`The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY was not accepted (${refused}). Correct the pair, or remove both to use the development license.`);
+    // The development license is refused only when its files are damaged. A copy of the repository still
+    // starts then: files are edited and kept as before, and exports run on the free tier.
+    if (refused) await configureExchange({});
     const database = new SQLiteDatabaseAdapter({ filename });
-    const service = new UniverCollabService({ dbAdapter: database });
+    const service = new UniverCollabService({ dbAdapter: database, ...(refused ? {} : { license, licenseKey }) });
     const fileService = new UniverFileService({
       database: new SQLiteFileDatabaseAdapter({ filename }),
       blobStore: new LocalFileBlobStore({ directory: resolve(config.data, "files") }),
@@ -86,7 +96,17 @@ export const exchange: ServerModule = {
     return {
       // The editors ask this before they offer import and export. The license itself never leaves the server.
       async status(): Promise<ModuleStatus["exchange"]> {
-        return { licensed: config.licensed, exportQuota: await getExportQuota().catch(() => undefined) ?? null };
+        const quota = await getExportQuota().catch(() => undefined);
+        return { licensed: quota?.licenseStatus === "valid", exportQuota: quota ?? null };
+      },
+      // A license that is in order needs no word.
+      notes() {
+        const { status, expiresAt } = service.license;
+        if (!refused && status === "valid") return [];
+        const state = refused ? `not accepted (${refused})` : status === "expired" ? `expired${expiresAt ? ` since ${expiresAt.slice(0, 10)}` : ""}` : "not accepted";
+        return [development
+          ? `The Univer development license that comes with the repository is ${state}, so exports run on the free tier. Run \`pnpm license:sync\` for the current one and start the server again.`
+          : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },
       async close() {
         // Disposed in reverse order of assembly, as the Server SDK asks.

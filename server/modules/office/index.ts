@@ -38,7 +38,7 @@ export function office(documents: Documents): ServerModule {
   return {
     name: "office",
     start({ config }) {
-      const license = config.browserLicense ?? "";
+      const license = config.browserLicense;
 
       /** The file a tool was pointed at, if it is the caller's and of a kind the tool works on. */
       async function fileOf(principal: Principal, given: unknown, ...wanted: OfficeKind[]) {

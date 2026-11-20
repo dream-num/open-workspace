@@ -111,7 +111,7 @@ pnpm serve            # says at start whether covers can be drawn
 ```
 
 - Chrome, Chromium or Edge on the machine. It is looked for in the variable `UNIVER_RENDER_BROWSER`, then the SDK's cache, then the usual install locations.
-- `pnpm serve` reads `VITE_UNIVER_LICENSE` from `.env.local` and hands it to the render page, so covers carry no watermark. Without a license they carry Univer's.
+- The server hands the render page a Univer browser license, so covers carry no watermark: the one in `VITE_UNIVER_LICENSE` when that is set, and otherwise the development license that comes with the repository. With a license that has run out they carry Univer's watermark.
 - `WORKSPACE_RENDER_PAGE` points the server at another folder for the render page; the default is `dist-render/` in the repository.
 - When something is missing, **Settings › File covers** names it.
 

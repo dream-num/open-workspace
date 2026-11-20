@@ -11,6 +11,7 @@ import "@univerjs-pro/exchange-client/facade";
 import type { Locale } from "../../platform/i18n";
 import { exchangeEndpoints } from "../../platform/server";
 import { univerLocale } from "./commands";
+import { license } from "./license";
 import { googleTheme } from "./theme";
 
 type LocalePack = { default: ILocales[string] };
@@ -35,7 +36,7 @@ export async function createProUniver(locale: Locale, packs: Promise<LocalePack[
     locale: type,
     locales: { [type]: mergeLocales(...(await packs).map((pack) => pack.default)) },
   });
-  univer.registerPlugin(UniverLicensePlugin, { license: import.meta.env.VITE_UNIVER_LICENSE });
+  univer.registerPlugin(UniverLicensePlugin, { license });
   univer.registerPlugin(UniverCollaborationPlugin);
   univer.registerPlugin(UniverRenderEnginePlugin);
   univer.registerPlugin(UniverDrawingPlugin);

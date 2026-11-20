@@ -4,7 +4,7 @@ import { API, routes, type ServerStatus, type Session } from "../shared/api.ts";
 import { readConfig } from "./core/config.ts";
 import { localIdentity } from "./core/identity.ts";
 import { serveTools } from "./core/mcp.ts";
-import { createContext, type RunningModule, type ServerModule, type Tool } from "./core/module.ts";
+import { createContext, SettingError, type RunningModule, type ServerModule, type Tool } from "./core/module.ts";
 import { accountsMigrations, sqliteAccounts } from "./db/sqlite/accounts.ts";
 import { openDatabase } from "./db/sqlite/database.ts";
 import { filesMigrations, sqliteFiles } from "./db/sqlite/files.ts";
@@ -21,7 +21,14 @@ import { office } from "./modules/office/index.ts";
  * (server/core/module.ts says what one is), add it to this list, and give its status a line in shared/api.ts.
  * The module's routes serve the page and its tools serve MCP clients; both are told who is asking.
  */
-const config = readConfig();
+const config = (() => {
+  try {
+    return readConfig();
+  } catch (error) {
+    console.error(`Workspace server did not start: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+})();
 if (config.database !== "sqlite") {
   console.error(`Workspace server did not start: WORKSPACE_DATABASE=${config.database} is not available. Only "sqlite" is built; PostgreSQL is planned.`);
   process.exit(1);
@@ -52,7 +59,15 @@ const app = fastify();
 await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
 const context = createContext(config, app, identity);
 const running: { name: string; module: RunningModule }[] = [];
-for (const module of modules) running.push({ name: module.name, module: await module.start(context) });
+for (const module of modules) {
+  try {
+    running.push({ name: module.name, module: await module.start(context) });
+  } catch (error) {
+    if (!(error instanceof SettingError)) throw error;
+    console.error(`Workspace server did not start: ${error.message}`);
+    process.exit(1);
+  }
+}
 
 async function status() {
   const report: ServerStatus = { ok: true, modules: {} };

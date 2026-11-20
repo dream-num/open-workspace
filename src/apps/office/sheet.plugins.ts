@@ -27,6 +27,7 @@ import "@univerjs/preset-sheets-advanced/lib/index.css";
 import "@univerjs/sheets-crosshair-highlight/lib/index.css";
 import "@univerjs/sheets-crosshair-highlight/facade";
 import "@univerjs/watermark/facade";
+import { license } from "./license";
 
 // Every Sheets capability Univer 1.5.2 ships that runs without a server. The order follows the Univer
 // `all-unit` example: the open-source features first, then the Pro preset, then comments.
@@ -44,7 +45,7 @@ export const sheetPresets = (container: HTMLElement) => [
   UniverSheetsSortPreset(),
   UniverSheetsTablePreset(),
   UniverSheetsAdvancedPreset({
-    license: import.meta.env.VITE_UNIVER_LICENSE, universerEndpoint: window.location.origin,
+    license, universerEndpoint: window.location.origin,
     // An imported file gets at least the grid of a new Google spreadsheet, however small its data is.
     exchangeClientOptions: { minSheetRowCount: 1000, minSheetColumnCount: 26 },
   }),

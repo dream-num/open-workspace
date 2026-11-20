@@ -16,6 +16,27 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 | MCP | One endpoint; tools to organize files, to make documents, and to read and change sheets and documents through a headless Univer |
 | Safe saving | A save names the revision it was made from and is refused when the file has moved on |
 
+## What several agents can take today
+
+The parts of the repository are documents so far. The code is still one package in `src/`, `server/` and `shared/`, so two packages that each add a module meet in the same few files, the ones [AGENTS.md](../AGENTS.md#several-agents-at-once) lists as shared. Dividing the work safely needs the following first. Each is done by one hand, because it moves or defines what everybody else builds on.
+
+| First | Why the others wait for it |
+| --- | --- |
+| T3 and T4 | `pnpm verify` is the judge between agents, and it has to be one that can be trusted. One test waits around T4 today |
+| The first green run of CI on the shared repository | The workflow exists and has never run on this branch |
+| W1 | Until the folders are packages, a part is a document and not a place a change can be kept inside. With it, the 19 tests that share one file of 890 lines are divided by part, so that a package adds a file instead of editing one |
+| W2 and W3 | Until capabilities register themselves and modules have manifests, adding a module means editing `server/main.ts`, `shared/api.ts` and `src/apps/index.ts`. After them, one module done end to end is the pattern the others copy |
+
+What does not wait, because it stays inside one place:
+
+| Package | Touches |
+| --- | --- |
+| D1.2 to D1.4 | The database layer, and `server/main.ts` where the database is chosen |
+| M1.0, the verification for Chat | Nothing in the repository: it is a report |
+| U1 | Stylesheets and one theme file |
+| T1 | The office module's tools |
+| The reference screens of [ui/references.md](ui/references.md) | Nothing: screenshots are not committed |
+
 ## Phase P0: the platform under the default suite
 
 In order. Each package keeps `pnpm verify` green and the product usable.

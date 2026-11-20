@@ -1,4 +1,4 @@
-// Fails the build when the script every visit starts with grows past its budget (docs/architecture.md, 5.3).
+// Fails the build when the script every visit starts with grows past its budget (docs/ui/README.md, "Size budget").
 // Editors and other heavy parts load on demand; this catches one of them being imported by the first page,
 // which is easy to do by accident from an app manifest.
 import { existsSync, readFileSync } from "node:fs";

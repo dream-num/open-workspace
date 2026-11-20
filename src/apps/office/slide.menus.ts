@@ -17,7 +17,7 @@ import {
 import { SlidePageLayoutTypeEnum, type PageEdge, type SlideSession, type TextFormat } from "./slide";
 
 // The menu structure, order and shortcuts follow Google Slides as captured on 2026-11-19.
-// docs/menus/slides.md records the decision for every entry.
+// docs/ui/menus/slides.md records the decision for every entry.
 // Commands of feature plugins are referenced by ID: several packages do not export them.
 
 type Context = EditorContext<SlideSession>;

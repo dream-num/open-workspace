@@ -1,0 +1,48 @@
+# Documentation
+
+Every document of the project, what it answers, and the rules for keeping them. Start here.
+
+## Which document answers what
+
+| Question | Document | Authority |
+| --- | --- | --- |
+| What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
+| How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
+| What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
+| Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
+| How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
+| How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
+| What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |
+| What does the default client look like and why | [ui/](ui/README.md) | Behavior of the default suite and the measures taken from Google's products |
+| How do I work in this repository | [AGENTS.md](../AGENTS.md) | Rules for people and agents. `CLAUDE.md` points to it |
+| How do I run it | [README.md](../README.md) | Set-up, commands, settings |
+
+Decisions so far:
+
+| Record | Choice |
+| --- | --- |
+| [0001](decisions/0001-stack.md) | TypeScript on Node, Fastify, SQLite first, Rust only as an engine |
+| [0002](decisions/0002-document-tools.md) | Programs change documents through named inputs; no client code runs on the server |
+| [0003](decisions/0003-requirements-baseline.md) | The requirements govern; connectors first; `WORKSPACE_` prefix; English documentation; staged migration |
+
+## Rules
+
+1. **English.** Every document is in English. The requirements are the one exception: they stay in the language they were written in, so their wording is not ours to change.
+2. **One fact, one place.** A fact is written in the document that owns it and linked from the others. The table above says who owns what. A guide does not restate the architecture; the architecture does not restate a guide's steps.
+3. **Target and today are told apart.** The architecture describes the target and marks what exists under "Today". Guides describe only what runs. Nothing describes a plan as if it were built.
+4. **Requirements are quoted by id.** A section, a work package or a test that implements a requirement names it.
+5. **Documents change with the code.** A change that makes a document wrong fixes the document in the same commit. A new module or app updates the guide that lists them; a structural change updates the architecture's "Today" and its coverage table.
+6. **Decisions are records.** Add `decisions/NNNN-short-name.md` with context, decision and consequences. Do not rewrite an old record: write a new one and mark the old one superseded in its status line.
+7. **Links are checked.** `pnpm check` verifies that relative links in every document resolve.
+8. **Measures come from the product measured.** A number in [ui/](ui/README.md) was read from the Google product it names. One that was not measured says so.
+
+## Where a new document goes
+
+| It is | It goes to |
+| --- | --- |
+| A requirement | Not here: the requirements are changed by their owner, and the new version replaces the file |
+| A structure, a contract, a boundary | A section of [architecture.md](architecture.md) |
+| A how-to for something that runs | `guides/` |
+| A reference for the default client | `ui/` |
+| A choice between alternatives | `decisions/` |
+| A plan or a status | [roadmap.md](roadmap.md) |

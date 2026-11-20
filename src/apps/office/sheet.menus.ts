@@ -23,7 +23,7 @@ import {
 import type { SheetSession } from "./sheet";
 
 // The menu structure, order and shortcuts follow Google Sheets as captured on 2026-11-19.
-// docs/menus/sheets.md records the decision for every entry.
+// docs/ui/menus/sheets.md records the decision for every entry.
 // Commands of feature plugins are referenced by ID: several packages do not export them.
 
 type Context = EditorContext<SheetSession>;

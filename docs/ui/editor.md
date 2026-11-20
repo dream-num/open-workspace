@@ -1,0 +1,80 @@
+# The editor shell, compared with Google's
+
+The seven editors share one shell, [Editor.tsx](../../src/platform/editor/Editor.tsx), styled in [ui.css](../../src/platform/ui/ui.css). It follows the shell of Google's editors, which is the same in Docs, Sheets and Slides. Sizes were read from Google Slides on 2026-11-19 in a window 2152px wide. The content of the menus is compared in [menus/](menus/).
+
+## Title bar
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Whole | Title and menus take two rows, 60px together, on `#f8fafd`. Below is the toolbar, a 40px capsule (16px left and right, radius 28px, `#f0f4f9`) | The same. The toolbar is at y=66; Google's is at 65 |
+| Product icon | A 48px round link at (8, 7) with a 36px icon, leading to the product's home page | The same. The icon is this application's own mark for the product |
+| File name | At x=54, y=10; 24px high, 18px type, as wide as its text | The same. A hidden copy in the same type sets the field's width |
+| Icons after the name | Star, move and cloud state, 28px each, 4px apart | The same. Move opens the move dialog. The cloud shows that the file is saved; while saving, "Saving…" appears next to it, and after a failure it becomes a retry button |
+| Menu bar | At x=54, y=34; buttons 24px high, padding 2px 7px, 14px type | The same |
+| Right side | Version history and comments as 42px round buttons; Slides adds a Slideshow capsule; Share is a split capsule, 40px high, `#c2e7ff`; the account picture is last | Version history is disabled until the server keeps versions. The comments button runs the product's View › Comments and is absent where the product has no comments. Share opens a small menu: "Share with others" is disabled, "Copy link" works. The account picture and its menu are last. Meet and Gemini do not appear |
+
+## Menus
+
+| Item | Google | This application |
+| --- | --- | --- |
+| Entry | 32px high; an 18px icon at x=13; text from x=38 in 14px type | The same |
+| Icons | Most first-level entries have one; a submenu is marked by a small solid triangle | Icons are assigned by entry id in [menuIcons.ts](../../src/platform/ui/menuIcons.ts), so a product's menu definition needs no change. They are Material Symbols; submenus have the same triangle |
+| Panel | White, radius 0 4px 4px 4px, shadow `0 2px 6px 2px rgba(0,0,0,.15)` | The same, at least 280px wide |
+
+## Toolbar
+
+On 2026-11-19, in a window 2152px wide, the sizes and the order of the toolbar were read from the DOM of one editable file each in Google Docs, Sheets and Slides. The component is [Toolbar.tsx](../../src/platform/ui/Toolbar.tsx); each product's entries are in its `.menus.ts` file.
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Button | A 30×30 box every 32px, radius 4px, 20px icon | The same; icons are Material Symbols at 20px |
+| Separator | 1×20, `#c4c7c5`, 3px on each side; two buttons across a separator are 9px apart | The same |
+| Dropdown | Google Sans 14px/500, `rgb(31 31 31 / 70%)`. Text starts at +11px in a fixed width (80px for style, 55px for font) and is cut off when too long. The triangle follows the text after 5px. Whole control: style 122px, font 97px, zoom 75px | The same; zoom is 76px |
+| Font size | Minus 24×24, field 34×24, plus 24×24, 3px apart, 88px in all | The same. A typed number takes effect on Enter |
+| Space beside an arrow | A dropdown arrow never touches the edge: 13px to the right edge in toolbar dropdowns, about 6px in buttons with an icon and a triangle, 12px in the editing mode | The same. Every control with an arrow in the application was measured by this rule: the language dropdown in Settings draws its own arrow 12px from the edge; "Owned by anyone" on the home page has 8px; the editing mode has 12px |
+| Buttons with a menu | Color, border, function and "123" more formats: 32px, no triangle. Align, wrap and rotate: icon and triangle, 39px. Lists and merge cells are split buttons: 30px plus a 12px triangle | The same |
+| Pressed button | `#d3e3fd` | The same |
+| Open list | White, radius 4px, entries 32px high | The same; it uses the measures of the menus |
+| Ends | On the left, a 100×38 "Menus" search box (Alt+/) that lists matching menu entries as you type. On the right, Docs has the editing mode ("Editing"), and all three have the arrow that hides the menus (Ctrl+Shift+F) | The same. The search box lists up to 8 matching entries with the menu each is in; Enter runs one; an unavailable entry is disabled. In the editing mode only Editing can be chosen; Suggesting and Viewing are disabled (the SDK has no suggesting mode, and the read-only view is not connected). Hiding the menus hides title and menu bar and leaves the toolbar |
+| Order | Zoom is in the first group with no separator before it. In Docs, align through clear formatting is one group. In Slides, Background, Theme and Transition are each set apart by separators | The same |
+
+Entries by product:
+
+| Product | Google's toolbar | This application |
+| --- | --- | --- |
+| Docs | Undo, redo, print, spell check, paint format, zoom ｜ style ｜ font ｜ size ｜ bold, italic, underline, text color, highlight color ｜ link, comment, image ｜ align, line spacing, checklist, bullets, numbering, decrease indent, increase indent, clear formatting ｜ input tools | The same, without spell check and input tools (the SDK has neither). Strikethrough is only in Format › Text |
+| Sheets | Undo, redo, print, paint format, zoom ｜ currency, percent, fewer decimals, more decimals, 123 ｜ font ｜ size ｜ bold, italic, strikethrough, text color ｜ fill color, borders, merge ｜ horizontal align, vertical align, wrap, rotate ｜ link, comment, chart, filter, filter views, functions | The same, without filter views. Underline is only in Format › Text |
+| Slides | New slide ｜ undo, redo, print, paint format, zoom in, zoom ｜ select, text box, shape, line ｜ comment ｜ Background ｜ Layout ｜ Theme ｜ Transition | Tools show icons only; the last three are text. Select, line and Layout are absent (the SDK has no command for them). Text formatting (font, size, bold and so on) is always shown; Google shows it only while a text box is selected |
+
+### Components
+
+The toolbar and the menu bar are built from the unstyled components of [Base UI](https://base-ui.com) (`@base-ui/react` 1.9.0): select lists, menus and submenus, the color panel, the size field. Base UI positions them and handles keyboard and focus; the styles are the measures above. When a layer closes, focus returns to the editor, so typing continues after choosing a color, a style or a menu entry. Moving left and right in the menu bar keeps focus in the menu bar.
+
+The popover menus of Drive, of the home pages and of the title bar, and the dialogs, use Base UI as well: popovers and dialogs in [src/platform/overlays](../../src/platform/overlays), Drive's menus in [menus.tsx](../../src/apps/drive/menus.tsx). Putting Base UI into the first script would break its size budget (measured, compressed: Popover 40 KB, with Menu 63 KB, with Dialog 66 KB). Each of the two is therefore a chunk of its own that starts downloading together with the first page. Until it arrives the button shows as usual, and a press opens the layer as soon as the code is there. The first script stays near 92 KB.
+
+While a menu of the menu bar is open, the editor area is `inert`. The reason was measured: in the first second or two after a file opens, the SDK's editor takes focus for its own input field when it becomes ready, about 100 ms after a submenu opens, and the submenu closes. An inert element cannot take focus; it is restored when the menu closes.
+
+### Icons
+
+Interface icons are [Material Symbols](https://fonts.google.com/icons) (Outlined, weight 400, Apache-2.0), the family Google's editors use. A map in [scripts/icons.mjs](../../scripts/icons.mjs) says which symbol draws each icon name the code uses; `node scripts/icons.mjs` reads the paths from `@material-symbols/svg-400` and writes [src/platform/ui/icons](../../src/platform/ui/icons), one module per icon, so a page carries only the icons it draws. [symbol.tsx](../../src/platform/ui/symbol.tsx) wraps a path as a component that takes the properties the earlier lucide icons took.
+
+The glyphs inside the seven product icons are not Material Symbols. They are this application's own marks: five are lucide line drawings, and Smart Docs and Whiteboard are drawn for it on lucide's grid ([glyphs.ts](../../src/apps/office/glyphs.ts)). Which symbol stands for which Google button was chosen by name; the icons were not compared with Google's pixel by pixel.
+
+### Format at the cursor
+
+All three toolbars show the format of the selection. Docs' Facade has no reader for the format at the cursor, so [doc.ts](../../src/apps/office/doc.ts) asks the SDK's selection service and reads the style of the text the selection covers with `getStyleInTextRange`; the paragraph style is the named style of the paragraph the cursor is in. A heading shows the size its text was given. The bold that comes with a heading style does not count as bold being pressed, as in Google.
+
+Still different from Google:
+
+- The triangles of bullets and numbering list the SDK's six presets in words; Google shows pictures. The checklist has one preset and no triangle.
+- The editing mode button is narrower than Google's 161px, and Suggesting and Viewing cannot be used.
+
+## Where the snapshot download went
+
+A "Download snapshot" button used to sit where Google has Share. The Univer snapshot is now under **File › Download › Univer snapshot (.univer.json)**, and "Download" on an editor's file in Drive gives the same format.
+
+## Not there yet
+
+- The Share dialog and the version history panel wait for the server.
+- The toolbar's remaining differences are listed in its section above.
+- Base and Board keep the SDK's own toolbars; below the title bar they do not follow Google's layout.

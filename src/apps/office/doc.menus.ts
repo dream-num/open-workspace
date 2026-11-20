@@ -27,7 +27,7 @@ import {
 } from "./shared";
 
 // The menu structure, order and shortcuts follow Google Docs as captured on 2026-11-19.
-// docs/menus/docs.md records the decision for every entry.
+// docs/ui/menus/docs.md records the decision for every entry.
 // Commands of feature plugins are referenced by ID: several packages do not export them.
 
 type Context = EditorContext<DocSession>;

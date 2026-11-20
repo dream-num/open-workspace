@@ -1,0 +1,78 @@
+# Accounts and signing in
+
+How identity works in the code today, and how to set it up. The target, with organizations, memberships and authorization per resource, is section 8 of [architecture.md](../architecture.md).
+
+## Two ways to run
+
+| `WORKSPACE_AUTH` | Meaning |
+| --- | --- |
+| `local` (the default) | A workspace of one's own. There are no accounts; every request is the same local person and may do everything |
+| `oidc` | Accounts. People sign in with an OpenID Connect provider, and each has their own files |
+
+Every way into the server asks `identify` in [server/core/identity.ts](../../server/core/identity.ts): the HTTP routes, the Univer SDK's endpoints including WebSocket upgrades, and the MCP endpoint. It turns a request into a `Principal` ([shared/api.ts](../../shared/api.ts)): a user, whether it is a person or an agent, and scopes (`read`, `write`). Modules see only the principal and never how someone signed in.
+
+Any other value of `WORKSPACE_AUTH`, or settings that do not add up, stop the server at start with the reason. A server never runs open when it was meant to ask for a sign-in.
+
+## Setting up accounts
+
+Accounts are the [identity module](../../server/modules/identity/index.ts). The protocol and the checks on the ID token are done by `openid-client`, which is certified for OpenID Connect. Put the settings into `.env.local`, which is not committed.
+
+| Setting | Meaning |
+| --- | --- |
+| `WORKSPACE_URL` | The address people open the workspace at, such as `https://workspace.example.com`; `http://localhost:5173` in development. Signing in comes back to it, and a session counts only for pages at this address |
+| `WORKSPACE_OIDC_ISSUER` | The provider's address. It must be https; plain http is accepted only for a provider on the same machine |
+| `WORKSPACE_OIDC_CLIENT_ID`, `WORKSPACE_OIDC_CLIENT_SECRET` | What the provider issued for this workspace. The secret stays on the server. A public client leaves it out |
+| `WORKSPACE_OIDC_NAME` | The name on the sign-in button. `Single sign-on` when left out |
+| `WORKSPACE_OIDC_DOMAINS` | Optional, comma-separated email domains. With it, only people with a verified address at one of them are admitted. Set it with a provider anyone can register at, such as Google, or anyone can sign in |
+
+Register `<origin of WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` with the provider as the redirect address. The server prints it when it starts.
+
+To try it without a provider, run the stand-in the tests use, `PORT=3011 node tests/support/oidc-provider.mjs`, and set the issuer to `http://127.0.0.1:3011`, the client id to `workspace` and the secret to `only-for-tests`.
+
+## What happens when someone signs in
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant W as Workspace server
+    participant P as Provider
+    B->>W: GET /workspace-api/session
+    W-->>B: nobody, and the ways to sign in
+    B->>W: GET /workspace-api/sign-in/oidc?return=#/…
+    W-->>B: remembers the attempt, redirects to the provider (state, nonce, PKCE)
+    B->>P: signs in
+    P-->>B: redirects back with a code and the state
+    B->>W: GET …/callback
+    W->>P: exchanges code and PKCE verifier for an ID token; checks signature, issuer, audience, nonce
+    W-->>B: starts the session (cookie), redirects to the address asked for
+```
+
+The rules the server holds to:
+
+- **A session** is a random token in an `HttpOnly`, `SameSite=Lax` cookie. The database keeps its SHA-256. It lasts 30 days. Over https the cookie is `Secure` and carries the `__Host-` prefix.
+- **Only the workspace's own page counts.** A request that names an `Origin` other than that of `WORKSPACE_URL` is treated as nobody. Since every entry asks `identify`, this holds for routes, the Univer endpoints and MCP alike.
+- **A person** is known by the pair their provider gives: issuer and subject. Name, address and picture are taken from the provider at every sign-in.
+- **The first person to sign in takes over the local workspace.** Their account gets the local user's id, so the files the workspace held before it had accounts are theirs. After that everyone has their own files and sees nobody else's.
+- **An attempt is used once.** It is kept on the server, tied by a cookie to the browser that started it, and forgotten after ten minutes. The `return` address must be inside the page (`#/…`), so signing in cannot be made to end on another site.
+- **When signing in does not end in a session**, the browser comes back with `?sign-in-error=`: `denied` (the person cancelled at the provider), `not-allowed` (outside the admitted domains), `failed` (anything else; the reason is in the server's log).
+- **Signing out** ends the workspace's own session. It does not sign the person out of the provider.
+- **MCP is closed with accounts.** A program has no way yet to say whom it acts for. A workspace of one's own is not affected.
+
+On the page, [workspace.tsx](../../src/platform/workspace.tsx) asks for the session before it lists any file. Someone unknown gets the sign-in page ([SignIn.tsx](../../src/platform/SignIn.tsx)) with one button per way the server reports, and returns to the address they asked for. Every header ends in the account picture and its menu ([AccountMenu.tsx](../../src/platform/AccountMenu.tsx)). When a session ends while the page is open, the next request is answered 401 and the page goes back to signing in.
+
+## Other ways of signing in
+
+A way of signing in implements `SignInProvider` in [provider.ts](../../server/modules/identity/provider.ts): `begin` gives the address to send the browser to, `complete` checks what comes back and says who it is. Keeping the attempt, admitting the person and starting the session are the module's and are not written again.
+
+| Way | State | Note |
+| --- | --- | --- |
+| OpenID Connect | Built | Covers Google, Microsoft Entra, Okta, Keycloak, Auth0 and most company directories |
+| OAuth 2.0 without OpenID Connect, such as GitHub | Not built | Each provider needs its own call for the profile |
+| SAML 2.0 | Not built, and not planned inside the application | Put an identity broker (Keycloak, Authentik, Zitadel) in front and speak OpenID Connect to it |
+| Passwords, email codes | Not built | Means keeping credentials ourselves |
+
+Signing in and giving programs access are different things. People sign in with the ways above. Programs will get tokens from the workspace acting as an OAuth authorization server, which MCP requires of a server reached over HTTP; that is work package W9 in the [roadmap](../roadmap.md).
+
+## What is not there
+
+Organizations, memberships, invitations, guests and groups; roles on resources and sharing; managing members or disabling an account; signing out at the provider. These are requirements ID-01 to ID-07 and AUTH-01 to AUTH-13, and work packages W4 and W5.

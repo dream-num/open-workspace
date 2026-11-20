@@ -1,96 +1,104 @@
-# 仓库指南
+# Repository guide
 
-给在这个仓库里工作的人和 AI agent。每次开工先读这一篇，再读要改的那一块的文档。`CLAUDE.md` 只是指向这里。
+For the people and the AI agents who work in this repository. Read this first, then the document for the part you are about to change. `CLAUDE.md` only points here.
 
-## 目标
+## What is being built
 
-做一套完整的、可自部署的 Google Workspace 式办公套件：Drive 和基于 Univer SDK 的编辑器已经有了，之后是视频编辑、图片裁剪、会议、聊天、邮件。界面和交互对齐 Google 的对应产品。每个应用都要能被 AI 助手通过 MCP 使用。
+Open Workspace: a workspace platform that modules plug into, self-hostable. The first set of modules is Drive, the Office editors built on the Univer SDK, and access for AI agents through MCP. [docs/requirements.zh-CN.md](docs/requirements.zh-CN.md) says what it must do, [docs/architecture.md](docs/architecture.md) how it is built and where the code stands, and [docs/README.md](docs/README.md) lists every document.
 
-## 结构
+The code is on its way to that architecture. Until a work package moves a part, the layout below is the one to follow.
 
-| 区域 | 目录 | 可以引用 | 说明 |
+## Layout
+
+| Area | Folder | May import | Holds |
 | --- | --- | --- | --- |
-| 接口定义 | `shared/` | 无 | 页面和服务端之间的路由与类型，只有类型和常量 |
-| 平台 | `src/platform/` | `shared/` | 文件模型、存储、路由、外壳、编辑器外壳、界面组件 |
-| 应用 | `src/apps/<应用>/` | 平台 | 一份清单加自己的页面和编辑器。应用之间不互相引用 |
-| 应用清单 | `src/apps/index.ts` | 应用、平台 | 唯一列出全部应用的地方 |
-| 服务端核心 | `server/core/` | `shared/` | 配置、身份、模块约定、MCP 端点 |
-| 服务端模块 | `server/modules/<模块>` | 核心 | 自己的路由、工具、状态。模块之间不互相引用 |
-| 服务端入口 | `server/main.ts` | 模块、核心 | 唯一列出全部模块的地方 |
+| Shared contracts | `shared/` | nothing | Routes and types between page and server, and the file catalog's rules. Types, constants and pure functions only |
+| Platform | `src/platform/` | `shared/` | File model, storage, routing, shell, editor shell, interface components |
+| App | `src/apps/<app>/` | the platform | A manifest plus the app's own pages and editors. Apps never import each other |
+| App list | `src/apps/index.ts` | apps, the platform | The one place that names every app |
+| Server core | `server/core/` | `shared/` | Settings, identity, the module contract, the MCP endpoint, ports between modules |
+| Server module | `server/modules/<module>` | the core | Its routes, tools and state. Modules never import each other |
+| Database layer | `server/db/` | the core, modules' repository interfaces | All SQL and the migrations |
+| Server entry | `server/main.ts` | everything on the server | The one place that names every module |
 
-依赖方向由 `scripts/boundaries.mjs` 检查。两个应用都要用的东西放进平台，两个模块都要用的放进核心，不要绕过检查。
+`scripts/boundaries.mjs` checks these directions. What two apps both need goes into the platform; what two modules both need goes into the core. Do not work around the check.
 
-详细说明：[结构](docs/architecture.md)、[怎么加应用和模块](docs/extending.md)、[账号与 MCP](docs/identity-and-mcp.md)、[技术栈决定](docs/decisions/0001-stack.md)、[文档工具的决定](docs/decisions/0002-document-tools.md)、[工作包](docs/roadmap.md)。界面对照表在 [drive.md](docs/drive.md)、[home.md](docs/home.md)、[editor.md](docs/editor.md)，菜单对照在 `docs/menus/`。
+Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](docs/guides/accounts.md), [MCP](docs/guides/mcp.md). The default client's reference is in [docs/ui/](docs/ui/README.md).
 
-## 命令
+## Commands
 
-| 命令 | 作用 | 什么时候跑 |
+| Command | Does | Run it |
 | --- | --- | --- |
-| `pnpm dev` | 页面和工作区服务一起启动 | 开发时 |
-| `pnpm check` | 页面与服务端的类型检查、依赖方向、文档链接 | 每次改完，几秒钟 |
-| `pnpm build` | 生产构建，结束时检查首页脚本体积（预算 100 KB gzip） | 改了页面代码 |
-| `pnpm test:e2e` | 端到端测试，用生产构建和本机 Chrome | 交付前 |
-| `pnpm verify` | 以上三项依次执行 | 交付前，必须通过 |
+| `pnpm dev` | Starts the workspace server and the page together | While developing |
+| `pnpm check` | Type-checks page and server, checks import directions and document links | After every change; it takes seconds |
+| `pnpm build` | Production build; ends by checking the size of the first script (budget 100 KB gzip) | After changing page code |
+| `pnpm test:e2e` | End-to-end tests on the production build with the installed Chrome | Before handing over |
+| `pnpm verify` | The three above, in order | Before handing over; it must pass |
 
-`pnpm server` 是 pnpm 自带的命令，不会运行脚本。单独启动服务用 `pnpm serve`。
+`pnpm server` is a command of pnpm itself and runs no script. `pnpm serve` starts the server alone.
 
-## 完成的标准
+## Done means
 
-一件事算做完，要同时满足：
+A piece of work is done when all of these hold:
 
-1. `pnpm verify` 通过。跑不了的部分（比如没有 Chrome）在交接说明里写明，不要写成通过。
-2. 用户看得见的新行为有端到端测试；服务端的新路由和新工具有测试。
-3. 界面改动对照过 Google 的实际产品：尺寸、颜色、间距用实测值，写进对应的对照表。SDK 做不到的置灰并写明原因，不要做一个假的。
-4. 相关文档已更新：加了应用或模块改 [extending.md](docs/extending.md) 涉及的清单，改了结构改 [architecture.md](docs/architecture.md)，做了有取舍的决定在 `docs/decisions/` 加一篇。
-5. 交接说明写清楚了（见下）。
+1. `pnpm verify` passes. What could not be run (no Chrome, for example) is named in the handover, not reported as passing.
+2. New behavior a person can see has an end-to-end test. A new server route or tool has a test.
+3. A change to the default client was compared with the Google product it follows: sizes, colors and spacing are measured values, recorded in [docs/ui/](docs/ui/README.md). What the SDK cannot do is shown disabled with the reason, never faked.
+4. The documents are right again, by the rules in [docs/README.md](docs/README.md): the guide that lists apps, modules or tools, the "Today" paragraph and coverage table of the architecture, a decision record for a choice that had alternatives.
+5. The work names the requirement ids it implements, and the acceptance scenarios of its work package pass as tests.
+6. The handover is written (see below).
 
-## 规范
+## Rules
 
-- **只用 TypeScript。** 页面、服务端、脚本都是。需要原生性能时按 [技术栈决定](docs/decisions/0001-stack.md) 的做法接入，不要另起一种语言的服务。
-- **服务端代码由 Node 直接运行**（`--experimental-strip-types`）：不用 `enum`、参数属性、命名空间，类型导入写 `import type`，相对路径带 `.ts`。
-- **首页只带清单。** 应用清单随首页加载，重的东西（编辑器、SDK、大的库）用 `import()`。体积检查会拦住。
-- **Univer SDK**：所有 `@univerjs/*`、`@univerjs-pro/*`、`@univer-cli/*` 锁在同一个精确版本。用法以安装包的类型声明和 [dream-num/skills](https://github.com/dream-num/skills) 为准，不要凭印象写 API。SDK 只在 `src/apps/office` 和服务端的相关模块里出现。
-- **服务端的每个入口都先问是谁。** 路由用 `allow("read")` 或 `allow("write")`，工具声明 `scope`。不要写绕过身份的路由。
-- **模块的能力同时给页面和 MCP。** 页面走路由，程序走工具，两者调用同一份实现。
-- **文字**：界面文字用英文原文作键，中文加在 `src/platform/i18n/zh-CN.ts`。代码注释用英文，说明为什么这样做。文档用中文。
-- **图标**用 Material Symbols：先加到 `scripts/icons.mjs` 的表里再运行它。不要临摹 Google 的商标图形。
-- **依赖**：加依赖要有理由，写在提交说明里。能用平台已有的就不加。
-- **授权**：许可证内容只在 `.env.local` 里，不提交、不打印、不写进文档和日志。
+- **TypeScript only.** Page, server and scripts. Where native speed is needed, follow [decision 0001](docs/decisions/0001-stack.md); do not start a service in another language.
+- **Node runs the server code as it is** (`--experimental-strip-types`): no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`.
+- **The first script carries manifests only.** Heavy things (editors, the SDK, large libraries) load with `import()`. The size check stops what breaks this.
+- **Univer SDK.** All `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages are pinned to one exact version. Use the installed type declarations and [dream-num/skills](https://github.com/dream-num/skills) for the API; do not write it from memory. The SDK appears only in `src/apps/office` and in the server modules that need it.
+- **Every way into the server asks who is calling.** Routes use `allow("read")` or `allow("write")`; tools declare a `scope`. Do not write a route around identity.
+- **A module serves the page and programs from one implementation.** The page calls routes, programs call tools, both run the same code under the same rules.
+- **A module owns its data.** It declares a repository interface; SQL lives in `server/db`. Another module reaches the data through a port in the core, never through the database.
+- **The server runs no code a client sends** ([decision 0002](docs/decisions/0002-document-tools.md)).
+- **Texts.** Interface texts are English keys; Chinese goes into `src/platform/i18n/zh-CN.ts`. Code comments are English and say why. Documents are English.
+- **Icons** are Material Symbols: add the name to the map in `scripts/icons.mjs` and run it. Do not redraw Google's trademarks.
+- **Dependencies** need a reason, given in the commit message. Use what the platform has before adding.
+- **Settings** are read in `server/core/config.ts` and nowhere else, and start with `WORKSPACE_`.
+- **Secrets.** License keys and client secrets live in `.env.local` only: never committed, printed, logged or written into a document.
 
-## 多个 agent 同时工作
+## Several agents at once
 
-工作按 [roadmap.md](docs/roadmap.md) 里的工作包分。一个工作包有归属目录、依赖、契约和验收条件。
+Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A package has an area, dependencies, contracts and acceptance scenarios.
 
-- **一个工作包一个分支和一个工作树**，分支名 `wp/<编号>-<简称>`。不要两个 agent 在同一个工作树里改。
-- **只改自己归属的目录。** 结构检查保证了应用之间、模块之间互不依赖，所以不同工作包可以并行。
-- **契约先行。** 页面和服务端要对接时，先在 `shared/api.ts` 里把路由和类型定下来，单独提交并合并，两边再各自实现。契约只做增量修改；要改已有字段，页面和服务端放在同一个工作包里一起改。
-- **要动平台或核心时**，把那部分拆成一个小的独立提交，说明谁需要它、为什么不能放在应用里。平台和核心的改动影响所有人，合并前要跑完整的 `pnpm verify`。
-- **不要改别人的工作包正在改的文件。** 发现别的区域有问题，写进交接说明或开一个新的工作包。
-- **检查由另一个 agent 做。** 实现的 agent 自己跑 `pnpm verify`；合并前由没参与实现的 agent 对照验收条件再看一遍。
+- **One package, one branch, one working tree**, named `wp/<id>-<short-name>`. Two agents never change the same working tree.
+- **Change only your package's area.** The boundary check keeps apps and modules independent, which is what lets packages run in parallel.
+- **Contracts first.** When page and server must meet, settle the routes and types in `shared/` first, commit and merge that alone, then build both sides. Contracts change by addition; changing an existing field puts page and server into one package.
+- **To touch the platform or the core**, make that part a small commit of its own that says who needs it and why it cannot live in an app or a module. It affects everyone, so run the full `pnpm verify` before merging.
+- **Leave files another package is changing alone.** A problem found elsewhere goes into the handover or becomes a new package.
+- **Someone else checks.** The agent that built it runs `pnpm verify`; before merging, an agent that did not build it reads the result against the acceptance scenarios.
 
-给 agent 派活时用这个模板：
-
-```text
-工作包：<编号和名称，见 docs/roadmap.md>
-归属目录：<只能改这些>
-先读：AGENTS.md、<相关文档>
-契约：<shared/api.ts 里已经定好的部分，或“本包负责定义”>
-验收：<roadmap 里的验收条件>
-不要做：<明确排除的事>
-交付：提交到 wp/<编号>-<简称>，附交接说明
-```
-
-交接说明四段，写事实：
+Brief for handing a package to an agent:
 
 ```text
-做了什么：<改动和它的效果>
-怎么验证的：<跑了哪些命令、结果；哪些没法跑>
-没做什么：<验收条件里没完成的，和原因>
-接手的人要知道：<坑、临时做法、下一步>
+Package: <id and name, from docs/roadmap.md>
+Area: <the only folders to change>
+Read first: AGENTS.md, <the documents that apply>
+Requirements: <ids from docs/requirements.zh-CN.md>
+Contracts: <what is settled in shared/, or "this package defines them">
+Must pass: <acceptance scenarios from the roadmap>
+Do not: <what is excluded>
+Deliver: commits on wp/<id>-<short-name>, with a handover
 ```
 
-## 提交
+A handover has four parts and states facts:
 
-- 提交说明用英文：第一行是祈使句、不超过 72 个字符，正文说明为什么改、对使用的人有什么影响。
-- 一个提交做一件事。结构调整和行为改动分开提交。
-- 提交在本地分支上，推送由仓库的主人决定。
+```text
+Done: <the changes and their effect>
+Verified by: <commands run and their results; what could not be run>
+Not done: <what the acceptance asks for and is missing, and why>
+The next person should know: <traps, temporary arrangements, the next step>
+```
+
+## Commits
+
+- Messages are in English: an imperative first line of at most 72 characters, then why the change was made and what it means for whoever uses the thing.
+- One commit does one thing. Restructuring and a change of behavior are separate commits.
+- Commits stay on the local branch. The owner of the repository decides when to push.

@@ -43,6 +43,7 @@ Still open from before and independent of the list above:
 | --- | --- | --- | --- |
 | T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | planned |
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
+| T3 | Opening a file must not save it. Seen with spreadsheets, the other editors are to be checked: the page saves a spreadsheet once about three seconds after it opens, untouched. Its "last modified" time moves, and with the same file open in two tabs, what is typed in the first is refused as changed somewhere else because the second one opened it. Find what the editor reports as an edit on opening and stop counting it, with a test for both | editor shell, office app | planned |
 
 ## After the platform: Copilot, Sites, Chat and Meet
 

@@ -1,0 +1,67 @@
+# Copilot: the workspace's own assistant
+
+Status: design, written on 2026-11-20. Nothing of it is built.
+
+This places the Copilot of the [supplement](../requirements-copilot-sites.zh-CN.md) on the platform. It answers SUP-01 to SUP-03 and COP-01 to COP-12, and the scenarios SAT-01 to SAT-05. The supplement says what Copilot must do; this says where each part sits, what it relies on and in which order it can be built.
+
+## 1. Three ways an agent meets the workspace
+
+| Way | Who starts it | Reaches the workspace through | State |
+| --- | --- | --- | --- |
+| An outside assistant | A program the person runs elsewhere | The MCP endpoint | Built, for a workspace of one's own ([guides/mcp.md](../guides/mcp.md)) |
+| Copilot | A person, inside the client | The Copilot module, which calls capabilities for them | This design |
+| A flow | A starter | The automation engine ([automation.md](automation.md)) | Design |
+
+All three choose from the capability registry and go through the execution pipeline. None has a tool list of its own (COP-09). Copilot is therefore not the way agents get in; it is one client of the same capabilities, and Sites or any other module can be driven by an outside agent without it (SUP-02, SAT-01).
+
+**Chat is something else.** Workspace Chat is people writing to people. It does not store its messages as agent sessions and does not depend on Copilot or on AG-UI (SUP-01). A bot in a chat, if there is ever one, is an integration of its own.
+
+## 2. Parts
+
+| Package | Holds | Depends on |
+| --- | --- | --- |
+| `copilot-contracts` | `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`, sessions, runs and tasks | Core |
+| `copilot-client` | The global entry and the entries inside applications, collecting context, showing progress | `copilot-contracts`, `client-core` |
+| `copilot-server` | Resolving the profile in effect, building the authorized context, running the agent, recording tasks | `copilot-contracts`, `server-core` |
+| `protocol-ag-ui` | The mapping between Copilot's own run, tool, state and feedback events and AG-UI's | `copilot-contracts` |
+
+An application does not depend on Copilot. It registers a context provider and its capabilities through the public SDK, and Copilot reads what is registered (SUP-03). Core does not know Copilot exists.
+
+## 3. The three contracts
+
+**Context: what the person is looking at.** `ContextEnvelope` is Copilot's own versioned contract with a runtime schema, not a prompt format (COP-02). It names the surface, the resources as `ResourceRef`, the selection and view state, the revision and when it was taken, and references to content instead of the content.
+
+- An application contributes through a `ContextProvider`, a new extension point of the client ([architecture.md, section 13](../architecture.md#13-extensibility)). An application without one still gets the general Copilot, which says that it does not see the application's content (COP-03, SAT-04).
+- **What the page reports is a claim.** Organization, user, resources and available actions in an envelope are checked on the server; who is acting comes from the session, and what they may do is worked out again (COP-02).
+- **Environment first, content on demand** (COP-04). Copilot reads metadata, then asks for content through authorized queries. It never reads every open page, the chats or the whole workspace because it is "global". Policy says which modules, resource types and ranges may reach a model at all.
+- **The active context and a task's target are two things** (COP-05). Moving to another page changes the first. A task that has started keeps its target resource and the revision it read; before it writes, target and revision are checked again, and a conflict is shown, not written over (SAT-02).
+
+**Agent: who does the thinking.** An `AgentProvider` connects an agent runtime, the workspace's own, a company's or a third party's, and declares what it really supports: streaming, tool calls, state updates, cancelling, resuming (COP-08). Adapting a protocol and adapting a model are separate. Where a provider lacks something the client steps down and says so.
+
+**Interaction: how a run is shown.** Copilot defines its own meaning for a run starting and ending, a tool being called, state changing, the person being asked. AG-UI is one adapter for that, optional (COP-11). AG-UI is an open, event-based protocol for connecting agents to the applications people use; it covers the layer between agent and person, as MCP covers agent and tools and A2A agent and agent. It does not define the context schema, the profile, a site's files or a sheet binding, and it is not the business event bus. Business services never import its SDK, so turning the adapter off touches nothing else (SAT-05). The AG-UI version supported is fixed and tested (STD-02).
+
+## 4. The profile: `agent.md`
+
+An `AgentProfile` is a Markdown body, the instructions a person can read and edit, plus structured data: protocol version, scope, version, owner (COP-06). It is kept by the configuration service, not as a file on a server, and can be exported and imported as Markdown.
+
+- Scopes are the configuration service's ([architecture.md, section 12](../architecture.md#12-configuration-environment-and-admin)): the organization's default and its constraints, then the person's own within what the organization leaves open. The client shows the profile in effect and where each part comes from (COP-07, SAT-03).
+- **A profile grants nothing.** It cannot give access to data, open a tool or override a policy.
+- The name is this project's convention. It is not part of AG-UI, and it is not the repository's `AGENTS.md`, which tells coding agents how to work on the code.
+
+## 5. Running
+
+- **As the person, by delegation** (COP-10). The execution context names Copilot as the application, the person it acts for and the task. Every call goes through the pipeline and is checked with the person's permission at that moment, again on retry and on resume. An agent gets no account of its own; an organization's background automation uses a service principal and never inherits a conversation's identity.
+- **Across modules.** The page a task starts from gives context and does not fence the task: from a sheet, Copilot can call Sites if Sites is installed, enabled and allowed. A missing or unconfigured module is an explained result; Copilot does not install or switch on anything (COP-09).
+- **Sessions, runs, background tasks and what they produce are four things** (COP-12). A client that disconnects has not cancelled a task and has not finished it. States are running, waiting for input, failed and done; cancelling, reconnecting and resuming are offered as far as the provider supports them. A task record keeps its target, its context references, the profile version used and references to what it produced, under the retention policy. It does not keep whole documents or model inputs by default.
+- Progress events of a run are not business events. Only events with a business meaning enter the automation bus.
+
+## 6. Today, and what it needs
+
+Nothing of Copilot exists. An outside assistant can already use fifteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: the execution context with an application and a person acted for (W2), module manifests (W3), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and a `ModelProvider`.
+
+| Step | Delivers | Passes |
+| --- | --- | --- |
+| C1, after W5, W6 and W9 | The module with its contracts; one agent provider; the context protocol with a provider for sheets; profiles for the organization and the person; the AG-UI adapter | SAT-01 to SAT-05 |
+| Later | Providers for more applications and more agent runtimes | |
+
+Open: which agent runtime is the first provider, and which AG-UI version is the target.

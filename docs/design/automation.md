@@ -108,6 +108,7 @@ What exists, and what the workspace does with it.
 | An assistant or a program calling the workspace | Model Context Protocol (MCP), now at the Agentic AI Foundation under the Linux Foundation. The specification is revised by date | The main way in: one endpoint, tools from the capability registry ([guides/mcp.md](../guides/mcp.md)). The protocol revision supported is stated and tested (STD-02) |
 | Authorizing such a caller | OAuth 2.1, as the MCP specification profiles it | Work package W9 |
 | One agent handing work to another | Agent2Agent (A2A), 1.0 since 2026, at the same foundation | Not in P0. Candidates for P1: publishing a flow as an agent others can call, and calling an outside agent as a step |
+| Showing an agent's run to a person: messages, tool calls, state, questions back | AG-UI, an open event-based protocol | An optional adapter of Copilot ([copilot.md](copilot.md)). Flows do not use it |
 | Telling a coding agent how to work in a repository | `AGENTS.md` | In use: [AGENTS.md](../../AGENTS.md) |
 | Teaching an assistant a kind of work | Skills: a folder with a `SKILL.md` | Univer's own skills teach Facade code, which the server does not run today and which Workspace Script gives a place to run. A skill for the workspace's tools comes with W9 |
 | Describing the HTTP interface | OpenAPI | In use: `GET /workspace-api/openapi.json` |

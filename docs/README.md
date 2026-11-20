@@ -6,9 +6,9 @@ Every document of the project, what it answers, and the rules for keeping them. 
 
 | Question | Document | Authority |
 | --- | --- | --- |
-| What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
+| What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md), and its supplement on Copilot and Sites, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
-| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md) |
+| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md) |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |

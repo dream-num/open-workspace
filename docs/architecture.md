@@ -2,9 +2,9 @@
 
 Status: accepted as the target, 2026-11-20. The code does not match all of it yet; every section says where the code stands today, and [section 20](#20-migration) gives the order in which it gets there.
 
-Open Workspace is a workspace platform that modules plug into. The first set of modules is a file manager (Drive), the Office editors built on Univer, and access for AI agents. Mail, chat, contacts, calendar and meetings are modules of the same kind and are not needed for the first set to work.
+Open Workspace is a workspace platform that modules plug into. The first set of modules is a file manager (Drive), the Office editors built on Univer, and access for AI agents. Mail, chat, contacts, calendar and meetings are modules of the same kind and are not needed for the first set to work. So are the workspace's own Copilot and Sites.
 
-**What this document is.** [requirements.zh-CN.md](requirements.zh-CN.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
+**What this document is.** [requirements.zh-CN.md](requirements.zh-CN.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). A supplement, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md), adds two modules with the ids `SUP`, `COP` and `SITE` and the scenarios `SAT-01` to `SAT-12`. This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
 
 ## 1. Scope and product modes
 
@@ -58,7 +58,7 @@ flowchart TB
     subgraph Modules
         Platform["Identity · Organization · Authorization · Admin and configuration · Automation · Audit"]
         Suite["Drive · Office"]
-        Others["Mail · Chat · Contacts · Calendar · Meet · Media editors"]
+        Others["Copilot · Sites · Mail · Chat · Contacts · Calendar · Meet · Media editors"]
     end
     Providers["Providers: identity, blob storage, external drives, models, workflow backend"]
     Stores["Database · blob store · secret store"]
@@ -303,7 +303,7 @@ Objects and arrays are replaced whole. Constraints are not ordinary settings: fo
 
 A plugin's manifest states the most it may ask for. What an organization grants an installation can be less, and it is never access to all files (EXT-05). A tenant cannot upload code into the server. `node:vm`, worker threads and manifests are not isolation for untrusted code (EXT-06).
 
-First extension points: navigation, file menu, resource type, opener, business command, event subscription (EXT-04). Uninstalling never silently deletes business resources; a resource whose opener is gone is still recognized and can be exported (EXT-09).
+First extension points: navigation, file menu, resource type, opener, business command, event subscription (EXT-04). The supplement adds one: a context provider, through which an application tells Copilot what the person is looking at (COP-03). Uninstalling never silently deletes business resources; a resource whose opener is gone is still recognized and can be exported (EXT-09).
 
 **Today.** The page has `AppManifest` and `FileKind`: an app adds itself to the launcher, the New menu, the type filters and the open-with list by being in `src/apps/index.ts`, and loads its editor only when a file opens. The server has `ServerModule`. Both are composed at build time. [guides/extending.md](guides/extending.md) shows how. There is no SDK for outside repositories, no per-organization installation and no remote applications.
 
@@ -320,6 +320,8 @@ First extension points: navigation, file menu, resource type, opener, business c
 | `PolicyExtension` | A company's extra limits | A way to widen what the source grants |
 | `ModelProvider` | Chooses and calls models | Giving an agent access to files |
 | `WorkflowBackend` | Durable steps, approvals, recovery | One fixed execution guarantee |
+| `AgentProvider` | Runs an agent and says what it supports: streaming, tool calls, state, cancelling, resuming (COP-08) | A model, or permission to use a tool |
+| `BindingProvider` | Connects elements of a page to data in a document, Univer's sheets first (SITE-04) | A way to read as the page's author |
 
 A connector states what it supports: reading, writing back, conditional write, locks, versions, share management, event subscription, atomic move. What it lacks is switched off or offered plainly as copy or import. A service account that can read a share does not mean every user can (NAS-03). A module's contract and a provider's actual abilities are versioned separately, and replacing a provider runs the contract tests (COM-08).
 
@@ -398,6 +400,8 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | STD standards | Partly | OpenID Connect, OpenAPI, MCP | OAuth for applications, CloudEvents envelope |
 | EVT events | No | | Outbox, envelope, delivery |
 | NFR | Partly | Session and secret handling, page size budget | Tenancy, audit, backup, task limits |
+| SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
+| SITE Sites | No | | The module; for binding, the collaboration write path and Univer's binding SDK |
 
 ## 20. Migration
 
@@ -439,7 +443,21 @@ Open, with the current proposal. These are the parameters the requirements leave
 | Secret store | A file-backed store for the light tier, behind `ISecretStore` | Step 6 |
 | How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
 | Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
+| First agent runtime for Copilot, and the AG-UI version | To be named | The owner, before package C1 |
+| Getting Univer's binding SDK | It is a pre-release on Univer's insider registry and not on the public one | The owner, before package S2 |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |
 | Performance and recovery targets | Set from measurement | Step 8 |
+
+## 22. Copilot and Sites
+
+*Answers SUP-01 to SUP-03, COP-01 to COP-12 and SITE-01 to SITE-11 of the supplement.*
+
+Two more modules of the ordinary kind. Each registers its capabilities, events, configuration and admin contributions, and core knows neither of them.
+
+**Copilot** is the workspace's own assistant in the client. It is one more client of the capability registry, next to outside assistants on MCP and to flows, and not a gate that agents pass through. Applications tell it what the person is looking at through context providers, and what a page reports is checked on the server. It acts as the person, by delegation. Its agent runtime is a provider, and AG-UI is an optional adapter for showing a run. Chat stays a tool for people and depends on none of this. Detail: [design/copilot.md](design/copilot.md).
+
+**Sites** holds pages that an agent writes as HTML, with drafts, previews and releases. Generated code is untrusted: it runs on a separate origin without credentials and reaches data through a bridge. A page can be bound to a sheet in both directions through Univer's binding SDK, and data is always read as the visitor, never as the author. Editing a site and editing its data are different permissions. Detail: [design/sites.md](design/sites.md).
+
+**Today.** Neither exists. Both wait for the platform under them: authorization, configuration and delegation, and for two-way binding the collaboration write path.

@@ -44,6 +44,16 @@ Still open from before and independent of the list above:
 | T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | planned |
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
 
+## After the platform: Copilot and Sites
+
+From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch is C1, S1 and S2. Where they fall is decided by what they need; the supplement does not move the packages above.
+
+| Id | Package | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- |
+| C1 | Copilot ([design/copilot.md](design/copilot.md)): the module and its contracts, one agent provider, the context protocol with a provider for sheets, profiles (`agent.md`) for the organization and the person, the AG-UI adapter | W5, W6, W9 | SAT-01 to SAT-05 | planned |
+| S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files | W5, W6 | SAT-06, SAT-12 | planned |
+| S2 | Sites bound to sheets: seeing, writing and downloading as the visitor through Univer's binding SDK; the stable `DataBinding` contract; a context provider for sites | S1, W8, and the binding SDK being available | SAT-07, SAT-08, SAT-10, SAT-11 | planned |
+
 ## Phase P1: connecting a company
 
 Not ordered yet. Each becomes a package when a customer need fixes its scope.
@@ -55,6 +65,7 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Mail, chat, contacts, calendar and meetings: contracts and a first provider each, connecting to what the customer has (COM-02 to COM-07).
 - Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); starters and steps from smart tables, outside connections and agents over A2A. Workspace Script follows when an isolated runtime exists.
 - Company policy extensions (AUTH-12).
+- Sites, later part: grants on a binding for visitors without access to the source (SAT-09), anonymous sites, data snapshots, and builds once an isolated runtime exists.
 - Permissions, second part ([design/permissions.md](design/permissions.md)): links for anyone with password and expiry, access that ends on a date, access requests, who opened a file, a watermark with the reader's name, protected parts inside a document, classification and approval policy (AUTH-12).
 - Worktree as an option (WT-03, WT-04).
 - Collaboration across several instances (DOC-06); upgrades without loss (NFR-08).

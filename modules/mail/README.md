@@ -1,0 +1,32 @@
+# Mail
+
+A person's mail, connected to the mailbox they already have.
+
+| | |
+| --- | --- |
+| Work packages | P1, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | COM-02, COM-08 |
+| Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors) |
+| Depends on | `platform/*`, `modules/authorization` |
+| Today | Nothing. |
+
+## Owns
+
+- The mail contract and a first provider
+
+## Offers to others
+
+- `mail.*` capabilities and events for flows
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| P1 | The contract; one provider for a supported mailbox API; system notification mail kept apart from personal mail | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- No mail server is built in P0
+- Mail keeps its own meaning of access

@@ -1,0 +1,10 @@
+# Working in `modules/`
+
+This applies together with the [repository guide](../AGENTS.md).
+
+- A module is one directory: `contracts/` (models, service interfaces, capability and event definitions; it depends on core only), `server/` and `client/`. Its plan is its `README.md`. Read that before anything else.
+- One work package at a time works in a module, unless the steps in its README are independent and say so.
+- A module reaches another only through that module's `contracts/`: never its server, its client or its tables.
+- A module registers what it offers: capabilities, events, resource types, settings, admin pages, context providers. It does not edit a list somewhere else. If it has to, report that as a defect of the platform.
+- A module owns its data. Its SQL is in `platform/database/<database>/<module>.ts`, for both databases, held together by one set of contract tests.
+- Every capability goes through the pipeline, which asks who is calling and what they may do. No route and no tool goes around it.

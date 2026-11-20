@@ -1,0 +1,31 @@
+# Contacts
+
+People one can reach, kept apart from the members of the organization.
+
+| | |
+| --- | --- |
+| Work packages | P1, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | COM-06, COM-08 |
+| Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors) |
+| Depends on | `platform/*`, `modules/authorization` |
+| Today | Nothing. |
+
+## Owns
+
+- The contacts contract and a first provider
+
+## Offers to others
+
+- `contacts.*` capabilities
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| P1 | Lookup, upkeep, duplicates, where an entry came from | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- Being in the contacts does not make someone a member or let them sign in

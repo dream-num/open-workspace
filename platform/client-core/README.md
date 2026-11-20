@@ -1,0 +1,39 @@
+# Client core
+
+What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts.
+
+| | |
+| --- | --- |
+| Work packages | W1, W10, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | MOD-02, EXT-02, EXT-04, COP-03 |
+| Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
+| Depends on | `platform/core` |
+| Today | `src/platform/`. |
+
+## Owns
+
+- App manifests, file kinds, routing, the launcher, the account menu, dialogs
+- The editor shell: title bar, menus, toolbar, save state
+- Contribution points: navigation, file menu, resource type, opener, context provider
+- The storage facade and the API client
+
+## Offers to others
+
+- The public client SDK that apps and modules' client packages build on
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| W1 | Becomes a package with the same behavior | planned |
+| W5 | Shows and hides by the capabilities that come with each file | planned |
+| W10 | Entry points for an embedded file picker and editor (AT-02) | planned |
+| C1 | The context provider contribution point | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- Knows no app and no module
+- The first script carries manifests only; the size check guards it
+- Never imports the Univer SDK

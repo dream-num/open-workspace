@@ -1,0 +1,39 @@
+# Server core
+
+What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record.
+
+| | |
+| --- | --- |
+| Work packages | W2, W3, W6, W7, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06 |
+| Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
+| Depends on | `platform/core`, `platform/database` |
+| Today | `server/core/`: settings, the identity seam, the module contract, ports between modules. |
+
+## Owns
+
+- Module manifests, injection tokens, start-up checks, lifecycle
+- The capability registry and the eight stages every call goes through
+- Configuration definitions, the environment loader, the store, secrets
+- The outbox, the event envelope, delivery, and the audit record written with each command
+
+## Offers to others
+
+- `registerModule`, the registries, `ExecutionContext` construction, `IConfigService`, `ISecretStore`, the event bus
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| W2 | Registry and pipeline; existing routes and tools become capabilities (AT-27, AT-37) | planned |
+| W3 | Manifests, tokens, scopes, start-up checks; a host that starts without Office and Drive (AT-25, AT-31, AT-32) | planned |
+| W6 | Configuration definitions, loader, store, secrets (AT-39 to AT-46, AT-48, AT-49); with `modules/admin` | planned |
+| W7 | Outbox, envelope, delivery, loop control (AT-21, AT-33, AT-34); with `modules/automation` | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- The execution context is passed, never stored: no singleton knows a current user
+- Imports no domain
+- Settings are read here and nowhere else

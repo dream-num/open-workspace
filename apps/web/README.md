@@ -1,0 +1,33 @@
+# Web client
+
+The default client: one composition of client packages.
+
+| | |
+| --- | --- |
+| Work packages | W1, W10, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | MOD-01, MOD-02 |
+| Read first | [The default client](../../docs/ui/README.md) |
+| Depends on | Client packages |
+| Today | `src/main.tsx`, `src/apps/index.ts`, `index.html`. |
+
+## Owns
+
+- Which apps are installed; the build and its size budget
+
+## Offers to others
+
+- The page
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| W1 | Becomes an entry point that only puts packages together | planned |
+| W10 | The embedded picker and editor as entries of their own | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- No business logic
+- Follows Google Workspace's layout; measures in `docs/ui/`

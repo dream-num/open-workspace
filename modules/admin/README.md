@@ -1,0 +1,36 @@
+# Admin
+
+Administration as an API, with an interface on top that can be replaced. Modules contribute their settings, actions and pages.
+
+| | |
+| --- | --- |
+| Work packages | W6, W13, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | ADM-01 to ADM-06, ENV-05 |
+| Read first | [Architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
+| Depends on | `platform/server-core`, `modules/organization`, `modules/authorization` |
+| Today | Nothing. |
+
+## Owns
+
+- The Admin API and the default Admin interface
+- Forms generated from configuration schemas
+- The first-start command for the first administrator
+
+## Offers to others
+
+- The admin contribution point; `admin.*` capabilities, not offered to MCP by default
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| W6.1 | The Admin API over the configuration service; effective values with source and lock (AT-41, AT-42, AT-45, AT-46) | planned |
+| W6.2 | Generated forms; a module's contribution appears without editing a central router (AT-39, AT-40) | planned |
+| W13 | The files page that `modules/drive` contributes | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- Managing a module does not mean reading its content
+- Never writes host files or pretends to change the environment

@@ -1,0 +1,36 @@
+# Meet
+
+Meetings with audio, video and screen sharing. Built here, with the media forwarded by a Rust engine.
+
+| | |
+| --- | --- |
+| Work packages | M2, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | COM-01, COM-04, COM-08 |
+| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) |
+| Depends on | `modules/chat` for the live channel, `modules/authorization`, `engines/` |
+| Today | Nothing. |
+
+## Owns
+
+- Meetings, links, who may join, guests
+- Signaling
+- Recordings as files in Drive
+
+## Offers to others
+
+- The meet contract with our implementation as the default provider
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| M2.1 | Evaluation of the media engine against decision 0006, written down | planned |
+| M2.2 | Meetings with a link, joining as a member or a guest, audio, video, screen | planned |
+| M2.3 | Recordings as files; a file opened in a meeting is a reference | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- Who may join a meeting and who may open a file are decided separately
+- The media engine sits behind a provider and can be replaced

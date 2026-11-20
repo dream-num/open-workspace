@@ -1,0 +1,41 @@
+# Drive
+
+The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found.
+
+| | |
+| --- | --- |
+| Work packages | W4, W5, W8, W11, W13, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DRV-01 to DRV-09, AUTH-05 |
+| Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
+| Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |
+| Today | `server/modules/files/`, `shared/files.ts`, `src/apps/drive/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work for one person per account. |
+
+## Owns
+
+- Resources, folders, personal and team Drives, the trash
+- The Share dialog, the permission settings panel, "Shared with me"
+- The registry of resource types with their openers, previewers, importers and exporters
+
+## Offers to others
+
+- `drive.file.*`, `drive.access.*` capabilities; events when a file is created, changed, moved, shared
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| Done | Catalog on the server, uploads, covers on cards, safe saving | done |
+| W4 | Personal and team Drives | planned |
+| W5b | Sharing with members and guests, the settings panel, the creator as manager (AT-06) | planned |
+| W8 | Version history | planned |
+| W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |
+| W13 | The files page in Admin | planned |
+| P1 | Mounted sources through `DriveProvider` | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- An id survives renaming and moving
+- Bytes are keyed by stable ids, never by a path a person sees
+- The default client follows Google Drive; measures are recorded in `docs/ui/`

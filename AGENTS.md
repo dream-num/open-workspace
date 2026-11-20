@@ -8,7 +8,56 @@ Open Workspace: a workspace platform that modules plug into, self-hostable. The 
 
 The code is on its way to that architecture. Until a work package moves a part, the layout below is the one to follow.
 
-## Layout
+## Map
+
+The repository is divided into parts. A part is a directory with a `README.md` that is its plan: what it owns, what it offers, what it depends on, its steps and the rules that hold there. **Before changing a part, read its README.** Most parts hold only their plan so far: until a work package moves the code, the code is where "Layout of today's code" below says.
+
+| Area | Holds | Its own rules |
+| --- | --- | --- |
+| `docs/` | The documents about the whole: requirements, architecture, designs, decisions, roadmap | [docs/README.md](docs/README.md) |
+| `platform/` | What everything is built on | [platform/AGENTS.md](platform/AGENTS.md) |
+| `modules/` | One directory per module: its contracts, its server side and its client side | [modules/AGENTS.md](modules/AGENTS.md) |
+| `protocols/` | Adapters that offer capabilities over one protocol | [protocols/AGENTS.md](protocols/AGENTS.md) |
+| `connectors/` | Providers for systems outside the workspace | [connectors/AGENTS.md](connectors/AGENTS.md) |
+| `engines/` | Rust engines behind TypeScript interfaces | [engines/AGENTS.md](engines/AGENTS.md) |
+| `apps/` | Entry points that put packages together | [apps/AGENTS.md](apps/AGENTS.md) |
+
+An area's `AGENTS.md` says only what differs there. The one nearest to the file you change applies together with this one. Claude Code reads `CLAUDE.md`, which in each of these places only points to the `AGENTS.md` beside it.
+
+| Part | Is | Work packages |
+| --- | --- | --- |
+| [`platform/core`](platform/core/README.md) | What every part shares and nothing more: the models two parts need to talk to each other, each with a runtime schema | W1, W2 |
+| [`platform/server-core`](platform/server-core/README.md) | What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record | W2, W3, W6, W7 |
+| [`platform/client-core`](platform/client-core/README.md) | What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts | W1, W10 |
+| [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1 |
+| [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9 |
+| [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles | W4 |
+| [`modules/authorization`](modules/authorization/README.md) | The one place that answers whether someone may do something to a resource, for every module | W5, W8 |
+| [`modules/admin`](modules/admin/README.md) | Administration as an API, with an interface on top that can be replaced | W6, W13 |
+| [`modules/automation`](modules/automation/README.md) | Flows across modules, and later Workspace Script | W7, F1 to F4 |
+| [`modules/drive`](modules/drive/README.md) | The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found | W4, W5, W8, W11, W13 |
+| [`modules/office`](modules/office/README.md) | The editors built on Univer, the headless Univer on the server, collaboration, and import and export | T1, W5, W8, W12 |
+| [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client: context from applications, an agent runtime behind a provider, tasks done as the person | C1 |
+| [`modules/sites`](modules/sites/README.md) | Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets | S1, S2, S3 |
+| [`modules/chat`](modules/chat/README.md) | People writing to people: rooms, direct conversations, messages, notifications | M1 |
+| [`modules/meet`](modules/meet/README.md) | Meetings with audio, video and screen sharing | M2 |
+| [`modules/mail`](modules/mail/README.md) | A person's mail, connected to the mailbox they already have | P1 |
+| [`modules/contacts`](modules/contacts/README.md) | People one can reach, kept apart from the members of the organization | P1 |
+| [`modules/calendar`](modules/calendar/README.md) | Calendars, events, free and busy, invitations | P1 |
+| [`modules/media`](modules/media/README.md) | An image editor and a video editor, as ordinary apps that make files | P1 |
+| [`protocols/http`](protocols/http/README.md) | Capabilities as routes, described by OpenAPI | W2 |
+| [`protocols/mcp`](protocols/mcp/README.md) | Capabilities as tools for assistants and programs, at one endpoint | W2, W9 |
+| [`protocols/ag-ui`](protocols/ag-ui/README.md) | Copilot's run, tool, state and feedback events mapped to AG-UI | C1 |
+| [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | W11 |
+| [`connectors/nextcloud`](connectors/nextcloud/README.md) | Nextcloud as a source of files and as a host that opens the editor | W11 |
+| [`apps/web`](apps/web/README.md) | The default client: one composition of client packages | W1, W10 |
+| [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3 |
+| [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8 |
+| [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7 |
+| [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9 |
+| [`engines`](engines/README.md) | What costs performance, in Rust | M2 |
+
+## Layout of today's code
 
 | Area | Folder | May import | Holds |
 | --- | --- | --- | --- |
@@ -68,19 +117,24 @@ A piece of work is done when all of these hold:
 
 Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A package has an area, dependencies, contracts and acceptance scenarios.
 
-- **One package, one branch, one working tree**, named `wp/<id>-<short-name>`. Two agents never change the same working tree.
-- **Change only your package's area.** The boundary check keeps apps and modules independent, which is what lets packages run in parallel.
+- **Claim before you start.** Write `in progress`, the branch and the date into the package's row in [docs/roadmap.md](docs/roadmap.md), and commit that alone to the main line. A package that is claimed is not started by anyone else. A claim that sees no commit for a week is asked about and then released.
+- **One package, one branch, one working tree**, named `wp/<id>-<short-name>` and made with `git worktree add ../open-workspace-<id> -b wp/<id>-<short-name>`. Two agents never change the same working tree.
+- **Change only your package's parts.** A package names the parts it works in, and a part's README says what it owns. The boundary check keeps apps and modules independent, which is what lets packages run in parallel.
 - **Contracts first.** When page and server must meet, settle the routes and types in `shared/` first, commit and merge that alone, then build both sides. Contracts change by addition; changing an existing field puts page and server into one package.
 - **To touch the platform or the core**, make that part a small commit of its own that says who needs it and why it cannot live in an app or a module. It affects everyone, so run the full `pnpm verify` before merging.
 - **Leave files another package is changing alone.** A problem found elsewhere goes into the handover or becomes a new package.
+- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, `src/apps/index.ts`, `server/main.ts`, `shared/api.ts`, the Chinese dictionary, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
+- **Stay close to the main line.** Bring your branch up to date at least once a day and merge in small pieces. `pnpm verify` is the judge: nothing red is merged, and whoever breaks the main line repairs it before anything else.
+- **Keep the part's plan true.** When a step is merged, tick it in the part's README and correct its "Today" line, in the same merge.
+- **A question goes to a person, not into the code.** A choice the documents do not settle is written under "Open" in the design or asked of the owner. It is not decided silently in an implementation.
 - **Someone else checks.** The agent that built it runs `pnpm verify`; before merging, an agent that did not build it reads the result against the acceptance scenarios.
 
 Brief for handing a package to an agent:
 
 ```text
 Package: <id and name, from docs/roadmap.md>
-Area: <the only folders to change>
-Read first: AGENTS.md, <the documents that apply>
+Parts: <the only directories to change, from the map in AGENTS.md>
+Read first: AGENTS.md, the area's AGENTS.md, each part's README.md, <the designs that apply>
 Requirements: <ids from docs/requirements.zh-CN.md>
 Contracts: <what is settled in shared/, or "this package defines them">
 Must pass: <acceptance scenarios from the roadmap>

@@ -1,0 +1,41 @@
+# Office
+
+The editors built on Univer, the headless Univer on the server, collaboration, and import and export.
+
+| | |
+| --- | --- |
+| Work packages | T1, W5, W8, W12, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DOC-01 to DOC-06, DRV-06, WT-01 to WT-04 |
+| Read first | [Architecture, section 10](../../docs/architecture.md#10-documents-and-collaboration), [Editors in the default client](../../docs/ui/editor.md), [Decision 0002](../../docs/decisions/0002-document-tools.md) |
+| Depends on | `platform/*`, `modules/drive`, `modules/authorization` |
+| Today | `src/apps/office/` (seven editors), `server/modules/exchange.ts`, `server/modules/office/`, `server/modules/covers/`. Editors save whole snapshots; tools change sheets and documents through a headless Univer. |
+
+## Owns
+
+- The seven editors and their menus
+- Document tools on the headless Univer
+- The collaboration service and the one write path
+- Covers, import and export
+
+## Offers to others
+
+- `office.*` capabilities; the binding provider for sheets that `modules/sites` uses; a context provider for Copilot
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| Done | Editors, import and export, covers, tools for sheets and documents | done |
+| T1 | Tools for presentations, smart tables and whiteboards; an export tool | planned |
+| W5c | Editors follow the file's capabilities through the SDK's permission points (AT-05) | planned |
+| W8 | Editors and tools write through collaboration; restore after restart (AT-08, AT-09) | planned |
+| W12 | Worktree stays off (AT-10, AT-47) | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- The Univer SDK appears only here, at one exact public version
+- Univer's own interface is left as it is
+- A menu entry is Available, Disabled with the reason, or Absent, by `docs/ui/README.md`
+- The server runs no code a client sends

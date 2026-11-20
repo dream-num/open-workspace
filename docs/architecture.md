@@ -95,16 +95,18 @@ One business operation can be followed through its request, resource, task, appl
 
 *Answers MONO-01 to MONO-03, CORE-03.*
 
-One repository, managed as a pnpm workspace. Packages hold contracts and implementations; apps hold the entry points that put them together. A package, a deployed process and an installation in a tenant are three different things, and a package does not imply a service.
+One repository, managed as a pnpm workspace. Packages hold contracts and implementations; apps hold the entry points that put them together. A package, a deployed process and an installation in a tenant are three different things, and a package does not imply a service. The directories are grouped by who works on them: a module's contracts, server and client sit together under `modules/<domain>/`, so that one directory is one unit of work and of ownership. Every part has a README with its plan, and [AGENTS.md](../AGENTS.md) is the map.
 
 | Target | Holds | Today |
 | --- | --- | --- |
-| `packages/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `shared/` holds routes, wire types and the catalog rules for files only |
-| `packages/client-core` | API client, contribution points, state sync, how capabilities are shown | `src/platform` minus the default client's own pages |
-| `packages/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `server/core`: settings, the identity seam, the module contract, the MCP endpoint |
-| `packages/<domain>-contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `shared/` |
-| `packages/<domain>-server`, `<domain>-client` | The domain's implementation and optional interface | `server/modules/<name>` and `src/apps/<name>` |
-| `packages/protocol-*`, `packages/connector-*` | HTTP and MCP adapters; providers for outside systems | The MCP endpoint is in `server/core`; SQLite is in `server/db` |
+| `platform/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `shared/` holds routes, wire types and the catalog rules for files only |
+| `platform/client-core` | API client, contribution points, state sync, how capabilities are shown | `src/platform` minus the default client's own pages |
+| `platform/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `server/core`: settings, the identity seam, the module contract, the MCP endpoint |
+| `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `shared/` |
+| `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | `server/modules/<name>` and `src/apps/<name>` |
+| `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | The MCP endpoint is in `server/core` |
+| `platform/database` | Both databases, all SQL, the migrations | `server/db/sqlite` |
+| `engines/*` | Rust engines behind TypeScript interfaces | None |
 | `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `src/main.tsx` with `src/apps/index.ts`, and `server/main.ts` |
 
 Rules, checked in CI (MONO-03):

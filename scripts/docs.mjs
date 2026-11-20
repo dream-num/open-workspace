@@ -15,7 +15,9 @@ function guides(directory, out = []) {
 }
 
 const broken = [];
-for (const file of [...guides("docs"), "README.md", "AGENTS.md", "CLAUDE.md"].filter((path) => existsSync(join(root, path)))) {
+// The parts keep their plans beside their code, so those directories are read as well.
+const places = ["docs", "platform", "modules", "protocols", "connectors", "engines", "apps"].filter((path) => existsSync(join(root, path)));
+for (const file of [...places.flatMap((path) => guides(path)), "README.md", "AGENTS.md", "CLAUDE.md"].filter((path) => existsSync(join(root, path)))) {
   // Code samples show links that are not meant to resolve.
   const text = readFileSync(join(root, file), "utf8").replace(/```[\s\S]*?```/g, "");
   for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {

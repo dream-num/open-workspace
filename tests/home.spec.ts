@@ -1,0 +1,68 @@
+import { expect, test } from "@playwright/test";
+import { navigation, side, cell, row, actions, menu, startEmpty } from "./support/workspace";
+
+// The home page of a product: templates, recent files and search.
+test.beforeEach(startEmpty);
+
+test("starts, finds and manages files from a product home page", async ({ page }) => {
+  await page.goto("/#/sheet");
+  await expect(page.getByRole("heading", { name: "Start a new spreadsheet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent spreadsheets" })).toBeVisible();
+  const titles = page.locator(".ph-card-title");
+  await expect(titles).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
+
+  // Search narrows the files and puts the templates away; sorting by title reorders them.
+  await page.getByRole("searchbox", { name: "Search" }).fill("road");
+  await expect(titles).toHaveText(["Roadmap"]);
+  await expect(page.getByRole("heading", { name: "Start a new spreadsheet" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.getByLabel("Sort options").click();
+  await page.getByRole("menuitemradio", { name: "Title" }).click();
+  await expect(titles).toHaveText(["Budget tracker", "Inventory", "Roadmap"]);
+
+  // A local workspace has one owner, so nothing is owned by someone else.
+  await page.getByLabel("Owned by anyone").click();
+  await page.getByRole("menuitemradio", { name: "Not owned by me" }).click();
+  await expect(page.getByText("No spreadsheets yet")).toBeVisible();
+  await page.getByLabel("Not owned by me").click();
+  await page.getByRole("menuitemradio", { name: "Owned by anyone" }).click();
+
+  await actions(page, "Roadmap").click();
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Roadmap 2027");
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await actions(page, "Inventory").click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(titles).toHaveText(["Budget tracker", "Roadmap 2027"]);
+
+  // The list layout groups files by day; the layout choice is kept.
+  await page.getByRole("button", { name: "List view" }).click();
+  await expect(page.locator(".ph-list-row")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator(".ph-list-row")).toHaveCount(2);
+  await page.getByRole("button", { name: "Grid view" }).click();
+
+  // Hiding the templates leaves a button for a blank file; Settings brings them back.
+  await page.getByLabel("More options").click();
+  await page.getByRole("button", { name: "Hide all templates" }).click();
+  await expect(page.getByRole("button", { name: "Create new spreadsheet" })).toBeVisible();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Display recent templates on home screens").check();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Blank spreadsheet/ })).toBeVisible();
+
+  // The file picker walks the folders; the drawer leads to the other products and to Drive.
+  await page.getByRole("button", { name: "Open file picker" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Studio projects" }).click();
+  await expect(page.getByRole("dialog").getByRole("link", { name: /Roadmap 2027/ })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await navigation(page, "Slides").click();
+  await expect(page.getByRole("heading", { name: "Recent presentations" })).toBeVisible();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await navigation(page, "Drive").click();
+  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+  await side(page, "Trash").click();
+  await expect(cell(page, "Inventory")).toBeVisible();
+});

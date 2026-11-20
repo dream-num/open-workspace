@@ -23,7 +23,7 @@ The parts of the repository are documents so far. The code is still one package 
 | First | Why the others wait for it |
 | --- | --- |
 | The first green run of CI on the shared repository | The workflow exists and has never run on this branch |
-| W1 | Until the folders are packages, a part is a document and not a place a change can be kept inside. With it, the 19 tests that share one file of 890 lines are divided by part, so that a package adds a file instead of editing one |
+| W1 | Until the folders are packages, a part is a document and not a place a change can be kept inside. The end-to-end tests are divided by part already, so that a package adds to one file or brings its own |
 | W2 and W3 | Until capabilities register themselves and modules have manifests, adding a module means editing `server/main.ts`, `shared/api.ts` and `src/apps/index.ts`. After them, one module done end to end is the pattern the others copy |
 
 What does not wait, because it stays inside one place:

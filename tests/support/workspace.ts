@@ -1,0 +1,55 @@
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+/*
+ * What the end-to-end tests of the workspace share. Each part of the product has a file of its own next to
+ * this folder, so that a change to one part adds to one file. playwright.config.ts starts what they run
+ * against: the built page, and the workspace server that keeps the files.
+ */
+
+export const navigation = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true });
+/** A link of the Drive side column. */
+export const side = (page: Page, name: string) => page.getByRole("navigation", { name: "Drive" }).getByRole("link", { name, exact: true });
+/** A file or folder in Drive's grid layout. One click selects it and a double click opens it, as in Google Drive. */
+export const cell = (page: Page, name: string) => page.getByRole("gridcell", { name, exact: true });
+export const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
+export const actions = (page: Page, name: string) => page.getByLabel(`Actions for ${name}`, { exact: true });
+export const menuItem = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
+// The end-to-end tests run with the workspace server, which is where the files are then kept.
+export const SERVER = "http://127.0.0.1:3010";
+export const saved = (page: Page, timeout?: number) => expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout });
+/** Each case starts from a workspace without files; its browser then moves in the sample files it starts with. */
+export const startEmpty = async ({ request }: { request: APIRequestContext }) => { expect((await request.post(`${SERVER}/workspace-api/testing/reset`)).status()).toBe(204); };
+
+/** Goes from Drive to a product's home page through the apps launcher. */
+export async function openProduct(page: Page, name: string) {
+  await page.goto("/");
+  await page.getByLabel("Apps").click();
+  await page.locator(".apps-card").getByRole("link", { name, exact: true }).click();
+}
+
+/** Runs a menu entry by its visible path, for example `menu(page, "Insert", "Chart", "Column chart")`. */
+export async function menu(page: Page, ...path: string[]) {
+  const [top, ...rest] = path;
+  await page.getByRole("menubar").getByRole("menuitem", { name: top, exact: true }).click();
+  // Entries are matched by their label alone: the accessible name of some also carries the shortcut.
+  for (const name of rest) await page.getByRole("menu").locator(".ow-menu-label").getByText(name, { exact: true }).last().click();
+}
+export const resource = (snapshot: { data: { resources?: { name: string; data: string }[] } }, name: string) =>
+  snapshot.data.resources?.find((entry) => entry.name === name)?.data ?? "";
+
+export async function downloadSnapshot(page: Page) {
+  const pending = page.waitForEvent("download");
+  await menu(page, "File", "Download", "Univer snapshot (.univer.json)");
+  const download = await pending;
+  return JSON.parse(await readFile(await download.path(), "utf8"));
+}
+
+/** A spreadsheet made by a program, for a case that is about what the page does with one. */
+export async function madeSheet(request: APIRequestContext) {
+  const tool = async (name: string, input: object) => JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
+  })).json()).result.content[0].text);
+  const book = await tool("document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"]] });
+  return { book, read: async (range: string) => (await tool("sheet_read", { id: book.id, range })).values[0][0], entry: async () => (await tool("files_list", {})).find((file: { id: string }) => file.id === book.id) };
+}

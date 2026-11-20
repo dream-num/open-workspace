@@ -45,7 +45,7 @@ None of them draws a cover when a file is **opened**. At that moment the content
 | Opening a file | Nothing |
 | While editing | Nothing in that tab. Another tab showing Drive refreshes by the rule above once saving pauses |
 
-Each cover remembers the save it was drawn from (`savedAt`) and is not asked for again while the file has the same value. Opening a file and closing it without a change draws nothing; an [end-to-end test](../../tests/workspace.spec.ts) holds this.
+Each cover remembers the save it was drawn from (`savedAt`) and is not asked for again while the file has the same value. Opening a file and closing it without a change draws nothing; an [end-to-end test](../../tests/covers.spec.ts) holds this.
 
 ## Flow
 

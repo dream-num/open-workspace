@@ -4,7 +4,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## Media and speech
 
-Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup from npm in a media process of its own, sherpa-onnx from npm for speech. Neither is Rust and neither gets a directory here. A Rust implementation of `RtcProvider` is a later step of its own, evaluated like any engine.
+Settled by [decision 0015](../docs/decisions/0015-calls-meetings-and-minutes.md): mediasoup from npm, sherpa-onnx from npm for speech, each in an optional service under `services/` ([decision 0016](../docs/decisions/0016-heavy-work-optional-and-queued.md)). Neither is Rust and neither gets a directory here. A Rust implementation of `RtcProvider` is a later step of its own, evaluated like any engine.
 
 ## Later: Engines written here
 

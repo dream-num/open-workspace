@@ -29,8 +29,9 @@ Nothing in this table is committed to the repository except the development lice
 | An S3-compatible bucket and a key for it | W11 | When W11 starts | Operations | Settings W11 declares |
 | A Nextcloud to test against, with an account | W11 | When W11 starts | The owner | Settings W11 declares |
 | A key for a model provider | C1 (Copilot), AI steps in flows (P1) | When C1 starts | The owner | A setting of type `secret`, sealed in the database |
-| A TURN server, and a host with open UDP and TCP ports for the media process | R4 (calls across networks), every deployment with calls beyond one network | Before calls are tried across networks | Operations | `WORKSPACE_RTC_*` ([requirements](requirements-rtc-meet.md#92-environment-variables)) |
-| Model files for speech recognition, fetched with their licenses recorded | R6 | When R6 starts | Operations, by the command R6 adds | `WORKSPACE_TRANSCRIPTION_MODELS` |
+| A TURN server, and a host with open UDP and TCP ports for the media service | R4 (calls across networks), every deployment with calls beyond one network | Before calls are tried across networks | Operations | `WORKSPACE_RTC_*` ([requirements](requirements-rtc-meet.md#92-environment-variables)) |
+| A speech recognition service with an OpenAI-compatible API, and its key: a cloud one allowed by the region policy, one the company runs, or the optional local speech service with its models | R6 | When R6 starts | The owner or operations | `WORKSPACE_TRANSCRIPTION_URL`, `WORKSPACE_TRANSCRIPTION_KEY` |
+| A model service for minutes and Copilot, through the `ModelProvider` | C1, R7 | When C1 starts | The owner | The key for a model provider, above |
 | Real meeting recordings in Chinese, English and both mixed, with consent, and people to check transcripts and minutes against them | R6, R7: the quality baseline | Before R6 fixes its thresholds | The owner | Kept outside the repository |
 | A mailbox to connect to, over IMAP and SMTP or JMAP | Mail (P1) | When mail is scoped | The owner | Settings the mail module declares |
 | A container registry | Publishing the image | When images are published; CI only builds it today | The owner | The repository's settings |
@@ -64,7 +65,7 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | The agent runtime for Copilot, and whether AG-UI is used | C1 | A comparison in C1 |
 | Chat on Matrix or written here | M1 after M1.0 | The verification M1.0 |
 | Which FFmpeg build the image ships, LGPL or GPL | R5 | R5, with the license inventory ([decision 0015](decisions/0015-calls-meetings-and-minutes.md#open)) |
-| The default sherpa-onnx models for Chinese and English | R6 | The evaluation in R6 |
+| The models of the optional local speech service for Chinese and English | R6 | The evaluation in R6 |
 | The wrapper of libmediasoupclient the apps start from | R10 | The app repositories |
 | The Temporal implementation | G4 | The support matrix in G4 |
 | Retention of content and trash | Trash rules and version history (W8, W11) | Per delivery tier, with the owner |
@@ -95,7 +96,7 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | `apps/web` | Built | |
 | `apps/collab` | Partly: the SDK's endpoint is mounted and the editors do not use it | W8 |
 | `apps/worker`, `apps/cli` | Plan | W7; W9 |
-| `apps/media`, `apps/recorder` | Planned in [the requirements on calls](requirements-rtc-meet.md#2-runtime-architecture-and-package-boundaries); no place yet | R3; R5 |
+| `services/media`, `services/recorder`, `services/speech` | Optional services ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)), planned in [the requirements on calls](requirements-rtc-meet.md#2-runtime-architecture-and-package-boundaries); no place yet | R3; R5; R6 |
 | `engines`, `interfaces` | Plan | A Rust engine when one is chosen; U1 |
 
 ## 6. What a package starts from

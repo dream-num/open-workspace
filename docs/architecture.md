@@ -35,6 +35,7 @@ The smallest host starts without Office and without Drive (MOD-06). It has modul
 5. **One authority per fact.** For each resource it is stated who is the authority for its identity, its content version and its permissions. Caches and copies never override the authority's refusal.
 6. **States are explainable.** Missing, unsupported, not enabled, not configured, not authorized and temporarily unavailable are different answers. Saved, written back and applied are different states. Nothing reports a vague success.
 7. **Code is trusted or it is outside.** Code in the server process is installed by whoever runs the deployment. Anything a tenant brings runs somewhere else and uses the public API.
+8. **Heavy work is optional, outside first, and queued.** A model, a media engine, a recorder or a headless browser is a service reached by URL: an outside one by default, or an optional service of this project that the main install never carries. Heavy work runs as tasks in queues that a person can watch wait ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)).
 
 ## 3. System overview
 
@@ -83,9 +84,9 @@ The server is a modular monolith. Module boundaries and process boundaries are s
 | --- | --- | --- |
 | API | HTTP API, MCP endpoint, the execution pipeline | Stateless instances |
 | Collaboration | Document sessions, operation order, persistence of operations | Routing by document (DOC-06, P1) |
-| Worker | Import and export, covers, model calls, speech recognition, event delivery, long tasks | Queue consumers |
-| Media | The media of calls: mediasoup workers, Routers, transports, behind an internal RPC ([section 25](#25-calls-meetings-and-their-records)) | Rooms placed on nodes and workers |
-| Recorder | Recording tracks of calls through a controlled RTP exit, with FFmpeg | Recording jobs |
+| Worker | The queues: import and export, covers, calls to speech and model services, event delivery, long tasks | Queue consumers |
+| Media, optional | The media of calls: mediasoup workers, Routers, transports, behind an internal RPC; a service of its own under `services/media` ([section 25](#25-calls-meetings-and-their-records)) | Rooms placed on nodes and workers |
+| Recorder, optional | Recording tracks of calls through a controlled RTP exit, with FFmpeg; `services/recorder` | Recording tasks |
 
 High-frequency editing operations travel over the collaboration protocol and are not turned into HTTP requests. They obey the same content rules and the same authorization (ARC-04).
 
@@ -110,6 +111,7 @@ One repository, managed as a pnpm workspace. Packages hold contracts and impleme
 | `platform/intl` | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, on both sides ([section 23](#23-globalization)) | `platform/intl/src`: negotiation, the context, formatters |
 | `platform/database` | Both databases, all SQL, the migrations | `platform/database/src`: each module's schema steps for both databases, `sqlite/` and `postgres/` |
 | `engines/*` | Rust engines behind TypeScript interfaces | None |
+| `services/*` | Optional heavy services, each with its own package.json, lockfile and container image outside the main install, reached by URL and replaceable by an outside service ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)) | None. Planned: `media`, `recorder`, `speech` |
 | `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `platform/client-core/src` and the apps' stylesheets |
 | `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `apps/web/src/main.tsx` with the apps listed in `apps/web/src/apps/modules.ts`, and `apps/api/src/server.ts` with `main.ts` and the modules listed in `apps/api/src/modules.ts`; both lists are written from the packages' `openWorkspace` fields |
 
@@ -329,7 +331,7 @@ First extension points: navigation, file menu, resource type, opener, business c
 | `AgentProvider` | Runs an agent and says what it supports: streaming, tool calls, state, cancelling, resuming (COP-08) | A model, or permission to use a tool |
 | `BindingProvider` | Connects elements of a page to data in a document, Univer's sheets first (SITE-04) | A way to read as the page's author |
 | `RtcProvider` | Rooms and media for calls, mediasoup first (RTC-005) | Deciding who may join or publish |
-| `TranscriptionProvider` | Timed segments from authorized audio, sherpa-onnx first (RTC-043) | Knowing who a speaker is |
+| `TranscriptionProvider` | Timed segments from authorized audio, through an OpenAI-compatible speech service, outside first (RTC-043) | Knowing who a speaker is |
 | `SummaryProvider` | Structured minutes with evidence, through the `ModelProvider` (RTC-046) | Confirming owners, dates or decisions |
 
 A connector states what it supports: reading, writing back, conditional write, locks, versions, share management, event subscription, atomic move. What it lacks is switched off or offered plainly as copy or import. A service account that can read a share does not mean every user can (NAS-03). A module's contract and a provider's actual abilities are versioned separately, and replacing a provider runs the contract tests (COM-08).
@@ -369,7 +371,7 @@ A change to local state and its outbox record commit in one database transaction
 - **Tenancy.** Every request, resource, task, cache entry and index entry has a `workspaceId`. Global identity tables are separate from tenant data, and constraints across tables prevent references across workspaces. Row-level security may be a second line; it does not replace authorization.
 - **Database.** Two supported databases, chosen at installation ([decision 0004](decisions/0004-postgresql.md)): SQLite by default, which needs nothing installed and serves one machine, and PostgreSQL for a company that runs several instances or its own database operations. The choice is the deployment's and moves everything, the Univer Server SDK's tables included. A module declares a repository interface; SQL lives only in the database layer, once per database, with numbered migrations per module and one set of contract tests run against both ([decision 0001](decisions/0001-stack.md)). The requirements recommend PostgreSQL for P0 and allow another choice that keeps their meaning.
 - **Secrets and sessions.** Service credentials, model keys and source tokens never reach the browser or a published event. An embedded session is limited to a subject, resources, actions, an audience and a lifetime.
-- **Isolation of load.** Import, export, model calls and heavy calculation do not hold the API's event loop; long tasks have a timeout, cancellation, a concurrency limit and a visible state.
+- **Isolation of load.** Import, export, model calls and heavy calculation do not hold the API's event loop; they run as tasks in queues, with per-service concurrency and rate limits that honor `Retry-After`, timeouts, retries, circuit breakers, fair shares and quotas per organization, a length limit that refuses new work clearly, cancellation, and a state a person can see while it waits ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md); package W14).
 - **Backup.** A backup covers the database, the file objects, the snapshots and the collaboration log with consistent references, and restoring is rehearsed.
 - **Measured targets.** Baselines for file lists, batch authorization, opening a document, collaboration delay, export, search and connector write-back are set from measurement, not assumed.
 - **Audit.** Sign-in administration, membership changes, grants, outside sharing, content changes, exports and agent acts are recorded, with who acted, for whom and through which application. Reading the audit log is itself authorized.
@@ -459,6 +461,7 @@ Decided:
 | Native apps in their own repositories on published, versioned protocols; phones through form factors registered like Univer's mobile plugins | [0013](decisions/0013-clients.md) |
 | The requirements are in English | [0014](decisions/0014-requirements-in-english.md) |
 | Calls: mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; the modules `rtc`, `recording`, `transcription`, `minutes`; packages R1 to R10 | [0015](decisions/0015-calls-meetings-and-minutes.md) |
+| Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL, the project's own under `services/`; durable queues with visible waiting | [0016](decisions/0016-heavy-work-optional-and-queued.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
@@ -473,8 +476,8 @@ Open, with the current proposal. These are the parameters the requirements leave
 | Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
 | First agent runtime for Copilot, and whether AG-UI is used | Chosen by the experience it gives, in a comparison against [design/copilot.md](design/copilot.md), section 7 | Package C1 |
 | The provider of Chat | Matrix: `matrix-js-sdk` and Tuwunel behind a provider, if the verification passes; otherwise written here on the workspace database | The verification, step M1.0 of [modules/chat](../modules/chat/PLAN.md) |
-| The media engine for calls | Settled: mediasoup from npm, in a media process of its own behind `RtcProvider`; LiveKit or a Rust provider stay possible ([decision 0006](decisions/0006-chat-and-meet-built-here.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md)) | Confirmed against real calls in packages R3 and R9 |
-| The FFmpeg build of the recorder, and the default speech models | Proposals in [decision 0015](decisions/0015-calls-meetings-and-minutes.md#open) | Packages R5 and R6 |
+| The media engine for calls | Settled: mediasoup from npm, in the optional media service `services/media` behind `RtcProvider`; LiveKit or a Rust provider stay possible ([decision 0006](decisions/0006-chat-and-meet-built-here.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md)) | Confirmed against real calls in packages R3 and R9 |
+| The FFmpeg build of the recorder, and the models of the optional local speech service | Proposals in [decision 0015](decisions/0015-calls-meetings-and-minutes.md#open) | Packages R5 and R6 |
 | The second interface pack, and who chooses a pack | Settled: the second pack follows Microsoft 365, after the default suite is complete. An organization decides which installed packs its people are offered, and a person may change among them ([design/interface.md](design/interface.md)) | Built in package U3 |
 | Where the file model lives | Settled: the platform's. `WorkspaceFile` and the catalog rules stay in `platform/core`, since every app that makes files uses them and both cores need them; Drive's own routes move to `modules/drive/contracts` ([decision 0011](decisions/0011-file-model-is-the-platforms.md)) | The owner, 2026-11-20 |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
@@ -523,10 +526,10 @@ The page has two form factors, and apps of their own run on iOS and Android, in 
 
 Calls are shared: Chat and Meet both use the `rtc` module, and each works without the other (RTC-001). `rtc` owns the call (`CallSession`, invitations, participants, endpoints) and enforces the workspace's rules on signaling and on every media object; Chat owns starting a call from a conversation, and Meet owns what makes a call a meeting. Recording, transcription and minutes are modules of their own, each a feature chosen at install, each with its own actions and states (RTC-027, RTC-060).
 
-Four processes take part. The API holds the control plane: commands, authorization, the signaling gateway over WSS, and the state in the workspace database. The media process runs mediasoup from npm: its C++ workers forward the packets, and it answers the API over an internal RPC that no client reaches (RTC-003, RTC-023). The recorder receives tracks through a controlled RTP exit and writes them with FFmpeg (RTC-038). The worker runs speech recognition with sherpa-onnx and writes minutes through the `ModelProvider` (RTC-043, RTC-046). Business ids and media ids are kept apart, a room binding with a lease and an epoch decides which node owns a call's media, and a lost media node means a new epoch and media negotiated again, shown as such (RTC-015, RTC-019, RTC-020).
+The API holds the control plane: commands, authorization, the signaling gateway over WSS, and the state in the workspace database. What is heavy is a service reached by URL, and the main install carries none of it (RTC-059, RTC-061): the media service runs mediasoup from npm, its C++ workers forwarding the packets, and answers the API over an internal RPC that no client reaches (RTC-003, RTC-023); the recorder service receives tracks through a controlled RTP exit and writes them with FFmpeg (RTC-038); both are optional services of this project. Speech recognition and minutes go from the worker's queues to OpenAI-compatible services, outside ones first, or the optional local speech service on sherpa-onnx (RTC-043, RTC-046, RTC-062). Business ids and media ids are kept apart, a room binding with a lease and an epoch decides which node owns a call's media, and a lost media node means a new epoch and media negotiated again, shown as such (RTC-015, RTC-019, RTC-020).
 
 A callee is reached before joining by the live channel and, on a closed phone, by push through the notifications module; only an endpoint that joins opens signaling (RTC-007, RTC-056). The signaling protocol is published and versioned with the other client protocols, so the native apps join calls on libmediasoupclient without this repository (RTC-055, [design/clients.md](design/clients.md)). The default interface follows Google Meet (RTC-057).
 
-Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md); packages R1 to R10 in the [roadmap](roadmap.md#calls-meet-and-meeting-records).
+Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md), [decision 0016](decisions/0016-heavy-work-optional-and-queued.md); packages R1 to R10 in the [roadmap](roadmap.md#calls-meet-and-meeting-records).
 
-**Today.** Nothing of it is built. Meet and Chat have their planned places; `rtc`, `recording`, `transcription` and `minutes` get theirs from R1. The platform under them is not there yet either: organizations and authorization (W4, W5), the outbox (W7), tasks, private storage (W11), the live channel and push (K2, K3).
+**Today.** Nothing of it is built. Meet and Chat have their planned places; `rtc`, `recording`, `transcription` and `minutes` get theirs from R1. The platform under them is not there yet either: organizations and authorization (W4, W5), the outbox (W7), tasks and queues (W14), private storage (W11), the live channel and push (K2, K3).

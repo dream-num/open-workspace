@@ -6,7 +6,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Before any product code. The combination is tried in a throwaway setup and judged against these points. The result is written into [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) as a yes or a no with the evidence.
 
-1. **Install.** Tuwunel's binary is published as npm packages of this project, one per platform, and started and stopped by the workspace, on every platform the product supports. Where there is no released binary, build it from the released source
+1. **Install.** Tuwunel runs as an optional service of its own ([decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)): a container image, or its released binary, started with the workspace by one command (a compose profile) on every platform the product supports, and reached by URL; a homeserver the company already runs can take its place. Where there is no released binary, build it from the released source
 2. **Signing in.** A person signed in to the workspace has a chat session without signing in again. Choose the mechanism
 3. **Leaving.** Suspending a member ends every chat session of theirs and their access to rooms. Measure how long it takes
 4. **The features.** Threads, mentions, reactions, read receipts, editing and removing a message work through `matrix-js-sdk` against Tuwunel

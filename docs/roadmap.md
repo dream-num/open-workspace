@@ -32,6 +32,7 @@ The packages that can start in parallel, with what each touches. Two rows that s
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
 | U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
+| W14, tasks and queues | W2 | `platform/server-core` (new files under `tasks/`), `platform/database` (the tasks' tables in both databases), `apps/worker`, which W7 starts too: the two talk |
 | K1, sign-in for apps and programs | W3 | `modules/identity` (an OAuth authorization server), `protocols/mcp`. Beside W4: tokens name the default workspace until W4 gives them one |
 | MW1, Drive and the home pages on a phone | | `modules/drive/client`, `platform/client-core/src/home`: the `mobile` pages of the apps |
 | What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
@@ -53,10 +54,11 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W6 | Configuration, environment and Admin: definitions, loader, store, secrets, Admin API and generated forms, first-start command | server-core, admin | W3 | AT-39 to AT-46, AT-48, AT-49 | done ([decision 0012](decisions/0012-settings-and-secrets.md)). AT-40 holds for the deployment's administrators; organization administrators come with W4 and W5. AT-48, a module's old values migrated on upgrade, waits for a module that changes a setting's meaning |
 | W7 | Events and one automation ([design/automation.md](design/automation.md)): outbox, envelope, delivery, a trigger in one module running a capability of another | server-core, automation | W2 | AT-21, AT-33, AT-34 | planned |
 | W8 | Collaboration: editors on the collaboration service, document tools as participants, version history, restore after restart | office | W5 | AT-08, AT-09 | planned |
-| W9 | Programs: delegation, tasks, paging and list changes, CLI. Authorization for programs and apps is K1 | identity, protocol-mcp, cli | W5, K1 | AT-28, AT-29, AT-38, AT-50 | planned |
+| W9 | Programs: delegation, tasks on W14's queues, paging and list changes, CLI. Authorization for programs and apps is K1 | identity, protocol-mcp, cli | W5, K1 | AT-28, AT-29, AT-38, AT-50 | planned |
 | W10 | Embedding and extension examples: embedded picker and editor; brand and navigation, a file action, a company rule, one of them with the public SDK | client-core, sdk | W5, W6 | AT-02, AT-11, AT-12, AT-22, AT-26 | planned |
 | W11 | Storage and Nextcloud: `BlobStorage` with local and S3 implementations; the Nextcloud contract and a read-only prototype | drive, connectors | W5 | AT-14, AT-15 | planned |
 | W12 | Worktree stays off: a switch in configuration, and a check that no entry shows it | office | W6 | AT-10, AT-47 | planned |
+| W14 | Tasks and queues ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)): durable tasks with states a person sees (queued with its position, running, waiting for a service, retrying, done, failed, cancelled); queues per service with concurrency and rate limits that honor `Retry-After`, timeouts, retries with backoff, circuit breakers; fair shares and quotas per organization; a length limit that refuses new work clearly; interactive work before batch; cancellation; restarts without loss; idempotency by source and version; the Admin page of the queues | server-core, database, `apps/worker` | W2; with W7, which shares the worker | Scenarios of its own, and RAT-37 to RAT-39 once R6 uses it | planned |
 | W13 | Files in Admin ([design/permissions.md](design/permissions.md#5-who-manages)): an administrator finds any document, sees its settings in effect and where they come from, changes and locks them, removes access and hands a file over, without being able to open it | drive, admin | W5, W6 | A scenario of its own for ADM-03 and AUTH-01: an administrator changes and locks a setting of a file they cannot open | planned |
 
 Still open from before and independent of the list above:
@@ -66,6 +68,7 @@ Still open from before and independent of the list above:
 | T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | planned |
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
 | T3 | Opening a file does not save it. A spreadsheet works its formulas out again when it opens and reported that as an edit, so the page saved it: the file's date moved when it was only looked at, and with the file open in two tabs the first could not save. A change now counts from the moment the person has done something on the page | editor shell | done |
+| T5 | Heavy parts of today under [decision 0016](decisions/0016-heavy-work-optional-and-queued.md): conversion and the document tools onto W14's queue, the headless Chromium that draws covers into an optional service, so the main install carries no browser | office module, `services/` | planned |
 | T4 | A menu used while a spreadsheet is still opening no longer leaves it deaf to typing. The shell made the editor `inert` while a menu was open, the SDK's one claim on the keyboard failed against that and was not made again. The shell now asks the editor to hold back, through the SDK's own switch, and uses `inert` only for an editor that cannot | editor shell, office app | done |
 
 ## The interface as a pack
@@ -110,17 +113,17 @@ From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 
 
 ## Calls, Meet and meeting records
 
-From [the requirements on calls, Meet and meeting records](requirements-rtc-meet.md) and [decision 0015](decisions/0015-calls-meetings-and-minutes.md), which replace package M2. The media is forwarded by mediasoup from npm, in a media process of its own; speech is recognized by sherpa-onnx; the native apps call on the published protocol. R1 makes the places of the four modules it adds: `rtc`, `recording`, `transcription` and `minutes`.
+From [the requirements on calls, Meet and meeting records](requirements-rtc-meet.md) and [decision 0015](decisions/0015-calls-meetings-and-minutes.md), which replace package M2. By [decision 0016](decisions/0016-heavy-work-optional-and-queued.md), what is heavy is a service reached by URL: the media service (mediasoup) and the recorder (FFmpeg) are optional services under `services/`, speech recognition and minutes connect to outside OpenAI-compatible services first, sherpa-onnx is the optional local speech service, and all heavy work waits in W14's queues. The native apps call on the published protocol. R1 makes the places of the four modules it adds: `rtc`, `recording`, `transcription` and `minutes`.
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
-| R1 | Contracts and permissions: the models and their schemas, the actions and roles, the settings, the four modules' places and their features | W4, W5, W6, the task model | RAT-12, RAT-36, and the checks of RAT-10 that need no media | planned |
+| R1 | Contracts and permissions: the models and their schemas, the actions and roles, the settings, the four modules' places and their features | W4, W5, W6, W14 | RAT-12, RAT-36, and the checks of RAT-10 that need no media | planned |
 | R2 | Calls and their interface: direct and group calls, ringing, several devices, Meet, call cards, the state machines; the interface that follows Google Meet; the phone part of the page | R1; M1 for calls in Chat; K2 for ringing | RAT-03 to RAT-05, RAT-07, RAT-08, RAT-33, RAT-34 | planned |
-| R3 | Media and signaling: the media process, the client, the internal RPC, negotiation, the ownership of media objects, the epoch | R1, with R2 | RAT-09, RAT-10, RAT-13, RAT-14 | planned |
+| R3 | Media and signaling: the optional media service `services/media`, the client, the internal RPC, negotiation, the ownership of media objects, the epoch | R1, with R2 | RAT-09, RAT-10, RAT-13, RAT-14 | planned |
 | R4 | Network and recovery: TURN, the checks of a deployment, devices, disconnects and ICE restarts | R3 | RAT-06, RAT-11, RAT-16, RAT-17 | planned |
-| R5 | Recording and playback: the recorder, separate tracks, the timeline, private storage and export | R3, R4, W7, W11 | RAT-18 to RAT-22 | planned |
-| R6 | Transcription and speakers: sherpa-onnx and the OpenAI-compatible provider, revisions and time anchors, diarization | R5 | RAT-23, RAT-24 | planned |
-| R7 | Minutes and documents: structured summaries, evidence, Docs and Markdown, a person's edits protected | R6, the `ModelProvider` of C1, T1 | RAT-25 to RAT-27 | planned |
+| R5 | Recording and playback: the optional recorder service `services/recorder`, separate tracks, the timeline, private storage and export, the recording queue | R3, R4, W7, W11, W14 | RAT-18 to RAT-22 | planned |
+| R6 | Transcription and speakers: the OpenAI-compatible provider and the transcription queue first, the optional local speech service `services/speech` on sherpa-onnx, revisions and time anchors, diarization | R5, W14 | RAT-23, RAT-24, RAT-37 to RAT-39 | planned |
+| R7 | Minutes and documents: structured summaries through an outside model, evidence, Docs and Markdown, a person's edits protected, the minutes queue | R6, W14, the `ModelProvider` of C1, T1 | RAT-25 to RAT-27 | planned |
 | R8 | Platform integration: Admin and the environment, the API, MCP and events, automation, regions | R1, W7, G9 | RAT-01, RAT-02, RAT-28 | planned |
 | R9 | Quality and production: the matrices of browsers, phones, networks and capacity, failures and recovery, the license inventory, the operations guide | R2 to R8, R10 | RAT-15, RAT-29, RAT-30, RAT-35 | planned |
 | R10 | Calls in the native apps: the protocol published with its conformance kit, incoming calls through push on iOS and Android | R3, K1, K3 | RAT-31, RAT-32 | planned |

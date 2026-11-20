@@ -1,6 +1,6 @@
 # 0015 Calls, meetings and minutes
 
-Date: 2026-11-21. Status: accepted. Adds to [0006](0006-chat-and-meet-built-here.md) for Meet, and replaces package M2 of the roadmap.
+Date: 2026-11-21. Status: accepted. Adds to [0006](0006-chat-and-meet-built-here.md) for Meet, and replaces package M2 of the roadmap. Item 3 is replaced by [0016](0016-heavy-work-optional-and-queued.md), which also makes the media process of item 2 an optional service, `services/media`.
 
 ## Context
 

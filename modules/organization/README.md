@@ -2,6 +2,8 @@
 
 Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W4, in the [roadmap](../../docs/roadmap.md) |

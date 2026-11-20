@@ -1,0 +1,48 @@
+# Authorization: implementation plan
+
+How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+## W5a.1: Grants and the check
+
+Needs: W4.
+
+1. The tables; grant, change, revoke; inheritance
+2. `check` in stage 5 of the pipeline, replacing the two scopes
+
+Proves: AT-05, AT-07.
+
+Can run beside: W5b's interface work on mock data.
+
+## W5a.2: Lists and capabilities
+
+Needs: W5a.1.
+
+1. `checkMany`; lists and search filtered before paging
+2. Capabilities attached to every file a client receives
+
+Proves: AT-19.
+
+## W5b: Settings and explanation
+
+Needs: W5a.2.
+
+1. Setting definitions, values, folder ceilings, policy floors, locks
+2. `explain`
+
+Proves: With `modules/drive`.
+
+Can run beside: W5c.
+
+## W8: In collaboration
+
+Needs: W8 of `modules/office`.
+
+1. The check behind the collaboration service's read and commit steps
+
+Proves: AT-08.
+
+## Every step
+
+- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
+- Sets its state in the README's plan table and corrects the "Today" line.
+- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

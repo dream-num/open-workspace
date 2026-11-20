@@ -2,6 +2,8 @@
 
 Administration as an API, with an interface on top that can be replaced. Modules contribute their settings, actions and pages.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W6, W13, in the [roadmap](../../docs/roadmap.md) |

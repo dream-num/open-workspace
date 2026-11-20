@@ -2,6 +2,8 @@
 
 The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | D1, in the [roadmap](../../docs/roadmap.md) |

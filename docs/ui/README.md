@@ -9,6 +9,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [editor.md](editor.md) | The editor shell: title bar, menus, toolbar |
 | [covers.md](covers.md) | The picture of a file's first page on its card |
 | [menus/](menus/) | Each product's menus, entry by entry, against Google's |
+| [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
 
 ## What it follows
 

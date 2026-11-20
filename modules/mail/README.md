@@ -2,6 +2,8 @@
 
 A person's mail, connected to the mailbox they already have.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | P1, in the [roadmap](../../docs/roadmap.md) |

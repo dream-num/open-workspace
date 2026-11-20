@@ -2,6 +2,8 @@
 
 Document sessions, the order of changes, and their persistence.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W8, in the [roadmap](../../docs/roadmap.md) |

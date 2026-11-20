@@ -2,6 +2,8 @@
 
 The process that serves the HTTP API and the MCP endpoint.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W1, W3, in the [roadmap](../../docs/roadmap.md) |

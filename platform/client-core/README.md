@@ -2,6 +2,8 @@
 
 What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W1, W10, in the [roadmap](../../docs/roadmap.md) |

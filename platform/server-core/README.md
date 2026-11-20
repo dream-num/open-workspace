@@ -2,6 +2,8 @@
 
 What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W2, W3, W6, W7, in the [roadmap](../../docs/roadmap.md) |

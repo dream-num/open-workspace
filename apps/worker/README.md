@@ -2,6 +2,8 @@
 
 Long work off the API: delivery of events, import and export, covers, model calls.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W7, in the [roadmap](../../docs/roadmap.md) |

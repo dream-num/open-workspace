@@ -2,6 +2,8 @@
 
 The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W4, W5, W8, W11, W13, in the [roadmap](../../docs/roadmap.md) |

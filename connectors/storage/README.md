@@ -2,6 +2,8 @@
 
 Where bytes are kept: a directory the application owns, or an S3-compatible store.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W11, in the [roadmap](../../docs/roadmap.md) |

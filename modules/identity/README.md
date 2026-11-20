@@ -2,6 +2,8 @@
 
 Who is calling: accounts, signing in, sessions, and later the tokens programs present.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W4, W9, in the [roadmap](../../docs/roadmap.md) |

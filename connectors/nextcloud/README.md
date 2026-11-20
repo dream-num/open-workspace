@@ -2,6 +2,8 @@
 
 Nextcloud as a source of files and as a host that opens the editor.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W11, in the [roadmap](../../docs/roadmap.md) |

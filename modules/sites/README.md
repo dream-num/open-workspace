@@ -2,6 +2,8 @@
 
 Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | S1, S2, S3, in the [roadmap](../../docs/roadmap.md) |

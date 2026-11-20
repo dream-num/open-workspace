@@ -2,6 +2,8 @@
 
 Copilot's run, tool, state and feedback events mapped to AG-UI. Optional.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | C1, in the [roadmap](../../docs/roadmap.md) |

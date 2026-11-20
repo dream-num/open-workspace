@@ -1,6 +1,8 @@
 # Meet
 
-Meetings with audio, video and screen sharing. Built here, with the media forwarded by a Rust engine.
+Meetings with audio, video and screen sharing. Built here, with the media forwarded by mediasoup, an engine that installs with the npm package.
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
 | | |
 | --- | --- |
@@ -24,7 +26,7 @@ Meetings with audio, video and screen sharing. Built here, with the media forwar
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M2.1 | Evaluation of the media engine against decision 0006, written down | planned |
+| M2.1 | The evaluation of mediasoup against decision 0006, written down | planned |
 | M2.2 | Meetings with a link, joining as a member or a guest, audio, video, screen | planned |
 | M2.3 | Recordings as files; a file opened in a meeting is a reference | planned |
 

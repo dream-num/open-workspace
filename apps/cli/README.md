@@ -2,6 +2,8 @@
 
 The workspace from a terminal, over the HTTP API.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W9, in the [roadmap](../../docs/roadmap.md) |

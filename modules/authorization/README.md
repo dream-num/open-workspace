@@ -2,6 +2,8 @@
 
 The one place that answers whether someone may do something to a resource, for every module.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W5, W8, in the [roadmap](../../docs/roadmap.md) |

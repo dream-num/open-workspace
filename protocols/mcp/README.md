@@ -2,6 +2,8 @@
 
 Capabilities as tools for assistants and programs, at one endpoint.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W2, W9, in the [roadmap](../../docs/roadmap.md) |

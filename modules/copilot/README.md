@@ -2,6 +2,8 @@
 
 The workspace's own assistant in the client: context from applications, an agent runtime behind a provider, tasks done as the person.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | C1, in the [roadmap](../../docs/roadmap.md) |

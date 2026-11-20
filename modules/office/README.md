@@ -2,6 +2,8 @@
 
 The editors built on Univer, the headless Univer on the server, collaboration, and import and export.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | T1, W5, W8, W12, in the [roadmap](../../docs/roadmap.md) |

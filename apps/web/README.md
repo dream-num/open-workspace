@@ -2,6 +2,8 @@
 
 The default client: one composition of client packages.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W1, W10, in the [roadmap](../../docs/roadmap.md) |

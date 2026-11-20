@@ -1,0 +1,35 @@
+# Admin: implementation plan
+
+How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+## W6.1: The API
+
+Needs: W6 of `platform/server-core`.
+
+1. Read and write settings by scope, with preview of a change and history
+2. The first-start command
+
+Proves: AT-41, AT-42, AT-45, AT-46.
+
+## W6.2: The interface
+
+Needs: W6.1.
+
+1. Forms from schemas; a module's contribution appears by registration
+2. The members and groups pages of `modules/organization`
+
+Proves: AT-39, AT-40.
+
+## W13: Files
+
+Needs: W5, W6.
+
+1. The files page that `modules/drive` contributes: find, settings in effect, change and lock, remove access, hand over
+
+Proves: A scenario of its own.
+
+## Every step
+
+- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
+- Sets its state in the README's plan table and corrects the "Today" line.
+- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

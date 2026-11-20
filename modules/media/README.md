@@ -2,6 +2,8 @@
 
 An image editor and a video editor, as ordinary apps that make files.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | P1, in the [roadmap](../../docs/roadmap.md) |

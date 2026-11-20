@@ -2,6 +2,8 @@
 
 Flows across modules, and later Workspace Script.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W7, F1 to F4, in the [roadmap](../../docs/roadmap.md) |

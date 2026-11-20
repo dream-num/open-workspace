@@ -10,7 +10,7 @@ The code is on its way to that architecture. Until a work package moves a part, 
 
 ## Map
 
-The repository is divided into parts. A part is a directory with a `README.md` that is its plan: what it owns, what it offers, what it depends on, its steps and the rules that hold there. **Before changing a part, read its README.** Most parts hold only their plan so far: until a work package moves the code, the code is where "Layout of today's code" below says.
+The repository is divided into parts. A part is a directory with three documents: `README.md` says what it owns, offers and depends on, where it stands and which rules hold there; `DESIGN.md` is its technical design; `PLAN.md` is its implementation plan, step by step. **Before changing a part, read all three.** Most parts hold only their plan so far: until a work package moves the code, the code is where "Layout of today's code" below says.
 
 | Area | Holds | Its own rules |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ A piece of work is done when all of these hold:
 
 1. `pnpm verify` passes. What could not be run (no Chrome, for example) is named in the handover, not reported as passing.
 2. New behavior a person can see has an end-to-end test. A new server route or tool has a test.
-3. A change to the default client was compared with the Google product it follows: sizes, colors and spacing are measured values, recorded in [docs/ui/](docs/ui/README.md). What the SDK cannot do is shown disabled with the reason, never faked.
+3. A change to the default client was compared with the Google product it follows ([docs/ui/references.md](docs/ui/references.md) names it and says how): sizes, colors and spacing are measured values, recorded in [docs/ui/](docs/ui/README.md). What the SDK cannot do is shown disabled with the reason, never faked.
 4. The documents are right again, by the rules in [docs/README.md](docs/README.md): the guide that lists apps, modules or tools, the "Today" paragraph and coverage table of the architecture, a decision record for a choice that had alternatives.
 5. The work names the requirement ids it implements, and the acceptance scenarios of its work package pass as tests.
 6. The handover is written (see below).

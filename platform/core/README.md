@@ -2,6 +2,8 @@
 
 What every part shares and nothing more: the models two parts need to talk to each other, each with a runtime schema.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W1, W2, in the [roadmap](../../docs/roadmap.md) |

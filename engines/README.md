@@ -2,6 +2,8 @@
 
 What costs performance, written in Rust and kept behind TypeScript interfaces. Nothing is here yet.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | M2 first, in the [roadmap](../docs/roadmap.md) |
@@ -22,7 +24,7 @@ What costs performance, written in Rust and kept behind TypeScript interfaces. N
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M2.1 | The evaluation of a media engine for Meet, written down, and the first engine directory | planned |
+| M2.1 | The evaluation of mediasoup for Meet, written down. It is an npm dependency of `modules/meet` and gets no directory here | planned |
 | With the first engine | How Rust is built and tested in CI, and how its binaries reach an installation | planned |
 | Later | Engines for transcoding, for search, for delivering messages, and the isolated runtime for Workspace Script, each when its module asks for it | planned |
 

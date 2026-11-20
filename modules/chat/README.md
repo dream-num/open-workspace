@@ -2,6 +2,8 @@
 
 People writing to people: rooms, direct conversations, messages, notifications. Built here.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | M1, in the [roadmap](../../docs/roadmap.md) |

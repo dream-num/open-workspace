@@ -2,6 +2,8 @@
 
 Capabilities as routes, described by OpenAPI.
 
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
 | | |
 | --- | --- |
 | Work packages | W2, in the [roadmap](../../docs/roadmap.md) |

@@ -92,3 +92,20 @@ test("an import that is not declared, or not exported, fails", (context) => {
   assert.match(output, /imports @open-workspace\/core\/files, which @open-workspace\/core does not export/);
   assert.match(output, /imports @open-workspace\/server-core\/module, and there is no package @open-workspace\/server-core/);
 });
+
+test("the Intl runtime may be used from either side, and itself uses only the core", (context) => {
+  const intl = { name: "@open-workspace/intl", exports: { "./format": "./src/format.ts" }, dependencies: { "@open-workspace/core": "workspace:*" } };
+  const fine = workspace(context, {
+    "platform/core": core, "platform/intl": intl, "platform/server-core": serverCore,
+    "modules/drive/client": { name: "@open-workspace/drive-client", dependencies: { "@open-workspace/intl": "workspace:*" } },
+    "modules/drive/server": { name: "@open-workspace/drive-server", dependencies: { "@open-workspace/intl": "workspace:*", "@open-workspace/server-core": "workspace:*" } },
+  }, files({ "modules/drive/client/a.ts": 'import { formatters } from "@open-workspace/intl/format";\n' }));
+  assert.ok(check(fine).ok, check(fine).output);
+  const wrong = workspace(context, {
+    "platform/core": core, "platform/server-core": serverCore,
+    "platform/intl": { ...intl, dependencies: { "@open-workspace/server-core": "workspace:*" } },
+  }, files());
+  const { ok, output } = check(wrong);
+  assert.equal(ok, false);
+  assert.match(output, /@open-workspace\/intl \(intl\) depends on @open-workspace\/server-core \(server core\): an intl may not depend on a server core/);
+});

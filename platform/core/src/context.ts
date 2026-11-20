@@ -1,5 +1,6 @@
 import type { Scope } from "./api.ts";
 import type { Channel } from "./capability.ts";
+import type { LocalizationContext } from "./localization.ts";
 
 /*
  * Who a piece of work is done for, and through what. It is built from a verified session or token for every
@@ -27,4 +28,9 @@ export interface ExecutionContext {
   requestId: string;
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
+  /**
+   * The language, format region and time zone the work is done in (GLB-008). Resolved from the person's and the
+   * organization's settings once those exist (G2); until then absent, and the product's defaults apply.
+   */
+  localization?: LocalizationContext;
 }

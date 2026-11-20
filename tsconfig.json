@@ -11,5 +11,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["platform/core", "platform/client-core", "modules/*/client", "apps/web", "vite.config.ts"]
+  "include": ["platform/core", "platform/intl", "platform/client-core", "modules/*/client", "apps/web", "vite.config.ts"]
 }

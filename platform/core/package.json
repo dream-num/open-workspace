@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "What page and server both need: routes, wire types, the contracts of capabilities, the file catalog's rules",
+  "description": "What page and server both need: routes, wire types, the contracts of capabilities and localization, the file catalog's rules",
   "exports": {
     "./api": "./src/api.ts",
     "./capability": "./src/capability.ts",
@@ -11,6 +11,7 @@
     "./errors": "./src/errors.ts",
     "./files": "./src/files.ts",
     "./license": "./src/license.ts",
+    "./localization": "./src/localization.ts",
     "./resource": "./src/resource.ts"
   }
 }

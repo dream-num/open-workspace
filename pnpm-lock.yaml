@@ -585,6 +585,12 @@ importers:
         specifier: workspace:*
         version: link:../../modules/identity/server
 
+  platform/intl:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../core
+
   platform/server-core:
     dependencies:
       '@open-workspace/core':

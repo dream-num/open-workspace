@@ -1,6 +1,8 @@
 // Checks who may depend on whom. Every part with code is a workspace package (pnpm-workspace.yaml lists them), and
 // the workspace stays easy to extend, and its parts stay separate pieces of work, only while these hold:
 //   - the core (platform/core) depends on nothing, and a module's contracts only on the core;
+//   - the Intl runtime (platform/intl), which turns a localization context into text on either side, depends only on
+//     the core, and anything but the core and contracts may use it;
 //   - the client core (platform/client-core) knows no module, and a module's client side (modules/<name>/client)
 //     uses the client core and never another module;
 //   - the server core (platform/server-core) knows no module, and a module's server side (modules/<name>/server)
@@ -25,6 +27,7 @@ const SCOPE = "@open-workspace/";
 function kindOf(dir) {
   const [top, second, third] = dir.split("/");
   if (dir === "platform/core") return { kind: "core", side: "both" };
+  if (dir === "platform/intl") return { kind: "intl", side: "both" };
   if (dir === "platform/client-core") return { kind: "client core", side: "client" };
   if (dir === "platform/server-core") return { kind: "server core", side: "server" };
   if (dir === "platform/database") return { kind: "database layer", side: "server" };
@@ -38,23 +41,27 @@ function kindOf(dir) {
   return undefined;
 }
 
+/** "a" or "an", as the word needs. */
+const an = (word) => `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
+
 /** Why `from` may not depend on `to`, or nothing when it may. */
 function refusal(from, to) {
-  if (from.side !== "both" && to.side !== "both" && from.side !== to.side) return `a ${from.side} package depends on a ${to.side} package`;
+  if (from.side !== "both" && to.side !== "both" && from.side !== to.side) return `${an(from.side)} package depends on ${an(to.side)} package`;
   const allowed = {
     "core": [],
+    "intl": ["core"],
     "contracts": ["core"],
-    "client core": ["core"],
-    "server core": ["core"],
-    "database layer": ["core", "server core", "contracts", "module server"],
-    "protocol adapter": ["core", "server core", "contracts"],
-    "module client": ["core", "client core", "contracts"],
-    "module server": ["core", "server core", "contracts"],
-    "interface pack": ["core", "client core"],
-    "web app": ["core", "client core", "contracts", "module client", "interface pack"],
-    "server entry": ["core", "server core", "contracts", "database layer", "protocol adapter", "module server"],
+    "client core": ["core", "intl"],
+    "server core": ["core", "intl"],
+    "database layer": ["core", "intl", "server core", "contracts", "module server"],
+    "protocol adapter": ["core", "intl", "server core", "contracts"],
+    "module client": ["core", "intl", "client core", "contracts"],
+    "module server": ["core", "intl", "server core", "contracts"],
+    "interface pack": ["core", "intl", "client core"],
+    "web app": ["core", "intl", "client core", "contracts", "module client", "interface pack"],
+    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server"],
   }[from.kind];
-  if (!allowed.includes(to.kind)) return `a ${from.kind} may not depend on a ${to.kind}`;
+  if (!allowed.includes(to.kind)) return `${an(from.kind)} may not depend on ${an(to.kind)}`;
   // A module's sides may use its own contracts; one module never reaches into another.
   if ((from.kind === "module client" || from.kind === "module server") && to.kind === "contracts" && to.module !== from.module) return "a module may not depend on another module";
   return undefined;

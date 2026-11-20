@@ -69,13 +69,14 @@ Every part with code is a workspace package named `@open-workspace/<name>`, list
 | Package | Folder | May depend on | Holds |
 | --- | --- | --- | --- |
 | `core` | `platform/core/` | nothing | Routes and types between page and server, and the file catalog's rules. Types, constants and pure functions only |
-| `client-core` | `platform/client-core/` | core | File model, storage, routing, shell, editor shell, interface components |
-| `<module>-client` | `modules/<module>/client/` | client-core, core | A manifest plus the app's own pages and editors |
+| `intl` | `platform/intl/` | core | Language negotiation, the localization context, formats, later messages, time and text. No interface framework |
+| `client-core` | `platform/client-core/` | core, intl | File model, storage, routing, shell, editor shell, interface components |
+| `<module>-client` | `modules/<module>/client/` | client-core, core, intl | A manifest plus the app's own pages and editors |
 | `web` | `apps/web/` | the client packages | The page. `src/apps/index.ts` is the one place that names every installed app |
-| `server-core` | `platform/server-core/` | core | Settings, identity, the module contract, ports between modules |
-| `<module>-server` | `modules/<module>/server/` | server-core, core | Its routes, tools and state |
-| `protocol-<name>` | `protocols/<name>/` | server-core, core | One protocol's way in: today the MCP endpoint |
-| `database` | `platform/database/` | server-core, core, the module servers' repository interfaces | All SQL and the migrations |
+| `server-core` | `platform/server-core/` | core, intl | Settings, identity, the module contract, ports between modules |
+| `<module>-server` | `modules/<module>/server/` | server-core, core, intl | Its routes, tools and state |
+| `protocol-<name>` | `protocols/<name>/` | server-core, core, intl | One protocol's way in: today the MCP endpoint |
+| `database` | `platform/database/` | server-core, core, intl, the module servers' repository interfaces | All SQL and the migrations |
 | `api` | `apps/api/` | the server packages | The workspace server. `src/server.ts` is the one place that names every module's server side; `src/main.ts` only starts it |
 
 `scripts/boundaries.mjs` checks this in `pnpm check`: the declared dependencies against the table, no cycles, no client package depending on a server package or the other way round, no module depending on another module, and every import against the declarations and the exports. Its own tests are in `scripts/boundaries.test.mjs`. What two modules both need goes into a core. Do not work around the check.

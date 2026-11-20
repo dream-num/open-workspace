@@ -1,6 +1,7 @@
 # The parts of the repository that hold code. Each is a package; AGENTS.md says which may depend on which.
 packages:
   - platform/core
+  - platform/intl
   - platform/client-core
   - platform/server-core
   - platform/database

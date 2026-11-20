@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-007, GLB-010, GLB-019 to GLB-021, GLB-027, GLB-034, GLB-045, GLB-047 |
 | Read first | [Globalization](../../docs/design/globalization.md), [decision 0009](../../docs/decisions/0009-globalization-baseline.md) |
 | Depends on | `platform/core` |
-| Today | Nothing. The page's `platform/client-core/src/i18n` looks texts up by their English wording and formats dates with `Intl` directly. |
+| Today | `platform/intl/src`: negotiation and fallback chains that keep the script (`negotiate.ts`), the context worked out from the settings that won (`context.ts`), formatters by an explicit context (`format.ts`). Nothing on the page or the server uses them yet; messages, time and text come with G3, G4 and G5. |
 
 ## Owns
 
@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| G1 | The package, its kind in the dependency check, negotiation and fallback, the support matrix of the runtimes it runs in | planned |
+| G1 | The package, its kind in the dependency check, negotiation and fallback, the support matrix of the runtimes it runs in | done for Node; the browsers' matrix comes with G10 |
 | G3 | Messages: compiling, formatting, the extraction script, the check that fails a build on a text without an id | planned |
 | G4 | Time: the adapter, `IClock`, the time types' conversions, the check of the time zone database version | planned |
 | G5 | Text: graphemes, segmentation, collation | planned |

@@ -8,7 +8,7 @@ Needs: W2.
 
 1. The package and its kind in `scripts/boundaries.mjs`: a platform package both sides may depend on, which itself depends only on the core
 2. Canonical tags, negotiation within a supported list, fallback chains that keep the script
-3. The support matrix: which formats, calendars and numbering systems each runtime has, checked by a test
+3. The support matrix: which formats, calendars and numbering systems each runtime has, checked by a test. Done for Node in `intl.test.ts`; the browsers' is part of G10
 
 Proves: GAT-04 for tags and support; GAT-10 for the chain.
 

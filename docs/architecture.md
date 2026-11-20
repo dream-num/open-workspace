@@ -105,7 +105,7 @@ One repository, managed as a pnpm workspace. Packages hold contracts and impleme
 | `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `platform/core/src/` |
 | `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | In place for Drive, Office and identity. The contracts are not separate yet |
 | `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | `protocols/http` and `protocols/mcp`: capabilities over HTTP and as MCP tools |
-| `platform/intl` | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, on both sides ([section 23](#23-globalization)) | None |
+| `platform/intl` | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, on both sides ([section 23](#23-globalization)) | `platform/intl/src`: negotiation, the context, formatters |
 | `platform/database` | Both databases, all SQL, the migrations | `platform/database/src/sqlite` |
 | `engines/*` | Rust engines behind TypeScript interfaces | None |
 | `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `platform/client-core/src` and the apps' stylesheets |
@@ -410,7 +410,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | NFR | Partly | Session and secret handling, page size budget | Tenancy, audit, backup, task limits |
 | SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
 | SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
-| GLB globalization | No | Two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
+| GLB globalization | No | The contracts and the Intl runtime (G1); two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
 
 ## 20. Migration
 
@@ -494,4 +494,4 @@ The interface languages are Univer's, 19 today, so that a page and the editor in
 
 Detail: [design/globalization.md](design/globalization.md). Packages G1 to G10 in the [roadmap](roadmap.md#globalization).
 
-**Today.** The page offers English and Simplified Chinese, chosen and kept in the browser, with English sentences as keys; Univer gets `enUS` or `zhCN` and no `region`. Dates are formatted by `Intl` in the browser's time zone. The server knows no language or time zone of a person. Only two Latin fonts ship with the page. There are no regions.
+**Today.** The contracts are in `platform/core/src/localization.ts`, with the 19 interface languages and their states, and `platform/intl` negotiates, works out a context and formats by it (G1); nothing uses them yet. The page offers English and Simplified Chinese, chosen and kept in the browser, with English sentences as keys; Univer gets `enUS` or `zhCN` and no `region`. Dates are formatted by `Intl` in the browser's time zone. The server knows no language or time zone of a person. Only two Latin fonts ship with the page. There are no regions.

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 const navigation = (page: Page, name: string) => page.getByRole("navigation").getByRole("link", { name, exact: true });
@@ -31,11 +31,6 @@ async function menu(page: Page, ...path: string[]) {
 }
 const resource = (snapshot: { data: { resources?: { name: string; data: string }[] } }, name: string) =>
   snapshot.data.resources?.find((entry) => entry.name === name)?.data ?? "";
-
-// A spreadsheet takes the keyboard a moment after it shows. A menu used before that leaves it deaf to typing
-// until the page is loaded again: package T4 in docs/roadmap.md. Until that is repaired, a test that goes from
-// opening a file straight to a menu and then types waits for the editor first, as a person's slower hand does.
-const takesTyping = (page: Page) => expect(page.locator("#__editor___INTERNAL_EDITOR__DOCS_NORMAL")).toBeFocused();
 
 async function downloadSnapshot(page: Page) {
   const pending = page.waitForEvent("download");
@@ -759,7 +754,6 @@ test("lets a program make documents and change what is in them, and the page sho
   await page.goto(`/#/file/${book.id}`);
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
   await expect(page.locator(".univer-host canvas").last()).toBeVisible();
-  await takesTyping(page);
   const opened = await downloadSnapshot(page);
   const first = opened.data.sheets[opened.data.sheetOrder[0]];
   expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
@@ -777,16 +771,34 @@ test("lets a program make documents and change what is in them, and the page sho
   // Opened again, it has what the program wrote, and saves as before.
   await page.reload();
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
-  await takesTyping(page);
   const again = await downloadSnapshot(page);
   expect(again.data.sheets[again.data.sheetOrder[0]].cellData[0][6].v).toBe("Written while it was open");
   await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed after reloading");
   await page.keyboard.press("Enter");
-  // Opening the file saved it once already (T3), so the status may say "Saved" before the editor has taken
-  // this edit in. The server is asked until it has it.
+  // The status says "Saved" until the editor has taken the edit in, so the server is asked until it has it.
   await expect.poll(async () => (await made("sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Typed after reloading"]]);
   await expect(page.getByRole("status")).toContainText("Saved to Drive");
+});
+
+// A program makes a spreadsheet for a case that is about what the page does with one.
+async function madeSheet(request: APIRequestContext) {
+  const tool = async (name: string, input: object) => JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
+  })).json()).result.content[0].text);
+  const book = await tool("document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"]] });
+  return { book, cell: async (range: string) => (await tool("sheet_read", { id: book.id, range })).values[0][0] };
+}
+
+test("takes typing after a menu was used while the spreadsheet was still opening", async ({ page, request }) => {
+  const { book, cell } = await madeSheet(request);
+  // Straight to a menu, before the editor has taken the keyboard. It used to stay deaf to typing after that.
+  await page.goto(`/#/file/${book.id}`);
+  await downloadSnapshot(page);
+  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.keyboard.type("Typed after the menu");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => cell("A1:A1")).toBe("Typed after the menu");
 });
 
 test("keeps the catalog and the content on the server, by the catalog's rules", async ({ request }) => {

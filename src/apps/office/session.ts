@@ -12,6 +12,8 @@ export type { AppActions, Exchange, MountOptions, SelectionFormat } from "../../
 export interface CommandBridge {
   has(id: string): boolean;
   execute(id: string, params?: object): Promise<boolean>;
+  /** Sets one of the SDK's context values, the switches its features read. */
+  setContext(key: string, value: boolean): void;
 }
 
 /**

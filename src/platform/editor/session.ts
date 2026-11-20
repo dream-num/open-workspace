@@ -43,6 +43,11 @@ export interface EditorSession {
   watch: (events: EditorEvents) => () => void;
   preview: () => string;
   dispose: () => void;
+  /**
+   * Told when one of the shell's menus opens and when the last one has closed. In between the editor leaves
+   * the keyboard alone, however far it is with opening, and afterwards it takes it as it would have.
+   */
+  holdFocus?: (held: boolean) => void;
   /** Commits in-progress input (for example an open text editor) before a snapshot is taken. */
   prepareSave?: () => void;
   zoom: (ratio: number) => unknown;

@@ -1,4 +1,5 @@
 import { CommandType } from "@univerjs/core";
+import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
 import type { EditorEvents, EditorModule } from "../../platform/editor/session";
 import type { OfficeKind } from "./kinds";
 import type { EditorSession, ProductModule } from "./session";
@@ -43,7 +44,13 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       const session: EditorSession = await product.mount(container, file, data, options);
       // In development the Facade is reachable from the console, so a result can be read back from the model.
       if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
-      return Object.assign(session, { watch: (events: EditorEvents) => watch(session, file.id, events) });
+      return Object.assign(session, {
+        watch: (events: EditorEvents) => watch(session, file.id, events),
+        // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
+        // focus once, and a claim that fails against the shell's open menu is never made again: it then takes
+        // no typing until the page is loaded again. Held, the SDK waits and claims it when it is let go.
+        holdFocus: (held: boolean) => session.commands.setContext(DISABLE_AUTO_FOCUS_KEY, held),
+      });
     },
   };
 }

@@ -1,6 +1,15 @@
 import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4382";
+// With WORKSPACE_DATABASE=postgres and WORKSPACE_DATABASE_URL set, the servers keep their data in PostgreSQL: the
+// first in the database the address names, the second, with accounts, in the one beside it named `<name>_accounts`.
+// `pnpm postgres` starts one with both.
+const accountsDatabase = (() => {
+  if (process.env.WORKSPACE_DATABASE !== "postgres" || !process.env.WORKSPACE_DATABASE_URL) return {};
+  const address = new URL(process.env.WORKSPACE_DATABASE_URL);
+  address.pathname = `${address.pathname}_accounts`;
+  return { WORKSPACE_DATABASE_URL: address.toString() };
+})();
 export default defineConfig({
   testDir: "./tests",
   workers: 1,
@@ -31,6 +40,7 @@ export default defineConfig({
       command: "pnpm serve",
       env: {
         PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
+        ...accountsDatabase,
         WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",
       },

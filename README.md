@@ -41,6 +41,10 @@ Register `<WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` with the provider
 
 The server loads every module it has: `files` (the file catalog), `office` (conversion and the Office tools), `covers` and `exchange`. `WORKSPACE_MODULES` loads only those it lists, as in `WORKSPACE_MODULES=files`; `none` starts the host alone, which answers who is asking, its status and its list of modules. A module whose needs no loaded module provides stops the server at start and says what is missing: `office` needs `files`. The page behaves as it does without a server for whatever is not loaded: without `files` it keeps files in browser storage, and without `office` it disables import and export, with the reason.
 
+### Database
+
+The server keeps its data in SQLite in the data directory (`WORKSPACE_DATA`, `.data` by default), with nothing to install. PostgreSQL 15 or later is the other choice: `WORKSPACE_DATABASE=postgres` and `WORKSPACE_DATABASE_URL=postgres://…`. `pnpm postgres` starts one for development, and `pnpm db:move` moves an installation from SQLite to PostgreSQL. [docs/guides/installation.md](docs/guides/installation.md) says which to choose, how to set PostgreSQL up and how to back up.
+
 ### File covers
 
 The same server draws file covers. Run `pnpm build:render` once to build the render page into `dist-render/`; the server then renders the first page of a document, sheet, presentation, base or board in a headless Chrome, Chromium or Edge and the file cards in Drive and on the home pages show that picture in place of the drawn miniature. A cover is drawn after a file was edited and closed, and when a list shows a file whose cover is missing or out of date — never while a file is opening. **Settings › File covers** says what is missing when covers are off. [docs/ui/covers.md](docs/ui/covers.md) explains the timing and the limits.
@@ -75,7 +79,7 @@ Interface icons are [Material Symbols](https://fonts.google.com/icons) (Apache-2
 | [docs/README.md](docs/README.md) | Which document answers what, and the rules the documents follow |
 | [docs/architecture.md](docs/architecture.md) | The target architecture, what exists today and the order of migration |
 | [docs/roadmap.md](docs/roadmap.md) | The work packages and what each has to prove |
-| [docs/guides](docs/guides) | Adding an app or a server module, accounts, tools for MCP clients |
+| [docs/guides](docs/guides) | Installing a server, adding an app or a server module, accounts, tools for MCP clients |
 | [docs/ui](docs/ui) | The default client: Drive, the home pages, the editors and their menus |
 | [docs/decisions](docs/decisions) | Decisions and their reasons |
 | [AGENTS.md](AGENTS.md) | How to work in this repository, for people and agents |

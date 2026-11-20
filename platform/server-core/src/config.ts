@@ -40,8 +40,13 @@ export interface Config {
    * lists them; `none` loads none, which leaves the host: who is asking, the catalog and the server's status.
    */
   modules: string[] | undefined;
-  /** Which database holds the workspace's own data. `sqlite` is the one there is today. */
+  /**
+   * Which database holds the workspace's data: `sqlite`, the default, in the data directory, or `postgres`, the
+   * one `databaseUrl` names (decision 0004). The Univer Server SDK keeps its records in the same one.
+   */
   database: string;
+  /** The address of the PostgreSQL database, from WORKSPACE_DATABASE_URL. It may hold a password: never printed. */
+  databaseUrl: string | undefined;
   /** Adds what the end-to-end tests need, such as emptying the workspace between cases. Never set otherwise. */
   testing: boolean;
 }
@@ -80,6 +85,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     modules: modulesOf(env.WORKSPACE_MODULES),
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
+    databaseUrl: env.WORKSPACE_DATABASE_URL?.trim() || undefined,
     testing: env.WORKSPACE_TESTING === "1",
     serverLicense: serverLicense(env),
   };

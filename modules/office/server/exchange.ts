@@ -1,14 +1,11 @@
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { UniverInstanceType } from "@univerjs/core";
 import type { IBoardData } from "@univerjs-pro/boards";
-import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
 import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
 import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
-import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
 import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
 import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
@@ -18,21 +15,21 @@ import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota } fro
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import { SettingError, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
+import { COLLABORATION_STORAGE } from "./storage.ts";
 
 /**
  * Office and PDF conversion. It assembles the Univer Server SDK the way the official exchange example does
  * (dream-num/univer-collaboration-examples, examples/exchange): a collaboration Service, a File Service that
  * keeps uploads and export results, and an Exchange Service that converts files in this process. The editors
- * reach it through the routes under /universer-api, which the SDK's endpoints define.
+ * reach it through the routes under /universer-api, which the SDK's endpoints define. The SDK keeps its records
+ * with the database the deployment chose (storage.ts); uploads and results are files in the data directory.
  */
 export const exchange: ServerModule = {
-  manifest: { id: "exchange", version: "0.1.0", platform: 1 },
-  async start({ app, http, config, identify, allow }) {
-    // These files sit directly in the data directory, where they were before the server had modules.
+  manifest: { id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE] },
+  async start({ app, http, config, identify, allow }, services) {
+    const storage = services.get(COLLABORATION_STORAGE);
+    // The folder sits directly in the data directory, where it was before the server had modules.
     await mkdir(config.data, { recursive: true });
-    const filename = resolve(config.data, "collaboration.sqlite");
-    // A database written by an older SDK is migrated in place; the SDK backs it up first.
-    if (existsSync(filename)) await migrateSQLiteCore({ filename });
 
     // The SDKs are handed the license here, the deployment's own or the development one that comes with
     // the repository.
@@ -44,10 +41,9 @@ export const exchange: ServerModule = {
     // The development license is refused only when its files are damaged. A copy of the repository still
     // starts then: files are edited and kept as before, and exports run on the free tier.
     if (refused) await configureExchange({});
-    const database = new SQLiteDatabaseAdapter({ filename });
-    const service = new UniverCollabService({ dbAdapter: database, ...(refused ? {} : { license, licenseKey }) });
+    const service = new UniverCollabService({ dbAdapter: storage.database, ...(refused ? {} : { license, licenseKey }) });
     const fileService = new UniverFileService({
-      database: new SQLiteFileDatabaseAdapter({ filename }),
+      database: storage.files,
       blobStore: new LocalFileBlobStore({ directory: resolve(config.data, "files") }),
     });
     const exchangeService = new UniverExchangeService({ collabService: service, fileService });
@@ -109,10 +105,10 @@ export const exchange: ServerModule = {
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },
       async close() {
-        // Disposed in reverse order of assembly, as the Server SDK asks.
+        // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and
+        // is closed after the modules.
         await transport.dispose();
         await service.dispose();
-        await database.dispose();
       },
     };
   },

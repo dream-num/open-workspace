@@ -2,15 +2,14 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { accountsMigrations, sqliteAccounts } from "@open-workspace/database/sqlite/accounts";
-import { openDatabase } from "@open-workspace/database/sqlite/database";
-import { filesMigrations, sqliteFiles } from "@open-workspace/database/sqlite/files";
+import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { files } from "@open-workspace/drive-server";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { covers } from "@open-workspace/office-server/covers";
 import { exchange } from "@open-workspace/office-server/exchange";
+import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { office } from "@open-workspace/office-server/tools";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
@@ -41,8 +40,11 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
-  if (config.database !== "sqlite") {
-    throw new SettingError(`WORKSPACE_DATABASE=${config.database} is not available. Only "sqlite" is built; PostgreSQL is planned.`);
+  if (!databaseKinds.includes(config.database as DatabaseKind)) {
+    throw new SettingError(`WORKSPACE_DATABASE=${config.database} is not a database this server has. Choose "sqlite", the default, or "postgres".`);
+  }
+  if (config.database === "postgres" && !config.databaseUrl) {
+    throw new SettingError("WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL, the address of its database, such as postgres://workspace:…@db.example.com:5432/workspace.");
   }
   const unknown = (config.modules ?? []).filter((id) => !available.some((module) => module.manifest.id === id));
   if (unknown.length) {
@@ -50,12 +52,19 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   const loaded = config.modules ? available.filter((module) => config.modules!.includes(module.manifest.id)) : [...available];
 
-  // The workspace's own data. A module that stores something is handed the database's answer to its repository
+  // The workspace's data. A module that stores something is handed the database's answer to its repository
   // interface, so the module itself holds no SQL and another database is another set of answers.
-  const database = openDatabase(config.data, [...filesMigrations, ...accountsMigrations]);
+  const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl })
+    .catch((error: unknown) => {
+      // The address may hold a password, so the reason is the driver's and the address is not repeated.
+      throw new SettingError(`The ${config.database === "postgres" ? "PostgreSQL database WORKSPACE_DATABASE_URL names" : "SQLite database in WORKSPACE_DATA"} could not be opened: ${error instanceof Error ? error.message : String(error)}`);
+    });
   const bindings = new Bindings()
-    .bind(FILES_REPOSITORY, sqliteFiles(database))
-    .bind(ACCOUNTS_REPOSITORY, sqliteAccounts(database));
+    .bind(FILES_REPOSITORY, database.files)
+    .bind(ACCOUNTS_REPOSITORY, database.accounts);
+  // The Univer Server SDK's storage, in the same database, for the modules that use it.
+  const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
+  if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());
   // A workspace of one's own has one person and nothing to sign in to. Any other setting brings accounts, which
   // provide who is asking.
   if (config.auth === "local") bindings.bind(IDENTITY, localIdentity());
@@ -69,8 +78,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   const registry = createRegistry({ checkOutputs: config.testing });
 
-  const host = await startModules(loaded, bindings, context, [IDENTITY]).catch((error: unknown) => {
-    database.close();
+  const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
+    await database.close();
     throw error;
   });
   identity = host.find(IDENTITY)!;
@@ -123,7 +132,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
     await host.close();
-    database.close();
+    await database.close();
     throw error;
   }
 
@@ -146,7 +155,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     async close() {
       await app.close();
       await host.close();
-      database.close();
+      await database.close();
     },
   };
 }

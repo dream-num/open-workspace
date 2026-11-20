@@ -16,11 +16,11 @@ Can run beside: W1.
 
 Needs: D1.1.
 
-1. Add the `pg` driver from the public registry; `postgres/database.ts` with the pool, migrations and transactions
-2. `postgres/files.ts` and `postgres/accounts.ts`
-3. Select the SDK's `collaboration-database-postgres` and `collaboration-file-database-postgres` adapters by the same setting
+1. Add the `pg` driver from the public registry; `postgres/database.ts` with the pool, migrations and transactions. Done; the steps moved to `schema/` with both statements
+2. `postgres/files.ts` and `postgres/accounts.ts`. Done, with a contract for accounts beside the one for files
+3. Select the SDK's `collaboration-database-postgres` and `collaboration-file-database-postgres` adapters by the same setting. Done: the exchange module requires `COLLABORATION_STORAGE` and the server entry binds the chosen database's adapters
 
-Proves: The contract tests, new, on both.
+Proves: The contract tests, new, on both: `postgres/postgres.test.ts`, `sqlite/*.test.ts`, with `testing/transactions.ts` for both.
 
 Can run beside: W2.
 
@@ -28,19 +28,19 @@ Can run beside: W2.
 
 Needs: D1.2.
 
-1. A PostgreSQL service in CI; the contract tests on both in every run
-2. The end-to-end suite once on PostgreSQL
-3. The installation guide: when to choose which, the settings, backup
+1. A PostgreSQL service in CI; the contract tests on both in every run. Done in `.github/workflows/ci.yml`, with PostgreSQL 15
+2. The end-to-end suite once on PostgreSQL. Done: the workflow runs it a second time with `WORKSPACE_DATABASE=postgres`; it passed here on 18
+3. The installation guide: when to choose which, the settings, backup. Done: [docs/guides/installation.md](../../docs/guides/installation.md)
 
-Proves: CI green on both.
+Proves: CI green on both, once the workflow runs on the shared repository.
 
 ## D1.4: Moving
 
 Needs: D1.2.
 
-1. `tools/move.ts`: copy table by table into an empty PostgreSQL, compare counts
+1. `tools/move.ts`: copy table by table into an empty PostgreSQL, compare counts. Done, as `pnpm db:move`
 
-Proves: A test that moves a seeded SQLite and reads it back.
+Proves: A test that moves a seeded SQLite and reads it back: `tools/move.test.ts`.
 
 ## Every step
 

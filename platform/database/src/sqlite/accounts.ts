@@ -1,40 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SignInAttempt } from "@open-workspace/identity-server/repository";
-import { repositoryOf, type Migration, type SqliteDatabase } from "./database.ts";
-
-export const accountsMigrations: Migration[] = [{
-  id: 2,
-  name: "accounts",
-  sql: `
-    CREATE TABLE users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT,
-      picture TEXT,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE user_identities (
-      issuer TEXT NOT NULL,
-      subject TEXT NOT NULL,
-      user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-      PRIMARY KEY (issuer, subject)
-    );
-    CREATE TABLE sessions (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE INDEX sessions_user ON sessions (user_id);
-    CREATE TABLE sign_in_attempts (
-      state TEXT PRIMARY KEY,
-      method TEXT NOT NULL,
-      memo TEXT NOT NULL,
-      return_to TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-  `,
-}];
+import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
 const person = (row: UserRow | undefined): User | undefined =>

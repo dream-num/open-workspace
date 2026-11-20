@@ -2,15 +2,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import Database from "libsql";
+import type { Migration } from "../schema/migration.ts";
 
 /*
  * The workspace's own SQLite database: .data/workspace.sqlite, next to the Univer Server SDK's file and apart
  * from it, because the SDK creates, upgrades and backs up its own. The driver is the one the SDK brings.
  *
- * The schema changes only through the numbered steps in `migrations`: each runs once, in order, and a step
- * that has shipped is never edited. A module adds its tables by adding steps to the list its file exports.
+ * The schema changes only through the numbered steps in `migrations` (schema/), each with its statement for
+ * SQLite and for PostgreSQL: each runs once, in order, and a step that has shipped is never edited.
  */
-export interface Migration { id: number; name: string; sql: string }
 
 export function openDatabase(directory: string, migrations: Migration[]) {
   mkdirSync(directory, { recursive: true });
@@ -23,7 +23,7 @@ export function openDatabase(directory: string, migrations: Migration[]) {
   const record = database.prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)");
   for (const step of [...migrations].sort((left, right) => left.id - right.id)) {
     if (applied.has(step.id)) continue;
-    database.transaction(() => { database.exec(step.sql); record.run(step.id, step.name, Date.now()); })();
+    database.transaction(() => { database.exec(step.sqlite); record.run(step.id, step.name, Date.now()); })();
   }
   return database;
 }

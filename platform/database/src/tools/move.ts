@@ -1,0 +1,111 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import Database from "libsql";
+import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
+import { openPostgres } from "../postgres/database.ts";
+
+/*
+ * Moves an installation from SQLite to PostgreSQL (decision 0004): the workspace's tables, from the data
+ * directory's workspace.sqlite into an empty PostgreSQL database, in one transaction, and then counts the rows on
+ * both sides. The source is only read. Uploaded bytes stay where they are, in the data directory, which the server
+ * keeps using on PostgreSQL.
+ *
+ * The Univer Server SDK's own records are not moved. Today they are the records of Office conversions, which are
+ * made again when a file is converted again. Documents the SDK keeps for collaboration would have to move with
+ * the SDK's own tools, which do not exist yet, so a source that has any stops the move with that reason.
+ *
+ *   WORKSPACE_DATA=.data WORKSPACE_DATABASE_URL=postgres://… pnpm db:move
+ */
+
+export interface MoveReport { tables: { table: string; rows: number }[] }
+
+export class MoveRefused extends Error {}
+
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+export async function moveToPostgres(options: { directory: string; url: string }): Promise<MoveReport> {
+  const filename = resolve(options.directory, "workspace.sqlite");
+  if (!existsSync(filename)) throw new MoveRefused(`There is no workspace.sqlite in ${options.directory}: set WORKSPACE_DATA to the data directory of the installation to move.`);
+  const source = new Database(filename, { readonly: true });
+  try {
+    // The source has to be at the schema this release writes, so that its columns are the target's.
+    const applied = (source.prepare("SELECT id FROM schema_migrations ORDER BY id").all() as { id: number }[]).map((row) => row.id);
+    const expected = workspaceMigrations.map((step) => step.id).sort((left, right) => left - right);
+    if (applied.join() !== expected.join()) {
+      throw new MoveRefused("The SQLite database is not at this release's schema. Start the server of this release on it once, stop it, and move again.");
+    }
+    const collaboration = resolve(options.directory, "collaboration.sqlite");
+    if (existsSync(collaboration)) {
+      const sdk = new Database(collaboration, { readonly: true });
+      try {
+        const table = sdk.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'collaboration_units'").get();
+        const units = table ? (sdk.prepare("SELECT COUNT(*) AS units FROM collaboration_units").get() as { units: number }).units : 0;
+        if (units) throw new MoveRefused(`The Univer Server SDK keeps ${units} collaborative document${units === 1 ? "" : "s"} here, which this command cannot move yet. Nothing was moved.`);
+      } finally {
+        sdk.close();
+      }
+    }
+
+    const target = await openPostgres(options.url, workspaceMigrations, { max: 1 });
+    try {
+      const client = await target.pool.connect();
+      try {
+        await client.query("BEGIN");
+        for (const table of workspaceTables) {
+          const { rows } = await client.query<{ any: boolean }>(`SELECT EXISTS (SELECT 1 FROM ${quote(table)}) AS any`);
+          if (rows[0].any) throw new MoveRefused(`The PostgreSQL database already holds workspace data (in ${table}). Move into an empty database.`);
+        }
+        for (const table of workspaceTables) {
+          const columns = (source.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string }[]).map((column) => column.name);
+          const rows = source.prepare(`SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)}`).raw(true).all() as unknown[][];
+          // In batches, so that a large catalog stays within the number of parameters a statement may have.
+          const batch = Math.max(1, Math.floor(30_000 / columns.length));
+          for (let start = 0; start < rows.length; start += batch) {
+            const chunk = rows.slice(start, start + batch);
+            const values = chunk.map((_, row) => `(${columns.map((_, column) => `$${row * columns.length + column + 1}`).join(", ")})`).join(", ");
+            await client.query(`INSERT INTO ${quote(table)} (${columns.map(quote).join(", ")}) VALUES ${values}`, chunk.flat());
+          }
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+      // Counted again on both sides once the move is kept.
+      const tables: MoveReport["tables"] = [];
+      for (const table of workspaceTables) {
+        const from = (source.prepare(`SELECT COUNT(*) AS rows FROM ${quote(table)}`).get() as { rows: number }).rows;
+        const to = (await target.pool.query<{ rows: number }>(`SELECT COUNT(*)::integer AS rows FROM ${quote(table)}`)).rows[0].rows;
+        if (from !== to) throw new Error(`${table} has ${from} rows in SQLite and ${to} in PostgreSQL after the move.`);
+        tables.push({ table, rows: to });
+      }
+      return { tables };
+    } finally {
+      await target.close();
+    }
+  } finally {
+    source.close();
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const url = process.env.WORKSPACE_DATABASE_URL?.trim();
+  const directory = resolve(process.env.WORKSPACE_DATA ?? ".data");
+  if (!url) {
+    console.error("Set WORKSPACE_DATABASE_URL to the empty PostgreSQL database to move into.");
+    process.exit(1);
+  }
+  try {
+    console.log(`Moving the workspace data in ${directory} to PostgreSQL. The server should be stopped.`);
+    const report = await moveToPostgres({ directory, url });
+    for (const { table, rows } of report.tables) console.log(`  ${table}: ${rows}`);
+    console.log("Done. Start the server with WORKSPACE_DATABASE=postgres, the same WORKSPACE_DATABASE_URL and the same WORKSPACE_DATA, which keeps the uploaded files.");
+  } catch (error) {
+    // The address may hold a password, so only the reason is printed.
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}

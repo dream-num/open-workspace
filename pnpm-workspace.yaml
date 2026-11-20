@@ -16,5 +16,11 @@ packages:
   - apps/api
 
 onlyBuiltDependencies:
+  # The PostgreSQL the tests start for themselves: its install script links the libraries the binaries load.
+  - "@embedded-postgres/darwin-arm64"
+  - "@embedded-postgres/darwin-x64"
+  - "@embedded-postgres/linux-arm64"
+  - "@embedded-postgres/linux-x64"
+  - "@embedded-postgres/windows-x64"
   - esbuild
   - protobufjs

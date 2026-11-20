@@ -31,7 +31,7 @@ The packages that can start in parallel once CI is green, with what each touches
 
 | Package | Needs | Touches |
 | --- | --- | --- |
-| D1.2 to D1.4, PostgreSQL | | `platform/database`, the database choice in `apps/api/src/server.ts`, CI |
+| W4, workspaces and members | W3, D1 | A workspace id in every repository and table (`platform/database/src/schema`, both databases), `modules/identity`, a new organization module. It touches every repository, so it goes alone or first |
 | W6, configuration and Admin | W3 | `platform/server-core` (new files under `config/`), `modules/admin`, one line in `apps/web/src/apps/index.ts` for the Admin app |
 | W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation`, `apps/worker` |
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
@@ -39,7 +39,7 @@ The packages that can start in parallel once CI is green, with what each touches
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
 | What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
 
-W4 waits for D1, and W5 for W4; most later packages wait for W5. G1 and G3.1 were done by one hand before the work was divided, as G3.1 moved the page's texts to message ids and so touched every client file. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
+W4 can start now that D1 is done, and W5 waits for W4; most later packages wait for W5. G1 and G3.1 were done by one hand before the work was divided, as G3.1 moved the page's texts to message ids and so touched every client file. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
 
 ## Phase P0: the platform under the default suite
 
@@ -50,7 +50,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W1 | Workspace packages: the code in the parts of the repository, each part with code a package with its exports, and a check of the dependency graph in place of the check between folders | whole repository | | AT-30 | done |
 | W2 | Core contracts and the execution pipeline: `ResourceRef`, `ExecutionContext`, errors, capability definitions, registry; existing routes and tools become capabilities | core, server-core, protocol adapters | W1 | AT-27, AT-37 | done. The page's routes join the pipeline in W5; the version check between modules comes with the manifests of W3 |
 | W3 | Module manifests and DI: tokens, scopes, start-up checks, lifecycle; a host that starts without Office and Drive | server-core | W2 | AT-25, AT-31, AT-32 | done. AT-31 holds for calls at the same time; organizations join it in W4 and background tasks in W7. Per-organization enablement is W6 ([decision 0008](decisions/0008-own-module-container.md)) |
-| D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `platform/database/src/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | D1.1 done (asynchronous repositories). D1.2 to D1.4 are free to claim ([platform/database](../platform/database/README.md)) |
+| D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `platform/database/src/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | done. CI runs both on PostgreSQL 15 once the workflow runs on the shared repository ([platform/database](../platform/database/README.md)) |
 | W4 | Workspaces and members: workspace id everywhere, organizations, memberships, invitations, guests | identity, organization | W3, D1 | AT-01, AT-03, AT-04, AT-23 | planned |
 | W5 | Authorization and sharing, in the three steps of [design/permissions.md](design/permissions.md): the page's routes onto the capability pipeline, each naming the resources it touches; the service with roles, grants, inheritance, capabilities and batch checks; the Share dialog, guests and the permission settings of a file or folder, with the creator as its manager; the editors following them | authorization, drive, office | W4 | AT-05, AT-06, AT-07, AT-19 | planned |
 | W6 | Configuration, environment and Admin: definitions, loader, store, secrets, Admin API and generated forms, first-start command | server-core, admin | W3 | AT-39 to AT-46, AT-48, AT-49 | planned |

@@ -56,3 +56,19 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
     return true;
   });
 });
+
+test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", async (context) => {
+  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "mysql" })), (error: Error) => {
+    assert.ok(error instanceof SettingError);
+    assert.match(error.message, /WORKSPACE_DATABASE=mysql is not a database this server has/);
+    return true;
+  });
+  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "postgres" })), /WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL/);
+  // An address nothing answers at stops the server with the driver's reason, and without the address itself.
+  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: "postgres://someone:secret@127.0.0.1:9/none" })), (error: Error) => {
+    assert.ok(error instanceof SettingError);
+    assert.match(error.message, /^The PostgreSQL database WORKSPACE_DATABASE_URL names could not be opened: /);
+    assert.doesNotMatch(error.message, /secret/);
+    return true;
+  });
+});

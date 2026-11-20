@@ -1,0 +1,109 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import pg from "pg";
+import type { Migration } from "../schema/migration.ts";
+
+/*
+ * The workspace's own data in PostgreSQL: the database WORKSPACE_DATABASE_URL names. Its tables are in the
+ * schema the connection's search path gives, `public` unless the installation says otherwise; the Univer Server
+ * SDK keeps its own in a schema called `collaboration` of the same database (collaboration.ts).
+ *
+ * The schema changes only through the numbered steps in `migrations` (schema/), the same steps as SQLite's. Two
+ * servers starting at once on one database take turns: the steps run under a lock that lasts their transaction.
+ */
+
+/** A BIGINT, such as a time in milliseconds, comes back as a number: every value the workspace keeps fits. */
+const INT8 = 20;
+const types = { getTypeParser: ((oid: number, format?: "text" | "binary") => oid === INT8 && format !== "binary" ? Number : pg.types.getTypeParser(oid, format as "text")) as typeof pg.types.getTypeParser };
+
+/** Any number will do, as long as nothing else in this database takes the same advisory locks. */
+const MIGRATING = 7_317_001;
+const TRANSACTING = 7_317_002;
+
+export interface PostgresDatabase {
+  readonly kind: "postgres";
+  /** The connections. The SDK's adapters take the same pool. */
+  readonly pool: pg.Pool;
+  close(): Promise<void>;
+}
+
+export async function openPostgres(url: string, migrations: Migration[], options: { max?: number } = {}): Promise<PostgresDatabase> {
+  const pool = new pg.Pool({ connectionString: url, types, max: options.max ?? 10 });
+  // A connection the server dropped is taken out of the pool; the error is not the process's end.
+  pool.on("error", () => {});
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1)", [MIGRATING]);
+      await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)");
+      const applied = new Set((await client.query<{ id: number }>("SELECT id FROM schema_migrations")).rows.map((row) => row.id));
+      for (const step of [...migrations].sort((left, right) => left.id - right.id)) {
+        if (applied.has(step.id)) continue;
+        await client.query(step.postgres);
+        await client.query("INSERT INTO schema_migrations (id, name, applied_at) VALUES ($1, $2, $3)", [step.id, step.name, Date.now()]);
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+  return { kind: "postgres", pool, close: () => pool.end() };
+}
+
+/** What a statement is run on: the pool for a call of its own, a transaction's own connection inside it. */
+export type Queryable = Pick<pg.Pool, "query">;
+
+/** The transaction the running code is inside of, with the database it belongs to. */
+const transacting = new AsyncLocalStorage<{ database: PostgresDatabase }>();
+const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
+const ended = () => new Error("This repository belongs to a transaction that has ended.");
+
+/** Only the methods: a field that describes the store, such as `readOnly`, is not a statement. */
+type Statements<R> = { [K in keyof R as K extends "atomically" ? never : R[K] extends (...input: never[]) => unknown ? K : never]: R[K] extends (...input: infer I) => Promise<infer O> ? (on: Queryable, ...input: I) => Promise<O> : never };
+interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T> }
+
+/**
+ * Makes a module's repository from its statements, with the rules SQLite's has (sqlite/database.ts), so a module
+ * cannot tell the two apart:
+ *
+ * - `atomically` runs its work in a transaction on a connection of its own, and hands it the repository that
+ *   works there. The transactions of this database take turns, as SQLite's writers do: each takes one lock when
+ *   it begins and keeps it to its end. So what a transaction read still holds when it writes, which is what a
+ *   save that names its revision relies on. A call outside every transaction does not wait for them.
+ * - Inside a transaction, a repository of the same database used from outside it refuses, and so does the
+ *   transaction's own repository once the transaction has ended. A transaction asked for inside one is part of it.
+ */
+export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>): R {
+  const methods = (on: Queryable, check: () => void) => Object.fromEntries(
+    Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
+      .map(([name, statement]) => [name, async (...input: unknown[]) => { check(); return statement(on, ...input); }]));
+  const outside = () => { if (transacting.getStore()?.database === database) throw refusal(); };
+
+  async function transaction<T>(change: (store: R) => Promise<T>): Promise<T> {
+    outside();
+    const client = await database.pool.connect();
+    const state = { database, open: true };
+    const during = () => { if (!state.open) throw ended(); };
+    const inside: R = { ...methods(client, during), atomically: async (inner: (store: R) => Promise<unknown>) => { during(); return inner(inside); } } as unknown as R;
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1)", [TRANSACTING]);
+      const result = await transacting.run(state, () => change(inside));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      state.open = false;
+      client.release();
+    }
+  }
+  return { ...methods(database.pool, outside), atomically: transaction } as unknown as R;
+}

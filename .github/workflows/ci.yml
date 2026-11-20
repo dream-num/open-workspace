@@ -7,7 +7,20 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    # The oldest PostgreSQL the workspace supports (platform/database/DESIGN.md). The tests on the developers'
+    # machines start the newest, from the embedded-postgres package, so both ends are tried.
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -18,11 +31,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Types on both sides, import boundaries, guide links.
       - run: pnpm check
-      # The server's own tests, by Node's test runner. They need no browser and no build.
+      # The server's own tests, by Node's test runner. They need no browser and no build. The database layer's run on
+      # both databases: SQLite in a temporary folder, PostgreSQL in databases they make in the service.
       - run: pnpm test:unit
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
       # The production build, ending with the entry-size budget.
       - run: pnpm build
       # File covers are drawn by the render page; the tests that need them skip themselves without it.
       - run: pnpm build:render
       # The end-to-end tests use the Chrome that the runner image ships.
       - run: pnpm test:e2e
+      # Once more with the servers on PostgreSQL: the second server, with accounts, keeps its data in the database
+      # beside the first (playwright.config.ts).
+      - run: psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c "CREATE DATABASE workspace_accounts"
+      - run: pnpm test:e2e
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace

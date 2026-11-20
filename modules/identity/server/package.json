@@ -6,7 +6,8 @@
   "description": "Accounts and signing in on the server",
   "exports": {
     ".": "./index.ts",
-    "./repository": "./repository.ts"
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

@@ -6,9 +6,9 @@ Every document of the project, what it answers, and the rules for keeping them. 
 
 | Question | Document | Authority |
 | --- | --- | --- |
-| What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md), and its supplement on Copilot and Sites, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
+| What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md), its supplement on Copilot and Sites, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md), and the one on languages, formats, time zones and regions, [requirements-globalization.zh-CN.md](requirements-globalization.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
-| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md) |
+| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md) |
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
@@ -31,6 +31,7 @@ Decisions so far:
 | [0006](decisions/0006-chat-and-meet-built-here.md) | Chat and Meet are built here; what is heavy is Rust |
 | [0007](decisions/0007-development-license.md) | The Univer development license comes with the repository; a deployment's own stay out of it |
 | [0008](decisions/0008-own-module-container.md) | Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators |
+| [0009](decisions/0009-globalization-baseline.md) | Globalization joins the requirements; Univer's 19 languages; format region to Univer as `region`; one resolved time zone, a meeting keeps its own |
 
 ## Rules
 

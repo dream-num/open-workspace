@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, U2, W10, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | MOD-02, EXT-02, EXT-04, COP-03 |
+| Work packages | W1, U2, W10, G3, G5, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | MOD-02, EXT-02, EXT-04, COP-03, GLB-019, GLB-026, GLB-044 to GLB-046 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
 | Today | `platform/client-core/src/`. |
@@ -32,6 +32,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | U2 | What an interface pack is built against: `InterfacePack`, the command catalog, the frames' places, the list of the components' class names | planned |
 | W10 | Entry points for an embedded file picker and editor (AT-02) | planned |
 | C1 | The context provider contribution point | planned |
+| G3 | Texts as message ids from the module catalogs; the language chosen from the resolved context, not the browser | planned |
+| G5 | Logical direction, isolation of mixed text, IME composition, lengths in graphemes, the bundled fonts (GAT-23, GAT-24) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

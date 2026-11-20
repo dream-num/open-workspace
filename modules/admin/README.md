@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W6, W13, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | ADM-01 to ADM-06, ENV-05 |
+| Work packages | W6, W13, G2, G9, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | ADM-01 to ADM-06, ENV-05, GLB-016 |
 | Read first | [Architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
 | Depends on | `platform/server-core`, `modules/organization`, `modules/authorization` |
 | Today | Nothing. |
@@ -29,6 +29,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W6.1 | The Admin API over the configuration service; effective values with source and lock (AT-41, AT-42, AT-45, AT-46) | planned |
 | W6.2 | Generated forms; a module's contribution appears without editing a central router (AT-39, AT-40) | planned |
 | W13 | The files page that `modules/drive` contributes | planned |
+| G2 | The pages of `modules/localization`: the organization's interface language, format region and time zone with their locks, the languages members may choose, translation overrides; the deployment's supported languages, fallback and font provider | planned |
+| G9 | The pages of `modules/region`: the deployment's regions, an organization's region and its residency policies | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

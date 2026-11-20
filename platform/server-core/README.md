@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W2, W3, W6, W7, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06 |
+| Work packages | W2, W3, W6, W7, G2, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06, GLB-008, GLB-010, GLB-018 |
 | Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
 | Depends on | `platform/core`, `platform/database` |
 | Today | `platform/server-core/src/`: settings, the identity seam, the module contract with manifests and tokens, the host that checks and starts modules, the capability registry and its pipeline, ports between modules. |
@@ -31,6 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W3 | Manifests, tokens, scopes, start-up checks; a host that starts without Office and Drive (AT-25, AT-31, AT-32) | done. Audit joins with W7, per-organization enablement with W6 |
 | W6 | Configuration definitions, loader, store, secrets (AT-39 to AT-46, AT-48, AT-49); with `modules/admin` | planned |
 | W7 | Outbox, envelope, delivery, loop control (AT-21, AT-33, AT-34); with `modules/automation` | planned |
+| G2 | The localization context resolved from the session and carried in the `ExecutionContext` of requests and tasks; the `WORKSPACE_I18N_…` and `WORKSPACE_TIME_DEFAULT_ZONE` definitions (GAT-05) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

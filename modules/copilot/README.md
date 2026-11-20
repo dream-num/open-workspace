@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | C1, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | SUP-01 to SUP-03, COP-01 to COP-12 |
+| Work packages | C1, G8, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052 |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
 | Today | Nothing. Outside assistants use the MCP endpoint. |
@@ -29,6 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | C1.1 | Contracts and the module; the profile kept by the configuration service (SAT-03) | planned |
 | C1.2 | The context protocol with a provider for sheets; acting as the person (SAT-02, SAT-04) | planned |
 | C1.3 | One agent provider, chosen by the experience table of the design; the interaction adapter (SAT-01, SAT-05) | planned |
+| G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

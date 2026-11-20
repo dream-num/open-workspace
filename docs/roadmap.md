@@ -36,10 +36,11 @@ The packages that can start in parallel once CI is green, with what each touches
 | W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation`, `apps/worker` |
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
 | U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
+| G1, the contracts of globalization | W2 | New files in `platform/core`, the new `platform/intl` |
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
 | What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
 
-W4 waits for D1, and W5 for W4; most later packages wait for W5. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
+W4 waits for D1, and W5 for W4; most later packages wait for W5. G3 moves the page's texts to message ids and so touches every client file: it goes one module at a time, in commits that change only texts, and the agents working in that module are told first. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
 
 ## Phase P0: the platform under the default suite
 
@@ -81,6 +82,23 @@ From [design/interface.md](design/interface.md): the interface becomes something
 | U2 | The Google pack: commands apart from their arrangement, the three frames with their places, today's interface as the first pack | U1, W1 | The end-to-end tests, unchanged | planned |
 | U3 | A second pack, which follows Microsoft 365. An organization decides which packs its people are offered, and a person may change among them. It waits until the default suite is complete | U2 | The same end-to-end tests with it chosen | planned |
 | U4 | Brand: a company's name, marks, color, font, shape and navigation as organization configuration, with its page in Admin | U1, W6 | The brand example of EXT-10 | planned |
+
+## Globalization
+
+From the [globalization requirements](requirements-globalization.zh-CN.md) and [decision 0009](decisions/0009-globalization-baseline.md); the design is [design/globalization.md](design/globalization.md). Their work packages W01 to W10 are G1 to G10 here. The first phase is G1 to G4 and the first step of G9: from a person's settings to a task on the server. The second is G5 to G8 and the rest of G9. The third is G10. All of it is in scope.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| G1 | Common contracts: `LocaleTag`, `TimeZoneId`, the preferences, the context and the time types with their schemas; the context in `ExecutionContext`; the `platform/intl` package with negotiation, fallback and the support matrix | core, intl | W2 | GAT-04; GAT-13 for the types | planned |
+| G2 | Settings and Admin: the definitions on the configuration service, resolution field by field with its trace, Settings › Language and region, the Admin pages of the organization and the deployment, the `WORKSPACE_I18N_…` variables, events when they change | localization, admin | G1, W4, W6, W7 | GAT-01, GAT-05 to GAT-08 | planned |
+| G3 | Messages and language packs: ICU messages with ids, extraction, the page's texts moved, catalogs per module, overrides and glossary, publishing and rollback; Univer's 19 languages, the first ten reviewed | intl, localization, every client | G1, G2 | GAT-03, GAT-08 to GAT-11 | planned |
+| G4 | Time and calendars: the five time types, the clock, the policies for daylight saving time, business calendars, zoned schedules, meetings and events in their own time zone | intl, calendar, automation | G1, G2 | GAT-13 to GAT-18 | planned |
+| G5 | Text and fonts: fonts for Chinese, Japanese, Korean and Arabic shipped with the deployment, IME, direction, graphemes, collation, search per language | intl, client-core, drive | G1, G3 | GAT-23 to GAT-26 | planned |
+| G6 | Office and exchange: document settings, Univer's `locale`, `region` and `direction` from the context, CSV, XLSX and PDF, the export context. A calculation time zone and right-to-left content wait for Univer | office | G2, G4, G5 | GAT-19 to GAT-22; the parts of GAT-19 and GAT-23 that need the SDK when Univer has them | planned |
+| G7 | Communication: Chat, Mail, Contacts, Calendar and Meet on the time types, a meeting shown to each participant in their own zone, notifications rendered per recipient, the providers' declared abilities | chat, mail, contacts, calendar, meet | G3, G4, G5, M1, M2 | GAT-12, GAT-27 | planned |
+| G8 | Copilot and Sites: the localization context and the clock in Copilot's context, time in natural language, a site's languages and its bindings | copilot, sites | G3, G4, G6, C1, S1 | GAT-28, GAT-29 | planned |
+| G9 | Regions and operations: regions, an organization's region, residency, the checks before processing, moving an organization, the operations view | region | G1, G2, W7 | GAT-30 to GAT-32 | planned |
+| G10 | Acceptance and release: the support matrix of languages, runtimes, time zones, calendars, fonts and providers; the 32 scenarios with evidence; upgrade and recovery drills; the deployment guide | all | G3 to G9 | GAT-01 to GAT-32 | planned |
 
 ## After the platform: Copilot, Sites, Chat and Meet
 

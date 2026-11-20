@@ -4,7 +4,7 @@ Status: accepted as the target, 2026-11-20. The code does not match all of it ye
 
 Open Workspace is a workspace platform that modules plug into. The first set of modules is a file manager (Drive), the Office editors built on Univer, and access for AI agents. Mail, chat, contacts, calendar and meetings are modules of the same kind and are not needed for the first set to work. So are the workspace's own Copilot and Sites.
 
-**What this document is.** [requirements.zh-CN.md](requirements.zh-CN.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). A supplement, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md), adds two modules with the ids `SUP`, `COP` and `SITE` and the scenarios `SAT-01` to `SAT-12`. This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
+**What this document is.** [requirements.zh-CN.md](requirements.zh-CN.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). A supplement, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md), adds two modules with the ids `SUP`, `COP` and `SITE` and the scenarios `SAT-01` to `SAT-12`. A second, [requirements-globalization.zh-CN.md](requirements-globalization.zh-CN.md), covers languages, formats, time zones and regions with the ids `GLB-001` to `GLB-060` and the scenarios `GAT-01` to `GAT-32`, adjusted by [decision 0009](decisions/0009-globalization-baseline.md). This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
 
 ## 1. Scope and product modes
 
@@ -105,6 +105,7 @@ One repository, managed as a pnpm workspace. Packages hold contracts and impleme
 | `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `platform/core/src/` |
 | `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | In place for Drive, Office and identity. The contracts are not separate yet |
 | `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | `protocols/http` and `protocols/mcp`: capabilities over HTTP and as MCP tools |
+| `platform/intl` | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, on both sides ([section 23](#23-globalization)) | None |
 | `platform/database` | Both databases, all SQL, the migrations | `platform/database/src/sqlite` |
 | `engines/*` | Rust engines behind TypeScript interfaces | None |
 | `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `platform/client-core/src` and the apps' stylesheets |
@@ -409,6 +410,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | NFR | Partly | Session and secret handling, page size budget | Tenancy, audit, backup, task limits |
 | SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
 | SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
+| GLB globalization | No | Two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
 
 ## 20. Migration
 
@@ -428,6 +430,8 @@ The order below keeps the product working at every step. Each step is a work pac
 
 Beside these and before step 4: **PostgreSQL as the second database** (package D1). Repositories become asynchronous and get a second implementation, so that the tables of steps 4 to 7 are written for both databases from their first day.
 
+Beside these from step 2 on: **globalization** (packages G1 to G10, [section 23](#23-globalization)). Its contracts need only step 2; its settings need steps 4 and 6, its notifications step 7.
+
 ## 21. Decisions and open parameters
 
 Decided:
@@ -442,6 +446,7 @@ Decided:
 | Chat and Meet are built here; whatever is heavy is a Rust engine behind a TypeScript interface | [0006](decisions/0006-chat-and-meet-built-here.md) |
 | The Univer development license comes with the repository; a deployment's own licenses stay out of it | [0007](decisions/0007-development-license.md) |
 | Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators | [0008](decisions/0008-own-module-container.md) |
+| Globalization joins the requirements; the interface languages are Univer's 19; format conventions go to Univer as `region`; the time zone is one resolved setting and a meeting keeps its own; `WORKSPACE_` names; packages G1 to G10 | [0009](decisions/0009-globalization-baseline.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
@@ -461,6 +466,9 @@ Open, with the current proposal. These are the parameters the requirements leave
 | Where the file model lives | The platform's: `WorkspaceFile` and the catalog rules stay in `platform/core`, since every app that makes files uses them and both cores need them; Drive's own routes move to `modules/drive/contracts` ([platform/core/DESIGN.md](../platform/core/DESIGN.md#open)) | The owner, before W4 |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
+| A calculation time zone and right-to-left content in Univer | Asked of Univer: a time zone and an injectable clock per workbook, and right-to-left in the rendering layer. Until then unavailable with the reason ([design/globalization.md](design/globalization.md#11-what-the-sdk-has-to-add)) | Univer's releases |
+| Who reviews translations | Machine translations are drafts; a language is `complete` only after a person reviewed it. The first ten are named in decision 0009 | The owner, before G3 ends |
+| The Temporal implementation | Native where a runtime has it, otherwise a published polyfill behind one adapter | The support matrix in G4 |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |
 | Performance and recovery targets | Set from measurement | Step 8 |
 
@@ -475,3 +483,15 @@ Two more modules of the ordinary kind. Each registers its capabilities, events, 
 **Sites** holds pages that an agent writes as HTML, with drafts, previews and releases. Generated code is untrusted: it runs on a separate origin without credentials and reaches data through a bridge. A page can be bound to a sheet in both directions, through a binding built here on Univer's public API, and data is always read as the visitor, never as the author. Editing a site and editing its data are different permissions. Detail: [design/sites.md](design/sites.md).
 
 **Today.** Neither exists. Both wait for the platform under them: authorization, configuration and delegation, and for two-way binding the collaboration write path.
+
+## 23. Globalization
+
+*Answers GLB-001 to GLB-060 of the globalization requirements.*
+
+Four settings are kept apart and none is guessed from another: the interface language, the format region (what Univer calls `region`), the time zone and the deployment region (GLB-001). The first three are configuration definitions of section 12, resolved field by field from the person, the installation, the organization and the deployment, with locks an administrator sets and a trace of where each value came from (GLB-013, GLB-016). They resolve into an immutable `LocalizationContext` that travels in the `ExecutionContext` of every request and task (GLB-008). Documents, events, meetings, sites and schedules keep their own settings, fixed when they are made; what a person sees never changes what is stored (GLB-006, GLB-015).
+
+The interface languages are Univer's, 19 today, so that a page and the editor in it never disagree ([decision 0009](decisions/0009-globalization-baseline.md)). Messages have ids and ICU syntax, and each module ships catalogs that are loaded when needed, overridden by an organization and published with versions (GLB-019 to GLB-024). The time zone reaches every module and SDK that takes one: Univer gets the interface language as `locale`, the format region as `region` and the direction as `direction`; a meeting keeps its own zone and each participant sees it in theirs. Univer has no time zone input and no right-to-left rendering yet; both are asked of it. Time is handled in five types with Temporal's semantics (GLB-027). The deployment region and residency are kept by a module of their own, checked before protected data is stored, processed or sent (GLB-055 to GLB-058).
+
+Detail: [design/globalization.md](design/globalization.md). Packages G1 to G10 in the [roadmap](roadmap.md#globalization).
+
+**Today.** The page offers English and Simplified Chinese, chosen and kept in the browser, with English sentences as keys; Univer gets `enUS` or `zhCN` and no `region`. Dates are formatted by `Intl` in the browser's time zone. The server knows no language or time zone of a person. Only two Latin fonts ship with the page. There are no regions.

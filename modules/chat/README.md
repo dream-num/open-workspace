@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | M1, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | COM-01, COM-03, COM-08, SUP-01 |
+| Work packages | M1, G7, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | COM-01, COM-03, COM-08, SUP-01, GLB-049 |
 | Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive` |
 | Today | Nothing. |
@@ -34,6 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | M1.3 | File cards from Drive, the meeting card, notifications in the launcher | planned |
 | M1.4 | Search, history, retention, the Admin page | planned |
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |
+| G7 | Messages ordered by server instants, each reader's own times and day groups; notifications per recipient (GAT-27) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W5, W8, W11, W13, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | DRV-01 to DRV-09, AUTH-05 |
+| Work packages | W4, W5, W8, W11, W13, G5, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DRV-01 to DRV-09, AUTH-05, GLB-047, GLB-048 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
 | Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |
 | Today | `modules/drive/server/`, `platform/core/src/files.ts`, `modules/drive/client/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work for one person per account. The module requires a files repository by token and provides `Documents`; `memory.ts` is a second store and `testing.ts` the contract both stores pass. |
@@ -33,6 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |
 | W13 | The files page in Admin | planned |
 | P1 | Mounted sources through `DriveProvider` | planned |
+| G5 | Sorting by a stated collation with cursors bound to it; search per content language, original names kept (GAT-25, GAT-26) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

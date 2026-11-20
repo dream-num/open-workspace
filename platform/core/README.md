@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, W2, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02 |
+| Work packages | W1, W2, G1, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02, GLB-007, GLB-008, GLB-012, GLB-027 |
 | Read first | [Architecture, section 5](../../docs/architecture.md#5-core-contracts) |
 | Depends on | Nothing |
 | Today | `platform/core/src/`: what the page and the server say to each other (`api.ts`), the file model and its rules (`files.ts`), and the models every module shares: `ResourceRef`, `ExecutionContext`, the error set and capability definitions. |
@@ -29,6 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W1 | Becomes a package. What is specific to files leaves for `modules/drive/contracts` | done as a package. The file model stays here until the question under "Open" in the design is settled |
 | W2 | The models above with schemas; the error set; the contract test kit. Proves AT-27, AT-37 together with `platform/server-core` | done in part: `ResourceRef`, `ExecutionContext`, the error set and capability definitions, whose inputs and outputs are JSON Schema. Schemas for the models themselves, the event, configuration and admin models, and a shared contract kit are not built; the first contract test lives with the files repository |
 | Later | Versioning rules and the SDK for repositories outside this one (MONO-02) | planned |
+| G1 | `LocaleTag`, `TimeZoneId`, `LocalizationPreferences`, `LocalizationContext` and the five time types with schemas; the context in `ExecutionContext` (GAT-04, GAT-13) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

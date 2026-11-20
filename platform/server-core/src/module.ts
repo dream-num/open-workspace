@@ -10,8 +10,10 @@ import type { Capability } from "./capabilities.ts";
 /*
  * The server is put together from modules: document conversion is one, file covers another, and a meeting
  * room's signaling or a mailbox would each be one more. A module adds its routes when the server starts, says
- * what it can do when the page asks, and contributes the capabilities it offers to programs. apps/api/src/main.ts
- * lists the modules; nothing else knows them all, and a module does not import another.
+ * what it can do when the page asks, and contributes the capabilities it offers to programs. apps/api/src/server.ts
+ * lists the modules; nothing else knows them all, and a module does not import another. What one module needs from
+ * another it names in its manifest by a token, and the host hands it whatever provides that token
+ * (platform/server-core/src/host.ts).
  *
  * A module has two kinds of caller and serves both from the same code: the page, through HTTP routes, and
  * programs such as an AI assistant or a flow, through capabilities that the protocol adapters serve. Each is
@@ -20,7 +22,8 @@ import type { Capability } from "./capabilities.ts";
 
 /**
  * A setting that has to be put right before the server can start. A module throws it from `start`, and
- * apps/api/src/main.ts prints its message on one line and stops, where any other failure shows where it came from.
+ * the server prints its message on one line and stops (apps/api/src/main.ts), where any other failure shows where
+ * it came from.
  */
 export class SettingError extends Error {}
 
@@ -62,10 +65,56 @@ export interface RunningModule {
   close?(): void | Promise<void>;
 }
 
+/**
+ * The handle of a service one module offers another, or the server entry binds for a module (DI-01). The
+ * service's interface and its token are defined together, in the package that owns the interface; the
+ * implementation stays private to whoever provides it. Nothing is matched by name.
+ */
+export interface Token<T> {
+  readonly key: string;
+  /** What the service is, for the reasons the server gives when one is missing. */
+  readonly description: string;
+  /** Carries the service's type; never set. */
+  readonly type?: T;
+}
+export const token = <T>(key: string, description: string): Token<T> => ({ key, description });
+
+/** The version of this contract. A module built for another one is refused at start, with the reason. */
+export const PLATFORM_API = 1;
+
+/**
+ * What a module is and what it needs, checked before anything starts (DI-02, EXT-03): two modules with one id,
+ * a module built for another version of this contract, a service nobody provides or two provide, and modules
+ * that need each other in a circle each stop the server with the reason. Modules start in the order their
+ * needs give and close in the reverse.
+ */
+export interface ModuleManifest {
+  /** Names the module in the status report and in WORKSPACE_MODULES. It matches a key of `ModuleStatus`. */
+  id: string;
+  version: string;
+  /** The `PLATFORM_API` it was built for. */
+  platform: number;
+  /** Services it cannot start without. */
+  requires?: Token<unknown>[];
+  /** Services it uses when they are there. */
+  optional?: Token<unknown>[];
+  /** Services it offers to the others, each provided while it starts. */
+  provides?: Token<unknown>[];
+}
+
+/** A module's view of the services: only what its manifest names. */
+export interface Services {
+  /** A service the manifest requires. */
+  get<T>(token: Token<T>): T;
+  /** A service the manifest names as optional, or `undefined` when nobody provides it. */
+  find<T>(token: Token<T>): T | undefined;
+  /** Provides a service the manifest says the module provides. */
+  provide<T>(token: Token<T>, service: T): void;
+}
+
 export interface ServerModule {
-  /** Names the module in the status report. It matches a key of `ModuleStatus` in platform/core/src/api.ts. */
-  name: string;
-  start(context: ServerContext): RunningModule | Promise<RunningModule>;
+  manifest: ModuleManifest;
+  start(context: ServerContext, services: Services): RunningModule | Promise<RunningModule>;
 }
 
 declare module "fastify" {
@@ -78,13 +127,17 @@ declare module "fastify" {
 /** The size up to which a route that takes a whole file's content accepts a body. */
 export const WHOLE_FILE = 64 * 1024 * 1024;
 
-export function createContext(config: Config, app: FastifyInstance, identity: Identity): ServerContext {
+/**
+ * The context the modules share. `identity` is asked for at each request: the service that answers it may be
+ * provided by a module that starts after the others.
+ */
+export function createContext(config: Config, app: FastifyInstance, identity: () => Identity): ServerContext {
   app.decorateRequest("principal", null);
   return {
     config, app, http: app.server,
-    identify: (request) => identity.identify(request),
+    identify: (request) => identity().identify(request),
     allow: (scope) => async (request, reply) => {
-      const principal = await identity.identify(request.raw);
+      const principal = await identity().identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
       if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
       request.principal = principal;

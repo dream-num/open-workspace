@@ -1,4 +1,5 @@
 import type { User } from "@open-workspace/core/api";
+import { token } from "@open-workspace/server-core/module";
 
 /*
  * What the identity module asks of a database. The SQL that answers it lives with each database
@@ -55,3 +56,6 @@ export interface AccountsRepository {
    */
   atomically<T>(change: (store: AccountsRepository) => Promise<T>): Promise<T>;
 }
+
+/** The store of accounts and sessions. The server entry binds the database layer's answer to it. */
+export const ACCOUNTS_REPOSITORY = token<AccountsRepository>("identity.accounts-repository", "the store of accounts and sessions");

@@ -99,16 +99,16 @@ One repository, managed as a pnpm workspace. Packages hold contracts and impleme
 
 | Target | Holds | Today |
 | --- | --- | --- |
-| `platform/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `platform/core/src/`: routes, wire types and the catalog rules for files only |
+| `platform/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `platform/core/src/`: routes and wire types, the file model and its rules, `ResourceRef`, `ExecutionContext`, the error set, capability definitions |
 | `platform/client-core` | API client, contribution points, state sync, how capabilities are shown | `platform/client-core/src`, which still holds the default client's own pages |
-| `platform/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `platform/server-core/src`: settings, the identity seam, the module contract |
+| `platform/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `platform/server-core/src`: settings, the identity seam, manifests and tokens, the host, the capability registry and pipeline |
 | `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `platform/core/src/` |
 | `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | In place for Drive, Office and identity. The contracts are not separate yet |
-| `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | `protocols/mcp/src`: the MCP endpoint |
+| `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | `protocols/http` and `protocols/mcp`: capabilities over HTTP and as MCP tools |
 | `platform/database` | Both databases, all SQL, the migrations | `platform/database/src/sqlite` |
 | `engines/*` | Rust engines behind TypeScript interfaces | None |
 | `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `platform/client-core/src` and the apps' stylesheets |
-| `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `apps/web/src/main.tsx` with `apps/web/src/apps/index.ts`, and `apps/api/src/main.ts` |
+| `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `apps/web/src/main.tsx` with `apps/web/src/apps/index.ts`, and `apps/api/src/server.ts` with `main.ts` |
 
 Rules, checked in CI (MONO-03):
 
@@ -116,7 +116,7 @@ Rules, checked in CI (MONO-03):
 - A module never imports another module's repository or internals, and there are no cycles.
 - An app entry may depend on whatever it puts together.
 
-**Today.** Every part with code is a workspace package: the core, the client core, the server core, the database layer, the MCP adapter, the client and server sides of Drive and Office, the server side of identity, and the two entries. Each declares its dependencies on the others and lists what it exports, and `scripts/boundaries.mjs`, which `pnpm check` runs, checks the declarations against the rules above, finds cycles, and checks every import against the declarations and the exports. Contracts are not yet packages of their own: the core still holds the wire types of every module. Third-party dependencies are declared in the root `package.json`, so that every package uses the same copy of Univer.
+**Today.** Every part with code is a workspace package: the core, the client core, the server core, the database layer, the HTTP and MCP adapters, the client and server sides of Drive and Office, the server side of identity, and the two entries. Each declares its dependencies on the others and lists what it exports, and `scripts/boundaries.mjs`, which `pnpm check` runs, checks the declarations against the rules above, finds cycles, and checks every import against the declarations and the exports. Contracts are not yet packages of their own: the core still holds the wire types of every module, and where the file model belongs is an open question (section 21). Third-party dependencies are declared in the root `package.json`, so that every package uses the same copy of Univer.
 
 **Outside repositories** (MONO-02) build against a versioned module SDK and a contract test kit. Neither exists yet.
 
@@ -141,7 +141,7 @@ Contracts are serializable and carry a runtime schema, not only a TypeScript int
 
 The workspace's core and Univer's own core are different things (CORE-04). Univer has its own DI and plugin system inside the Office module. No other module and no API process is made to load editor interface code.
 
-**Today.** `platform/core/src/api.ts` holds the routes and wire types, and `platform/core/src/files.ts` holds the file model with its rules as pure functions (`planCreate`, `planUpdate`, `planSave` and others), used by the page's browser store and by the server alike. Route inputs are hand-written JSON Schema on the Fastify routes; MCP tool inputs are hand-written JSON Schema on the tools. There is no `ResourceRef`, no `ExecutionContext` beyond a `Principal`, no error code set: refusals are HTTP statuses with a message.
+**Today.** `platform/core/src/api.ts` holds the routes and wire types, and `platform/core/src/files.ts` holds the file model with its rules as pure functions (`planCreate`, `planUpdate`, `planSave` and others), used by the page's browser store and by the server alike. `ResourceRef`, `ExecutionContext`, the error set and `CapabilityDefinition` are in `platform/core/src` as TypeScript types (W2). The inputs and outputs of capabilities are hand-written JSON Schema, and the tests check every output against its schema; the page's routes have their own hand-written schemas on Fastify. The models themselves have no runtime schema yet, and nothing derives types from schemas. The page's routes still answer refusals as HTTP statuses with a message; capabilities answer with the error codes.
 
 ## 6. Server composition
 
@@ -155,7 +155,7 @@ The workspace's core and Univer's own core are different things (CORE-04). Unive
 
 **Installing and enabling are different** (EXT-11). Whoever runs the deployment decides which trusted code is loaded into the process. An organization's administrator decides, within that, what is enabled, configured and authorized for the organization. A change that needs a restart says so.
 
-**Today.** `apps/api/src/main.ts` builds the modules by hand and passes each what it needs: `files(sqliteFiles(database))`, `office(documentsOf(fileStore))`. That is constructor injection without a container, and it already keeps implementations private and bindings explicit. A module is a `ServerModule` with `start(context)` returning its tools, status, notes and `close`; modules start in list order and close in reverse. There are no manifests, no tokens, no dependency checks and no per-organization enablement: a module is in the list or it is not.
+**Today.** A module is a `ServerModule`: a manifest (id, version, the `PLATFORM_API` it was built for, the tokens it requires, uses when present and provides) and `start(context, services)`, which returns its capabilities, status, notes and `close` ([platform/server-core/src/module.ts](../platform/server-core/src/module.ts)). A token is a typed key with a description; nothing is matched by name. [apps/api/src/server.ts](../apps/api/src/server.ts) lists the installed modules and binds what no module provides: the repositories the database layer answers, and who is asking when there are no accounts. The host ([platform/server-core/src/host.ts](../platform/server-core/src/host.ts)) checks every manifest before anything starts (two modules with one id, another contract version, a token nobody provides or two provide, modules that need each other in a circle) and stops with every reason at once; then it starts the modules in the order their needs give, hands each only the services its manifest names, and closes them in reverse, also when one fails to start. The container is the host's own, a few dozen lines without decorators ([decision 0008](decisions/0008-own-module-container.md)). `WORKSPACE_MODULES` chooses which installed modules a deployment loads, and `none` leaves the host alone with who is asking, the catalog and the server's status (AT-25). Not yet: per-organization enablement (W6), services visible only inside their module beyond what a manifest names, configuration and admin contributions in the manifest (W6), events (W7) and migrations owned by a module (D1).
 
 ## 7. Capabilities and the execution pipeline
 
@@ -308,7 +308,7 @@ A plugin's manifest states the most it may ask for. What an organization grants 
 
 First extension points: navigation, file menu, resource type, opener, business command, event subscription (EXT-04). The supplement adds one: a context provider, through which an application tells Copilot what the person is looking at (COP-03). Uninstalling never silently deletes business resources; a resource whose opener is gone is still recognized and can be exported (EXT-09).
 
-**Today.** The page has `AppManifest` and `FileKind`: an app adds itself to the launcher, the New menu, the type filters and the open-with list by being listed in `apps/web/src/apps/index.ts`, and loads its editor only when a file opens. The server has `ServerModule`. Both are composed at build time. [guides/extending.md](guides/extending.md) shows how. There is no SDK for outside repositories, no per-organization installation and no remote applications.
+**Today.** The page has `AppManifest` and `FileKind`: an app adds itself to the launcher, the New menu, the type filters and the open-with list by being listed in `apps/web/src/apps/index.ts`, and loads its editor only when a file opens. The server has `ServerModule` with a manifest that the host checks at start, and `WORKSPACE_MODULES` chooses which installed modules a deployment loads. Both are composed at build time. [guides/extending.md](guides/extending.md) shows how. There is no SDK for outside repositories, no per-organization installation and no remote applications.
 
 ## 14. Providers and connectors
 
@@ -388,11 +388,11 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 
 | Group | Standing | What exists | What is missing first |
 | --- | --- | --- | --- |
-| MOD product modes | Partly | Standalone use | Embedding; minimal host without Office and Drive |
+| MOD product modes | Partly | Standalone use; the host starts without Office and Drive and a deployment chooses its modules | Embedding |
 | ARC structure | Partly | Modules, shared implementation for routes and tools | Separate processes, correlation ids, one pipeline |
 | MONO repository | Partly | Workspace packages with exports; dependency rules and cycles checked in CI | Contracts as packages; SDK for outside repositories |
 | CORE contracts | Partly | Shared wire types and catalog rules | `ResourceRef`, `ExecutionContext`, errors, schemas as the source |
-| DI | Partly | Explicit bindings by hand | Tokens, module scopes, start-up checks, execution context |
+| DI | Partly | Typed tokens, manifests, start-up checks, start in dependency order, services limited to what a manifest names; the execution context passed with every capability call | Per-organization enablement; the execution context on the page's routes (W5) |
 | CAP capabilities | Partly | Registry, one definition served over HTTP and MCP, availability states, standard errors | The page's routes on the pipeline, idempotency, automation and CLI as channels |
 | ID identity | Partly | OpenID Connect sign-in, issuer-and-subject binding | Workspaces, memberships, invitations, guests |
 | AUTH authorization | No | Two scopes, files by owner. The design is written: [design/permissions.md](design/permissions.md) | Everything in section 8 |
@@ -441,12 +441,13 @@ Decided:
 | Only publicly released packages from the public registry; what exists only unpublished is built here or waits | [0005](decisions/0005-public-releases-only.md) |
 | Chat and Meet are built here; whatever is heavy is a Rust engine behind a TypeScript interface | [0006](decisions/0006-chat-and-meet-built-here.md) |
 | The Univer development license comes with the repository; a deployment's own licenses stay out of it | [0007](decisions/0007-development-license.md) |
+| Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators | [0008](decisions/0008-own-module-container.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
 | Parameter | Proposal | Settled by |
 | --- | --- | --- |
-| DI container | A container without decorators, bound by typed tokens and factories. The server runs TypeScript by stripping types, which rules decorators out. Candidates: `@wendellhu/redi`, which Univer already brings, used with factories only; or a small container in `server-core` | A spike in migration step 3 |
+| DI container | Settled: a small container of the host's own in `server-core`, typed tokens and manifests, no decorators ([decision 0008](decisions/0008-own-module-container.md)) | Package W3 |
 | How schemas are authored | JSON Schema as the wire format, written so that TypeScript types follow from it | A spike in step 2 |
 | Monorepo tooling | pnpm workspaces and TypeScript project references; a dependency graph check in place of `scripts/boundaries.mjs`. No build orchestrator until build times ask for one | Step 1 |
 | First MCP clients and protocol version | The version the installed MCP SDK negotiates; clients to be named and tested | Step 9 |
@@ -457,6 +458,7 @@ Open, with the current proposal. These are the parameters the requirements leave
 | The provider of Chat | Matrix: `matrix-js-sdk` and Tuwunel behind a provider, if the verification passes; otherwise written here on the workspace database | The verification, step M1.0 of [modules/chat](../modules/chat/PLAN.md) |
 | The media engine for Meet | Settled: mediasoup, because it installs with npm; LiveKit stays possible as a provider for large installations ([decision 0006](decisions/0006-chat-and-meet-built-here.md)) | Confirmed against a real meeting in package M2 |
 | The second interface pack, and who chooses a pack | Settled: the second pack follows Microsoft 365, after the default suite is complete. An organization decides which installed packs its people are offered, and a person may change among them ([design/interface.md](design/interface.md)) | Built in package U3 |
+| Where the file model lives | The platform's: `WorkspaceFile` and the catalog rules stay in `platform/core`, since every app that makes files uses them and both cores need them; Drive's own routes move to `modules/drive/contracts` ([platform/core/DESIGN.md](../platform/core/DESIGN.md#open)) | The owner, before W4 |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |

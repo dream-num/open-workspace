@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { Principal, SignInMethod } from "@open-workspace/core/api";
+import { token } from "./module.ts";
 
 /*
  * Who is asking. Every way into the server asks here: its HTTP routes, the collaboration transport and the
@@ -13,7 +14,7 @@ import type { Principal, SignInMethod } from "@open-workspace/core/api";
  *    server that is reached over HTTP.
  * Both end in `identify`: it turns a request's session cookie or bearer token into a Principal.
  *
- * WORKSPACE_AUTH names how people sign in, and apps/api/src/main.ts picks the Identity for it. `local`, below, is a
+ * WORKSPACE_AUTH names how people sign in, and apps/api/src/server.ts picks the Identity for it. `local`, below, is a
  * workspace on one's own machine with no accounts. With accounts, the identity module (modules/identity/server)
  * keeps users and sessions and answers from them.
  */
@@ -38,3 +39,6 @@ export function localIdentity(): Identity {
     methods: () => [{ id: "local", kind: "local", name: "Local workspace" }],
   };
 }
+
+/** Who is asking: the identity module provides it when there are accounts, and the server entry binds `localIdentity` otherwise. */
+export const IDENTITY = token<Identity>("workspace.identity", "who is asking");

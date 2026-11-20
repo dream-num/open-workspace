@@ -3,11 +3,11 @@ import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type SignInError, type User } from "@open-workspace/core/api";
 import type { Config } from "@open-workspace/server-core/config";
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
-import { LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
-import type { ServerModule } from "@open-workspace/server-core/module";
+import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
+import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
-import type { AccountsRepository, ExternalIdentity } from "./repository.ts";
+import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity } from "./repository.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -38,21 +38,34 @@ class Refused extends Error {
 }
 
 /**
- * The identity of a workspace with accounts, and the module that serves its sign-in routes. It throws, with
- * words for the person who started the server, when the settings do not add up to a way of signing in.
+ * Accounts as a module: it needs the store of accounts and provides who is asking. The server entry loads it
+ * when WORKSPACE_AUTH asks for accounts, and binds the local person otherwise.
  */
-export function accounts(config: Config, repository: AccountsRepository): { identity: Identity; module: ServerModule } {
+export const identity: ServerModule = {
+  manifest: { id: "identity", version: "0.1.0", platform: 1, requires: [ACCOUNTS_REPOSITORY], provides: [IDENTITY] },
+  start(context, services) {
+    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY));
+    services.provide(IDENTITY, signIn.identity);
+    return signIn.serve(context);
+  },
+};
+
+/**
+ * The identity of a workspace with accounts, and its sign-in routes. It throws, with words for the person who
+ * started the server, when the settings do not add up to a way of signing in.
+ */
+export function accounts(config: Config, repository: AccountsRepository): { identity: Identity; serve(context: ServerContext): RunningModule } {
   if (config.auth !== "oidc") {
-    throw new Error(planned.includes(config.auth)
+    throw new SettingError(planned.includes(config.auth)
       ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
       : `WORKSPACE_AUTH=${config.auth} is not a way of signing in. Use "local" or "oidc".`);
   }
   if (!config.url || !URL.canParse(config.url)) {
-    throw new Error("WORKSPACE_AUTH=oidc needs WORKSPACE_URL, the address people open the workspace at, such as http://localhost:5173.");
+    throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_URL, the address people open the workspace at, such as http://localhost:5173.");
   }
   const { issuer, clientId, clientSecret, name, domains } = config.oidc;
   if (!issuer || !URL.canParse(issuer) || !clientId) {
-    throw new Error("WORKSPACE_AUTH=oidc needs WORKSPACE_OIDC_ISSUER, the provider's address, and WORKSPACE_OIDC_CLIENT_ID, the id it gave this workspace.");
+    throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_OIDC_ISSUER, the provider's address, and WORKSPACE_OIDC_CLIENT_ID, the id it gave this workspace.");
   }
   const page = new URL(config.url);
   const providers: SignInProvider[] = [oidcProvider({ issuer, clientId, clientSecret, name })];
@@ -106,9 +119,8 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
     methods: () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) })),
   };
 
-  const module: ServerModule = {
-    name: "identity",
-    start({ app }) {
+  const signIn = {
+    serve({ app }: ServerContext): RunningModule {
       const method = { type: "object", properties: { method: { type: "string" } }, required: ["method"] } as const;
       const provider = (id: string) => providers.find((entry) => entry.id === id);
 
@@ -176,5 +188,5 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
       };
     },
   };
-  return { identity, module };
+  return { identity, serve: signIn.serve };
 }

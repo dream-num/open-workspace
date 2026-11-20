@@ -26,7 +26,7 @@ import { SettingError, WHOLE_FILE, type ServerModule } from "@open-workspace/ser
  * reach it through the routes under /universer-api, which the SDK's endpoints define.
  */
 export const exchange: ServerModule = {
-  name: "exchange",
+  manifest: { id: "exchange", version: "0.1.0", platform: 1 },
   async start({ app, http, config, identify, allow }) {
     // These files sit directly in the data directory, where they were before the server had modules.
     await mkdir(config.data, { recursive: true });

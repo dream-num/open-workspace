@@ -19,7 +19,7 @@ Can run beside: D1.
 
 Needs: W2.
 
-1. Tokens and the container; `apps/api/src/main.ts` binds by token instead of by hand
+1. Tokens and the container; `apps/api/src/server.ts` binds by token instead of by hand
 2. Manifests with the start-up checks; modules start in order of what they require
 3. A host with identity, the registry and audit only, proving that Office and Drive are not needed
 

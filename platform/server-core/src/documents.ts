@@ -1,9 +1,10 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import { token } from "./module.ts";
 
 /*
  * The files of the workspace, for a module that works on what is inside them. The files module answers this
- * (modules/drive/server/documents.ts) and apps/api/src/main.ts hands the answer to the modules that ask for it, so
- * such a module neither reads the database nor knows the files module. Whatever it does goes by the catalog's
+ * (modules/drive/server/documents.ts) and provides it under the DOCUMENTS token; a module that needs it says so in
+ * its manifest and the host hands it over, so such a module neither reads the database nor knows the files module. Whatever it does goes by the catalog's
  * rules, as the page's routes do.
  */
 export interface Documents {
@@ -26,3 +27,6 @@ export interface Documents {
 
 /** An editor's snapshot, and the few lines of text a file list shows of it. */
 export interface SavedContent { snapshot: unknown; preview: string }
+
+/** The files for modules that work on what is inside them. The files module provides it. */
+export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for the modules that work on what is inside them");

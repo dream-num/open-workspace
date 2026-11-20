@@ -26,9 +26,13 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(Object.keys(modules)).toEqual(["exchange", "covers", "files"]);
   // Each tool is a capability, named after its module. Drawing pages is offered only where pages can be drawn.
   const listed = await call("tools/list", {});
-  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", ...modules.covers.ready ? ["office_page_render"] : [],
+  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", ...modules.covers.ready ? ["office_page_render"] : [],
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write"]);
+  // The server says which modules it has and which this deployment loaded.
+  const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
+  expect(loaded.map((module: { id: string; state: string }) => `${module.id} ${module.state}`)).toEqual(["exchange running", "covers running", "files running", "office running"]);
+  expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });
   expect(refused.result).toMatchObject({ isError: true, content: [{ type: "text", text: "name is needed. project must be boolean." }] });

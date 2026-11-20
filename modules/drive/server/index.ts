@@ -13,7 +13,9 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
-import type { FilesRepository } from "./repository.ts";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { documentsOf } from "./documents.ts";
+import { FILES_REPOSITORY } from "./repository.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -34,9 +36,12 @@ const tags = ["files"];
 const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
 const READABLE_SIZE = 1024 * 1024;
 
-export const files = (repository: FilesRepository): ServerModule => ({
-  name: "files",
-  async start({ app, config, allow, directory }) {
+export const files: ServerModule = {
+  manifest: { id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY], provides: [DOCUMENTS] },
+  async start({ app, config, allow, directory }, services) {
+    const repository = services.get(FILES_REPOSITORY);
+    // Other modules work on the files through this port, not through the database or this module.
+    services.provide(DOCUMENTS, documentsOf(repository));
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
     const mine = async (owner: string, id: string) => (await repository.list(owner)).find((file) => file.id === id);
@@ -265,7 +270,12 @@ export const files = (repository: FilesRepository): ServerModule => ({
     const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
     const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
     const unknownFile = () => new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
-    const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({ definition, run } as Capability);
+    const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
+    const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
+      definition, run,
+      // A store that only reads cannot do what a command would change.
+      availability: () => definition.kind === "command" && repository.readOnly ? readOnly : { state: "ready" },
+    } as Capability);
 
     const capabilities: Capability[] = [
       capability({
@@ -365,4 +375,4 @@ export const files = (repository: FilesRepository): ServerModule => ({
     ];
     return { status: (): ModuleStatus["files"] => ({ ready: true }), capabilities };
   },
-});
+};

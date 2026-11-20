@@ -1,6 +1,6 @@
 # Adding apps, server modules and capabilities
 
-How to extend the code as it is today. The target structure, with packages, manifests that are checked at start and per-organization installation, is in [architecture.md](../architecture.md); this guide follows the code and changes when the code does.
+How to extend the code as it is today. The target structure, with per-organization installation and contracts packages, is in [architecture.md](../architecture.md); this guide follows the code and changes when the code does.
 
 ## Three kinds of extension
 
@@ -8,7 +8,7 @@ How to extend the code as it is today. The target structure, with packages, mani
 | --- | --- | --- |
 | An app that makes files | A manifest and an editor module under `modules/<name>/client/`, and one line in [apps/web/src/apps/index.ts](../../apps/web/src/apps/index.ts) | An image editor, a video editor |
 | An app without files | A manifest and its own page, and the same one line | Meetings, chat, mail |
-| Something the server does | A module under `modules/<name>/server/`, one line in the list in [apps/api/src/main.ts](../../apps/api/src/main.ts), and its status and routes in [platform/core/src/api.ts](../../platform/core/src/api.ts) | Signaling, message storage, transcoding |
+| Something the server does | A module with a manifest under `modules/<name>/server/`, one line in `installed` in [apps/api/src/server.ts](../../apps/api/src/server.ts), and its status and routes in [platform/core/src/api.ts](../../platform/core/src/api.ts) | Signaling, message storage, transcoding |
 
 Run `pnpm check` afterwards. It type-checks page and server and checks the import directions: the client core imports no module, modules do not import each other, and no client code imports server code. What two modules need on the page goes into `platform/client-core/src`; what they need on the server goes into `platform/server-core/src`.
 
@@ -101,7 +101,7 @@ The page can use the platform's launcher (`AppsLauncher`), account menu (`Accoun
 
 ## A server module
 
-A module is handed a context when the server starts: the settings, the Fastify application, the HTTP server (for WebSocket upgrades), who is calling, a guard for routes, and a data folder of its own. It has two kinds of caller, the page through routes and programs through tools, and serves both from the same code. Both are told who is calling, as a `Principal`.
+A module is an object with a manifest and a `start` function ([platform/server-core/src/module.ts](../../platform/server-core/src/module.ts)). The manifest says what the module is and what it needs: its id, its version, the version of the module contract it was built for (`PLATFORM_API`), and the services it requires, uses when they are there, and provides, each named by a token. `start` is handed a context (the settings, the Fastify application, the HTTP server for WebSocket upgrades, who is calling, a guard for routes, and a data folder of its own) and the services its manifest names. It has two kinds of caller, the page through routes and programs through capabilities, and serves both from the same code. Both are told who is calling, as a `Principal`.
 
 ```ts
 // modules/meet/server/index.ts (a sketch; `ws` would have to be added as a dependency)
@@ -109,7 +109,8 @@ import { randomUUID } from "node:crypto";
 import { WebSocketServer } from "ws";
 import { API } from "@open-workspace/core/api";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { ServerModule } from "@open-workspace/server-core/module";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 
 const rooms = new Map<string, { title: string; host: string }>();
 
@@ -130,8 +131,14 @@ const createRoom: Capability<{ title?: string }> = {
 };
 
 export const meet: ServerModule = {
-  name: "meet",
-  async start({ app, http, identify, allow, directory }) {
+  manifest: {
+    id: "meet",                // the name in WORKSPACE_MODULES and in the status report
+    version: "0.1.0",
+    platform: PLATFORM_API,
+    optional: [DOCUMENTS],     // attaches notes to a file when the files module is loaded
+  },
+  async start({ app, http, identify, allow, directory }, services) {
+    const documents = services.find(DOCUMENTS);   // undefined without the files module
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", async (request, socket, head) => {
       if (!request.url?.startsWith(`${API}/meet/`)) return;
@@ -154,11 +161,15 @@ export const meet: ServerModule = {
 };
 ```
 
-Then add it to `modules` in [apps/api/src/main.ts](../../apps/api/src/main.ts), and write its status and routes into `ModuleStatus` and `routes` in [platform/core/src/api.ts](../../platform/core/src/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
+Then add it to `installed` in [apps/api/src/server.ts](../../apps/api/src/server.ts), and write its status and routes into `ModuleStatus` and `routes` in [platform/core/src/api.ts](../../platform/core/src/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
 
-**Data.** A module that stores something declares a repository interface in its own folder. The SQL that answers it goes into `platform/database/src/sqlite/`, with numbered migrations, and `apps/api/src/main.ts` hands the answer to the module. The module holds no SQL. Every method of a repository answers with a promise, so that PostgreSQL can answer the same interface. What has to be stored together goes inside `repository.atomically(async (store) => { … })` and uses `store`, the repository inside the transaction; the one outside refuses to work there. `repositoryOf` in [platform/database/src/sqlite/database.ts](../../platform/database/src/sqlite/database.ts) builds a repository from its statements, and the tests next to it show what it keeps.
+**What the server checks at start.** Before any module starts, the host reads every manifest and stops the server with all the reasons at once: two modules with one id, a module built for another `PLATFORM_API`, a required service that no loaded module provides and nothing binds, a service two modules provide, and modules that need each other in a circle. Then the modules start in the order their needs give and close in reverse. A module gets only what its manifest names: `services.get` for what it requires, `services.find` for what it uses when there, and `services.provide` for what it said it provides, which it has to provide while it starts. A deployment loads a subset with `WORKSPACE_MODULES`, so a module cannot count on another being there unless it requires it.
 
-**Using the files.** Modules do not import each other. A module that works on files asks `apps/api/src/main.ts` for the `Documents` port in [platform/server-core/src/documents.ts](../../platform/server-core/src/documents.ts): find a file, read its snapshot with its revision, save, create. The office module is built that way: `office(documentsOf(fileStore))`.
+**A service of one's own.** A module that offers others a service defines the interface and a token for it together, `token<Notes>("meet.notes", "the notes of a meeting")`, lists the token under `provides`, and calls `services.provide` in `start`. Another module lists the token under `requires` or `optional`. Until the contracts packages exist ([architecture, section 4](../architecture.md#4-repository-layout)), an interface that two modules share lives in `platform/server-core/src`, as `Documents` does.
+
+**Data.** A module that stores something declares a repository interface in its own folder. The SQL that answers it goes into `platform/database/src/sqlite/`, with numbered migrations; the repository's token is required in the manifest, and [apps/api/src/server.ts](../../apps/api/src/server.ts) binds the database's answer to it. The module holds no SQL. Every method of a repository answers with a promise, so that PostgreSQL can answer the same interface. What has to be stored together goes inside `repository.atomically(async (store) => { … })` and uses `store`, the repository inside the transaction; the one outside refuses to work there. `repositoryOf` in [platform/database/src/sqlite/database.ts](../../platform/database/src/sqlite/database.ts) builds a repository from its statements, and the tests next to it show what it keeps.
+
+**Using the files.** Modules do not import each other. A module that works on files requires the `DOCUMENTS` token of [platform/server-core/src/documents.ts](../../platform/server-core/src/documents.ts), which the files module provides: find a file, read its snapshot with its revision, save, create. The office module is built that way, and the server does not start with `office` and without `files`.
 
 **Syntax.** Node runs the server's TypeScript as it is, so only syntax that can be erased is allowed: no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`. `tsconfig.server.json` checks this.
 

@@ -1,7 +1,7 @@
 import { routes, type ServerStatus } from "@open-workspace/core/api";
 
 /*
- * The browser's view of the workspace server (apps/api/src/main.ts). The server is put together from modules:
+ * The browser's view of the workspace server (apps/api/src/server.ts). The server is put together from modules:
  * converting Office and PDF files is one, drawing file covers another. Every app works without the server and
  * offers what a module provides once the server reports that module. What the two sides say to each other is
  * written once, in platform/core/src/api.ts.

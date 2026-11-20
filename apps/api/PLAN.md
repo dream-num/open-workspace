@@ -4,7 +4,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## W1: Become an entry
 
-1. Move `apps/api/src/main.ts`
+1. Move the server's entry into `apps/api/src/main.ts`
 
 Proves: The 21 end-to-end tests.
 
@@ -12,7 +12,7 @@ Proves: The 21 end-to-end tests.
 
 Needs: W3 of `platform/server-core`.
 
-1. Start-up checks; the smallest host as a second entry for the test
+1. Start-up checks; the smallest host, chosen with `WORKSPACE_MODULES=none`, in place of a second entry
 
 Proves: AT-25.
 

@@ -18,22 +18,28 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 
 ## What several agents can take today
 
-Since W1 the code lives in the parts of the repository, and every part with code is a package that declares what it depends on and what it exports. Two packages of work that each add a module still meet in the same few files, the ones [AGENTS.md](../AGENTS.md#several-agents-at-once) lists as shared. Dividing the work safely needs the following first. Each is done by one hand, because it moves or defines what everybody else builds on.
+W1 to W3 are done. The code lives in the parts of the repository, each part with code is a package that declares what it depends on and exports, a server module says in a manifest what it needs and provides, and what it offers to programs is a capability that every channel serves. A new server module is a folder under `modules/` and one line in `installed`; a new app is a manifest and one line in `apps/web/src/apps/index.ts`. Drive (`modules/drive`) is the module done end to end that the others copy.
 
-| First | Why the others wait for it |
+Two things are still done by one hand before several agents work at once:
+
+| First | Why |
 | --- | --- |
-| The first green run of CI on the shared repository | The workflow exists and has never run on this branch |
-| W2 and W3 | Until capabilities register themselves and modules have manifests, adding a module means editing `apps/api/src/main.ts`, `platform/core/src/api.ts` and `apps/web/src/apps/index.ts`. After them, one module done end to end is the pattern the others copy |
+| The first green run of CI on the shared repository | The workflow exists and has never run there. Every merge is judged by it |
+| An answer on where the file model lives ([platform/core/DESIGN.md](../platform/core/DESIGN.md#open)) | It decides whether `modules/drive/contracts` is made now. W4 and W5 change the file model, so it is settled before them |
 
-What does not wait, because it stays inside one place:
+The packages that can start in parallel once CI is green, with what each touches. Two rows that share a part go to agents who talk, or one after the other:
 
-| Package | Touches |
-| --- | --- |
-| D1.2 to D1.4 | The database layer, and `apps/api/src/main.ts` where the database is chosen |
-| M1.0, the verification for Chat | Nothing in the repository: it is a report |
-| U1 | Stylesheets and one theme file |
-| T1 | The office module's tools |
-| The reference screens of [ui/references.md](ui/references.md) | Nothing: screenshots are not committed |
+| Package | Needs | Touches |
+| --- | --- | --- |
+| D1.2 to D1.4, PostgreSQL | | `platform/database`, the database choice in `apps/api/src/server.ts`, CI |
+| W6, configuration and Admin | W3 | `platform/server-core` (new files under `config/`), `modules/admin`, one line in `apps/web/src/apps/index.ts` for the Admin app |
+| W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation`, `apps/worker` |
+| T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
+| U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
+| M1.0, the verification for Chat | | Nothing in the repository: it is a report |
+| The reference screens of [ui/references.md](ui/references.md) | | Nothing: screenshots are not committed |
+
+W4 waits for D1, and W5 for W4; most later packages wait for W5. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
 
 ## Phase P0: the platform under the default suite
 
@@ -43,7 +49,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | --- | --- | --- | --- | --- | --- |
 | W1 | Workspace packages: the code in the parts of the repository, each part with code a package with its exports, and a check of the dependency graph in place of the check between folders | whole repository | | AT-30 | done |
 | W2 | Core contracts and the execution pipeline: `ResourceRef`, `ExecutionContext`, errors, capability definitions, registry; existing routes and tools become capabilities | core, server-core, protocol adapters | W1 | AT-27, AT-37 | done. The page's routes join the pipeline in W5; the version check between modules comes with the manifests of W3 |
-| W3 | Module manifests and DI: tokens, scopes, start-up checks, lifecycle; a host that starts without Office and Drive | server-core | W2 | AT-25, AT-31, AT-32 | planned |
+| W3 | Module manifests and DI: tokens, scopes, start-up checks, lifecycle; a host that starts without Office and Drive | server-core | W2 | AT-25, AT-31, AT-32 | done. AT-31 holds for calls at the same time; organizations join it in W4 and background tasks in W7. Per-organization enablement is W6 ([decision 0008](decisions/0008-own-module-container.md)) |
 | D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `platform/database/src/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | in progress: branch `feat/six-products`, since 2026-11-20 |
 | W4 | Workspaces and members: workspace id everywhere, organizations, memberships, invitations, guests | identity, organization | W3, D1 | AT-01, AT-03, AT-04, AT-23 | planned |
 | W5 | Authorization and sharing, in the three steps of [design/permissions.md](design/permissions.md): the page's routes onto the capability pipeline, each naming the resources it touches; the service with roles, grants, inheritance, capabilities and batch checks; the Share dialog, guests and the permission settings of a file or folder, with the creator as its manager; the editors following them | authorization, drive, office | W4 | AT-05, AT-06, AT-07, AT-19 | planned |

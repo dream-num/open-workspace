@@ -10,11 +10,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ARC-01, MOD-06 |
 | Read first | [Architecture, section 3](../../docs/architecture.md#3-system-overview) |
 | Depends on | Server packages |
-| Today | `apps/api/src/main.ts`, which also does what the other processes will do. |
+| Today | `apps/api/src/server.ts` names the modules and binds what no module provides; `apps/api/src/main.ts` starts it and listens. The one process also does what the other processes will do. |
 
 ## Owns
 
-- Which modules are loaded; start-up and shutdown
+- Which modules are installed (`installed`) and which a deployment loads (`WORKSPACE_MODULES`); start-up and shutdown
 
 ## Offers to others
 
@@ -24,8 +24,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| W1 | Becomes an entry point | planned |
-| W3 | Composition by manifests; the smallest host starts without Office and Drive (AT-25) | planned |
+| W1 | Becomes an entry point | done |
+| W3 | Composition by manifests; the smallest host starts without Office and Drive (AT-25) | done |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CHANGED_ELSEWHERE, fileEntrySchema } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { Documents } from "@open-workspace/server-core/documents";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { appendText, DocError, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
@@ -79,162 +79,162 @@ function capability<Input>(definition: CapabilityDefinition, run: (input: Input,
   };
 }
 
-export function office(documents: Documents): ServerModule {
-  return {
-    name: "office",
-    start({ config }) {
-      const license = config.browserLicense;
+export const office: ServerModule = {
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS] },
+  start({ config }, services) {
+    // The files, through the port the files module provides: this module knows neither it nor the database.
+    const documents = services.get(DOCUMENTS);
+    const license = config.browserLicense;
 
-      /** The file a call was pointed at, if it is the caller's and of a kind the capability works on. */
-      async function fileOf(context: ExecutionContext, given: string, ...wanted: OfficeKind[]) {
-        const file = await documents.find(context.actor.id, given);
-        if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
-        if (!wanted.includes(file.kind as OfficeKind)) throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. This works on ${wanted.join(" and ")} files.`);
-        return file;
-      }
+    /** The file a call was pointed at, if it is the caller's and of a kind the capability works on. */
+    async function fileOf(context: ExecutionContext, given: string, ...wanted: OfficeKind[]) {
+      const file = await documents.find(context.actor.id, given);
+      if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
+      if (!wanted.includes(file.kind as OfficeKind)) throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. This works on ${wanted.join(" and ")} files.`);
+      return file;
+    }
 
-      /**
-       * A change is made to the content as it was read and saved as a change to that revision. An editor
-       * may save in the moment between: the change is then made again, to what the editor saved.
-       */
-      async function onLatest<T>(change: () => Promise<T>): Promise<T> {
-        for (let tries = 1; ; tries++) {
-          try { return await change(); } catch (error) {
-            if (!(error instanceof Error) || error.message !== CHANGED_ELSEWHERE) throw error;
-            if (tries === 3) throw new WorkspaceError("conflict", "The file kept being saved by someone else while this ran. Try again.");
-          }
+    /**
+     * A change is made to the content as it was read and saved as a change to that revision. An editor
+     * may save in the moment between: the change is then made again, to what the editor saved.
+     */
+    async function onLatest<T>(change: () => Promise<T>): Promise<T> {
+      for (let tries = 1; ; tries++) {
+        try { return await change(); } catch (error) {
+          if (!(error instanceof Error) || error.message !== CHANGED_ELSEWHERE) throw error;
+          if (tries === 3) throw new WorkspaceError("conflict", "The file kept being saved by someone else while this ran. Try again.");
         }
       }
+    }
 
-      /** Opens a spreadsheet without a page, lets `work` use it, and saves it when `work` changed it. */
-      async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
+    /** Opens a spreadsheet without a page, lets `work` use it, and saves it when `work` changed it. */
+    async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
+      const owner = context.actor.id;
+      const file = await fileOf(context, given, "sheet");
+      return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
+        // Read here, once it is this call's turn, so that it sees what the call before it saved.
+        const { snapshot: before, revision } = await documents.read(owner, file.id);
+        const workbook = openWorkbook(api, file.id, file.name, before);
+        const result = await work(api, workbook);
+        if (saves) await documents.save(owner, file.id, { snapshot: keepResources(workbook.save(), before), preview: sheetPreview(workbook) }, revision);
+        return result;
+      }));
+    }
+
+    const capabilities: Capability[] = [
+      capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string }>({
+        ...command, id: "office.document.create", idempotent: false,
+        description: "Makes a new file for one of the editors: a spreadsheet (sheet), a paged document (doc), a pageless smart doc (smartdoc), a presentation (slide), a smart table (base) or a whiteboard (board). A sheet can start with rows of cells. A smart doc can start with Markdown: headings, lists, tables, links, quotes and code. A doc can start with text, a paragraph per line, where a line that starts with # is a heading. The other kinds start empty. Answers with the new file's entry.",
+        input: {
+          type: "object", required: ["kind", "name"],
+          properties: {
+            kind: { type: "string", enum: Object.keys(kinds) },
+            name: { type: "string", description: "The file's name." },
+            folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
+            rows: { ...rowsOfCells, description: "For a sheet: its first rows, top to bottom, each a list of cells from column A. A cell is text, a number, true or false, or null for empty. Text that starts with = is a formula." },
+            text: { type: "string", description: "For a smart doc: Markdown. For a doc: paragraphs, one per line." },
+          },
+        },
+        output: fileEntrySchema,
+      }, async ({ kind, name, folder, rows, text }, context) => {
+        const title = present(name)?.trim();
+        if (!title) throw new WorkspaceError("invalid_input", "A name is needed.");
+        if (rows !== undefined && kind !== "sheet") throw new WorkspaceError("invalid_input", "Only a sheet starts with rows.");
+        if (text !== undefined && kind !== "doc" && kind !== "smartdoc") throw new WorkspaceError("invalid_input", "Only a doc or a smart doc starts with text.");
+        const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
         const owner = context.actor.id;
-        const file = await fileOf(context, given, "sheet");
-        return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
-          // Read here, once it is this call's turn, so that it sees what the call before it saved.
+        // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
+        if (rows === undefined && present(text) === undefined) return documents.create(owner, file);
+        return withUniver(license, { id: file.id, type: kinds[kind] }, async (api) => {
+          if (kind === "sheet") {
+            const workbook = openWorkbook(api, file.id, title, undefined);
+            await writeRows(api, workbook, undefined, "A1", rows);
+            return documents.create(owner, file, { snapshot: workbook.save(), preview: sheetPreview(workbook) });
+          }
+          const snapshot = (kind === "smartdoc" ? await newSmartDocument(api, file.id, title, String(text)) : newDocument(api, file.id, title, String(text))).save();
+          return documents.create(owner, file, { snapshot, preview: docPreview(snapshot) });
+        });
+      }),
+      capability<{ id: string; sheet?: string; range?: string }>({
+        ...query, id: "office.sheet.read",
+        description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell.",
+        input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." } } },
+        output: sheetView,
+      }, ({ id: given, sheet: name, range }, context) => inWorkbook(context, given, false,
+        (_api, workbook) => readSheet(workbook, present(name), present(range)))),
+      capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
+        ...command, id: "office.sheet.write", idempotent: true,
+        description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
+        input: {
+          type: "object", required: ["id", "rows"],
+          properties: {
+            id, sheet: { type: "string", description: "The sheet's name. Left out, it is the first sheet. A name no sheet has adds a sheet." },
+            cell: { type: "string", description: "The top left cell of the rows, such as B2. Left out, it is A1." },
+            rows: { ...rowsOfCells, description: "The rows, top to bottom, each a list of cells from left to right." },
+          },
+        },
+        output: sheetView,
+      }, ({ id: given, sheet: name, cell, rows }, context) => inWorkbook(context, given, true,
+        (api, workbook) => writeRows(api, workbook, present(name), present(cell) ?? "A1", rows))),
+      capability<{ id: string; sheet?: string; change: Change; at?: string | number; count?: number; name?: string }>({
+        ...command, id: "office.sheet.reshape", idempotent: false,
+        description: "Changes the shape of a spreadsheet: inserts or deletes rows or columns, or adds, renames or deletes a sheet. Formulas that point at moved cells follow them. Answers with the workbook's sheets afterwards.",
+        input: {
+          type: "object", required: ["id", "change"],
+          properties: {
+            id, sheet,
+            change: { type: "string", enum: [...changes] },
+            at: { type: ["string", "integer"], description: "For rows, the number of the row to insert before or to delete from, counted from 1. For columns, the letter of the column." },
+            count: { type: "integer", description: "How many rows or columns. Left out, it is 1." },
+            name: { type: "string", description: "For add_sheet and rename_sheet, the sheet's new name." },
+          },
+        },
+        output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
+      }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, true,
+        (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
+      capability<{ id: string }>({
+        ...query, id: "office.doc.read",
+        description: "Reads the text of a doc or a smart doc, a paragraph per line. Headings start with #. Lists and tables come as plain lines, a line per item or cell.",
+        input: { type: "object", required: ["id"], properties: { id } },
+        output: { type: "string" },
+      }, async ({ id: given }, context) => {
+        const file = await fileOf(context, given, "doc", "smartdoc");
+        const { snapshot } = await documents.read(context.actor.id, file.id);
+        return snapshot === undefined ? `${file.name} is empty: nothing has been written in it yet.` : textOf(snapshot) || `${file.name} is empty.`;
+      }),
+      capability<{ id: string; text: string; mode?: "append" | "replace" }>({
+        ...command, id: "office.doc.write", idempotent: false,
+        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. Answers with the document's text afterwards.",
+        input: {
+          type: "object", required: ["id", "text"],
+          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace"], description: "Left out, it is append." } },
+        },
+        output: { type: "string" },
+      }, async ({ id: given, text: content, mode = "append" }, context) => {
+        const written = present(content);
+        if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
+        const owner = context.actor.id;
+        const file = await fileOf(context, given, "doc", "smartdoc");
+        return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
           const { snapshot: before, revision } = await documents.read(owner, file.id);
-          const workbook = openWorkbook(api, file.id, file.name, before);
-          const result = await work(api, workbook);
-          if (saves) await documents.save(owner, file.id, { snapshot: keepResources(workbook.save(), before), preview: sheetPreview(workbook) }, revision);
-          return result;
+          // A file keeps the format it has. One with nothing in it yet takes the format of its kind.
+          const modern = before === undefined ? file.kind === "smartdoc" : isModern(before);
+          let document;
+          if (mode === "replace") {
+            document = modern ? await newSmartDocument(api, file.id, file.name, written) : newDocument(api, file.id, file.name, written);
+          } else {
+            document = before !== undefined ? openDocument(api, file.id, file.name, before)
+              : modern ? emptySmartDocument(api, file.id, file.name) : newDocument(api, file.id, file.name, undefined);
+            appendText(document, written);
+          }
+          // What is replaced is the text; what else the file carried, such as its comments, stays with it.
+          const snapshot = keepResources(document.save(), before);
+          await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
+          return textOf(snapshot);
         }));
-      }
+      }),
+    ];
 
-      const capabilities: Capability[] = [
-        capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string }>({
-          ...command, id: "office.document.create", idempotent: false,
-          description: "Makes a new file for one of the editors: a spreadsheet (sheet), a paged document (doc), a pageless smart doc (smartdoc), a presentation (slide), a smart table (base) or a whiteboard (board). A sheet can start with rows of cells. A smart doc can start with Markdown: headings, lists, tables, links, quotes and code. A doc can start with text, a paragraph per line, where a line that starts with # is a heading. The other kinds start empty. Answers with the new file's entry.",
-          input: {
-            type: "object", required: ["kind", "name"],
-            properties: {
-              kind: { type: "string", enum: Object.keys(kinds) },
-              name: { type: "string", description: "The file's name." },
-              folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
-              rows: { ...rowsOfCells, description: "For a sheet: its first rows, top to bottom, each a list of cells from column A. A cell is text, a number, true or false, or null for empty. Text that starts with = is a formula." },
-              text: { type: "string", description: "For a smart doc: Markdown. For a doc: paragraphs, one per line." },
-            },
-          },
-          output: fileEntrySchema,
-        }, async ({ kind, name, folder, rows, text }, context) => {
-          const title = present(name)?.trim();
-          if (!title) throw new WorkspaceError("invalid_input", "A name is needed.");
-          if (rows !== undefined && kind !== "sheet") throw new WorkspaceError("invalid_input", "Only a sheet starts with rows.");
-          if (text !== undefined && kind !== "doc" && kind !== "smartdoc") throw new WorkspaceError("invalid_input", "Only a doc or a smart doc starts with text.");
-          const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
-          const owner = context.actor.id;
-          // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
-          if (rows === undefined && present(text) === undefined) return documents.create(owner, file);
-          return withUniver(license, { id: file.id, type: kinds[kind] }, async (api) => {
-            if (kind === "sheet") {
-              const workbook = openWorkbook(api, file.id, title, undefined);
-              await writeRows(api, workbook, undefined, "A1", rows);
-              return documents.create(owner, file, { snapshot: workbook.save(), preview: sheetPreview(workbook) });
-            }
-            const snapshot = (kind === "smartdoc" ? await newSmartDocument(api, file.id, title, String(text)) : newDocument(api, file.id, title, String(text))).save();
-            return documents.create(owner, file, { snapshot, preview: docPreview(snapshot) });
-          });
-        }),
-        capability<{ id: string; sheet?: string; range?: string }>({
-          ...query, id: "office.sheet.read",
-          description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell.",
-          input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." } } },
-          output: sheetView,
-        }, ({ id: given, sheet: name, range }, context) => inWorkbook(context, given, false,
-          (_api, workbook) => readSheet(workbook, present(name), present(range)))),
-        capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
-          ...command, id: "office.sheet.write", idempotent: true,
-          description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
-          input: {
-            type: "object", required: ["id", "rows"],
-            properties: {
-              id, sheet: { type: "string", description: "The sheet's name. Left out, it is the first sheet. A name no sheet has adds a sheet." },
-              cell: { type: "string", description: "The top left cell of the rows, such as B2. Left out, it is A1." },
-              rows: { ...rowsOfCells, description: "The rows, top to bottom, each a list of cells from left to right." },
-            },
-          },
-          output: sheetView,
-        }, ({ id: given, sheet: name, cell, rows }, context) => inWorkbook(context, given, true,
-          (api, workbook) => writeRows(api, workbook, present(name), present(cell) ?? "A1", rows))),
-        capability<{ id: string; sheet?: string; change: Change; at?: string | number; count?: number; name?: string }>({
-          ...command, id: "office.sheet.reshape", idempotent: false,
-          description: "Changes the shape of a spreadsheet: inserts or deletes rows or columns, or adds, renames or deletes a sheet. Formulas that point at moved cells follow them. Answers with the workbook's sheets afterwards.",
-          input: {
-            type: "object", required: ["id", "change"],
-            properties: {
-              id, sheet,
-              change: { type: "string", enum: [...changes] },
-              at: { type: ["string", "integer"], description: "For rows, the number of the row to insert before or to delete from, counted from 1. For columns, the letter of the column." },
-              count: { type: "integer", description: "How many rows or columns. Left out, it is 1." },
-              name: { type: "string", description: "For add_sheet and rename_sheet, the sheet's new name." },
-            },
-          },
-          output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
-        }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, true,
-          (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
-        capability<{ id: string }>({
-          ...query, id: "office.doc.read",
-          description: "Reads the text of a doc or a smart doc, a paragraph per line. Headings start with #. Lists and tables come as plain lines, a line per item or cell.",
-          input: { type: "object", required: ["id"], properties: { id } },
-          output: { type: "string" },
-        }, async ({ id: given }, context) => {
-          const file = await fileOf(context, given, "doc", "smartdoc");
-          const { snapshot } = await documents.read(context.actor.id, file.id);
-          return snapshot === undefined ? `${file.name} is empty: nothing has been written in it yet.` : textOf(snapshot) || `${file.name} is empty.`;
-        }),
-        capability<{ id: string; text: string; mode?: "append" | "replace" }>({
-          ...command, id: "office.doc.write", idempotent: false,
-          description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. Answers with the document's text afterwards.",
-          input: {
-            type: "object", required: ["id", "text"],
-            properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace"], description: "Left out, it is append." } },
-          },
-          output: { type: "string" },
-        }, async ({ id: given, text: content, mode = "append" }, context) => {
-          const written = present(content);
-          if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
-          const owner = context.actor.id;
-          const file = await fileOf(context, given, "doc", "smartdoc");
-          return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
-            const { snapshot: before, revision } = await documents.read(owner, file.id);
-            // A file keeps the format it has. One with nothing in it yet takes the format of its kind.
-            const modern = before === undefined ? file.kind === "smartdoc" : isModern(before);
-            let document;
-            if (mode === "replace") {
-              document = modern ? await newSmartDocument(api, file.id, file.name, written) : newDocument(api, file.id, file.name, written);
-            } else {
-              document = before !== undefined ? openDocument(api, file.id, file.name, before)
-                : modern ? emptySmartDocument(api, file.id, file.name) : newDocument(api, file.id, file.name, undefined);
-              appendText(document, written);
-            }
-            // What is replaced is the text; what else the file carried, such as its comments, stays with it.
-            const snapshot = keepResources(document.save(), before);
-            await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
-            return textOf(snapshot);
-          }));
-        }),
-      ];
-
-      return { capabilities };
-    },
-  };
-}
+    return { capabilities };
+  },
+};

@@ -46,5 +46,6 @@ interface TaskHandle { taskId: string; state: "queued" | "running" | "waiting" |
 
 ## Open
 
-- How schemas are written so that types follow: decided by a short trial in W2
-- How a contract's version is stated and checked between packages
+- How schemas are written so that types follow. W2 wrote the schemas of capability inputs and outputs by hand, next to TypeScript types written by hand, and the tests check every output against its schema (`WORKSPACE_TESTING`). Deriving types from schemas, by a library such as TypeBox or by generation, is still to be tried
+- How a contract's version is stated and checked between packages. The host refuses a module built for another `PLATFORM_API` (W3); versions between two modules' contracts are not checked
+- Where the file model lives. The architecture puts a domain's models into its contracts package (section 5), and W1's plan moved `files.ts` to `modules/drive/contracts`. But the client core keeps files in the browser and the server core hands files to other modules through `Documents`, and the dependency rules let both depend on the core only. Proposal: the file model (`WorkspaceFile`, the containers, the catalog rules) is the platform's, because every app that makes files uses it, and stays in the core; what only Drive uses moves to `modules/drive/contracts` when that package is made: its routes for uploads, conversion and the catalog import. The alternative lets both cores depend on Drive's contracts, which makes Drive a part of the platform. Settled by the owner before W4

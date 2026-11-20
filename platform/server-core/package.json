@@ -9,6 +9,7 @@
     "./config": "./src/config.ts",
     "./cookies": "./src/cookies.ts",
     "./documents": "./src/documents.ts",
+    "./host": "./src/host.ts",
     "./identity": "./src/identity.ts",
     "./module": "./src/module.ts"
   },

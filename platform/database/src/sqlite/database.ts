@@ -65,7 +65,8 @@ function transaction<T>(database: SqliteDatabase, work: () => Promise<T>): Promi
 }
 
 /** A repository's methods as the driver runs them: asked once, answered at once. */
-type Statements<R> = { [K in Exclude<keyof R, "atomically">]: R[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => O : never };
+/** Only the methods: a field that describes the store, such as `readOnly`, is not a statement. */
+type Statements<R> = { [K in keyof R as K extends "atomically" ? never : R[K] extends (...input: never[]) => unknown ? K : never]: R[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => O : never };
 interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T> }
 
 /**

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | NFR-01, DRV-03; decisions 0001 and 0004 |
 | Read first | [Decision 0004](../../docs/decisions/0004-postgresql.md), [Architecture, section 17](../../docs/architecture.md#17-data-tenancy-and-operations) |
 | Depends on | `platform/core` |
-| Today | `platform/database/src/sqlite/`: the database, and the repositories of files and accounts. They answer with promises, and the one connection serves its work in turns. PostgreSQL is not built yet. |
+| Today | `platform/database/src/sqlite/`: the database, and the repositories of files and accounts. They answer with promises, and the one connection serves its work in turns. The files repository passes the contract of `modules/drive/server/testing.ts`, which a memory store passes too. PostgreSQL is not built yet. |
 
 ## Owns
 

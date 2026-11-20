@@ -7,7 +7,9 @@
   "exports": {
     ".": "./index.ts",
     "./documents": "./documents.ts",
-    "./repository": "./repository.ts"
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

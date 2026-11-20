@@ -35,10 +35,22 @@ export interface Config {
    * stays on the server.
    */
   oidc: { issuer: string | undefined; clientId: string | undefined; clientSecret: string | undefined; name: string | undefined; domains: string[] };
+  /**
+   * The modules this deployment loads, by id, or `undefined` for all that the server has. WORKSPACE_MODULES
+   * lists them; `none` loads none, which leaves the host: who is asking, the catalog and the server's status.
+   */
+  modules: string[] | undefined;
   /** Which database holds the workspace's own data. `sqlite` is the one there is today. */
   database: string;
   /** Adds what the end-to-end tests need, such as emptying the workspace between cases. Never set otherwise. */
   testing: boolean;
+}
+
+function modulesOf(value: string | undefined) {
+  const listed = value?.trim();
+  if (!listed) return undefined;
+  if (listed === "none") return [];
+  return listed.split(",").map((id) => id.trim()).filter(Boolean);
 }
 
 /** A deployment's own pair replaces the development pair as a whole: half a pair is a mistake, not a choice. */
@@ -66,6 +78,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       name: env.WORKSPACE_OIDC_NAME?.trim() || undefined,
       domains: (env.WORKSPACE_OIDC_DOMAINS ?? "").split(",").map((domain) => domain.trim().toLowerCase()).filter(Boolean),
     },
+    modules: modulesOf(env.WORKSPACE_MODULES),
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
     testing: env.WORKSPACE_TESTING === "1",
     serverLicense: serverLicense(env),

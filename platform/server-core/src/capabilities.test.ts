@@ -111,3 +111,15 @@ test("in testing, an output its schema does not allow is an error", async () => 
   lenient.register([note({ run: () => ({ name: "no id" }) })]);
   assert.deepEqual(await lenient.execute("notes.note.add", { text: "x" }, person()), { name: "no id" });
 });
+
+test("every call is recorded with who it was for and how it ended", async () => {
+  const records: unknown[] = [];
+  const registry = createRegistry({ onExecuted: (record) => records.push(record) });
+  registry.register([note()]);
+  await registry.execute("notes.note.add", { text: "x" }, person());
+  await refusal(registry.execute("notes.note.add", {}, person()));
+  assert.deepEqual(records, [
+    { requestId: "r1", capability: "notes.note.add", workspace: "default", actor: { id: "u1", name: "Ada", kind: "person" }, channel: "mcp", outcome: "done" },
+    { requestId: "r1", capability: "notes.note.add", workspace: "default", actor: { id: "u1", name: "Ada", kind: "person" }, channel: "mcp", outcome: "invalid_input" },
+  ]);
+});

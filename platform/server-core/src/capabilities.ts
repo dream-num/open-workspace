@@ -62,8 +62,24 @@ export interface CapabilityRegistry {
 export interface RegistryOptions {
   /** Checks every output against its schema. On in the tests; a mismatch is then an error. */
   checkOutputs?: boolean;
+  /**
+   * Told of every call when it has ended: who for, through what, and how it ended. The audit log takes its
+   * records from here (W7); until then the tests read them.
+   */
+  onExecuted?(record: ExecutionRecord): void;
   /** Decides whether the context may act on the resources a call points at. Today nothing beyond scopes does. */
   authorize?(context: ExecutionContext, definition: CapabilityDefinition, resources: ResourceRef[]): void | Promise<void>;
+}
+
+/** One call, as the audit log will keep it. */
+export interface ExecutionRecord {
+  requestId: string;
+  capability: string;
+  workspace: string;
+  actor: ExecutionContext["actor"];
+  channel: ExecutionContext["channel"];
+  /** `done`, or the code it was refused with. */
+  outcome: "done" | ErrorCode;
 }
 
 /** The context of one call from a principal, as an adapter builds it. */
@@ -141,34 +157,48 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     },
 
     async execute(id, input, context) {
-      const entry = entries.get(id);
-      if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
-      const { capability, input: validInput, output: validOutput } = entry;
-      const { definition } = capability;
-      if (context.channel !== "page" && !definition.channels.includes(context.channel as Channel)) {
-        throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
-      }
-      const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-      if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
-      const availability = await availabilityOf(capability);
-      if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
-      const given = input ?? {};
-      if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
-      await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
-      let output: unknown;
+      const record = (outcome: ExecutionRecord["outcome"]) => options.onExecuted?.({
+        requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome,
+      });
       try {
-        output = await capability.run(given as Record<string, unknown>, context);
+        const output = await run(id, input, context);
+        record("done");
+        return output;
       } catch (error) {
-        if (error instanceof WorkspaceError) throw error;
-        // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
-        if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
-        throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
+        record(error instanceof WorkspaceError ? error.code : "internal");
+        throw error;
       }
-      // What a caller receives is the output as JSON, so that is what is checked: a field left undefined is absent.
-      if (options.checkOutputs && !(output instanceof Picture) && !validOutput(output === undefined ? output : JSON.parse(JSON.stringify(output)))) {
-        throw new WorkspaceError("internal", `${id} answered with something its output schema does not allow: ${described(validOutput.errors)}`);
-      }
-      return output;
     },
   };
+
+  async function run(id: string, input: unknown, context: ExecutionContext): Promise<unknown> {
+    const entry = entries.get(id);
+    if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
+    const { capability, input: validInput, output: validOutput } = entry;
+    const { definition } = capability;
+    if (context.channel !== "page" && !definition.channels.includes(context.channel as Channel)) {
+      throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
+    }
+    const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
+    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
+    const availability = await availabilityOf(capability);
+    if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
+    const given = input ?? {};
+    if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
+    await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
+    let output: unknown;
+    try {
+      output = await capability.run(given as Record<string, unknown>, context);
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
+      // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
+      if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
+      throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
+    }
+    // What a caller receives is the output as JSON, so that is what is checked: a field left undefined is absent.
+    if (options.checkOutputs && !(output instanceof Picture) && !validOutput(output === undefined ? output : JSON.parse(JSON.stringify(output)))) {
+      throw new WorkspaceError("internal", `${id} answered with something its output schema does not allow: ${described(validOutput.errors)}`);
+    }
+    return output;
+  }
 }

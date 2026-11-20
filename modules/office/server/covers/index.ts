@@ -10,7 +10,7 @@ import { createCoverRenderer, isContentError } from "./renderer.ts";
  * files whose cover is missing or older than their content.
  */
 export const covers: ServerModule = {
-  name: "covers",
+  manifest: { id: "covers", version: "0.1.0", platform: 1 },
   start({ app, config, allow }) {
     const renderer = createCoverRenderer({ pageRoot: config.renderPage, license: config.browserLicense });
 

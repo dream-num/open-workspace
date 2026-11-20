@@ -24,7 +24,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| W1 | Becomes an entry point that only puts packages together | planned |
+| W1 | Becomes an entry point that only puts packages together | done |
 | W10 | The embedded picker and editor as entries of their own | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

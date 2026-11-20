@@ -24,6 +24,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | Capability | MCP tool | Does |
 | --- | --- | --- |
 | `workspace.status.get` | `workspace_status_get` | Says which modules run and what each can do right now |
+| `workspace.module.list` | `workspace_module_list` | Lists the modules the server has, whether this deployment loaded each, and the services each needs and provides |
 | `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where covers can be drawn |
 | `drive.file.list` | `drive_file_list` | Lists files and folders, without Trash |
 | `drive.file.read` | `drive_file_read` | Reads one file: an editor's file as its Univer snapshot, an uploaded text file as text |

@@ -33,14 +33,15 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | M1.2 | The client: direct and group conversations, spaces, threads, mentions, reactions, read and unread, editing and removing | planned |
 | M1.3 | File cards from Drive, the meeting card, notifications in the launcher | planned |
 | M1.4 | Search, history, retention, the Admin page | planned |
-| Later | Federation and bridges, where an organization wants them | planned |
+| Later | Encrypted conversations as an option; one homeserver per organization where an installation holds several; federation and bridges, where an organization wants them | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 
 ## Rules here
 
+- The homeserver's storage is not changed: no fork of the homeserver is kept here
 - The workspace is where the rules come from, and the homeserver has to enforce them: hiding something in the client is not a rule
-- No end-to-end encryption in the workspace's conversations, so that search, retention, flows and audit work. The client says so
+- End-to-end encryption is off by default, and an option for a conversation where the organization allows it. An encrypted conversation has no search, starts no flow, gives Copilot nothing and is audited only for who wrote and when; the client says so before it is turned on
 - A file in a message is a reference to Drive, never bytes in the homeserver. Reading a message gives no access to the file
 - Federation is off unless an administrator turns it on
 - Does not depend on Copilot or AG-UI

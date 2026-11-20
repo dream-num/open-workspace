@@ -6,14 +6,14 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Before any product code. The combination is tried in a throwaway setup and judged against these points. The result is written into [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) as a yes or a no with the evidence.
 
-1. **Install.** Tuwunel's released binary is delivered through the product's own install and started and stopped by the workspace, on every platform the product supports. Where a platform has no binary, say what it uses instead
+1. **Install.** Tuwunel's binary is published as npm packages of this project, one per platform, and started and stopped by the workspace, on every platform the product supports. Where there is no released binary, build it from the released source
 2. **Signing in.** A person signed in to the workspace has a chat session without signing in again. Choose the mechanism
 3. **Leaving.** Suspending a member ends every chat session of theirs and their access to rooms. Measure how long it takes
 4. **The features.** Threads, mentions, reactions, read receipts, editing and removing a message work through `matrix-js-sdk` against Tuwunel
 5. **Losing the connection.** A client that was offline catches up, and what it sent while offline arrives once
 6. **The event stream.** The provider learns what happened in rooms, for audit, flows and notifications
 7. **Search** across a person's conversations, at a size that matters
-8. **Backup.** The homeserver's data is saved and restored together with the workspace's
+8. **Backup.** The homeserver's data is saved and restored together with the workspace's. For an installation on PostgreSQL, look at a homeserver that stores there and say whether it is mature enough
 9. **Size.** The SDK loads only when Chat is opened; the first script's budget holds
 
 If it is a no, the provider is written on the workspace database behind the same contract, and steps M1.1 to M1.4 stay as they are.

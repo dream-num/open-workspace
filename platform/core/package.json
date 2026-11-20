@@ -7,6 +7,7 @@
   "exports": {
     "./api": "./src/api.ts",
     "./capability": "./src/capability.ts",
+    "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",
     "./errors": "./src/errors.ts",
     "./files": "./src/files.ts",

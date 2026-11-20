@@ -6,17 +6,17 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W6 of `platform/server-core`.
 
-1. Read and write settings by scope, with preview of a change and history
-2. The first-start command
+1. Read and write settings by scope, with preview of a change and history. Done for the organization's settings: `admin.setting.list`, `.preview`, `.change`, `.history`
+2. The first-start command. Done: `pnpm admin:first`
 
-Proves: AT-41, AT-42, AT-45, AT-46.
+Proves: AT-41, AT-42, AT-45, AT-46, AT-49, in `apps/api/src/server.test.ts` and `platform/server-core/src/config/config.test.ts`.
 
 ## W6.2: The interface
 
 Needs: W6.1.
 
-1. Forms from schemas; a module's contribution appears by registration
-2. The members and groups pages of `modules/organization`
+1. Forms from schemas; a module's contribution appears by registration. Done: the console in `client/`, tested by `tests/admin.spec.ts`
+2. The members and groups pages of `modules/organization`. Waits for W4
 
 Proves: AT-39, AT-40.
 

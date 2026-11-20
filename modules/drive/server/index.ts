@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { Readable } from "node:stream";
+import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import {
@@ -12,6 +12,9 @@ import {
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { documentsOf } from "./documents.ts";
@@ -36,10 +39,32 @@ const tags = ["files"];
 const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
 const READABLE_SIZE = 1024 * 1024;
 
+/** The settings of the files (architecture, section 12): the deployment sets the largest upload, an organization may lower it. */
+const settings: ConfigDefinition[] = [{
+  key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
+  description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
+  default: 1024, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
+}];
+
 export const files: ServerModule = {
-  manifest: { id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY], provides: [DOCUMENTS] },
+  manifest: { id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY, CONFIGURATION], provides: [DOCUMENTS], configuration: settings },
   async start({ app, config, allow, directory }, services) {
     const repository = services.get(FILES_REPOSITORY);
+    const configuration = services.get(CONFIGURATION);
+    /**
+     * Passes bytes on until there are more than `limit`, and then lets the rest go by unwritten, so that the request
+     * still ends and can be answered with the reason. Breaking it off would leave the browser with a closed connection.
+     */
+    const capped = (limit: number) => {
+      let seen = 0;
+      const stream = new Transform({
+        transform(chunk: Buffer, _encoding, next) {
+          seen += chunk.length;
+          next(null, seen > limit ? undefined : chunk);
+        },
+      });
+      return Object.assign(stream, { over: () => seen > limit });
+    };
     // Other modules work on the files through this port, not through the database or this module.
     services.provide(DOCUMENTS, documentsOf(repository));
     const blobs = await directory("blobs");
@@ -120,11 +145,19 @@ export const files: ServerModule = {
         const { id } = request.params;
         const file = await mine(owner, id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
-        // The bytes land under a name nothing reads, and take the file's name only once they are all here.
-        const arriving = blob(`${id}.part`);
+        const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(DEFAULT_WORKSPACE, owner)) ?? 1024;
+        const limit = megabytes * 1024 * 1024;
+        if (Number(request.headers["content-length"] ?? 0) > limit) {
+          return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
+        }
+        // The bytes land under a name nothing reads, and take the file's name only once they are all here. The
+        // name is this request's own, so that a second try does not meet what the first leaves behind.
+        const arriving = blob(`${id}.${randomUUID()}.part`);
         try {
           const target = createWriteStream(arriving);
-          await pipeline(request.body, target);
+          const cap = capped(limit);
+          await pipeline(request.body, cap, target);
+          if (cap.over()) return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
           await rename(arriving, blob(id));
           const entry = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
           await repository.atomically(async (store) => {

@@ -1,7 +1,9 @@
+import { join } from "node:path";
 import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import { admin } from "@open-workspace/admin-server";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { files } from "@open-workspace/drive-server";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
@@ -15,6 +17,11 @@ import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
 import { createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import type { Config } from "@open-workspace/server-core/config";
+import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
+import { platformSettings } from "@open-workspace/server-core/config/platform";
+import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
+import { sealedSecrets, secretKey } from "@open-workspace/server-core/config/secrets";
+import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { IDENTITY, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
@@ -30,7 +37,7 @@ import { createContext, SettingError, type ServerModule } from "@open-workspace/
  */
 
 /** The modules this server has. Accounts are loaded by WORKSPACE_AUTH, not by this list. */
-export const installed: ServerModule[] = [exchange, covers, files, office];
+export const installed: ServerModule[] = [exchange, covers, files, office, admin];
 
 export interface WorkspaceServer {
   app: ReturnType<typeof fastify>;
@@ -59,9 +66,28 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // The address may hold a password, so the reason is the driver's and the address is not repeated.
       throw new SettingError(`The ${config.database === "postgres" ? "PostgreSQL database WORKSPACE_DATABASE_URL names" : "SQLite database in WORKSPACE_DATA"} could not be opened: ${error instanceof Error ? error.message : String(error)}`);
     });
+  // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
+  // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
+  const all = [...available, accounts];
+  const wrong = all.flatMap(({ manifest }) => (manifest.configuration ?? []).filter((definition) => !definition.key.startsWith(`${manifest.id}.`))
+    .map((definition) => `${manifest.id} declares ${definition.key}, which does not start with its id.`));
+  if (wrong.length) throw new SettingError(wrong.join(" "));
+  const definitions = [...platformSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
+  let configuration;
+  try {
+    configuration = createConfiguration({
+      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config,
+      secrets: sealedSecrets(database.config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
+    });
+  } catch (error) {
+    await database.close();
+    throw new SettingError(error instanceof DeploymentError || error instanceof Error ? error.message : String(error));
+  }
   const bindings = new Bindings()
     .bind(FILES_REPOSITORY, database.files)
-    .bind(ACCOUNTS_REPOSITORY, database.accounts);
+    .bind(ACCOUNTS_REPOSITORY, database.accounts)
+    .bind(CONFIG_REPOSITORY, database.config)
+    .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());
@@ -151,7 +177,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
 
   return {
     app,
-    notes: async () => (await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat(),
+    notes: async () => [...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     async close() {
       await app.close();
       await host.close();

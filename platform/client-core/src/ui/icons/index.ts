@@ -142,6 +142,7 @@ export { Search } from "./Search";
 export { SeparatorHorizontal } from "./SeparatorHorizontal";
 export { Settings } from "./Settings";
 export { Shapes } from "./Shapes";
+export { ShieldCheck } from "./ShieldCheck";
 export { Sigma } from "./Sigma";
 export { SlidersHorizontal } from "./SlidersHorizontal";
 export { Sparkles } from "./Sparkles";

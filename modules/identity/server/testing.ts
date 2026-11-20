@@ -55,6 +55,23 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     assert.equal((await store.sessionUser("live", 50))?.id, ada.id);
   });
 
+  test(`${name}: an administrator's address becomes the person's who signs in with it, once`, async () => {
+    const store = await make();
+    assert.deepEqual(await store.administrators(), []);
+    await store.addAdministrator("Ada@Example.com", 5);
+    await store.addAdministrator("ada@example.com", 6);
+    assert.deepEqual(plain(await store.administrators()), [{ email: "ada@example.com", addedAt: 5 }]);
+    await store.putUser(ada, 1);
+    await store.putUser({ id: "u-eve", name: "Eve" }, 1);
+    assert.equal(await store.isAdministrator(ada.id), false);
+    await store.claimAdministrator("ADA@example.com", ada.id);
+    // A second claim of the same address by someone else changes nothing.
+    await store.claimAdministrator("ada@example.com", "u-eve");
+    assert.equal(await store.isAdministrator(ada.id), true);
+    assert.equal(await store.isAdministrator("u-eve"), false);
+    assert.deepEqual(plain(await store.administrators()), [{ email: "ada@example.com", userId: ada.id, addedAt: 5 }]);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

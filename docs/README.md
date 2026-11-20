@@ -34,6 +34,7 @@ Decisions so far:
 | [0009](decisions/0009-globalization-baseline.md) | Globalization joins the requirements; Univer's 19 languages; format region to Univer as `region`; one resolved time zone, a meeting keeps its own |
 | [0010](decisions/0010-postgresql-in-practice.md) | PostgreSQL 15 or later; its transactions take turns under one lock; tests start PostgreSQL themselves; the move copies the workspace's tables |
 | [0011](decisions/0011-file-model-is-the-platforms.md) | The file model stays in `platform/core`; only Drive's own routes move to its contracts |
+| [0012](decisions/0012-settings-and-secrets.md) | Secrets sealed in the database; Admin changes what the database keeps and shows the deployment's; the organization is the workspace until W4; the first administrator named by address |
 
 ## Rules
 

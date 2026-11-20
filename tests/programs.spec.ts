@@ -7,7 +7,7 @@ test.beforeEach(startEmpty);
 test("tells who is asking and serves its modules' tools to MCP clients", async ({ request }) => {
   const session = await request.get("/workspace-api/session").then((response) => response.json());
   // A local workspace has no accounts: one person who may do everything, and nothing to sign in with.
-  expect(session.principal).toMatchObject({ user: { id: "local-user" }, kind: "person", scopes: ["read", "write"] });
+  expect(session.principal).toMatchObject({ user: { id: "local-user" }, kind: "person", scopes: ["read", "write", "admin"] });
   expect(session.methods).toEqual([{ id: "local", kind: "local", name: "Local workspace" }]);
 
   // The interface describes itself from the schemas of its routes.
@@ -31,7 +31,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write"]);
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
-  expect(loaded.map((module: { id: string; state: string }) => `${module.id} ${module.state}`)).toEqual(["exchange running", "covers running", "files running", "office running"]);
+  expect(loaded.map((module: { id: string; state: string }) => `${module.id} ${module.state}`)).toEqual(["exchange running", "covers running", "files running", "office running", "admin running"]);
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

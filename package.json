@@ -20,7 +20,8 @@
     "serve": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
     "license:sync": "node scripts/sync-license.mjs",
     "postgres": "node scripts/postgres.mjs",
-    "db:move": "node --env-file-if-exists=.env.local --experimental-strip-types platform/database/src/tools/move.ts"
+    "db:move": "node --env-file-if-exists=.env.local --experimental-strip-types platform/database/src/tools/move.ts",
+    "admin:first": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/first-administrator.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

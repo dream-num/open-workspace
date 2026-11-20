@@ -30,7 +30,7 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
     ["workspace.status.get ready", "workspace.module.list ready"]);
   const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
   assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
-    ["exchange not_loaded", "covers not_loaded", "files not_loaded", "office not_loaded"]);
+    ["exchange not_loaded", "covers not_loaded", "files not_loaded", "office not_loaded", "admin not_loaded"]);
   // What a module would have offered is not there at all.
   assert.equal((await call("POST", "/workspace-api/capabilities/drive.file.list", {})).status, 404);
   assert.equal((await call("GET", "/workspace-api/files")).status, 404);
@@ -52,7 +52,7 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
   });
   await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, or none.");
+    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, or none.");
     return true;
   });
 });
@@ -71,4 +71,50 @@ test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", a
     assert.doesNotMatch(error.message, /secret/);
     return true;
   });
+});
+
+test("Admin shows every module's settings to an administrator, changes the organization's, and is not offered to MCP clients (AT-39, AT-45)", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES: "100", WORKSPACE_UNKNOWN_THING: "1" }));
+  context.after(() => server.close());
+  const call = async (id: string, input: object) => {
+    const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
+    return { status: response.statusCode, body: response.json() };
+  };
+  const listed = await call("admin.setting.list", { scope: "organization" });
+  assert.equal(listed.status, 200);
+  const uploads = listed.body.find((setting: { key: string }) => setting.key === "files.maxUploadMegabytes");
+  // The files module declared it; Admin found it without being told.
+  assert.deepEqual({ module: uploads.module, variable: uploads.variable, effective: uploads.effective, own: uploads.own },
+    { module: "files", variable: "WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES", effective: { key: "files.maxUploadMegabytes", value: 100, source: "environment" }, own: { version: 0 } });
+  const database = (await call("admin.setting.list", { scope: "deployment" })).body.find((setting: { key: string }) => setting.key === "workspace.databaseUrl");
+  assert.deepEqual(database.effective, { key: "workspace.databaseUrl", source: "default", set: false });
+  assert.equal(database.default, undefined);
+
+  const changed = await call("admin.setting.change", { key: "files.maxUploadMegabytes", value: 10, expectedVersion: 0 });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(changed.body.effective, { key: "files.maxUploadMegabytes", value: 10, source: "organization" });
+  const stale = await call("admin.setting.change", { key: "files.maxUploadMegabytes", value: 20, expectedVersion: 0 });
+  assert.deepEqual([stale.status, stale.body.code], [409, "conflict"]);
+  const wider = await call("admin.setting.preview", { key: "files.maxUploadMegabytes", value: 500, expectedVersion: 1 });
+  assert.deepEqual([wider.status, wider.body.code], [403, "forbidden"]);
+  const deploymentOnly = await call("admin.setting.change", { key: "workspace.database", value: "postgres", expectedVersion: 0 });
+  assert.deepEqual([deploymentOnly.status, deploymentOnly.body.code], [403, "forbidden"]);
+  const history = await call("admin.setting.history", { key: "files.maxUploadMegabytes" });
+  assert.deepEqual(history.body.map((entry: { value: number; changedBy: string }) => [entry.value, entry.changedBy]), [[10, "local-user"]]);
+
+  // A variable no setting reads is said when the server starts.
+  assert.ok((await server.notes()).includes("WORKSPACE_UNKNOWN_THING is not a setting of this server."));
+  // MCP clients are not offered Admin's capabilities.
+  const tools = await server.app.inject({ method: "POST", url: "/workspace-api/mcp", headers: { Accept: "application/json, text/event-stream" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+  assert.ok(!tools.body.includes("admin_setting"));
+});
+
+test("the first administrator is named once, and a second run makes nobody an administrator (AT-49)", async (context) => {
+  const { nameFirstAdministrator } = await import("./first-administrator.ts");
+  const local = settings(context, {});
+  await assert.rejects(nameFirstAdministrator(local, "ada@example.com"), /its one person administers it/);
+  const accounts = readConfig({ WORKSPACE_DATA: local.data, WORKSPACE_AUTH: "oidc" });
+  await assert.rejects(nameFirstAdministrator(accounts, "not an address"), /is not an address to sign in with/);
+  assert.match(await nameFirstAdministrator(accounts, "Ada@Example.com"), /^ada@example.com is the workspace's first administrator/);
+  await assert.rejects(nameFirstAdministrator(accounts, "eve@example.com"), /has an administrator already/);
 });

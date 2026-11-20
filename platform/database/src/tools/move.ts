@@ -67,6 +67,8 @@ export async function moveToPostgres(options: { directory: string; url: string }
             await client.query(`INSERT INTO ${quote(table)} (${columns.map(quote).join(", ")}) VALUES ${values}`, chunk.flat());
           }
         }
+        // A history's numbers go on from the last one copied.
+        await client.query("SELECT setval(pg_get_serial_sequence('config_history', 'id'), GREATEST((SELECT MAX(id) FROM config_history), 1))");
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});

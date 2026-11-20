@@ -45,7 +45,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Start: read manifests, refuse duplicate ids, missing requirements, wrong versions and cycles, then start modules in order of their requirements. Built: the host reports every problem in one message and closes what started when a later module fails.
 - A call: build the context, check that the module is installed, enabled, configured and ready, validate the input, resolve the resources, ask authorization, apply idempotency, run the handler, and write the audit record and the outbox row in the handler's transaction.
 - A capability that declares `execution: "task"` returns a `TaskHandle`; the worker runs it and checks permission again when it resumes.
-- Configuration: definitions are registered by modules; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock.
+- Configuration (W6): definitions are declared in manifests; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock (`config/service.ts`).
 
 ## Open
 

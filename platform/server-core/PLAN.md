@@ -31,9 +31,9 @@ Can run beside: W4 can start on its contracts.
 
 Needs: W3.
 
-1. Definitions and the registry; the loader that reads the environment once and reports unknown `WORKSPACE_` variables
-2. The store with scopes, constraints that only narrow, versions and expected-version writes
-3. The secret store behind `ISecretStore`, a sealed file for the light tier
+1. Definitions and the registry; the loader that reads the environment once and reports unknown `WORKSPACE_` variables. Done: `config/loader.ts`, `config/platform.ts`, the manifest's `configuration`
+2. The store with scopes, constraints that only narrow, versions and expected-version writes. Done: `config/service.ts`, with the store in both databases
+3. The secret store behind `ISecretStore`, a sealed file for the light tier. Done as `SecretStore`, sealed in the database ([decision 0012](../../docs/decisions/0012-settings-and-secrets.md))
 
 Proves: AT-41 to AT-46, AT-48, AT-49.
 

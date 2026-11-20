@@ -39,7 +39,11 @@ Register `<WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` with the provider
 
 ### Modules
 
-The server loads every module it has: `files` (the file catalog), `office` (conversion and the Office tools), `covers` and `exchange`. `WORKSPACE_MODULES` loads only those it lists, as in `WORKSPACE_MODULES=files`; `none` starts the host alone, which answers who is asking, its status and its list of modules. A module whose needs no loaded module provides stops the server at start and says what is missing: `office` needs `files`. The page behaves as it does without a server for whatever is not loaded: without `files` it keeps files in browser storage, and without `office` it disables import and export, with the reason.
+The server loads every module it has: `files` (the file catalog), `office` (conversion and the Office tools), `covers`, `exchange` and `admin` (the Admin console's settings). `WORKSPACE_MODULES` loads only those it lists, as in `WORKSPACE_MODULES=files`; `none` starts the host alone, which answers who is asking, its status and its list of modules. A module whose needs no loaded module provides stops the server at start and says what is missing: `office` needs `files`. The page behaves as it does without a server for whatever is not loaded: without `files` it keeps files in browser storage, and without `office` it disables import and export, with the reason.
+
+### Settings and Admin
+
+Each module declares its settings, read at start from `WORKSPACE_<MODULE>_<NAME>` variables or a JSON deployment file (`WORKSPACE_CONFIG_FILE`); a variable no setting reads is reported when the server starts. The Admin console in the apps launcher lists every setting with the value in effect and where it comes from, changes the organization's, and shows the deployment's as their variables set them. In a workspace of one's own its person administers it. With accounts, name the first administrator on the server's machine with `pnpm admin:first ada@example.com`; the address becomes theirs when they sign in with it. Secrets are sealed with `WORKSPACE_SECRET_KEY`, or a key the server keeps in the data directory.
 
 ### Database
 

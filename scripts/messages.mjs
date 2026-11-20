@@ -45,11 +45,13 @@ const brand = new Set(["Open"]);
 
 for (const path of client.filter((path) => !isCatalog(path))) {
   const text = readFileSync(path, "utf8");
-  for (const match of text.matchAll(id)) {
+  // A capability's id, such as admin.setting.list, looks like a message id and is not one.
+  const messages = text.replace(/capability(<[^>]*>)?\(\s*"[^"]*"/g, "capability(");
+  for (const match of messages.matchAll(id)) {
     // A namespace of its own, such as the menus' `office.menu`, is not a message.
     if (/^\w+\.menu$/.test(match[1])) continue;
     named.add(match[1]);
-    if (!english.has(match[1]) && !inline(match[1])) problems.push(`${where(path, text, match.index)}: "${match[1]}" is in no English catalog`);
+    if (!english.has(match[1]) && !inline(match[1])) problems.push(`${where(path, messages, match.index)}: "${match[1]}" is in no English catalog`);
   }
   for (const match of text.matchAll(prefix)) prefixes.add(match[1]);
   if (!path.endsWith(".tsx")) continue;

@@ -27,6 +27,8 @@ Accounts are the [identity module](../../modules/identity/server/index.ts). The 
 
 Register `<origin of WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` with the provider as the redirect address. The server prints it when it starts.
 
+**The first administrator.** With accounts, nobody administers the workspace until someone is named. On the server's machine, run `pnpm admin:first ada@example.com` with the server's settings; the address becomes its person's when they first sign in with it, verified by the provider, and Admin then appears in their apps launcher. The command runs once: with an administrator in place it refuses, and others are added in Admin ([decision 0012](../decisions/0012-settings-and-secrets.md)).
+
 To try it without a provider, run the stand-in the tests use, `PORT=3011 node tests/support/oidc-provider.mjs`, and set the issuer to `http://127.0.0.1:3011`, the client id to `workspace` and the secret to `only-for-tests`.
 
 ## What happens when someone signs in

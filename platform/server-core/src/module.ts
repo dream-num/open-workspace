@@ -3,6 +3,7 @@ import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { Config } from "./config.ts";
 import type { Identity } from "./identity.ts";
 import type { Capability } from "./capabilities.ts";
@@ -100,6 +101,11 @@ export interface ModuleManifest {
   optional?: Token<unknown>[];
   /** Services it offers to the others, each provided while it starts. */
   provides?: Token<unknown>[];
+  /**
+   * Its settings, each under a key that starts with its id (CFG-01). The deployment's variables are read for them
+   * when the server starts, and Admin shows them as forms; the module reads them through `CONFIGURATION`.
+   */
+  configuration?: ConfigDefinition[];
 }
 
 /** A module's view of the services: only what its manifest names. */

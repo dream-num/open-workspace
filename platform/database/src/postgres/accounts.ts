@@ -40,6 +40,16 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
         "DELETE FROM sign_in_attempts WHERE state = $1 RETURNING state, method, memo, return_to, created_at", [state])).rows;
       return row && { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at };
     },
+    administrators: async (on) => (await on.query<{ email: string; user_id: string | null; added_at: number }>(
+      "SELECT email, user_id, added_at FROM administrators ORDER BY added_at, email")).rows
+      .map((row) => ({ email: row.email, userId: row.user_id ?? undefined, addedAt: row.added_at })),
+    async addAdministrator(on, email, now) {
+      await on.query("INSERT INTO administrators (email, added_at) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING", [email.toLowerCase(), now]);
+    },
+    async claimAdministrator(on, email, userId) {
+      await on.query("UPDATE administrators SET user_id = $1 WHERE email = $2 AND user_id IS NULL", [userId, email.toLowerCase()]);
+    },
+    isAdministrator: async (on, userId) => (await on.query("SELECT 1 FROM administrators WHERE user_id = $1", [userId])).rowCount! > 0,
     async sweep(on, now, attemptsBefore) {
       await on.query("DELETE FROM sessions WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);

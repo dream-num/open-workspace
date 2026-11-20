@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract } from "@open-workspace/identity-server/testing";
+import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
 import { postgresAccounts } from "./accounts.ts";
 import { postgresCollaboration } from "./collaboration.ts";
+import { postgresConfig } from "./config.ts";
 import { openPostgres, type PostgresDatabase } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 
@@ -32,6 +34,7 @@ async function fresh() {
 
 filesRepositoryContract("postgres", async () => postgresFiles(await fresh()));
 accountsRepositoryContract("postgres", async () => postgresAccounts(await fresh()));
+configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
 transactionRules("postgres", async () => {
   const database = await fresh();
   return { files: postgresFiles(database), accounts: postgresAccounts(database) };
@@ -44,7 +47,7 @@ test("postgres: the steps run once, also when two servers start on one database 
   const third = await openPostgres(url, workspaceMigrations);
   opened.push(third);
   const steps = (await third.pool.query<{ id: number; name: string }>("SELECT id, name FROM schema_migrations ORDER BY id")).rows;
-  assert.deepEqual(steps, workspaceMigrations.map(({ id, name }) => ({ id, name })));
+  assert.deepEqual(steps, [...workspaceMigrations].sort((left, right) => left.id - right.id).map(({ id, name }) => ({ id, name })));
 });
 
 test("postgres: times in milliseconds come back as numbers, and an entry as the page keeps it", async () => {

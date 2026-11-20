@@ -68,7 +68,8 @@ export const CONTENT_REVISION = "X-Content-Revision";
 export interface User { id: string; name: string; email?: string; picture?: string }
 
 /** What a caller may do: `read` looks at content, `write` changes it. */
-export type Scope = "read" | "write";
+/** What a caller may do at all: read, change, and administer the deployment (Admin). */
+export type Scope = "read" | "write" | "admin";
 
 /**
  * Whoever a request acts for, and what it may do. A person signs in; an agent is a program with an account of

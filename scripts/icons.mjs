@@ -39,7 +39,7 @@ const map = {
   Play: "play_arrow", Plus: "add", Presentation: ["co_present", "slideshow"], Printer: "print", RectangleVertical: "crop_portrait", Redo2: "redo",
   RemoveFormatting: "format_clear", Replace: "find_replace", RotateCcw: ["restore_from_trash", "history"], RotateCw: ["text_rotation_angleup", "rotate_right"],
   RotateRight: "rotate_right", Rows3: "table_rows", Ruler: "straighten", Scissors: "content_cut", Search: "search",
-  SeparatorHorizontal: ["insert_page_break", "horizontal_rule"], Settings: "settings", Shapes: ["shapes", "category"], Sigma: "functions",
+  SeparatorHorizontal: ["insert_page_break", "horizontal_rule"], Settings: "settings", Shapes: ["shapes", "category"], ShieldCheck: "admin_panel_settings", Sigma: "functions",
   SlidersHorizontal: "tune", Sparkles: ["animation", "auto_awesome"], SpellCheck: "spellcheck", Square: ["shapes", "crop_square"],
   SquareCheck: "check_box", SquareDashed: "select_all", SquareSplitHorizontal: ["view_column_2", "vertical_split"], Star: "star",
   StarFilled: "star-fill", StickyNote: "sticky_note_2", Strikethrough: "strikethrough_s", Superscript: "superscript", Table: "table",

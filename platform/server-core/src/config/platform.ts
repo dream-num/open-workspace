@@ -1,0 +1,30 @@
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+
+/*
+ * The deployment's own settings: how the server starts, what it stores and where, and how people sign in. They are
+ * read once, when the server starts (config.ts), and none can be changed in Admin, which shows them as they are.
+ * A test checks that every variable config.ts reads is here, so the report of unknown variables stays true.
+ */
+const deployment = (key: string, env: string, type: ConfigDefinition["type"], label: string, description: string, more: Partial<ConfigDefinition> = {}): ConfigDefinition =>
+  ({ key: `workspace.${key}`, env, type, label, description, version: 1, scopes: [], effect: "restart", ...more });
+
+export const platformSettings: ConfigDefinition[] = [
+  deployment("data", "WORKSPACE_DATA", "string", "Data directory", "Where the server keeps uploaded bytes, converted files and, with SQLite, its databases.", { default: ".data" }),
+  deployment("database", "WORKSPACE_DATABASE", "enum", "Database", "Which database holds the workspace's data.", { options: ["sqlite", "postgres"], default: "sqlite" }),
+  deployment("databaseUrl", "WORKSPACE_DATABASE_URL", "secret", "PostgreSQL address", "The address of the PostgreSQL database. It holds a password."),
+  deployment("secretKey", "WORKSPACE_SECRET_KEY", "secret", "Secret key", "The key secrets are sealed with, 32 bytes in base64. Without it the server keeps one in the data directory."),
+  deployment("configFile", "WORKSPACE_CONFIG_FILE", "string", "Deployment file", "A JSON file of settings by key, read before the environment, which overrides it."),
+  deployment("modules", "WORKSPACE_MODULES", "list", "Modules", "The modules this server loads; without it all of them, and `none` loads none."),
+  deployment("auth", "WORKSPACE_AUTH", "enum", "Sign-in", "How people sign in: local for a workspace of one's own, oidc for accounts.", { options: ["local", "oidc"], default: "local" }),
+  deployment("url", "WORKSPACE_URL", "url", "Address", "The address people open the workspace at."),
+  deployment("oidc.issuer", "WORKSPACE_OIDC_ISSUER", "url", "OpenID Connect provider", "The provider people sign in with."),
+  deployment("oidc.clientId", "WORKSPACE_OIDC_CLIENT_ID", "string", "Client id", "The workspace's id with the provider."),
+  deployment("oidc.clientSecret", "WORKSPACE_OIDC_CLIENT_SECRET", "secret", "Client secret", "The workspace's secret with the provider."),
+  deployment("oidc.name", "WORKSPACE_OIDC_NAME", "string", "Provider name", "What the sign-in button calls the provider."),
+  deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
+  deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
+  deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
+];
+
+/** Variables the workspace's tools read, which are not settings of the server. */
+export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER"];

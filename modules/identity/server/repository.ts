@@ -48,6 +48,16 @@ export interface AccountsRepository {
   /** Hands an attempt out once: it is gone afterwards. */
   takeAttempt(state: string): Promise<SignInAttempt | undefined>;
 
+  /**
+   * The deployment's administrators (ENV-05), by the address they sign in with. The first is added by the
+   * deployment's command; an address becomes its person's when they first sign in with it verified.
+   */
+  administrators(): Promise<{ email: string; userId?: string; addedAt: number }[]>;
+  addAdministrator(email: string, now: number): Promise<void>;
+  /** Ties an administrator's address to the person who signed in with it, once. */
+  claimAdministrator(email: string, userId: string): Promise<void>;
+  isAdministrator(userId: string): Promise<boolean>;
+
   /** Drops the sessions that ended and the attempts begun before `attemptsBefore`. */
   sweep(now: number, attemptsBefore: number): Promise<void>;
   /**

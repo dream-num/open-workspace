@@ -7,6 +7,8 @@ packages:
   - platform/database
   - protocols/http
   - protocols/mcp
+  - modules/admin/client
+  - modules/admin/server
   - modules/drive/client
   - modules/drive/server
   - modules/identity/server

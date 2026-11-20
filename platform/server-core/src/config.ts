@@ -47,6 +47,16 @@ export interface Config {
   database: string;
   /** The address of the PostgreSQL database, from WORKSPACE_DATABASE_URL. It may hold a password: never printed. */
   databaseUrl: string | undefined;
+  /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
+  secretKey: string | undefined;
+  /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
+  configFile: string | undefined;
+  /**
+   * The deployment's WORKSPACE_ variables as they were, for the configuration loader, which reads the modules'
+   * settings from them and reports those nothing reads (config/loader.ts). Modules read their settings through
+   * the configuration service, never from here.
+   */
+  variables: Readonly<Record<string, string>>;
   /** Adds what the end-to-end tests need, such as emptying the workspace between cases. Never set otherwise. */
   testing: boolean;
 }
@@ -86,6 +96,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     modules: modulesOf(env.WORKSPACE_MODULES),
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
     databaseUrl: env.WORKSPACE_DATABASE_URL?.trim() || undefined,
+    secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
+    configFile: env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined,
+    variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),
     testing: env.WORKSPACE_TESTING === "1",
     serverLicense: serverLicense(env),
   };

@@ -33,7 +33,8 @@ export const LOCAL_USER = "local-user";
 
 /** Every request is the one local person and may do everything. */
 export function localIdentity(): Identity {
-  const person: Principal = { user: { id: LOCAL_USER, name: "Local user" }, kind: "person", scopes: ["read", "write"] };
+  // A workspace of one's own has one person, who is also the one who administers it.
+  const person: Principal = { user: { id: LOCAL_USER, name: "Local user" }, kind: "person", scopes: ["read", "write", "admin"] };
   return {
     identify: async () => person,
     methods: () => [{ id: "local", kind: "local", name: "Local workspace" }],

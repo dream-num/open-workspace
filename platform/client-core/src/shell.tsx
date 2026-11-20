@@ -1,6 +1,7 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
+import { useSession } from "./account";
 import { appFor, appName, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
@@ -86,9 +87,12 @@ export function Popover(props: PopoverProps) {
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
+  const who = useSession();
+  // An app for those the server lets do more, such as Admin, is offered to them alone.
+  const shown = apps().filter((app) => !app.scope || who?.principal?.scopes.includes(app.scope));
   return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
-      {apps().map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}>
+      {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}>
         <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
       </a>)}
     </div>

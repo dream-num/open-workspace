@@ -69,6 +69,11 @@ test("signs people in through the directory, keeps their files apart and signs t
   await expect(account(page, "Ada Lovelace")).toHaveAccessibleName("Account: Ada Lovelace (ada@example.com)");
   const ada = (await page.request.get(api("session")).then((response) => response.json())).principal;
   expect(ada).toMatchObject({ user: { name: "Ada Lovelace", email: "ada@example.com" }, kind: "person", scopes: ["read", "write"] });
+  // She does not administer the workspace: Admin is not offered to her, and the server refuses its settings.
+  await page.getByLabel("Apps").click();
+  await expect(page.locator(".apps-card").getByRole("link", { name: "Admin", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  expect((await page.request.post(api("capabilities/admin.setting.list"), { data: { scope: "organization" } })).status()).toBe(403);
 
   // Her browser hands the sample files it starts with to her empty workspace. She adds a folder of her own.
   await page.goto(`${PAGE}/#/files`);

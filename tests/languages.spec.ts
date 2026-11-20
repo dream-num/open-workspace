@@ -25,6 +25,13 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   await expect(page.getByRole("heading", { name: "欢迎使用云端硬盘" })).toBeVisible();
   // What the page has asked for is kept per page load, so what is missing is gathered after each step.
   const found = new Map((await missing(page)).map((entry) => [entry.id, entry]));
+  // Admin, with every module's settings and the server's own.
+  for (const address of ["/#/admin", "/#/admin/files", "/#/admin/workspace"]) {
+    await page.goto(address);
+    await expect(page.locator(".ad-main h1")).toBeVisible();
+    await expect(page.locator(".ad-main [role=status]")).toHaveCount(0);
+    for (const entry of await missing(page)) found.set(entry.id, entry);
+  }
   for (const [kind, cards] of kinds) {
     for (let card = 0; card < cards; card++) {
       await page.goto(`/#/${kind}`);

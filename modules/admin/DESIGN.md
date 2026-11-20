@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`contracts/` (models, service interface, capability and event definitions), `server/`, `client/`.
+`server/` (the capabilities), `client/` (the console). What both use, the definition of a setting and what the service answers about one, is in `platform/core/src/configuration.ts`; a `contracts/` package comes with the first model only Admin has.
 
 ## Contracts
 
@@ -39,4 +39,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- Which roles see which pages; the first set of pages
+- Which roles see which pages, once organizations have administrators of their own (W4, W5)
+- Pages and actions a module contributes beyond its settings, such as "test this connection" (ADM-02); the contribution point is made with the first module that needs one

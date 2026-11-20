@@ -5,6 +5,7 @@
   "type": "module",
   "description": "The workspace server: its entry, put together from the server packages",
   "dependencies": {
+    "@open-workspace/admin-server": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/database": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",

@@ -507,6 +507,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@open-workspace/admin-server':
+        specifier: workspace:*
+        version: link:../../modules/admin/server
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../platform/core
@@ -534,6 +537,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@open-workspace/admin-client':
+        specifier: workspace:*
+        version: link:../../modules/admin/client
       '@open-workspace/client-core':
         specifier: workspace:*
         version: link:../../platform/client-core
@@ -543,6 +549,27 @@ importers:
       '@open-workspace/office-client':
         specifier: workspace:*
         version: link:../../modules/office/client
+
+  modules/admin/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
+  modules/admin/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
 
   modules/drive/client:
     dependencies:
@@ -617,6 +644,9 @@ importers:
       '@open-workspace/office-server':
         specifier: workspace:*
         version: link:../../modules/office/server
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../server-core
 
   platform/intl:
     dependencies:

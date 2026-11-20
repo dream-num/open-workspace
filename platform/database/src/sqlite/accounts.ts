@@ -27,6 +27,10 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const attempt = database.prepare("SELECT state, method, memo, return_to, created_at FROM sign_in_attempts WHERE state = ?");
   const removeAttempt = database.prepare("DELETE FROM sign_in_attempts WHERE state = ?");
   const endedSessions = database.prepare("DELETE FROM sessions WHERE expires_at <= ?");
+  const administrators = database.prepare("SELECT email, user_id, added_at FROM administrators ORDER BY added_at, email");
+  const addAdministrator = database.prepare("INSERT INTO administrators (email, added_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING");
+  const claimAdministrator = database.prepare("UPDATE administrators SET user_id = ? WHERE email = ? AND user_id IS NULL");
+  const isAdministrator = database.prepare("SELECT 1 FROM administrators WHERE user_id = ?");
   const staleAttempts = database.prepare("DELETE FROM sign_in_attempts WHERE created_at < ?");
 
   return repositoryOf<AccountsRepository>(database, {
@@ -45,6 +49,11 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       removeAttempt.run(state);
       return { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at } satisfies SignInAttempt;
     },
+    administrators: () => (administrators.all() as { email: string; user_id: string | null; added_at: number }[])
+      .map((row) => ({ email: row.email, userId: row.user_id ?? undefined, addedAt: row.added_at })),
+    addAdministrator: (email, now) => void addAdministrator.run(email.toLowerCase(), now),
+    claimAdministrator: (email, userId) => void claimAdministrator.run(userId, email.toLowerCase()),
+    isAdministrator: (userId) => Boolean(isAdministrator.get(userId)),
     sweep(now, attemptsBefore) {
       endedSessions.run(now);
       staleAttempts.run(attemptsBefore);

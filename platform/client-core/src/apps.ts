@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
-import type { CoverUnit } from "@open-workspace/core/api";
+import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { EditorModule } from "./editor/session";
 import { translate, translateText, type Locale } from "./i18n";
 import { containers, isContainer, type Kind, type WorkspaceFile } from "./model";
@@ -92,6 +92,11 @@ export interface AppManifest {
   title?: (route: string, files: WorkspaceFile[], t: (id: string) => string) => string | undefined;
   /** The kinds of file this app makes and opens. */
   kinds?: FileKind[];
+  /**
+   * An app for callers the server lets do one more thing, such as Admin for those who administer the workspace
+   * (`admin`). The launcher shows it only to them; the server refuses the others whatever the page shows.
+   */
+  scope?: Scope;
 }
 
 let installed: AppManifest[] = [];

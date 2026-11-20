@@ -61,4 +61,21 @@ export const accountsMigrations: Migration[] = [{
       created_at BIGINT NOT NULL
     );
   `,
+}, {
+  id: 4,
+  name: "administrators",
+  sqlite: `
+    CREATE TABLE administrators (
+      email TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+      added_at INTEGER NOT NULL
+    );
+  `,
+  postgres: `
+    CREATE TABLE administrators (
+      email TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+      added_at BIGINT NOT NULL
+    );
+  `,
 }];

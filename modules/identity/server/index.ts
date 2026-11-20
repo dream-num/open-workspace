@@ -105,6 +105,8 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
       const user: User = { id, name: who.name, email: who.email, picture: who.picture };
       await store.putUser(user, now);
       if (!known) await store.link(who.issuer, who.subject, id);
+      // An administrator named by address becomes this person once they sign in with it, verified.
+      if (who.emailVerified && who.email) await store.claimAdministrator(who.email, id);
       return user;
     });
   }
@@ -114,7 +116,9 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
       if (!request || foreign(request)) return undefined;
       const token = readCookie(request.headers.cookie, sessionCookie);
       const user = token ? await repository.sessionUser(hash(token), Date.now()) : undefined;
-      return user && { user, kind: "person", scopes: ["read", "write"] };
+      if (!user) return undefined;
+      // The deployment's administrators administer it as well (ENV-05).
+      return { user, kind: "person", scopes: await repository.isAdministrator(user.id) ? ["read", "write", "admin"] : ["read", "write"] };
     },
     methods: () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) })),
   };

@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import Database from "libsql";
 import { postgresAccounts } from "../postgres/accounts.ts";
+import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
+import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -36,6 +38,13 @@ async function seeded(context: TestContext) {
   await accounts.link("https://issuer", "ada", "u-ada");
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
+  await accounts.addAdministrator("ada@example.com", now);
+  await accounts.claimAdministrator("ada@example.com", "u-ada");
+  const config = sqliteConfig(database);
+  const change = { scope: "organization" as const, scopeId: "default", key: "files.maxUploadMegabytes", value: "16", lock: null, version: 1, changedBy: "u-ada", changedAt: now };
+  await config.put(change);
+  await config.record(change);
+  await config.putSecret("s", "sealed", 1, now);
   database.close();
   return { directory, now };
 }
@@ -47,6 +56,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(report.tables, [
     { table: "files", rows: 3 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
+    { table: "administrators", rows: 1 }, { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -60,6 +70,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.sessionUser("session", now))?.id, "u-ada");
   assert.equal((await accounts.takeAttempt("state"))?.method, "oidc");
+  assert.equal(await accounts.isAdministrator("u-ada"), true);
+  // The history goes on numbering after what was moved.
+  const config = postgresConfig(target);
+  await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
+  assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
+  assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

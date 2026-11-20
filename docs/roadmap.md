@@ -42,7 +42,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
-| W1 | Workspace packages: turn folders into packages, move the boundary rules to package exports and a dependency graph check | whole repository | | AT-30 | planned |
+| W1 | Workspace packages: turn folders into packages, move the boundary rules to package exports and a dependency graph check | whole repository | | AT-30 | in progress: branch `feat/six-products`, since 2026-11-20 |
 | W2 | Core contracts and the execution pipeline: `ResourceRef`, `ExecutionContext`, errors, capability definitions, registry; existing routes and tools become capabilities | core, server-core, protocol adapters | W1 | AT-27, AT-37 | planned |
 | W3 | Module manifests and DI: tokens, scopes, start-up checks, lifecycle; a host that starts without Office and Drive | server-core | W2 | AT-25, AT-31, AT-32 | planned |
 | D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `server/db/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | in progress: branch `feat/six-products`, since 2026-11-20 |

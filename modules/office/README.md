@@ -32,7 +32,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W5c | Editors follow the file's capabilities through the SDK's permission points (AT-05) | planned |
 | W8 | Editors and tools write through collaboration; restore after restart (AT-08, AT-09) | planned |
 | W12 | Worktree stays off (AT-10, AT-47) | planned |
-| G6 | Document locale settings (content language, calculation locale and time zone, date system); Univer's `locale`, `region` and `direction` from the context; CSV import with a preview; the export context (GAT-19 to GAT-22). A calculation time zone and right-to-left content wait for Univer | planned |
+| G6 | Document locale settings (content language, calculation locale and time zone, date system); Univer's `locale`, `region` and `direction` from the context; CSV import with a preview; the export context (GAT-19 to GAT-22); the calculation time zone and right-to-left content on the Univer release that brings them | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

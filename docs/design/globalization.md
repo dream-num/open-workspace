@@ -72,8 +72,8 @@ Programs see machine values (GLB-012): ids, error codes, numbers without groupin
 | --- | --- | --- | --- |
 | Interface language | `locale`, with the language packs of that one language, loaded when an editor opens | The interface language | Mail and notification templates, the CLI's `--locale` |
 | Format region | `region`, given when the editor is created and changed with `setRegion`. A document's own `locale` stays in force for its number formats | Dates and times shown | Exports, the CLI's `--format-locale` |
-| Direction | `direction`. Univer turns its interface around; its rendering layer stays left to right (section 11) | The page's `dir` | Generated HTML, PDF |
-| Time zone | No input in Univer 1.5.2, except the calendar view of a smart table (`timeZone`). Asked of Univer (section 11) | The meeting's zone, and the participant's own for display | Schedules, notifications, the CLI's `--time-zone` |
+| Direction | `direction`, for Univer's interface today and for its content once Univer renders right to left (section 11) | The page's `dir` | Generated HTML, PDF |
+| Time zone | The workbook's calculation time zone and the clock, once Univer takes them (section 11); the calendar view of a smart table takes `timeZone` already | The meeting's zone, and the participant's own for display | Schedules, notifications, the CLI's `--time-zone` |
 
 ## 5. Messages
 
@@ -113,14 +113,16 @@ Each module brings a message catalog per language, its setting definitions, its 
 
 `modules/region` keeps the regions the operator registered, which region an organization belongs to, and residency policies that say separately where data may be stored, where it may be processed and where it may be sent (GLB-055, GLB-056). The API, queues, the worker, search, exports and outside connections check before they handle protected data (GLB-057). Moving an organization to another region is a process with a check, a plan, a cut-over and the handling of old copies; changing a language or a time zone never moves data (GLB-058). A deployment on one machine or a NAS is `local-primary` and needs nothing more.
 
-## 11. What the SDK has to add
+## 11. What comes from Univer
 
-Univer 1.5.2 has no time zone input and does not render right-to-left content. Both are asked of Univer:
+Two abilities are Univer's to add, and the owner of the project confirmed on 2026-11-20 that Univer will add them. The workspace is designed as if they were there and does not build anything around their absence:
 
-| Needed | For | Until then |
+| Univer adds | For | The workspace's part |
 | --- | --- | --- |
-| A calculation time zone per workbook, and a clock the host can inject for `NOW()`, `TODAY()` and date parsing | GLB-036, GAT-19: the same result in the browser, on the server, for an agent and in the CLI | The workbook stores `calculationTimeZone`; a computation that depends on the time zone is marked as following the runtime's zone; the server's headless Univer runs in UTC |
-| Right-to-left text in the rendering layer of documents, sheets and slides | GLB-044, GAT-23 | The workspace's pages and Univer's menus turn around; the content of a document stays left to right, and setting a paragraph right to left is unavailable with the reason |
+| A calculation time zone per workbook, and a clock the host can inject for `NOW()`, `TODAY()` and date parsing | GLB-036, GAT-19: the same result in the browser, on the server, for an agent and in the CLI | Store `calculationTimeZone` in the workbook's settings from the start, and hand it and `IClock` to Univer |
+| Right-to-left text in the rendering layer of documents, sheets and slides | GLB-044, GAT-23 | Pass `direction` and each paragraph's or cell's direction through |
+
+Univer 1.5.2, the release in use, has neither: `NOW()` follows the runtime's zone and content renders left to right. G6 moves to the Univer release that has them.
 
 ## 12. Parts, packages and today
 

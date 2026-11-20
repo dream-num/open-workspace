@@ -6,7 +6,7 @@ Date: 2026-11-20. Status: accepted. Adds to [0003](0003-requirements-baseline.md
 
 The owner of the project added a third requirements document, [requirements-globalization.zh-CN.md](../requirements-globalization.zh-CN.md): 60 requirements (`GLB-001` to `GLB-060`) and 32 acceptance scenarios (`GAT-01` to `GAT-32`) on interface languages, format conventions, time zones and calendars, currencies and units, document settings, input and typesetting, search, notifications, Copilot, Sites, Admin and the environment, deployment regions and data residency. With it the owner asked for three things: the languages are those of the Univer SDK, the time zone is kept once for the whole workspace and handed to the SDKs (meetings above all), and administrators configure all of it.
 
-The document was checked against the code and against Univer 1.5.2, the current release, before it was taken in. Most of it fits the architecture as it stands: it builds on the configuration service, the capability registry, the execution context, events and module manifests. Four points needed a decision, and two are gaps in the SDK that this project cannot close by itself.
+The document was checked against the code and against Univer 1.5.2, the current release, before it was taken in. Most of it fits the architecture as it stands: it builds on the configuration service, the capability registry, the execution context, events and module manifests. Four points needed a decision, and two abilities have to come from the SDK.
 
 ## Decision
 
@@ -17,12 +17,12 @@ The document was checked against the code and against Univer 1.5.2, the current 
 5. **Settings use the `WORKSPACE_` prefix** of decision 0003. The document's `UVW_` names become `WORKSPACE_I18N_…`, `WORKSPACE_TIME_DEFAULT_ZONE`, `WORKSPACE_FONTS_PROVIDER` and `WORKSPACE_REGION_ID`, and lists are written as the other list settings are.
 6. **The document's work packages W01 to W10 are G1 to G10 in the roadmap**, because W1 to W13 are taken there.
 
-## What Univer does not do yet
+## What comes from Univer
 
-Two requirements need the SDK and are asked of it; until Univer has them, the editors show the feature as unavailable with the reason, as for anything else the SDK lacks:
+Two requirements need abilities that Univer 1.5.2 does not have. The owner confirmed that Univer will add both, so they are not gaps to work around here: the workspace is built for them and moves to the Univer release that has them.
 
-- **A calculation time zone and a clock that can be injected** (GLB-036, GAT-19). Univer 1.5.2 has no time zone input: `NOW()` and `TODAY()` follow the time zone of the browser or the Node process, `region` is explicitly not a time zone, and only the calendar view of a smart table takes a `timeZone`. A workbook's `calculationTimeZone` is stored from the start, so that nothing has to be migrated when the SDK uses it.
-- **Right-to-left text in the rendering layer** (GLB-044, GAT-23). Univer supports `direction: 'rtl'` for its interface; its documentation says the rendering layer does not. The workspace's own pages and Univer's menus can be right to left; the content of a document, a sheet or a slide cannot yet.
+- **A calculation time zone and a clock that can be injected** (GLB-036, GAT-19). In 1.5.2 `NOW()` and `TODAY()` follow the time zone of the browser or the Node process, `region` is explicitly not a time zone, and only the calendar view of a smart table takes a `timeZone`. A workbook's `calculationTimeZone` is stored from the start, so that nothing has to be migrated.
+- **Right-to-left text in the rendering layer** (GLB-044, GAT-23). In 1.5.2 `direction: 'rtl'` turns Univer's interface around and its documentation says the rendering layer does not follow.
 
 ## Consequences
 

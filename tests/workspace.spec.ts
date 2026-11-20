@@ -32,6 +32,11 @@ async function menu(page: Page, ...path: string[]) {
 const resource = (snapshot: { data: { resources?: { name: string; data: string }[] } }, name: string) =>
   snapshot.data.resources?.find((entry) => entry.name === name)?.data ?? "";
 
+// A spreadsheet takes the keyboard a moment after it shows. A menu used before that leaves it deaf to typing
+// until the page is loaded again: package T4 in docs/roadmap.md. Until that is repaired, a test that goes from
+// opening a file straight to a menu and then types waits for the editor first, as a person's slower hand does.
+const takesTyping = (page: Page) => expect(page.locator("#__editor___INTERNAL_EDITOR__DOCS_NORMAL")).toBeFocused();
+
 async function downloadSnapshot(page: Page) {
   const pending = page.waitForEvent("download");
   await menu(page, "File", "Download", "Univer snapshot (.univer.json)");
@@ -754,6 +759,7 @@ test("lets a program make documents and change what is in them, and the page sho
   await page.goto(`/#/file/${book.id}`);
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
   await expect(page.locator(".univer-host canvas").last()).toBeVisible();
+  await takesTyping(page);
   const opened = await downloadSnapshot(page);
   const first = opened.data.sheets[opened.data.sheetOrder[0]];
   expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
@@ -771,13 +777,14 @@ test("lets a program make documents and change what is in them, and the page sho
   // Opened again, it has what the program wrote, and saves as before.
   await page.reload();
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
+  await takesTyping(page);
   const again = await downloadSnapshot(page);
   expect(again.data.sheets[again.data.sheetOrder[0]].cellData[0][6].v).toBe("Written while it was open");
   await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed after reloading");
   await page.keyboard.press("Enter");
-  // Opening the file saved it once already, so the status may say "Saved" before the editor has taken this
-  // edit in. The server is asked until it has it.
+  // Opening the file saved it once already (T3), so the status may say "Saved" before the editor has taken
+  // this edit in. The server is asked until it has it.
   await expect.poll(async () => (await made("sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Typed after reloading"]]);
   await expect(page.getByRole("status")).toContainText("Saved to Drive");
 });

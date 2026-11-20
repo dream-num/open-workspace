@@ -33,7 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | M1.2 | The client: direct and group conversations, spaces, threads, mentions, reactions, read and unread, editing and removing | planned |
 | M1.3 | File cards from Drive, the meeting card, notifications in the launcher | planned |
 | M1.4 | Search, history, retention, the Admin page | planned |
-| Later | Encrypted conversations as an option; one homeserver per organization where an installation holds several; federation and bridges, where an organization wants them | planned |
+| Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

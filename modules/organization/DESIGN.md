@@ -34,6 +34,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Signing in says who someone is; whether they are a member is looked up here afterwards. An address alone never makes a member.
 - Every table of every module gets a workspace id, and a reference across workspaces is impossible by constraint.
 - Groups are flat and may contain groups. There are no departments.
+- An installation is expected to hold one organization: the owner of the project does not plan to host several unrelated ones. The workspace id stays on every row all the same, because the requirements ask that nothing can be read across organizations (AT-23).
 
 ## Interface
 
@@ -41,6 +42,3 @@ The members and groups pages in Admin follow the Users and Groups pages of the G
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
-## Open
-
-- Whether one account may create several workspaces in the light tier

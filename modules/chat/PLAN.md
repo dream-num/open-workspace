@@ -61,7 +61,7 @@ Needs: M1.2.
 
 1. Search across conversations
 2. Retention by the organization's policy
-3. The Admin page: conversations, their members, switching federation on
+3. The Admin page: whether the homeserver runs, its version and how much it stores; conversations and their members without their messages; the policy for encryption, federation and retention; when the last backup was made
 
 ## Every step
 

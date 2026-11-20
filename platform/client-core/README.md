@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, W10, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W1, U2, W10, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
@@ -29,6 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | W1 | Becomes a package with the same behavior | planned |
 | W5 | Shows and hides by the capabilities that come with each file | planned |
+| U2 | What an interface pack is built against: `InterfacePack`, the command catalog, the frames' places, the list of the components' class names | planned |
 | W10 | Entry points for an embedded file picker and editor (AT-02) | planned |
 | C1 | The context provider contribution point | planned |
 

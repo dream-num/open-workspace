@@ -20,6 +20,7 @@ The repository is divided into parts. A part is a directory with three documents
 | `protocols/` | Adapters that offer capabilities over one protocol | [protocols/AGENTS.md](protocols/AGENTS.md) |
 | `connectors/` | Providers for systems outside the workspace | [connectors/AGENTS.md](connectors/AGENTS.md) |
 | `engines/` | Rust engines behind TypeScript interfaces | [engines/AGENTS.md](engines/AGENTS.md) |
+| `interfaces/` | Interface packs: how the workspace looks and where its commands sit | [interfaces/AGENTS.md](interfaces/AGENTS.md) |
 | `apps/` | Entry points that put packages together | [apps/AGENTS.md](apps/AGENTS.md) |
 
 An area's `AGENTS.md` says only what differs there. The one nearest to the file you change applies together with this one. Claude Code reads `CLAUDE.md`, which in each of these places only points to the `AGENTS.md` beside it.
@@ -28,7 +29,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | --- | --- | --- |
 | [`platform/core`](platform/core/README.md) | What every part shares and nothing more: the models two parts need to talk to each other, each with a runtime schema | W1, W2 |
 | [`platform/server-core`](platform/server-core/README.md) | What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record | W2, W3, W6, W7 |
-| [`platform/client-core`](platform/client-core/README.md) | What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts | W1, W10 |
+| [`platform/client-core`](platform/client-core/README.md) | What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts | W1, U2, W10 |
 | [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1 |
 | [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9 |
 | [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles | W4 |
@@ -56,6 +57,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7 |
 | [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9 |
 | [`engines`](engines/README.md) | What costs performance, in Rust | M2 |
+| [`interfaces`](interfaces/README.md) | Tokens, skin, arrangement and frames as packs that can be exchanged; `google` is the default | U1 to U4 |
 
 ## Layout of today's code
 

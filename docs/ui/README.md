@@ -1,6 +1,6 @@
 # The default client
 
-What the default suite does for a person and how its interface is built: Drive, the home pages and the seven editors. The platform under it is described in [architecture.md](../architecture.md); this folder is about the client that ships by default, which follows Google Workspace.
+What the default suite does for a person and how its interface is built: Drive, the home pages and the seven editors. The platform under it is described in [architecture.md](../architecture.md); this folder is about the client that ships by default, which follows Google Workspace. It is the reference of the interface pack `google`; how an interface is exchanged for another is in [design/interface.md](../design/interface.md).
 
 | Reference | Covers |
 | --- | --- |

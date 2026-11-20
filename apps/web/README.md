@@ -32,4 +32,4 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 ## Rules here
 
 - No business logic
-- Follows Google Workspace's layout; measures in `docs/ui/`
+- Installs the interface pack; the default one follows Google Workspace's layout, with its measures in `docs/ui/`

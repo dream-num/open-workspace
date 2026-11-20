@@ -46,6 +46,17 @@ Still open from before and independent of the list above:
 | T3 | Opening a file must not save it. Seen with spreadsheets, the other editors are to be checked: the page saves a spreadsheet once about three seconds after it opens, untouched. Its "last modified" time moves, and with the same file open in two tabs, what is typed in the first is refused as changed somewhere else because the second one opened it. Find what the editor reports as an edit on opening and stop counting it, with a test for both | editor shell, office app | planned |
 | T4 | A menu used right after a spreadsheet opens must not leave it deaf to typing. Today it does when the menu is used before the editor has taken the keyboard, in the first two seconds or so: afterwards nothing typed into any cell arrives, by clicking, double clicking or leaving and coming back, until the page is loaded again. The cause is in the editor shell: while a menu is open it makes the editor `inert`, so that an editor that is still settling does not take the focus and close the menu, and the SDK's first claim of the focus fails without a second try. With `inert` taken away the typing is kept every time. The SDK has a switch of its own for this, `DISABLE_AUTO_FOCUS_KEY`, which is the place to start. A test waits around it until then (`takesTyping` in tests/workspace.spec.ts) | editor shell, office app | planned |
 
+## The interface as a pack
+
+From [design/interface.md](design/interface.md): the interface becomes something that can be exchanged, and a company can make it its own.
+
+| Id | Package | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- |
+| U1 | Tokens: one semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check | | The screens of [ui/](ui/README.md) look as before; the contrast check for light and dark | planned |
+| U2 | The Google pack: commands apart from their arrangement, the three frames with their places, today's interface as the first pack | U1, W1 | The end-to-end tests, unchanged | planned |
+| U3 | A second pack that looks different on purpose, and the choice among installed packs | U2 | The same end-to-end tests with it chosen | planned |
+| U4 | Brand: a company's name, marks, color, font, shape and navigation as organization configuration, with its page in Admin | U1, W6 | The brand example of EXT-10 | planned |
+
 ## After the platform: Copilot, Sites, Chat and Meet
 
 From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat and Meet come from [decision 0006](decisions/0006-chat-and-meet-built-here.md).

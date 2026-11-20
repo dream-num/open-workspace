@@ -41,6 +41,8 @@ The shell follows Google Workspace: the header with search, the launcher of nine
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+Google's look is one interface pack among those there can be. This part defines what a pack is built against and holds no look of its own once U2 is done: [docs/design/interface.md](../../docs/design/interface.md), [interfaces/](../../interfaces/README.md).
+
 ## Open
 
 - Texts are one dictionary today; split by app when W1 moves the apps

@@ -1,0 +1,49 @@
+# Interface packs: implementation plan
+
+How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+## U1: Tokens
+
+1. Write the semantic token set from what the four stylesheets and `src/apps/office/theme.ts` use today, with the values they have
+2. Replace every color, font, radius and control height in the stylesheets by a custom property made from it; the `--g-…` names go
+3. Make the Univer theme from the same set, and the theme of the render page
+4. Add a dark set and the contrast check; list what the theme does not reach inside Univer's own panels
+
+Proves: The screens compared in [docs/ui/](../docs/ui/README.md) look as before, by screenshot at 1440×900 and 390×844; the contrast check passes for light and dark; the 21 end-to-end tests.
+
+Can run beside: W1, D1. It changes stylesheets and one theme file.
+
+## U2: The Google pack
+
+Needs: U1, W1.
+
+1. Separate each editor's commands from their arrangement; the command catalog and its check at start
+2. Give the shell, the editor shell and the home page named places, and move Google's layout into frames
+3. List the components' class names as the skin's contract, with the check
+4. `interfaces/google` as the first `InterfacePack`; `apps/web` installs it
+
+Proves: The end-to-end tests without a change to any of them; the first script within its budget.
+
+## U3: A second pack
+
+Needs: U2, and the owner's choice of its reference.
+
+1. A pack with its own tokens, skin, one different arrangement and one different frame
+2. A setting of the deployment for the installed packs, and the choice among them
+
+Proves: The same end-to-end tests pass with the second pack chosen.
+
+## U4: Brand
+
+Needs: U1, W6.
+
+1. The brand as configuration of an organization: definitions, limits, defaults
+2. Its page in Admin, with a preview; refusing values that cannot be read
+
+Proves: The "change brand and navigation" example of EXT-10, as an acceptance test.
+
+## Every step
+
+- Ends with `pnpm verify` passing and the handover the [repository guide](../AGENTS.md#several-agents-at-once) asks for.
+- Sets its state in the README's plan table and corrects the "Today" line.
+- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

@@ -9,3 +9,8 @@ playwright-report/
 test-results/
 .ref/
 .DS_Store
+# Each copy's choice of features, and the module lists written from it (scripts/features.mjs, scripts/modules.mjs).
+workspace.features.json
+apps/api/src/modules.ts
+apps/web/src/apps/modules.ts
+apps/web/src/apps/admin.ts

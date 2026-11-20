@@ -8,7 +8,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | --- | --- | --- |
 | What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md), its supplement on Copilot and Sites, [requirements-copilot-sites.zh-CN.md](requirements-copilot-sites.zh-CN.md), and the one on languages, formats, time zones and regions, [requirements-globalization.zh-CN.md](requirements-globalization.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
-| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md) |
+| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md), [clients: phones and native apps](design/clients.md) |
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
 | What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
@@ -37,6 +37,7 @@ Decisions so far:
 | [0010](decisions/0010-postgresql-in-practice.md) | PostgreSQL 15 or later; its transactions take turns under one lock; tests start PostgreSQL themselves; the move copies the workspace's tables |
 | [0011](decisions/0011-file-model-is-the-platforms.md) | The file model stays in `platform/core`; only Drive's own routes move to its contracts |
 | [0012](decisions/0012-settings-and-secrets.md) | Secrets sealed in the database; Admin changes what the database keeps and shows the deployment's; the organization is the workspace until W4; the first administrator named by address |
+| [0013](decisions/0013-clients.md) | Phones through form factors registered like Univer's mobile plugins; native apps in their own repositories on published, versioned protocols; sign-in for apps comes forward |
 
 ## Rules
 

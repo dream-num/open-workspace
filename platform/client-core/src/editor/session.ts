@@ -1,3 +1,4 @@
+import type { FormFactor } from "../formFactor";
 import type { Locale } from "../i18n";
 import type { Kind, WorkspaceFile } from "../model";
 import type { MenuGroup } from "../ui/menu";
@@ -76,6 +77,11 @@ export interface Exchange {
 
 export interface MountOptions {
   locale: Locale;
+  /**
+   * The arrangement the editor is shown in (formFactor.ts). An editor without a module of its own for phones uses
+   * it to register its mobile interface, as the Office editors register Univer's mobile plugins.
+   */
+  formFactor: FormFactor;
 }
 
 export type MountEditor<S = EditorSession> =
@@ -135,4 +141,9 @@ export interface EditorModule<S = EditorSession> {
   actions?: (session: S) => ToolEntry<EditorContext<S>>[];
   /** Whether the toolbar ends with the switch between editing, suggesting and viewing. */
   modes?: boolean;
+  /**
+   * Draws its own controls on a phone (formFactor.ts), as Univer's mobile interface does: the shell then keeps one row
+   * above it, without the menus and the toolbar. An editor without it keeps the desktop frame on a phone.
+   */
+  phone?: boolean;
 }

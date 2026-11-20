@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { declareMessages, getLocale, loadLocale, nounParams, setLocale, translate, translateText, useLocale } from "../i18n";
 import { coverAfterEditing } from "../covers";
-import { appName, appOfKind, describe, kindById, messagesOf, type FileViewProps } from "../apps";
+import { appName, appOfKind, describe, editorFor, kindById, messagesOf, type FileViewProps } from "../apps";
+import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import type { Kind, WorkspaceFile } from "../model";
 import { createFile, duplicateFile, filesPlace, listFiles, readContent, saveContent, updateFile } from "../storage";
@@ -48,8 +49,9 @@ export default function EditorShell({ file, back }: FileViewProps) {
 }
 
 /** The module that edits a kind of file, as the kind's app declares it. */
-async function loadEditor(kind: Kind) {
-  const load = kindById(kind)?.editor;
+async function loadEditor(kind: Kind, form: FormFactor) {
+  const found = kindById(kind);
+  const load = found && editorFor(found, form);
   if (!load) throw new Error(translate("workspace.noEditorInstalled", undefined, nounParams(describe(kind).plural)));
   const module = await load();
   // The module may have declared messages of its own, such as its menus; their translations load before it draws.
@@ -60,6 +62,8 @@ async function loadEditor(kind: Kind) {
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
 function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: string }) {
   const locale = useLocale();
+  // Read once: the page opens the file again when the form factor changes (workspace.tsx).
+  const [form] = useState(formFactor);
   const t = (text: string) => translate(text, locale);
   const shell = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -186,14 +190,14 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     }
 
     flushRef.current = () => flush(true);
-    void Promise.all([loadEditor(kind), readContent(entry.id)]).then(async ([product, stored]) => {
+    void Promise.all([loadEditor(kind, form), readContent(entry.id)]).then(async ([product, stored]) => {
       if (!alive) return;
       let snapshot = stored;
       const converted = stored instanceof Blob;
       if (stored instanceof Blob) {
         // An uploaded Office or PDF file opened with this editor. The exchange client belongs to an editor
         // instance, so a short-lived one converts the bytes; the result then replaces them as the content.
-        const converter = await product.mount(container, entry, undefined, { locale: getLocale() });
+        const converter = await product.mount(container, entry, undefined, { locale: getLocale(), formFactor: form });
         try {
           snapshot = await converter.exchange?.importFile?.(new File([stored], entry.importName ?? entry.name));
         } finally {
@@ -206,7 +210,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         await updateFile(entry.id, { importName: undefined });
         if (!alive) return;
       }
-      const session: EditorSession = await product.mount(container, entry, snapshot, { locale: getLocale() });
+      const session: EditorSession = await product.mount(container, entry, snapshot, { locale: getLocale(), formFactor: form });
       if (!alive) {
         session.dispose();
         return;
@@ -371,7 +375,9 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  return <main ref={shell} className={`editor-shell editor-${kind} ${menusHidden ? "menus-hidden" : ""}`}>
+  // On a phone the frame is one row for an editor that draws its own controls there, and the desktop frame otherwise.
+  const phoneFrame = form === "mobile" && (loaded ? loaded.product.phone === true : true);
+  return <main ref={shell} className={`editor-shell editor-${kind} editor-${phoneFrame ? "mobile" : "desktop"} ${menusHidden ? "menus-hidden" : ""}`}>
     <header className="editor-header">
       {/* As in the Google editors, the product icon leads to that product's home page. */}
       <a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {

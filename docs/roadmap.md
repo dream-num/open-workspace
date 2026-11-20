@@ -15,6 +15,7 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 | Accounts | Users and sessions, OpenID Connect sign-in, the sign-in page, the account menu |
 | MCP | One endpoint; tools to organize files, to make documents, and to read and change sheets and documents through a headless Univer |
 | Safe saving | A save names the revision it was made from and is refused when the file has moved on |
+| Scaffold for dividing the work | Modules register themselves and `pnpm new:module` makes their place; every module of the plan has one, planned; features chosen after `pnpm install`; manifests checked whole, with event declarations; health, request ids, the page served by the server, a container image; phones as a form factor, with every Office editor on Univer's mobile interface; the Admin console laid out as Google's, with pages modules contribute; file links that apps can claim ([preparation.md](preparation.md), [design/clients.md](design/clients.md)) |
 
 ## What several agents can take today
 
@@ -35,6 +36,8 @@ The packages that can start in parallel once CI is green, with what each touches
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
 | U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
+| K1, sign-in for apps and programs | W3 | `modules/identity` (an OAuth authorization server), `protocols/mcp`. Beside W4: tokens name the default workspace until W4 gives them one |
+| MW1, Drive and the home pages on a phone | | `modules/drive/client`, `platform/client-core/src/home`: the `mobile` pages of the apps |
 | What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
 
 W4 can start now that D1 is done, and W5 waits for W4; most later packages wait for W5. G1 and G3.1 were done by one hand before the work was divided, as G3.1 moved the page's texts to message ids and so touched every client file. W6 added `configuration` to the manifest, and the event declarations are beside it; W7 publishes and delivers them.
@@ -54,7 +57,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W6 | Configuration, environment and Admin: definitions, loader, store, secrets, Admin API and generated forms, first-start command | server-core, admin | W3 | AT-39 to AT-46, AT-48, AT-49 | done ([decision 0012](decisions/0012-settings-and-secrets.md)). AT-40 holds for the deployment's administrators; organization administrators come with W4 and W5. AT-48, a module's old values migrated on upgrade, waits for a module that changes a setting's meaning |
 | W7 | Events and one automation ([design/automation.md](design/automation.md)): outbox, envelope, delivery, a trigger in one module running a capability of another | server-core, automation | W2 | AT-21, AT-33, AT-34 | planned |
 | W8 | Collaboration: editors on the collaboration service, document tools as participants, version history, restore after restart | office | W5 | AT-08, AT-09 | planned |
-| W9 | Programs: authorization for MCP clients, delegation, tasks, paging and list changes, CLI | identity, protocol-mcp, cli | W5 | AT-13, AT-28, AT-29, AT-38, AT-50 | planned |
+| W9 | Programs: delegation, tasks, paging and list changes, CLI. Authorization for programs and apps is K1 | identity, protocol-mcp, cli | W5, K1 | AT-28, AT-29, AT-38, AT-50 | planned |
 | W10 | Embedding and extension examples: embedded picker and editor; brand and navigation, a file action, a company rule, one of them with the public SDK | client-core, sdk | W5, W6 | AT-02, AT-11, AT-12, AT-22, AT-26 | planned |
 | W11 | Storage and Nextcloud: `BlobStorage` with local and S3 implementations; the Nextcloud contract and a read-only prototype | drive, connectors | W5 | AT-14, AT-15 | planned |
 | W12 | Worktree stays off: a switch in configuration, and a check that no entry shows it | office | W6 | AT-10, AT-47 | planned |
@@ -109,6 +112,22 @@ From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch 
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
 | M1 | Chat, built here on Matrix ([design](../modules/chat/DESIGN.md)): first the verification of `matrix-js-sdk` with Tuwunel, which needs nothing and can start at once; then the provider, the client that follows Google Chat, file and meeting cards, notifications, search | W4, W5, W7 after the verification | AT-20, and scenarios of its own | planned |
 | M2 | Meet, built here: a meeting with a link, joining as a member or a guest, audio, video and screen through mediasoup, files as references, recordings as files | W4, W5 | AT-20, and scenarios of its own | planned |
+
+## Clients: phones and apps of their own
+
+From [design/clients.md](design/clients.md) and [decision 0013](decisions/0013-clients.md). The page has two form factors, and the iOS and Android apps are built in repositories of their own on the protocols below.
+
+| Id | Package | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- |
+| K1 | Sign-in for apps and programs: the workspace as an OAuth 2.1 authorization server, authorization code with PKCE for native apps (RFC 8252), refresh tokens, revocation, the client registration the apps use; MCP opened with accounts. Taken out of W9 | W3; W4 for the workspace in a token | An app signs in through the system browser and calls a capability with its token; a revoked token is refused; AT-13 for MCP | planned |
+| K2 | The live channel: one WebSocket per client carrying events in the published envelope, filtered by what the caller may read, resumed from the last event after a reconnect | W7, W5 | A change made in one client reaches another within a second; an event the reader may not see never reaches it | planned |
+| K3 | Notifications and push: a module that renders a notification for each recipient in their language and zone and sends it through APNs and FCM; devices register their tokens | K1, K2 | A mention reaches a phone that is closed; a revoked device gets nothing | planned |
+| K4 | Resumable uploads: a file in parts, each acknowledged with its offset | W11 | An upload broken off at half goes on from there | planned |
+| K5 | The embedded editor for apps: the page's mobile editors opened in a WebView with a short-lived session for one file (MOD-02) | W10, K1 | An app opens, edits and saves a document without a browser session | planned |
+| MW1 | Drive and the home pages on a phone, after Google's mobile web: search at the top, the list, the new button, the drawer | | The end-to-end tests at a phone's size | planned |
+| MW2 | What Univer adds for phones: each feature left out on a phone ([design/clients.md](design/clients.md#1-form-factors-in-the-page)) and the PDF editor, as a Univer release brings their mobile parts | | The same tests with the feature in place | planned |
+
+The editors already open on a phone in Univer's mobile interface, all but PDF; that is part of the scaffold above.
 
 ## Phase P1: connecting a company
 

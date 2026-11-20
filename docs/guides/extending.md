@@ -23,7 +23,9 @@ A module says in its own package.json that it is there, and nothing else is edit
 "openWorkspace": { "client": [{ "export": "meet", "order": 6 }] }
 ```
 
-`export` names what the package exports: a `ServerModule` on the server, an `AppManifest` in the page; `from` names a subpath when it is not the package's main entry, and `many: true` an array of them, as Office's apps are. `order` places it: on the server the order the modules are listed in (the host still starts them in the order their needs give), in the page the order of the launcher. `pnpm modules` reads every package and writes [apps/api/src/modules.ts](../../apps/api/src/modules.ts) and [apps/web/src/apps/modules.ts](../../apps/web/src/apps/modules.ts), and adds the packages to the two apps' dependencies; `pnpm check` fails when either is out of date. Run `pnpm install` after adding a package, so that it is linked.
+`export` names what the package exports: a `ServerModule` under `server`, an `AppManifest` under `client`, an `AdminPage` under `admin` ([below](#a-page-in-the-admin-console)); `from` names a subpath when it is not the package's main entry, and `many: true` an array of them, as Office's apps are. `order` places it: on the server the order the modules are listed in (the host still starts them in the order their needs give), in the page the order of the launcher. `pnpm modules` reads every package and writes `apps/api/src/modules.ts`, `apps/web/src/apps/modules.ts` and `apps/web/src/apps/admin.ts`, and adds the packages to the two apps' dependencies. The three lists are not committed: `pnpm install`, `pnpm check`, `pnpm dev`, `pnpm build` and `pnpm serve` write them again, from the modules and from the features this copy installs. Run `pnpm install` after adding a package, so that it is linked.
+
+**A module is a feature.** `modules/<id>/module.json` says what people choose at install: its name and what it does, in English with translations, its `order`, whether it is `core`, and which features it `requires`. After the first `pnpm install`, the terminal lists the features: the core ones are always installed, the others are chosen and can be left out, and a module that needs another brings it along. The choice is kept in `workspace.features.json`, which git ignores; a later install asks again only about features added since, which start chosen. `pnpm features` changes it, `pnpm features --list` shows it, and `WORKSPACE_FEATURES=office,mail` (or `all`) sets it where there is no terminal, as in CI and in `docker build --build-arg WORKSPACE_FEATURES=…`. What is left out is not in the server's list, the launcher or the build ([scripts/features.mjs](../../scripts/features.mjs)).
 
 `pnpm new:module` makes all of this for a new module, and the plan around it when there is none:
 
@@ -32,7 +34,39 @@ pnpm new:module tasks --server --client "Tasks" --icon ListChecks --order 70 \
   --description "Lists of things to do, with owners and dates." --zh-name "任务"
 ```
 
-It writes `README.md`, `DESIGN.md` and `PLAN.md` when they are missing (a module's plan is kept as it is), `server/` with its package, manifest and `start`, and `client/` with its package, manifest, message catalogs and their test, then registers both and sets the README's "Today" line. Files that exist are left alone, so it can add a second side later. `--planned` makes a place without the module: the server lists it as `planned` and never starts it, and naming it in `WORKSPACE_MODULES` stops the server; the launcher shows the app greyed, and its page says what is coming ([PlannedApp](../../platform/client-core/src/home/PlannedApp.tsx)). Mail, Calendar, Chat, Meet, Contacts and Sites, and every planned server module, are such places today. The first work package of a module removes `state: "planned"` from both manifests and writes what was a placeholder.
+It writes `README.md`, `DESIGN.md`, `PLAN.md` and `module.json` when they are missing (a module's plan is kept as it is), `server/` with its package, manifest and `start`, and `client/` with its package, manifest, message catalogs and their test, then registers both and sets the README's "Today" line. Files that exist are left alone, so it can add a second side later. `--planned` makes a place without the module: the server lists it as `planned` and never starts it, and naming it in `WORKSPACE_MODULES` stops the server; the launcher shows the app greyed, and its page says what is coming ([PlannedApp](../../platform/client-core/src/home/PlannedApp.tsx)). Mail, Calendar, Chat, Meet, Contacts and Sites, and every planned server module, are such places today. The first work package of a module removes `state: "planned"` from both manifests and writes what was a placeholder.
+
+## On a phone
+
+The page has two form factors, desktop and mobile ([formFactor.ts](../../platform/client-core/src/formFactor.ts), [design/clients.md](../design/clients.md)). Whatever draws can register a part for phones beside the desktop one; what registers none is shown in its desktop form, so nothing is missing on a phone:
+
+| Where | For phones |
+| --- | --- |
+| An app's manifest | `mobile: { Page }`, a page of its own |
+| A kind of file | `mobile: { editor }` or `mobile: { View }` |
+| An editor module | `phone: true` when it draws its own controls on a phone; the editor shell then keeps one row above it. `mount` is told the `formFactor` either way |
+| A component | `useFormFactor()` answers `desktop` or `mobile`, and stylesheets read `:root[data-form-factor="mobile"]` |
+
+An editor on Univer registers its desktop plugins as usual and, on a phone, has them swapped for their mobile parts, as [the Office editors](../../modules/office/client/phone.ts) do: `presetsForPhone` and `pluginsForPhone` for an editor made from presets, `registerForPhone` for one that registers plugins one by one, each with the product's list of mobile plugins (`phone.<product>.ts`), loaded only on a phone. An interface plugin with no mobile part is left out there.
+
+## A page in the Admin console
+
+The console is laid out as Google's: Home, then Directory, Devices, Apps, Security, Reporting, Billing and Account. A module's settings appear under Apps by being declared ([Settings](#a-server-module)); a page of its own is registered like an app:
+
+```tsx
+// modules/organization/client/admin.tsx
+import { lazy } from "react";
+import type { AdminPage } from "@open-workspace/client-core/admin";
+
+export const organizationPages: AdminPage[] = [{
+  id: "organization.users",   // the address is #/admin/p/organization.users
+  section: "directory", name: "Users", order: 10, messages: "organization",
+  Page: lazy(() => import("./Users")),   // receives { route }, what follows the id in the address
+}];
+// and in its package.json: "openWorkspace": { "admin": [{ "export": "organizationPages", "many": true, "order": 10 }] }
+```
+
+The name is translated under `<messages>.admin.<id>.name`. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
 
 ## An app that makes files
 

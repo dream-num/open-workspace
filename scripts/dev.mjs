@@ -2,6 +2,11 @@
 // Without the workspace server the page still works, but Office import and export and file covers are off, and
 // Vite logs "http proxy error … ECONNREFUSED 127.0.0.1:3010" each time the page asks whether the server is there.
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { writeModuleLists } from "./modules.mjs";
+
+// The lists of modules follow the modules and this copy's features, which may have changed since `pnpm install`.
+writeModuleLists(fileURLToPath(new URL("..", import.meta.url)), { quiet: true });
 
 const node = (args, stdio = "inherit") => spawn(process.execPath, args, { stdio });
 // The fourth channel is how the server says that it listens.

@@ -24,8 +24,10 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
   deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
   deployment("webRoot", "WORKSPACE_WEB_ROOT", "string", "Page", "The built page the server hands to browsers. Without it the server answers its API alone."),
+  deployment("appleApps", "WORKSPACE_APPLE_APPS", "list", "iOS apps", "The iOS apps that open the workspace's links, each as its team id and bundle id: ABCDE12345.com.example.workspace.", { default: [] }),
+  deployment("androidApps", "WORKSPACE_ANDROID_APPS", "list", "Android apps", "The Android apps that open the workspace's links, each as its package and the SHA-256 fingerprint of its signing certificate: com.example.workspace@AB:CD:….", { default: [] }),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ];
 
 /** Variables the workspace's tools read, which are not settings of the server. */
-export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER"];
+export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];

@@ -1,6 +1,6 @@
 # Preparation
 
-What has to be in place before the work is divided among people and agents and while it runs: what the owner does, which accounts and services each package needs and where their credentials go, the machines, the decisions still open, and where every part stands. The packages themselves are in [roadmap.md](roadmap.md); how a module is added is in [guides/extending.md](guides/extending.md).
+What has to be in place before the work is divided among people and agents and while it runs: what the owner does, which accounts and services each package needs and where their credentials go, the machines, the decisions still open, and where every part stands. The packages themselves are in [roadmap.md](roadmap.md); how a module is added is in [guides/extending.md](guides/extending.md); the phones and the native apps are in [design/clients.md](design/clients.md).
 
 A package that finds it needs something not listed here adds it here, in the commit that says so.
 
@@ -8,7 +8,7 @@ A package that finds it needs something not listed here adds it here, in the com
 
 | Step | Who | State |
 | --- | --- | --- |
-| Push the local commits to the shared repository and run `pnpm install` on each machine, since new packages were added | The owner | To do |
+| Push the local commits to the shared repository and run `pnpm install` on each machine, since new packages were added. The first install asks which features this copy installs (`pnpm features` asks again) | The owner | To do |
 | The first run of CI on the shared repository passes: both jobs of [ci.yml](../.github/workflows/ci.yml), `verify` (checks, unit tests on SQLite and PostgreSQL 15, the build, the end-to-end suite twice) and `image` (the container image builds, becomes ready, hands out the page and stops cleanly). Every merge is judged by them | The owner starts it; whoever is free fixes what fails | Never run there |
 | Protect the branch the packages start from: a merge needs both jobs to pass, and goes through a pull request | The owner, in the repository's settings | To do |
 | Name who takes each package that can start ([roadmap](roadmap.md#what-several-agents-can-take-today)). Two packages that touch the same part go to people who talk, or one after the other | The owner | To do |
@@ -32,6 +32,9 @@ Nothing in this table is committed to the repository except the development lice
 | A TURN server and a host with open UDP ports for the media engine | M2 (Meet), beyond one machine | Before Meet is tried across networks | Operations | Settings M2 declares |
 | A mailbox to connect to, over IMAP and SMTP or JMAP | Mail (P1) | When mail is scoped | The owner | Settings the mail module declares |
 | A container registry | Publishing the image | When images are published; CI only builds it today | The owner | The repository's settings |
+| An Apple developer team, and the app's bundle id | The iOS app; the association file that lets it open the workspace's links | When the iOS repository starts | The owner | `WORKSPACE_APPLE_APPS` as `TEAMID.bundle.id`; the signing material stays in the iOS repository's secrets |
+| A Google Play developer account, the app's package and its signing certificate's SHA-256 fingerprint | The Android app; its association file | When the Android repository starts | The owner | `WORKSPACE_ANDROID_APPS` as `package@fingerprint` |
+| An APNs key and a Firebase project for FCM | Push to the apps (K3) | When K3 starts | The owner | Settings of type `secret` the notifications module declares |
 
 The verification for Chat (M1.0) needs none of these: it runs Tuwunel and `matrix-js-sdk` on one machine and ends in a report.
 
@@ -54,7 +57,7 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | How long a revoked permission may still hold, per source | W5, W11 | The owner, with W5's design review |
 | Taking a file over: on or off by default, the reason, the approval | W13 | The owner, before W13 |
 | How schemas are authored, so that types follow from them | The models' runtime schemas (W2's follow-up) | A trial in `platform/core` |
-| The first MCP clients to test against | W9 | W9 |
+| The first MCP clients to test against | K1, W9 | K1 |
 | The agent runtime for Copilot, and whether AG-UI is used | C1 | A comparison in C1 |
 | Chat on Matrix or written here | M1 after M1.0 | The verification M1.0 |
 | The Temporal implementation | G4 | The support matrix in G4 |
@@ -69,13 +72,13 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | --- | --- | --- |
 | `platform/core` | Built: wire types, the file model, capabilities, events, settings, localization contracts | Runtime schemas |
 | `platform/server-core` | Built: settings and secrets, identity seam, manifests and their checks, host, capability pipeline | W5 (authorization stage), W7 (outbox) |
-| `platform/client-core` | Built: shell, launcher, product bar, editor shell, storage, planned apps' page | U1, U2 |
+| `platform/client-core` | Built: shell, launcher, product bar, editor shell, storage, planned apps' page, form factors, the Admin contribution point | U1, U2, MW1 |
 | `platform/intl` | Built: negotiation, context, formats, ICU messages | G2, G4, G5 |
 | `platform/database` | Built: SQLite and PostgreSQL, migrations, contract tests, ping | W4 (a workspace in every table) |
 | `modules/drive` | Built for one person per account | W5, W11 |
-| `modules/office` | Built: seven editors, conversion, covers, document tools | W8, T1 |
-| `modules/identity` | Built: OpenID Connect, sessions | W4, W9 |
-| `modules/admin` | Partly: the deployment's administrators change the organization's settings | W4, W13 |
+| `modules/office` | Built: seven editors, on a phone in Univer's mobile interface but PDF; conversion, covers, document tools | W8, T1, MW2 |
+| `modules/identity` | Built: OpenID Connect, sessions | W4, K1 |
+| `modules/admin` | Partly: the console laid out as Google's, with modules' pages and greyed places for what is not built; the deployment's administrators change the organization's settings | W4, W13 |
 | `modules/organization`, `authorization`, `localization`, `region`, `automation`, `copilot`, `media` | Place: server side | W4; W5; G2; G9; W7; C1; P1 |
 | `modules/mail`, `calendar`, `chat`, `meet`, `contacts`, `sites` | Place: server side and app | P1; G4 and P1; M1; M2; P1; S1 |
 | `protocols/http`, `protocols/mcp` | Built | W9 |
@@ -99,6 +102,8 @@ Every package gets the same scaffold, so its first commit is its own work and no
 | Make something configurable | A setting in the manifest; Admin shows it | [extending](guides/extending.md#a-server-module) |
 | Tell others something happened | An event declared in the manifest; published once W7 is in | [extending](guides/extending.md#a-server-module) |
 | Show text | Messages with ids in the module's catalogs, English and Chinese | [globalization](design/globalization.md) |
+| Be usable on a phone | A `mobile` part beside the desktop one, or Univer's mobile plugins for an editor | [extending](guides/extending.md#on-a-phone) |
+| Add to the Admin console | An Admin page registered in the package.json | [extending](guides/extending.md#a-page-in-the-admin-console) |
 | Prove it | `pnpm verify`; CI runs the same and builds the image | [AGENTS.md](../AGENTS.md#done-means) |
 
 The packages that can start once section 1 is done:
@@ -110,3 +115,5 @@ The packages that can start once section 1 is done:
 | T1, document tools | `modules/office/server/tools` | Nothing |
 | U1, tokens | The stylesheets and the Univer theme | Nothing |
 | M1.0, the Chat verification | Nothing in the repository | Nothing |
+| K1, sign-in for apps and programs | `modules/identity`, the capability pipeline | Nothing for the server; an iOS or Android project to try it with |
+| MW1, Drive and the home pages on a phone | The form factors and the `mobile` part of a manifest | Nothing |

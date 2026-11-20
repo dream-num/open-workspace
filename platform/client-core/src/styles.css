@@ -29,6 +29,8 @@
   font-synthesis: none;
 }
 body { margin: 0; }
+/* A phone's page never scrolls sideways: a menu placed past the edge would otherwise drag the whole page with it. */
+:root[data-form-factor="mobile"], :root[data-form-factor="mobile"] body { overflow-x: clip; }
 .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
 
 /* Product marks: a soft tile in a tint of the product color, with the glyph in a deeper shade of the same color. */

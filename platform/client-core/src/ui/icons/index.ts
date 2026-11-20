@@ -110,6 +110,8 @@ export { LogOut } from "./LogOut";
 export { Mail } from "./Mail";
 export { Maximize } from "./Maximize";
 export { Menu } from "./Menu";
+export { Monitor } from "./Monitor";
+export { Smartphone } from "./Smartphone";
 export { Merge } from "./Merge";
 export { MessageSquare } from "./MessageSquare";
 export { MessageSquareDiff } from "./MessageSquareDiff";

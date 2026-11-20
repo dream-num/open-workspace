@@ -1,0 +1,11 @@
+{
+  "name": "Contacts",
+  "description": "The people one works with, and the organization's directory.",
+  "order": 34,
+  "translations": {
+    "zh-CN": {
+      "name": "通讯录",
+      "description": "与你共事的人，以及组织的通讯录。"
+    }
+  }
+}

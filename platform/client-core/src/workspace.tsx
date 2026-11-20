@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useSession } from "./account";
-import { appById, appName, appOfKind, homeApp, kindById } from "./apps";
+import { appById, appName, appOfKind, homeApp, kindById, pageFor, viewFor } from "./apps";
+import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
@@ -19,6 +20,7 @@ const getRoute = () => window.location.hash.slice(1) || "/";
  */
 export function Workspace() {
   const t = useT();
+  const form = useFormFactor();
   const [route, setRoute] = useState(getRoute);
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [error, setError] = useState("");
@@ -47,6 +49,9 @@ export function Workspace() {
 
   const [, first = "", id] = route.split("/");
   const all = files ?? [];
+  // A shared link (/d/<id>) arrives as #/open/<id>: the file, folder or project opens at its own address.
+  const linked = first === "open" ? all.find((entry) => entry.id === id && !isTrashed(all, entry)) : undefined;
+  useEffect(() => { if (linked) location.replace(filePath(linked)); }, [linked]);
   const opening = first === "file";
   const file = opening ? all.find((entry) => entry.id === id && !isTrashed(all, entry) && !isContainer(entry.kind)) : undefined;
   const kind = file && kindById(file.kind);
@@ -59,19 +64,25 @@ export function Workspace() {
   if (mustSignIn) return <Suspense fallback={<main className="message" role="status"/>}><SignIn methods={who!.methods}/></Suspense>;
 
   if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
+  if (first === "open") {
+    return linked ? <main className="message" role="status"/>
+      : <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
+  }
   if (opening) {
     if (!file) return <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
     // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.
     if (!kind) return <main className="message"><h1>{t("workspace.theAppThatOpensThisFile")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
     const parents = ancestry(all, file);
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
-    const View = kind.View ?? EditorShell;
+    // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
+    const View = viewFor(kind, form) ?? EditorShell;
     return <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
-      <View key={file.id} file={file} files={all} back={back}/>
+      <View key={`${file.id}:${form}`} file={file} files={all} back={back}/>
     </Suspense>;
   }
   const shown = app ?? homeApp();
+  const Page = pageFor(shown, form);
   return <Suspense fallback={<main className="message" role="status"/>}>
-    <shown.Page key={shown.id} app={shown} route={route} files={all}/>
+    <Page key={`${shown.id}:${form}`} app={shown} route={route} files={all}/>
   </Suspense>;
 }

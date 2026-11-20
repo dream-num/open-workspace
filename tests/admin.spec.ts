@@ -57,3 +57,23 @@ test("the server's own settings are shown as its environment set them, and are n
   await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
   await expect(setting(page, "Largest upload")).toBeVisible();
 });
+
+test("the console is laid out as Google's, with what is not built yet greyed and the services listed with their status", async ({ page }) => {
+  await page.goto("/#/admin");
+  const nav = page.getByRole("navigation", { name: "Admin" });
+  for (const section of ["Directory", "Devices", "Apps", "Security", "Reporting", "Billing", "Account"]) {
+    await expect(nav.getByRole("heading", { name: section, exact: true })).toBeVisible();
+  }
+  // Users are W4's: the place is kept, greyed, and says so.
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).toHaveClass(/planned/);
+  await nav.getByRole("link", { name: "Users", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
+  await expect(page.getByText("It comes with work package W4.")).toBeVisible();
+  // Apps › Overview lists what this server has: what runs, and what is coming.
+  await nav.getByRole("link", { name: "Overview", exact: true }).click();
+  const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
+  await expect(row("Drive")).toContainText("On");
+  await expect(row("Calendar")).toContainText("Coming");
+  // A module's settings are a page under Apps, the server's under Account.
+  await expect(nav.locator(".ad-nav-section").filter({ hasText: "Account" }).getByRole("link", { name: "Server", exact: true })).toBeVisible();
+});

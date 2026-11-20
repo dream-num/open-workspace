@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import { adminPages, adminSections } from "@open-workspace/client-core/admin";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { House, Lock } from "@open-workspace/client-core/ui/icons";
+import { entries, entryName, Overview, overview, Planned, sectionName } from "./console";
 import "./admin.css";
 
 /*
- * The Admin console: the settings of every module the server has, grouped by module in the left column as in the
- * Google Admin console, each drawn as a form from its definition (ADM-02). A module's settings appear here by
- * being declared in its manifest. The deployment's own are shown as its environment set them, and only the
- * organization's are changed here, against the version they were read at (ADM-05).
+ * The Admin console, laid out as Google's: Home, then the sections Directory, Devices, Apps, Security, Reporting,
+ * Billing and Account (console.tsx). Every module's settings are a page under Apps, drawn as forms from their
+ * definitions (ADM-02); the server's own are under Account, shown as its environment set them. Only the
+ * organization's are changed here, against the version they were read at (ADM-05). Modules add pages of their own
+ * by registering them (platform/client-core/src/admin.ts); what nothing has built yet is shown greyed.
  */
 
 /** A setting as admin.setting.list answers it (modules/admin/server). */
@@ -182,37 +185,53 @@ export default function Admin({ app, route }: AppPageProps) {
 
   const modules = useMemo(() => {
     const ids = [...new Set((settings ?? []).map((setting) => setting.module))];
-    // The server's own settings come last, as the console keeps its account settings at the end.
-    return ids.sort((left, right) => left === "workspace" ? 1 : right === "workspace" ? -1 : moduleName(left).localeCompare(moduleName(right), locale));
+    return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, locale]);
+  const pages = useMemo(() => entries(adminPages(), modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules]);
   const words = query.trim().toLowerCase();
   const listed = (settings ?? []).filter((setting) => words
     ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
     : setting.module === module);
+  // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
+  const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
+  const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
+  const contributed = pageId ? adminPages().find((entry) => entry.id === pageId) : undefined;
+  const here = (entry: { href: string }) => !words && entry.href === `#${route.replace(/\/$/, "")}`;
+  const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 
   return <div className="ph ad-shell">
     <ProductBar app={app} search={{ label: t("admin.searchSettings"), value: query, onChange: setQuery }}/>
     <div className="ad-body">
       <nav className="ad-nav" aria-label={t("admin.navigation")}>
         <a href="#/admin" aria-current={!module && !words ? "page" : undefined}><House size={20}/>{t("admin.home")}</a>
-        <h2>{t("admin.settings")}</h2>
-        {modules.map((id) => <a key={id} href={`#/admin/${id}`} aria-current={id === module && !words ? "page" : undefined}>{moduleName(id)}</a>)}
+        {adminSections.map((section) => <div key={section} className="ad-nav-section">
+          <h2>{sectionName(section)}</h2>
+          {pages.filter((entry) => entry.section === section).map((entry) => <a key={entry.id} href={entry.href}
+            className={entry.planned !== undefined ? "planned" : undefined} aria-current={here(entry) ? "page" : undefined}>{name(entry)}</a>)}
+        </div>)}
       </nav>
       <main className="ad-main">
-        {failure && <p className="ad-message" role="alert">{failure}</p>}
-        {!failure && !settings && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-        {settings && !module && !words && <>
+        {failure && !pageId && <p className="ad-message" role="alert">{failure}</p>}
+        {!failure && !settings && !pageId && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+        {!module && !words && settings && <>
           <h1>{t("admin.welcome")}</h1>
           <p className="ad-lead">{t("admin.lead")}</p>
           <div className="ad-cards">
-            {modules.map((id) => <a key={id} className="ad-card" href={`#/admin/${id}`}>
-              <strong>{moduleName(id)}</strong>
-              <span>{t("admin.settingCount", { count: settings.filter((setting) => setting.module === id).length })}</span>
-            </a>)}
+            {adminSections.map((section) => <section key={section} className="ad-card">
+              <h2>{sectionName(section)}</h2>
+              <ul>{pages.filter((entry) => entry.section === section).map((entry) => <li key={entry.id}>
+                <a href={entry.href} className={entry.planned !== undefined ? "planned" : undefined}>{name(entry)}</a>
+                {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => setting.module === entry.href.split("/")[2]).length })}</span>}
+              </li>)}</ul>
+            </section>)}
           </div>
         </>}
-        {settings && (module || words) && <>
+        {pageId && (contributed ? <contributed.Page route={route.split("/").slice(4).join("/")}/>
+          : pageId === overview.id ? <Overview/>
+          : page ? <Planned entry={page}/>
+          : <p className="ad-message">{t("admin.noPage")}</p>)}
+        {settings && !pageId && (module || words) && <>
           <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
           {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
           {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`} setting={setting} onSaved={load}/>)

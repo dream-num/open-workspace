@@ -13,6 +13,7 @@ import { exchangeEndpoints } from "@open-workspace/client-core/server";
 import { univerLocale } from "./commands";
 import { license } from "./license";
 import { googleTheme } from "./theme";
+import { registerForPhone, type PhonePlugins } from "./phone";
 
 type LocalePack = { default: ILocales[string] };
 
@@ -29,13 +30,15 @@ export function registerExchangeClient(univer: Univer) {
  * The order follows the Univer `all-unit` example: the license first, then the plugins the product
  * plugins depend on, so none of them is registered implicitly without its configuration.
  */
-export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>) {
+/** `phone` swaps each plugin registered on it for its mobile part (phone.ts). */
+export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins) {
   const type = univerLocale(locale);
   const univer = new Univer({
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...(await packs).map((pack) => pack.default)) },
   });
+  if (phone) registerForPhone(univer, phone);
   univer.registerPlugin(UniverLicensePlugin, { license });
   univer.registerPlugin(UniverCollaborationPlugin);
   univer.registerPlugin(UniverRenderEnginePlugin);

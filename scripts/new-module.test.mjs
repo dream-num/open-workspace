@@ -26,6 +26,8 @@ test("a planned module gets both sides, keeps its plan, and says so on its Today
   assert.deepEqual(descriptor.openWorkspace, { server: [{ export: "tasks", order: 120 }] });
   assert.match(readFileSync(join(root, "modules/tasks/README.md"), "utf8"),
     /^\| Today \| Its place only \(`pnpm new:module`\): `server\/`, listed by the server and not started\. Lists live in documents\. \|$/m);
+  // The module is a feature to choose at install.
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "modules/tasks/module.json"), "utf8")), { name: "Tasks", description: "Lists of things to do, with owners and dates.", order: 120 });
   // The plan that was there is the module's: only the Today line changed, and the design and steps were made.
   assert.ok(existsSync(join(root, "modules/tasks/DESIGN.md")) && existsSync(join(root, "modules/tasks/PLAN.md")));
 

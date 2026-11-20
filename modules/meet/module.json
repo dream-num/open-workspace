@@ -1,0 +1,11 @@
+{
+  "name": "Meet",
+  "description": "Video meetings with screen sharing, captions and recordings.",
+  "order": 33,
+  "translations": {
+    "zh-CN": {
+      "name": "会议",
+      "description": "视频会议，支持共享屏幕、字幕和录制。"
+    }
+  }
+}

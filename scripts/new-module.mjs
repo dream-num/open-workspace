@@ -2,7 +2,10 @@
 // (scripts/modules.mjs), so that the module's first work package starts by filling it in rather than by wiring it up.
 //
 //   pnpm new:module <id> [--server] [--client "<App name>"] [--planned] [--order <n>] [--icon <Icon>] [--color <#hex>]
-//                         [--description "<what it does>"] [--zh-name "<名称>"] [--zh-description "<说明>"]
+//                         [--name "<Feature name>"] [--description "<what it does>"] [--zh-name "<名称>"] [--zh-description "<说明>"]
+//
+// It also writes modules/<id>/module.json, the module as a feature chosen at install (scripts/features.mjs): its name
+// (the app's, or --name), what it does and its order. Mark it `"core": true` there, or list `"requires"`, by hand.
 //
 // `--planned` makes both sides planned: the server lists the module and does not start it, and the launcher shows the
 // app greyed, with a page that says what it will do (platform/client-core/src/home/PlannedApp.tsx). Without it the
@@ -15,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
-const id = args.find((arg) => !arg.startsWith("--") && !args[args.indexOf(arg) - 1]?.match(/^--(client|order|icon|color|description|zh-name|zh-description|root)$/));
+const id = args.find((arg) => !arg.startsWith("--") && !args[args.indexOf(arg) - 1]?.match(/^--(client|order|icon|color|name|description|zh-name|zh-description|root)$/));
 const option = (name) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : undefined; };
 const flag = (name) => args.includes(`--${name}`);
 const base = option("root") ?? root;
@@ -53,6 +56,14 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 write("README.md", `# ${id[0].toUpperCase()}${id.slice(1)}\n\n${purpose}\n\nTechnical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).\n\n| | |\n| --- | --- |\n| Work packages | |\n| Requirements | |\n| Depends on | \`platform/server-core\` |\n| Today | Its place: ${[server && "`server/`", appName && "`client/`"].filter(Boolean).join(" and ")}${planned ? ", planned" : ""}. |\n\n## Owns\n\n## Offers to others\n\n## Plan\n\n| Step | Delivers | State |\n| --- | --- | --- |\n\nSet a step's state here when it is merged (\`planned\`, \`in progress\`, \`done\`), and keep the "Today" line true.\n`);
 write("DESIGN.md", `# ${id[0].toUpperCase()}${id.slice(1)}: technical design\n\nHow this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.\n\n## Shape\n\n## Contracts\n\n## Data\n\n## How it works\n\n## Open\n`);
 write("PLAN.md", `# ${id[0].toUpperCase()}${id.slice(1)}: implementation plan\n\nHow the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.\n\n## Every step\n\n- Ends with \`pnpm verify\` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.\n`);
+
+// The module as a feature people choose at install (scripts/features.mjs).
+const title = appName ?? option("name") ?? `${id[0].toUpperCase()}${id.slice(1)}`;
+const translation = { ...(option("zh-name") ? { name: option("zh-name") } : {}), ...(option("zh-description") ? { description: option("zh-description") } : {}) };
+write("module.json", json({
+  name: title, description: firstSentence, order,
+  ...(Object.keys(translation).length ? { translations: { "zh-CN": translation } } : {}),
+}));
 
 if (server) {
   write("server/package.json", json({

@@ -1,0 +1,11 @@
+{
+  "name": "Chat",
+  "description": "Direct messages, group conversations and spaces.",
+  "order": 32,
+  "translations": {
+    "zh-CN": {
+      "name": "聊天",
+      "description": "私信、群组对话和空间。"
+    }
+  }
+}

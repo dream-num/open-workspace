@@ -15,12 +15,29 @@
 .ad-main h1 { margin: 0 0 8px; font: 400 24px/32px var(--ph-heading); }
 .ad-lead { margin: 0 0 24px; max-width: 720px; color: #444746; font-size: 14px; line-height: 20px; }
 .ad-message { color: #444746; font-size: 14px; }
-.ad-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; max-width: 1040px; }
-.ad-card { display: flex; flex-direction: column; gap: 4px; padding: 20px 24px; background: #fff; border: 1px solid #dadce0; border-radius: 8px;
-  color: inherit; text-decoration: none; }
-.ad-card:hover { box-shadow: 0 1px 3px rgba(60, 64, 67, .3), 0 4px 8px 3px rgba(60, 64, 67, .15); }
-.ad-card strong { font: 500 16px/24px var(--ph-heading); }
-.ad-card span { color: #444746; font-size: 14px; }
+/* The home page: a card per section, as Google's console has one per area, listing its pages. */
+.ad-cards { margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; max-width: 1040px; align-items: start; }
+.ad-card { display: flex; flex-direction: column; gap: 8px; padding: 20px 24px; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+.ad-card h2 { margin: 0; font: 500 16px/24px var(--ph-heading); color: #1f1f1f; }
+.ad-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ad-card li { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px; }
+.ph .ad-card a { color: #0b57d0; text-decoration: none; }
+.ph .ad-card a:hover { text-decoration: underline; }
+.ad-card li span { color: #5f6368; font-size: 12px; }
+/* What nothing has built yet keeps its place, greyed, as the launcher shows an app that is not there. */
+.ph .ad-nav a.planned, .ph .ad-card a.planned { color: #80868b; }
+.ad-nav-section { display: flex; flex-direction: column; gap: 2px; }
+/* The column scrolls; its entries keep their height instead of shrinking to fit. */
+.ad-nav > * { flex: none; }
+/* Apps › Overview: the services and their status. */
+.ad-table { margin-top: 16px; width: 100%; max-width: 1040px; border-collapse: separate; border-spacing: 0; background: #fff; border: 1px solid #dadce0; border-radius: 8px; font-size: 14px; }
+.ad-table th { padding: 12px 24px; text-align: left; font: 500 12px/16px var(--ph-heading); color: #444746; border-bottom: 1px solid #dadce0; }
+.ad-table td { padding: 12px 24px; border-bottom: 1px solid #f1f3f4; }
+.ad-table tr:last-child td { border-bottom: 0; }
+.ad-table tr.planned td:first-child { color: #80868b; }
+.ad-status { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; line-height: 16px; background: #e6f4ea; color: #137333; }
+.ad-status.not_loaded { background: #f1f3f4; color: #444746; }
+.ad-status.planned { background: #fef7e0; color: #b06000; }
 .ad-setting { display: grid; grid-template-columns: minmax(200px, 2fr) 3fr; gap: 24px; max-width: 1040px; padding: 20px 24px; background: #fff;
   border: 1px solid #dadce0; border-bottom-width: 0; }
 .ad-setting:first-of-type { border-radius: 8px 8px 0 0; }

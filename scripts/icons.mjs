@@ -31,7 +31,7 @@ const map = {
   ImagePlus: "image", Import: ["place_item", "upload_file"], IndentDecrease: "format_indent_decrease", IndentIncrease: "format_indent_increase",
   Info: "info", Italic: "format_italic", Keyboard: "keyboard", Layers: ["flip_to_front", "layers"], LayoutGrid: "grid_view",
   LayoutTemplate: ["space_dashboard", "dashboard"], Link: "link", List: "format_list_bulleted", ListChecks: "checklist", ListFilter: "filter_list",
-  ListOrdered: "format_list_numbered", ListTree: "toc", Lock: "lock", LogOut: "logout", Mail: "mail", Maximize: "fullscreen", Menu: "menu",
+  ListOrdered: "format_list_numbered", ListTree: "toc", Lock: "lock", LogOut: "logout", Mail: "mail", Maximize: "fullscreen", Menu: "menu", Monitor: "computer", Smartphone: "mobile",
   Merge: ["cell_merge", "merge_type"], MessageSquare: "comment", MessageSquareDiff: "rate_review", MessageSquarePlus: "add_comment",
   MessageSquareText: "chat", Minus: "remove", MousePointer2: ["arrow_selector_tool", "near_me"], MoveVertical: "swap_vert",
   PaintBucket: "format_color_fill", PaintRoller: "format_paint", Paintbrush: "brush", Palette: "palette", PanelTop: ["toolbar", "web_asset"],

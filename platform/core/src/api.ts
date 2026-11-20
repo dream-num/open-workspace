@@ -31,6 +31,15 @@ export const routes = {
   signOut: `${API}/sign-out`,
   /** POST: the Model Context Protocol endpoint (Streamable HTTP), where programs call the server's tools. */
   mcp: `${API}/mcp`,
+  /**
+   * GET: the link to a file that people share and apps open, outside the page's own addresses: it answers with a
+   * redirect to the page, which opens the file as its kind wants (`#/open/<id>`). An iOS or Android app that claims
+   * the workspace's links (`apple`, `android` below) opens it itself.
+   */
+  fileLink: (id: string) => `/d/${id}`,
+  /** GET: the files Apple and Android read to let an app open the workspace's links; 404 until the deployment names its apps. */
+  apple: "/.well-known/apple-app-site-association",
+  android: "/.well-known/assetlinks.json",
   /** GET the caller's catalog; POST a `NewFile` without its id to add an entry. */
   files: `${API}/files`,
   /** PATCH a `FilePatch` (a field set to null is cleared); DELETE removes a file in Trash for good. */

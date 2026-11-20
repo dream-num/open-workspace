@@ -41,6 +41,7 @@ export interface PdfSession extends EditorSession {
 }
 
 export const mount: MountEditor<PdfSession> = async (container, file, data, { locale }) => {
+  // The SDK has no mobile interface for PDFs yet: a phone gets this editor as it is, in the desktop frame.
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
   try {
     // Like Sheets, Docs and Slides, the PDF editor uses the application's menu bar and toolbar.

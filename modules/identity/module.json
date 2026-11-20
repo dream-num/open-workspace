@@ -1,0 +1,12 @@
+{
+  "name": "Accounts",
+  "description": "Signing in, accounts and sessions.",
+  "order": 1,
+  "core": true,
+  "translations": {
+    "zh-CN": {
+      "name": "账号",
+      "description": "登录、账号和会话。"
+    }
+  }
+}

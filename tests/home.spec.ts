@@ -83,3 +83,15 @@ test("an app that is planned is greyed in the launcher, and its page says what i
   await page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
 });
+
+test("a file's link opens the file, as a shared link or an app would", async ({ page }) => {
+  await page.goto("/#/sheet");
+  await page.locator(".ph-template").first().click();
+  await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
+  const id = new URL(page.url()).hash.split("/")[2];
+  await page.goto(`/d/${id}`);
+  await expect(page).toHaveURL(new RegExp(`#/file/${id}$`));
+  await expect(page.getByRole("menubar")).toBeVisible();
+  await page.goto("/d/no-such-file");
+  await expect(page.getByRole("heading", { name: "File unavailable" })).toBeVisible();
+});

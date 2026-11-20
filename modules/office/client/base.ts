@@ -22,6 +22,7 @@ import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import { phoneFor } from "./phone";
 
 const localePacks = {
   "en-US": () => Promise.all([
@@ -38,8 +39,12 @@ const localePacks = {
 
 export type BaseSession = EditorSession;
 
-export const mount: MountEditor<BaseSession> = async (container, file, data, { locale }) => {
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const mount: MountEditor<BaseSession> = async (container, file, data, { locale, formFactor }) => {
+  const phone = await phoneFor(formFactor, () => import("./phone.base"));
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone);
   try {
     // The Base keeps its own layout: tables, views and field tools are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", toolbar: false, footer: false });

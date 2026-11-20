@@ -43,6 +43,7 @@ import { commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, 
 import { translate } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/client-core/server";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import { phoneFor } from "./phone";
 
 const localePacks = {
   "en-US": () => Promise.all([
@@ -72,8 +73,12 @@ export interface BoardSession extends EditorSession {
   insertChart: () => unknown;
 }
 
-export const mount: MountEditor<BoardSession> = async (container, file, data, { locale }) => {
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const mount: MountEditor<BoardSession> = async (container, file, data, { locale, formFactor }) => {
+  const phone = await phoneFor(formFactor, () => import("./phone.board"));
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone);
   try {
     // The Board keeps its own layout: the canvas tool strip and settings menu are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });

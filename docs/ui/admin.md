@@ -7,8 +7,9 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 | Part | Google Admin console | Here |
 | --- | --- | --- |
 | Product bar | Product mark and name, a search box for users, groups and settings, the apps launcher, the account | The bar of the product home pages: the Admin mark and name, "Search settings", the language switch, the launcher, the account |
-| Navigation | A left column: Home, then Directory, Devices, Apps (with each Google Workspace service), Security, Reporting, Billing, Account | Home, then one entry per module that declares settings, in alphabetical order, with the server's own last |
-| Home | Cards for the areas, each with what is under it | A card per module, with how many settings it has |
+| Navigation | A left column: Home, then Directory, Devices, Apps (with each Google Workspace service), Security, Reporting, Billing, Account | The same sections. Under Apps an overview of the services and a page per module that declares settings; the server's own under Account. The pages Google's has that nothing here has built are kept in their place, greyed, and say which work package brings them |
+| Home | Cards for the areas, each with what is under it | A card per section with its pages, how many settings each has, and the greyed ones |
+| Apps › Overview | The services with their status, on or off for everyone or by unit | The services this server has: on, off on this server (`WORKSPACE_MODULES`), or coming. Turning one on or off for an organization comes with per-organization enablement |
 | A service's settings | Rows of a card: the setting's name and description at the start, its value and whether it is inherited at the end; a row opens to change it, with Save and Cancel, and "Inherit" where it was overridden | The same rows, drawn from each setting's definition: a switch, a number, a list, a choice, an address or a secret. The value in effect, where it comes from, a lock and its reason, "A limit", "Takes effect when the server restarts". Change, Save, Cancel, and "Use the inherited value" |
 | Organizational units | A column to choose which unit the settings are for | Not there: until W4 there is one organization. Installations come with W10 |
 

@@ -13,6 +13,8 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
+The first `pnpm install` lists the workspace's features in the terminal: accounts, Admin, Drive and the platform's own are always installed, and the others (the editors, Mail, Calendar, Chat and the rest) are chosen and can be left out. `pnpm features` changes the choice later.
+
 `pnpm dev` starts the page and the workspace server together; `pnpm dev:web` starts the page alone. Open the URL printed by Vite. The files are kept by the workspace server, in `.data/`; the first visit creates example files there. A page that runs without the server keeps them in browser storage instead, and hands them over the first time it meets a server. Drive is laid out like Google Drive and behaves like it: one click selects, a double click opens, and a right click opens the file menu. It provides folders, search, filters, starred and recent files, grid and list layouts, uploads by button or drag and drop, and Trash with undo. Drive also previews uploaded pictures, video, audio, PDF, Markdown and text, and groups files in projects next to My files; [docs/ui/drive.md](docs/ui/drive.md) has the details. Docs are paged documents; Smart Docs are documents without pages. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/ui/home.md](docs/ui/home.md) records the comparison.
 
 Every Univer capability that runs without a server is registered: charts, pivot tables, filters, data validation, comments, printing and more. Sharing, version history and comments by several people come with later work on the server and are disabled in the menus until then.
@@ -50,6 +52,10 @@ Each module declares its settings, read at start from `WORKSPACE_<MODULE>_<NAME>
 ### Database
 
 The server keeps its data in SQLite in the data directory (`WORKSPACE_DATA`, `.data` by default), with nothing to install. PostgreSQL 15 or later is the other choice: `WORKSPACE_DATABASE=postgres` and `WORKSPACE_DATABASE_URL=postgres://…`. `pnpm postgres` starts one for development, and `pnpm db:move` moves an installation from SQLite to PostgreSQL. [docs/guides/installation.md](docs/guides/installation.md) says which to choose, how to set PostgreSQL up and how to back up.
+
+### On a phone
+
+The page has a phone arrangement: on a narrow screen every editor but PDF opens in Univer's mobile interface, and the account menu offers the desktop version. Native iOS and Android apps are planned in repositories of their own; [docs/design/clients.md](docs/design/clients.md) says what they speak to the server.
 
 ### Running it in a container
 

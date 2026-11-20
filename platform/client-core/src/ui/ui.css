@@ -51,6 +51,18 @@
   .editor-name { max-width: 48vw; }
 }
 
+/* On a phone the editor brings its own controls, as Univer's mobile interface does: the frame keeps one row, with the way
+   home, the file's name, where it is saved and sharing. The menus and the desktop toolbar are not drawn there. */
+.editor-mobile .editor-header { flex-wrap: nowrap; align-items: center; min-height: 56px; padding-right: 4px; }
+.editor-mobile .editor-home { flex-basis: 40px; width: 40px; height: 40px; margin: 8px 4px 8px 8px; }
+.editor-mobile .editor-titleblock { min-width: 0; }
+.editor-mobile .editor-name { max-width: none; overflow: hidden; text-overflow: ellipsis; }
+.editor-mobile .editor-titlerow .editor-tool, .editor-mobile .ow-menubar, .editor-mobile .ow-toolbar-bar,
+.editor-mobile .editor-header-actions .editor-round, .editor-mobile .editor-header-actions .popover.account { display: none; }
+.editor-mobile .editor-header-actions { height: 56px; gap: 4px; padding-left: 4px; }
+.editor-mobile .editor-share > .popover-trigger { padding: 0 11px; }
+.editor-mobile .editor-share > .popover-trigger span { display: none; }
+
 .ow-menubar { display: flex; align-items: center; padding: 0 16px 0 14px; background: transparent; overflow: visible; }
 .ow-menubar-button { font: inherit; font-size: 14px; line-height: 20px; color: var(--g-ink); background: transparent; border: 0; border-radius: 4px; padding: 2px 7px; cursor: default; }
 .ow-menubar-button:hover, .ow-menubar-button[data-popup-open] { background: #ededed; }

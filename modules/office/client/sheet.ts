@@ -5,6 +5,7 @@ import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
+import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 
 export { menus, toolbar } from "./sheet.menus";
@@ -15,15 +16,19 @@ export interface SheetSession extends EditorSession {
   workbook: Workbook;
 }
 
-export const mount: MountEditor<SheetSession> = async (container, file, data, { locale }) => {
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const mount: MountEditor<SheetSession> = async (container, file, data, { locale, formFactor }) => {
   const type = univerLocale(locale);
   const packs = await sheetLocales[packLanguage(locale)]();
+  const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
   const { univer, univerAPI } = createUniver({
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: sheetPresets(container),
-    plugins: sheetPlugins,
+    presets: phone ? presetsForPhone(phone, sheetPresets(container)) : sheetPresets(container),
+    plugins: phone ? pluginsForPhone(phone, sheetPlugins) : sheetPlugins,
   });
 
   try {

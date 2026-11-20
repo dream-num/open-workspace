@@ -10,6 +10,7 @@ import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./c
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
+import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
 export { menus, toolbar } from "./doc.menus";
 /** Documents have the switch between editing, suggesting and viewing at the end of the toolbar. */
@@ -27,15 +28,19 @@ export interface DocSession extends EditorSession {
  * Docs and Smart Docs share this editor. Docs are paged, like Google Docs and Word; Smart Docs use the SDK's
  * modern format, one flowing page of blocks. A document keeps the format it was created in.
  */
-export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, { locale }) => {
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, { locale, formFactor }) => {
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
+  const phone = await phoneFor(formFactor, () => import("./phone.doc"));
   const { univer, univerAPI } = createUniver({
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: docPresets(container),
-    plugins: docPlugins,
+    presets: phone ? presetsForPhone(phone, docPresets(container)) : docPresets(container),
+    plugins: phone ? pluginsForPhone(phone, docPlugins) : docPlugins,
   });
 
   try {

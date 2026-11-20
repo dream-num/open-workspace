@@ -48,6 +48,7 @@ import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { googleTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
+import { phoneFor, registerForPhone } from "./phone";
 
 export { actions, menus, toolbar } from "./slide.menus";
 
@@ -123,14 +124,19 @@ export interface TextFormat {
 }
 export type PageEdge = "left" | "center" | "right" | "top" | "middle" | "bottom";
 
-export const mount: MountEditor<SlideSession> = async (container, file, data, { locale }) => {
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const mount: MountEditor<SlideSession> = async (container, file, data, { locale, formFactor }) => {
   const type = univerLocale(locale);
   const packs = await localePacks[packLanguage(locale)]();
+  const phone = await phoneFor(formFactor, () => import("./phone.slide"));
   const univer = new Univer({
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
   });
+  if (phone) registerForPhone(univer, phone);
 
   try {
     // The license goes first: Pro plugins that depend on it would otherwise register it without a key.

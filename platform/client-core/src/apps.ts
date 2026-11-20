@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { EditorModule } from "./editor/session";
+import type { FormFactor } from "./formFactor";
 import { translate, translateText, type Locale } from "./i18n";
 import { containers, isContainer, type Kind, type WorkspaceFile } from "./model";
 
@@ -9,8 +10,11 @@ import { containers, isContainer, type Kind, type WorkspaceFile } from "./model"
  * Apps and the kinds of file they make. The workspace is a platform with apps installed on it: Drive, the
  * editors, and apps without files of their own, as a meeting room or a mailbox would be. Each app describes
  * itself in a manifest. The launcher, the addresses, the New menu and the file lists are built from the
- * manifests and name no app themselves, so adding an app is the `client` folder of a module and a line in
- * `apps/web/src/apps/index.ts`, the one place that lists what is installed.
+ * manifests and name no app themselves, so adding an app is the `client` folder of a module, which says in its
+ * package.json that it is there (scripts/modules.mjs).
+ *
+ * An app, and a kind of file, may register a part for phones beside the desktop one (`mobile`), as Univer's
+ * products register a mobile interface (formFactor.ts). Where there is none, a phone gets the desktop part.
  *
  * A manifest is loaded with the first page, so it stays small: names, colors and components. A component
  * that is heavy, as an editor is, is wrapped in `lazy` by the app and loads when it is first shown.
@@ -21,6 +25,20 @@ export interface FileViewProps { file: WorkspaceFile; files: WorkspaceFile[]; ba
 
 /** What an app's own page is given. `route` is the address after `#`. */
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
+
+/** What a kind of file registers for phones. Each part is optional and stands in for the desktop one. */
+export interface MobileKind {
+  /** An editor module made for phones. Without it the desktop module opens, told the form factor in `mount`. */
+  editor?: () => Promise<EditorModule>;
+  View?: ComponentType<FileViewProps>;
+  /** The parts for phones (formFactor.ts). */
+  mobile?: MobileKind;
+}
+
+/** What an app registers for phones: a page of its own in place of `Page`. */
+export interface MobileApp {
+  Page?: ComponentType<AppPageProps>;
+}
 
 /** A ready-made starting point for a new file. The kind's editor knows how to fill a file from its `id`. */
 export interface KindTemplate { id: string; name: string; subtitle: string }
@@ -44,6 +62,8 @@ export interface FileKind {
    */
   editor?: () => Promise<EditorModule>;
   View?: ComponentType<FileViewProps>;
+  /** The parts for phones (formFactor.ts). */
+  mobile?: MobileKind;
   /** False for a kind that people do not start from nothing, as an upload. */
   creatable?: boolean;
   /**
@@ -86,6 +106,8 @@ export interface AppManifest {
   Mark?: ComponentType<{ size: number }>;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /** The parts for phones (formFactor.ts). */
+  mobile?: MobileApp;
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
   /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */
@@ -157,3 +179,12 @@ export function describe(kind: Kind, locale?: Locale): { label: string; plural: 
   const color = isContainer(kind) ? containers[kind as keyof typeof containers].color : kindById(kind)?.color ?? "#5f6368";
   return { label: field("label"), plural: field("plural"), title: field("title"), color };
 }
+
+/** The page an app shows on this form factor: its mobile page on a phone when it has one. */
+export const pageFor = (app: AppManifest, form: FormFactor) => (form === "mobile" && app.mobile?.Page) || app.Page;
+
+/** What opens a file of this kind on this form factor: a view of its own, or undefined for the editor shell. */
+export const viewFor = (kind: FileKind, form: FormFactor) => (form === "mobile" && kind.mobile?.View) || kind.View;
+
+/** The editor module that opens a file of this kind on this form factor. */
+export const editorFor = (kind: FileKind, form: FormFactor) => (form === "mobile" && kind.mobile?.editor) || kind.editor;

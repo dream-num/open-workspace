@@ -207,6 +207,29 @@ export async function compose(config: Config, available: ServerModule[] = instal
     return reply.header("Cache-Control", "no-store").send(session);
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
+
+  // The link to a file, as people share it and apps claim it: the page opens it as its kind wants.
+  app.get<{ Params: { id: string } }>(routes.fileLink(":id"), {
+    schema: { summary: "The link to a file", tags: ["server"], params: { type: "object", properties: { id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,80}$" } }, required: ["id"] } },
+  }, async (request, reply) => reply.redirect(`/#/open/${request.params.id}`, 302));
+  // The files Apple and Android read before they let an app open those links, for the apps the deployment names.
+  const apps = async (key: string) => (await configuration.value<string[]>(key)) ?? [];
+  app.get(routes.apple, { schema: { summary: "The iOS apps that open the workspace's links", tags: ["server"] } }, async (_request, reply) => {
+    const ids = await apps("workspace.appleApps");
+    if (!ids.length) return reply.code(404).send({ message: "No iOS app is named for this workspace (WORKSPACE_APPLE_APPS)." });
+    return reply.type("application/json").send({
+      applinks: { details: [{ appIDs: ids, components: [{ "/": "/d/*", comment: "A file of the workspace" }] }] },
+      webcredentials: { apps: ids },
+    });
+  });
+  app.get(routes.android, { schema: { summary: "The Android apps that open the workspace's links", tags: ["server"] } }, async (_request, reply) => {
+    const named = (await apps("workspace.androidApps")).map((entry) => /^([A-Za-z][\w.]*)@((?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})$/.exec(entry)).filter((found) => found !== null);
+    if (!named.length) return reply.code(404).send({ message: "No Android app is named for this workspace (WORKSPACE_ANDROID_APPS)." });
+    return reply.send(named.map(([, packageName, fingerprint]) => ({
+      relation: ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+      target: { namespace: "android_app", package_name: packageName, sha256_cert_fingerprints: [fingerprint.toUpperCase()] },
+    })));
+  });
   // The page itself, when this server hands it out (WORKSPACE_WEB_ROOT). Its addresses are hashes (`#/sheet`), so
   // the files are the whole of it. Built files carry their content's hash in their names and never change; the page
   // that names them is asked for again each time.

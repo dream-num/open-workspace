@@ -191,3 +191,26 @@ test("a server given the built page hands it out at /, with its API beside it", 
   context.after(() => alone.close());
   assert.equal((await alone.app.inject({ method: "GET", url: "/" })).statusCode, 404);
 });
+
+test("a file's link leads to the page, and the files Apple and Android read name the deployment's apps", async (context) => {
+  const fingerprint = Array.from({ length: 32 }, (_, index) => index.toString(16).padStart(2, "0")).join(":");
+  const server = await compose(settings(context, {
+    WORKSPACE_MODULES: "none", WORKSPACE_APPLE_APPS: "ABCDE12345.com.example.workspace", WORKSPACE_ANDROID_APPS: `com.example.workspace@${fingerprint}`,
+  }));
+  context.after(() => server.close());
+  const link = await server.app.inject({ method: "GET", url: "/d/file-1" });
+  assert.equal(link.statusCode, 302);
+  assert.equal(link.headers.location, "/#/open/file-1");
+  assert.equal((await server.app.inject({ method: "GET", url: "/d/not%20an%20id" })).statusCode, 400);
+  const apple = (await server.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).json();
+  assert.deepEqual(apple.applinks.details[0].appIDs, ["ABCDE12345.com.example.workspace"]);
+  assert.deepEqual(apple.applinks.details[0].components, [{ "/": "/d/*", comment: "A file of the workspace" }]);
+  const android = (await server.app.inject({ method: "GET", url: "/.well-known/assetlinks.json" })).json();
+  assert.equal(android[0].target.package_name, "com.example.workspace");
+  assert.deepEqual(android[0].target.sha256_cert_fingerprints, [fingerprint.toUpperCase()]);
+  // Without apps named, there is nothing to claim the links.
+  const plain = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  context.after(() => plain.close());
+  assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).statusCode, 404);
+  assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/assetlinks.json" })).statusCode, 404);
+});

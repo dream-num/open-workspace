@@ -17,6 +17,8 @@ WORKDIR /workspace
 # pnpm in the version package.json names.
 RUN corepack enable
 COPY . .
+# Every feature, or those --build-arg WORKSPACE_FEATURES=office,mail names besides the core (scripts/features.mjs).
+ARG WORKSPACE_FEATURES
 RUN pnpm install --frozen-lockfile
 # A deployment's own browser license, when it has one. It is the page's, which every browser receives anyway;
 # without it the page uses the development license that comes with the repository.

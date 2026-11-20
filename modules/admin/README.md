@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ADM-01 to ADM-06, ENV-05, GLB-016 |
 | Read first | [Architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
 | Depends on | `platform/server-core`; `modules/organization` and `modules/authorization` once they exist |
-| Today | `server/`: the `admin.setting.*` capabilities over the configuration service, HTTP only and for the `admin` scope. `client/`: the Admin console, a form per setting drawn from its definition, with the deployment's settings shown and the organization's changed against their version ([docs/ui/admin.md](../../docs/ui/admin.md)). The first administrator is named with `pnpm admin:first` (`apps/api/src/first-administrator.ts`). |
+| Today | `server/`: the `admin.setting.*` capabilities over the configuration service, HTTP only and for the `admin` scope. `client/`: the Admin console in Google's sections (Directory, Devices, Apps, Security, Reporting, Billing, Account) with the pages modules register and greyed places for what is not built, Apps › Overview with each service's status, a form per setting drawn from its definition, with the deployment's settings shown and the organization's changed against their version ([docs/ui/admin.md](../../docs/ui/admin.md)). The first administrator is named with `pnpm admin:first` (`apps/api/src/first-administrator.ts`). |
 
 ## Owns
 
@@ -27,7 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W6.1 | The Admin API over the configuration service; effective values with source and lock (AT-41, AT-42, AT-45, AT-46) | done |
-| W6.2 | Generated forms; a module's contribution appears without editing a central router (AT-39, AT-40) | done for settings; pages and actions a module contributes come with the first module that needs one. AT-40 holds for the deployment's administrators until W4 |
+| W6.2 | Generated forms; a module's contribution appears without editing a central router (AT-39, AT-40) | done: settings as forms, and pages a module registers (`AdminPage`, platform/client-core/src/admin.ts) in Google's sections. Actions a module contributes come with the first module that needs one. AT-40 holds for the deployment's administrators until W4 |
 | W13 | The files page that `modules/drive` contributes | planned |
 | G2 | The pages of `modules/localization`: the organization's interface language, format region and time zone with their locks, the languages members may choose, translation overrides; the deployment's supported languages, fallback and font provider | planned |
 | G9 | The pages of `modules/region`: the deployment's regions, an organization's region and its residency policies | planned |

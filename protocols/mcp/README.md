@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MCP-01 to MCP-07 |
 | Read first | [Guide: MCP](../../docs/guides/mcp.md), [Architecture, section 15](../../docs/architecture.md#15-agents-mcp-and-automation) |
 | Depends on | `platform/server-core`, `modules/identity` |
-| Today | `server/core/mcp.ts`: Streamable HTTP, stateless, fifteen tools, closed when accounts are on. |
+| Today | `protocols/mcp/src/mcp.ts`: Streamable HTTP, stateless, fifteen tools, closed when accounts are on. |
 
 ## Owns
 

@@ -4,7 +4,7 @@ Google has no editor to compare these three with. On 2026-11-19 each entry was r
 
 ## PDF
 
-The menu structure follows this application's Docs and Slides, plus the SDK's PDF tools. Defined in [pdf.ts](../../../src/apps/office/pdf.ts).
+The menu structure follows this application's Docs and Slides, plus the SDK's PDF tools. Defined in [pdf.ts](../../../modules/office/client/pdf.ts).
 
 | Menu | Entry | Verdict | How, or why not | Verified |
 | --- | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ An existing PDF opens after the workspace server has converted it. Without the s
 
 ## Smart Tables
 
-The SDK's Base keeps its own layout: tables, views, fields, filter, group, sort and dashboards are all in the SDK's interface. The application provides the title bar and four menus, defined in [base.ts](../../../src/apps/office/base.ts).
+The SDK's Base keeps its own layout: tables, views, fields, filter, group, sort and dashboards are all in the SDK's interface. The application provides the title bar and four menus, defined in [base.ts](../../../modules/office/client/base.ts).
 
 | Menu | Entry | Verdict | How, or why not | Verified |
 | --- | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ The SDK's Base keeps its own layout: tables, views, fields, filter, group, sort 
 
 ## Whiteboard
 
-The SDK's Board keeps its canvas toolbar, with shapes and text, mind maps, tables, charts and ink. The LaTeX formula plugin is registered and not verified yet ⚠. The application provides the title bar and five menus, defined in [board.ts](../../../src/apps/office/board.ts).
+The SDK's Board keeps its canvas toolbar, with shapes and text, mind maps, tables, charts and ink. The LaTeX formula plugin is registered and not verified yet ⚠. The application provides the title bar and five menus, defined in [board.ts](../../../modules/office/client/board.ts).
 
 | Menu | Entry | Verdict | How, or why not | Verified |
 | --- | --- | --- | --- | --- |

@@ -4,7 +4,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## U1: Tokens
 
-1. Write the semantic token set from what the four stylesheets and `src/apps/office/theme.ts` use today, with the values they have
+1. Write the semantic token set from what the four stylesheets and `modules/office/client/theme.ts` use today, with the values they have
 2. Replace every color, font, radius and control height in the stylesheets by a custom property made from it; the `--g-…` names go
 3. Make the Univer theme from the same set, and the theme of the render page
 4. Add a dark set and the contrast check; list what the theme does not reach inside Univer's own panels

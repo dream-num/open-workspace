@@ -1,6 +1,6 @@
 # Interface packs
 
-What the workspace looks like and where its commands sit, as packages that can be exchanged: tokens, skin, arrangement and frames. Nothing is here yet; the one interface there is, Google's, lives in `src/platform`.
+What the workspace looks like and where its commands sit, as packages that can be exchanged: tokens, skin, arrangement and frames. Nothing is here yet; the one interface there is, Google's, lives in `platform/client-core/src`.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-01, MOD-02, EXT-01, EXT-02, EXT-10 |
 | Read first | [A replaceable interface](../docs/design/interface.md), [the default client's reference](../docs/ui/README.md) |
 | Depends on | `platform/client-core` |
-| Today | One interface, not yet a pack: stylesheets in `src/platform` and `src/apps/drive`, the Univer theme in `src/apps/office/theme.ts`, menus and toolbars in `src/apps/office/*.menus.ts` |
+| Today | One interface, not yet a pack: stylesheets in `platform/client-core/src` and `modules/drive/client`, the Univer theme in `modules/office/client/theme.ts`, menus and toolbars in `modules/office/client/*.menus.ts` |
 
 ## Owns
 

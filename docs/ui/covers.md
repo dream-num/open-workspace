@@ -100,7 +100,7 @@ A cover is stored 640px wide, more than twice a card's width, so it stays sharp 
 | `GET /workspace-api/server` | Reports `covers: { ready, reason? }` under `modules`. `reason` is `page` when the render page has not been built and `browser` when no browser was found |
 | `POST /workspace-api/cover/:unit` | `unit` is `sheet`, `doc`, `slide`, `board` or `base`. The body is the snapshot as JSON, up to 64 MB. The answer is `image/png`, with the header `X-Cover-Crop: left,top,width,height` when only part of it is the cover. Content that cannot be drawn (an empty board, a size beyond the limit) answers 422, and the page does not ask again until the content changes. A failure of the renderer itself (a timeout, a lost browser) answers 503, and the page tries once more after 5 seconds. An unknown unit answers 404 |
 
-The implementation is [server/modules/covers](../../server/modules/covers): one shared render runtime, a serial queue, 15 seconds per picture, at most 12 million pixels per picture. A file that cannot be drawn does not affect the next; after a lost browser or a timeout the next picture starts the browser again. Covers do not go through the exchange service and use none of the export allowance. The same renderer is the MCP tool `render_first_page`.
+The implementation is [modules/office/server/covers](../../modules/office/server/covers): one shared render runtime, a serial queue, 15 seconds per picture, at most 12 million pixels per picture. A file that cannot be drawn does not affect the next; after a lost browser or a timeout the next picture starts the browser again. Covers do not go through the exchange service and use none of the export allowance. The same renderer is the MCP tool `render_first_page`.
 
 ## What it needs
 

@@ -99,16 +99,16 @@ One repository, managed as a pnpm workspace. Packages hold contracts and impleme
 
 | Target | Holds | Today |
 | --- | --- | --- |
-| `platform/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `shared/` holds routes, wire types and the catalog rules for files only |
-| `platform/client-core` | API client, contribution points, state sync, how capabilities are shown | `src/platform` minus the default client's own pages |
-| `platform/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `server/core`: settings, the identity seam, the module contract, the MCP endpoint |
-| `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `shared/` |
-| `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | `server/modules/<name>` and `src/apps/<name>` |
-| `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | The MCP endpoint is in `server/core` |
-| `platform/database` | Both databases, all SQL, the migrations | `server/db/sqlite` |
+| `platform/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `platform/core/src/`: routes, wire types and the catalog rules for files only |
+| `platform/client-core` | API client, contribution points, state sync, how capabilities are shown | `platform/client-core/src`, which still holds the default client's own pages |
+| `platform/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `platform/server-core/src`: settings, the identity seam, the module contract |
+| `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `platform/core/src/` |
+| `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | In place for Drive, Office and identity. The contracts are not separate yet |
+| `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | `protocols/mcp/src`: the MCP endpoint |
+| `platform/database` | Both databases, all SQL, the migrations | `platform/database/src/sqlite` |
 | `engines/*` | Rust engines behind TypeScript interfaces | None |
-| `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `src/platform` and the apps' stylesheets |
-| `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `src/main.tsx` with `src/apps/index.ts`, and `server/main.ts` |
+| `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `platform/client-core/src` and the apps' stylesheets |
+| `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `apps/web/src/main.tsx` with `apps/web/src/apps/index.ts`, and `apps/api/src/main.ts` |
 
 Rules, checked in CI (MONO-03):
 
@@ -116,7 +116,7 @@ Rules, checked in CI (MONO-03):
 - A module never imports another module's repository or internals, and there are no cycles.
 - An app entry may depend on whatever it puts together.
 
-**Today.** The repository is a single package. The same rules are enforced between folders by `scripts/boundaries.mjs`, which `pnpm check` runs: shared knows nothing, the platform knows no app, an app never imports another app, a server module uses only the core, SQL lives only in `server/db`, and only the two entry files name the installed apps and modules. The split into packages keeps these rules and moves their enforcement to package `exports` and a dependency graph check.
+**Today.** The repository is a single package. The same rules are enforced between folders by `scripts/boundaries.mjs`, which `pnpm check` runs: shared knows nothing, the platform knows no app, an app never imports another app, a server module uses only the core, SQL lives only in `platform/database/src`, and only the two entry files name the installed apps and modules. The split into packages keeps these rules and moves their enforcement to package `exports` and a dependency graph check.
 
 **Outside repositories** (MONO-02) build against a versioned module SDK and a contract test kit. Neither exists yet.
 
@@ -141,7 +141,7 @@ Contracts are serializable and carry a runtime schema, not only a TypeScript int
 
 The workspace's core and Univer's own core are different things (CORE-04). Univer has its own DI and plugin system inside the Office module. No other module and no API process is made to load editor interface code.
 
-**Today.** `shared/api.ts` holds the routes and wire types, and `shared/files.ts` holds the file model with its rules as pure functions (`planCreate`, `planUpdate`, `planSave` and others), used by the page's browser store and by the server alike. Route inputs are hand-written JSON Schema on the Fastify routes; MCP tool inputs are hand-written JSON Schema on the tools. There is no `ResourceRef`, no `ExecutionContext` beyond a `Principal`, no error code set: refusals are HTTP statuses with a message.
+**Today.** `platform/core/src/api.ts` holds the routes and wire types, and `platform/core/src/files.ts` holds the file model with its rules as pure functions (`planCreate`, `planUpdate`, `planSave` and others), used by the page's browser store and by the server alike. Route inputs are hand-written JSON Schema on the Fastify routes; MCP tool inputs are hand-written JSON Schema on the tools. There is no `ResourceRef`, no `ExecutionContext` beyond a `Principal`, no error code set: refusals are HTTP statuses with a message.
 
 ## 6. Server composition
 
@@ -155,7 +155,7 @@ The workspace's core and Univer's own core are different things (CORE-04). Unive
 
 **Installing and enabling are different** (EXT-11). Whoever runs the deployment decides which trusted code is loaded into the process. An organization's administrator decides, within that, what is enabled, configured and authorized for the organization. A change that needs a restart says so.
 
-**Today.** `server/main.ts` builds the modules by hand and passes each what it needs: `files(sqliteFiles(database))`, `office(documentsOf(fileStore))`. That is constructor injection without a container, and it already keeps implementations private and bindings explicit. A module is a `ServerModule` with `start(context)` returning its tools, status, notes and `close`; modules start in list order and close in reverse. There are no manifests, no tokens, no dependency checks and no per-organization enablement: a module is in the list or it is not.
+**Today.** `apps/api/src/main.ts` builds the modules by hand and passes each what it needs: `files(sqliteFiles(database))`, `office(documentsOf(fileStore))`. That is constructor injection without a container, and it already keeps implementations private and bindings explicit. A module is a `ServerModule` with `start(context)` returning its tools, status, notes and `close`; modules start in list order and close in reverse. There are no manifests, no tokens, no dependency checks and no per-organization enablement: a module is in the list or it is not.
 
 ## 7. Capabilities and the execution pipeline
 
@@ -197,7 +197,7 @@ The registry checks ids, schemas, versions and dependencies and builds the globa
 
 **MCP names.** A capability id uses dots. Its MCP tool name is the id with dots replaced by underscores, `drive_file_list`, because some clients accept only letters, digits, underscores and dashes in tool names.
 
-**Today.** The seed is the `Tool` type in `server/core/module.ts`: a name, a description, an input schema, a scope and `call(input, principal)`. Modules return their tools from `start`, and the MCP endpoint lists the ones the caller's scopes allow. Fifteen tools exist. Their names predate the namespace rule (`files_list`, `sheet_write`). HTTP routes are written separately from tools; the two share their implementation through the catalog rules and module helpers, which is the principle without the single definition. There is no availability state, no output schema, no idempotency, no audit record.
+**Today.** The seed is the `Tool` type in `platform/server-core/src/module.ts`: a name, a description, an input schema, a scope and `call(input, principal)`. Modules return their tools from `start`, and the MCP endpoint lists the ones the caller's scopes allow. Fifteen tools exist. Their names predate the namespace rule (`files_list`, `sheet_write`). HTTP routes are written separately from tools; the two share their implementation through the catalog rules and module helpers, which is the principle without the single definition. There is no availability state, no output schema, no idempotency, no audit record.
 
 ## 8. Identity, organizations and authorization
 
@@ -243,7 +243,7 @@ Organization roles are stored as role assignments, file access as grants with pa
 - Replacing content uses a base revision or an ETag. A conflict is never overwritten silently; the person can reload or save a copy.
 - Upload, database reference, version commit and cleanup have explicit states. An object becomes visible after it is verified and committed. Deletion marks first and cleans later, and never removes a version that is still referenced.
 
-**Today.** The catalog is the `files` module: entries in SQLite, bytes in `.data/blobs/<id>`, rules in `shared/files.ts`. Ids are stable across rename and move. Folders and projects, upload, rename, move, star, trash, restore, permanent delete and copy work. The page's manifest gives each kind of file its editor or viewer, its cover and which uploads it converts. An uploaded Office file stays as it is and an editor file made from it holds the bytes until its editor converts them. A save names the revision it was made from and is refused when the file has moved on. Bytes are written to a temporary name and renamed. There are no Drives, no team ownership, no version history, no mounts, no `BlobStorage` interface (the module writes to disk itself) and no server-side registry of resource types.
+**Today.** The catalog is the `files` module: entries in SQLite, bytes in `.data/blobs/<id>`, rules in `platform/core/src/files.ts`. Ids are stable across rename and move. Folders and projects, upload, rename, move, star, trash, restore, permanent delete and copy work. The page's manifest gives each kind of file its editor or viewer, its cover and which uploads it converts. An uploaded Office file stays as it is and an editor file made from it holds the bytes until its editor converts them. A save names the revision it was made from and is refused when the file has moved on. Bytes are written to a temporary name and renamed. There are no Drives, no team ownership, no version history, no mounts, no `BlobStorage` interface (the module writes to disk itself) and no server-side registry of resource types.
 
 ## 10. Documents and collaboration
 
@@ -292,7 +292,7 @@ Objects and arrays are replaced whole. Constraints are not ordinary settings: fo
 
 **First start.** The first administrator is created by a deployment-side command or a one-time credential, and the entry closes afterwards (ENV-05).
 
-**Today.** `server/core/config.ts` reads every setting from the environment in one place, with the `WORKSPACE_` prefix, and the server refuses to start when the settings for a chosen way of signing in or database are incomplete, saying which. There are no definitions, no scopes, no configuration store, no secret store and no Admin. The Univer development license comes with the repository ([decision 0007](decisions/0007-development-license.md)). A deployment's own licenses and the OpenID Connect client secret come from a git-ignored `.env.local`. `.env.example` lists the variables without values. Nothing reports unknown variables.
+**Today.** `platform/server-core/src/config.ts` reads every setting from the environment in one place, with the `WORKSPACE_` prefix, and the server refuses to start when the settings for a chosen way of signing in or database are incomplete, saying which. There are no definitions, no scopes, no configuration store, no secret store and no Admin. The Univer development license comes with the repository ([decision 0007](decisions/0007-development-license.md)). A deployment's own licenses and the OpenID Connect client secret come from a git-ignored `.env.local`. `.env.example` lists the variables without values. Nothing reports unknown variables.
 
 ## 13. Extensibility
 
@@ -308,7 +308,7 @@ A plugin's manifest states the most it may ask for. What an organization grants 
 
 First extension points: navigation, file menu, resource type, opener, business command, event subscription (EXT-04). The supplement adds one: a context provider, through which an application tells Copilot what the person is looking at (COP-03). Uninstalling never silently deletes business resources; a resource whose opener is gone is still recognized and can be exported (EXT-09).
 
-**Today.** The page has `AppManifest` and `FileKind`: an app adds itself to the launcher, the New menu, the type filters and the open-with list by being in `src/apps/index.ts`, and loads its editor only when a file opens. The server has `ServerModule`. Both are composed at build time. [guides/extending.md](guides/extending.md) shows how. There is no SDK for outside repositories, no per-organization installation and no remote applications.
+**Today.** The page has `AppManifest` and `FileKind`: an app adds itself to the launcher, the New menu, the type filters and the open-with list by being listed in `apps/web/src/apps/index.ts`, and loads its editor only when a file opens. The server has `ServerModule`. Both are composed at build time. [guides/extending.md](guides/extending.md) shows how. There is no SDK for outside repositories, no per-organization installation and no remote applications.
 
 ## 14. Providers and connectors
 

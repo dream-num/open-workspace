@@ -2,7 +2,7 @@
 
 Drive is the file manager (`#/`, `#/files`, `#/projects` and so on) and follows Google Drive. The files of every product are here, together with uploaded pictures, videos, Markdown and other attachments.
 
-The code is [Drive.tsx](../../src/apps/drive/Drive.tsx) (the page), [drive.css](../../src/apps/drive/drive.css) (styles), [uploads.ts](../../src/platform/uploads.ts) (telling file types apart) and [Preview.tsx](../../src/apps/drive/Preview.tsx) (the viewer).
+The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive.css](../../modules/drive/client/drive.css) (styles), [uploads.ts](../../platform/client-core/src/uploads.ts) (telling file types apart) and [Preview.tsx](../../modules/drive/client/Preview.tsx) (the viewer).
 
 ## Layout
 
@@ -11,7 +11,7 @@ Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, 
 | Part | Google | This application |
 | --- | --- | --- |
 | Top bar | 64px high on `#f8fafd`. Logo at x=24, 40px; "Drive" in 22px type. Search field from x=256, 834×48, radius 28px, `#e9eef6`, 16px type. Round 40px buttons on the right | The same. The logo is drawn for this application: an open folder in blues with a cloud on its front, not Google's three-colored triangle. The plus on the New button and on the blank-file tile is drawn too: one rounded shape in a blend from teal to indigo. On the right are help, settings, the launcher and the account picture; no Gemini |
-| Launcher | The grid button opens a panel 344px wide: outside `#e9eef6`, radius 28px, 8px padding; inside a card on `#f8fafd` with radius 24px. Three apps per row in cells of about 109×96px, 40px icons, 14px names. While open, the button has a gray round background. A click outside, Esc or choosing an app closes it | The same. Drive and the home pages share one component (`AppsLauncher` in [shell.tsx](../../src/platform/shell.tsx)). There is no "Your favorites" heading and no edit button: all apps are on one card, and the current one is highlighted |
+| Launcher | The grid button opens a panel 344px wide: outside `#e9eef6`, radius 28px, 8px padding; inside a card on `#f8fafd` with radius 24px. Three apps per row in cells of about 109×96px, 40px icons, 14px names. While open, the button has a gray round background. A click outside, Esc or choosing an app closes it | The same. Drive and the home pages share one component (`AppsLauncher` in [shell.tsx](../../platform/client-core/src/shell.tsx)). There is no "Your favorites" heading and no edit button: all apps are on one card, and the current one is highlighted |
 | Account | A 32px picture in a 40px round button after the launcher. Its panel is 400px wide on `#f0f4f9` with radius 28px and 16px padding, 14px below the button, its edge 29px in from the button's; a 102px card with the picture, the name in 22px and the address in 14px; 56px rows below | The same measures, taken from google.com on 2026-11-20. The panel holds who is signed in and Sign out, or says that the workspace has no accounts |
 | New button | At (16, 72), 56px high, radius 16px, white with a shadow, 24px icon, text 14px/500 | The same |
 | Navigation | Entries 224×32, fully rounded; 20px icon at x=34, text at x=68; 16px between groups. Current entry on `#c2e7ff` with text `#004a77` | The same. Entries: Home, Projects, My files, Recent, Starred, Trash, Storage. Computers, Shared with me and Spam have nothing behind them and do not appear |

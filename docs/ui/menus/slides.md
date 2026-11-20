@@ -1,6 +1,6 @@
 # Slides menus
 
-Compared with Google Slides, whose menu structure was read from the live product on 2026-11-19. The verdicts follow [the menu rule](../README.md#the-menu-rule). The menus are defined in [slide.menus.ts](../../../src/apps/office/slide.menus.ts); the composition and the selection bridge are in [slide.ts](../../../src/apps/office/slide.ts). The File menu is the same as in [Sheets](sheets.md#file).
+Compared with Google Slides, whose menu structure was read from the live product on 2026-11-19. The verdicts follow [the menu rule](../README.md#the-menu-rule). The menus are defined in [slide.menus.ts](../../../modules/office/client/slide.menus.ts); the composition and the selection bridge are in [slide.ts](../../../modules/office/client/slide.ts). The File menu is the same as in [Sheets](sheets.md#file).
 
 - **Selection bridge.** An entry that acts on the selected objects reads them from the SDK's `ISlideDrawingStateService`, and says that it cannot run when nothing is selected.
 - **How it was verified.** On 2026-11-19 each entry was run in a headless Chrome against the development server and the result read back from the presentation's model. For an entry that opens a panel or a dialog, what the panel shows was checked. Entries marked ⚠ are not verified yet.

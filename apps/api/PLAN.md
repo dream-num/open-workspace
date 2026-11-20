@@ -4,7 +4,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## W1: Become an entry
 
-1. Move `server/main.ts`
+1. Move `apps/api/src/main.ts`
 
 Proves: The 21 end-to-end tests.
 

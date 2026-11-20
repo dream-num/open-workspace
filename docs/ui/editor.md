@@ -1,6 +1,6 @@
 # The editor shell, compared with Google's
 
-The seven editors share one shell, [Editor.tsx](../../src/platform/editor/Editor.tsx), styled in [ui.css](../../src/platform/ui/ui.css). It follows the shell of Google's editors, which is the same in Docs, Sheets and Slides. Sizes were read from Google Slides on 2026-11-19 in a window 2152px wide. The content of the menus is compared in [menus/](menus/).
+The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/editor/Editor.tsx), styled in [ui.css](../../platform/client-core/src/ui/ui.css). It follows the shell of Google's editors, which is the same in Docs, Sheets and Slides. Sizes were read from Google Slides on 2026-11-19 in a window 2152px wide. The content of the menus is compared in [menus/](menus/).
 
 ## Title bar
 
@@ -18,12 +18,12 @@ The seven editors share one shell, [Editor.tsx](../../src/platform/editor/Editor
 | Item | Google | This application |
 | --- | --- | --- |
 | Entry | 32px high; an 18px icon at x=13; text from x=38 in 14px type | The same |
-| Icons | Most first-level entries have one; a submenu is marked by a small solid triangle | Icons are assigned by entry id in [menuIcons.ts](../../src/platform/ui/menuIcons.ts), so a product's menu definition needs no change. They are Material Symbols; submenus have the same triangle |
+| Icons | Most first-level entries have one; a submenu is marked by a small solid triangle | Icons are assigned by entry id in [menuIcons.ts](../../platform/client-core/src/ui/menuIcons.ts), so a product's menu definition needs no change. They are Material Symbols; submenus have the same triangle |
 | Panel | White, radius 0 4px 4px 4px, shadow `0 2px 6px 2px rgba(0,0,0,.15)` | The same, at least 280px wide |
 
 ## Toolbar
 
-On 2026-11-19, in a window 2152px wide, the sizes and the order of the toolbar were read from the DOM of one editable file each in Google Docs, Sheets and Slides. The component is [Toolbar.tsx](../../src/platform/ui/Toolbar.tsx); each product's entries are in its `.menus.ts` file.
+On 2026-11-19, in a window 2152px wide, the sizes and the order of the toolbar were read from the DOM of one editable file each in Google Docs, Sheets and Slides. The component is [Toolbar.tsx](../../platform/client-core/src/ui/Toolbar.tsx); each product's entries are in its `.menus.ts` file.
 
 | Part | Google | This application |
 | --- | --- | --- |
@@ -50,19 +50,19 @@ Entries by product:
 
 The toolbar and the menu bar are built from the unstyled components of [Base UI](https://base-ui.com) (`@base-ui/react` 1.9.0): select lists, menus and submenus, the color panel, the size field. Base UI positions them and handles keyboard and focus; the styles are the measures above. When a layer closes, focus returns to the editor, so typing continues after choosing a color, a style or a menu entry. Moving left and right in the menu bar keeps focus in the menu bar.
 
-The popover menus of Drive, of the home pages and of the title bar, and the dialogs, use Base UI as well: popovers and dialogs in [src/platform/overlays](../../src/platform/overlays), Drive's menus in [menus.tsx](../../src/apps/drive/menus.tsx). Putting Base UI into the first script would break its size budget (measured, compressed: Popover 40 KB, with Menu 63 KB, with Dialog 66 KB). Each of the two is therefore a chunk of its own that starts downloading together with the first page. Until it arrives the button shows as usual, and a press opens the layer as soon as the code is there. The first script stays near 92 KB.
+The popover menus of Drive, of the home pages and of the title bar, and the dialogs, use Base UI as well: popovers and dialogs in [platform/client-core/src/overlays](../../platform/client-core/src/overlays), Drive's menus in [menus.tsx](../../modules/drive/client/menus.tsx). Putting Base UI into the first script would break its size budget (measured, compressed: Popover 40 KB, with Menu 63 KB, with Dialog 66 KB). Each of the two is therefore a chunk of its own that starts downloading together with the first page. Until it arrives the button shows as usual, and a press opens the layer as soon as the code is there. The first script stays near 92 KB.
 
 While a menu of the menu bar is open, the editor area is `inert`. The reason was measured: in the first second or two after a file opens, the SDK's editor takes focus for its own input field when it becomes ready, about 100 ms after a submenu opens, and the submenu closes. An inert element cannot take focus; it is restored when the menu closes.
 
 ### Icons
 
-Interface icons are [Material Symbols](https://fonts.google.com/icons) (Outlined, weight 400, Apache-2.0), the family Google's editors use. A map in [scripts/icons.mjs](../../scripts/icons.mjs) says which symbol draws each icon name the code uses; `node scripts/icons.mjs` reads the paths from `@material-symbols/svg-400` and writes [src/platform/ui/icons](../../src/platform/ui/icons), one module per icon, so a page carries only the icons it draws. [symbol.tsx](../../src/platform/ui/symbol.tsx) wraps a path as a component that takes the properties the earlier lucide icons took.
+Interface icons are [Material Symbols](https://fonts.google.com/icons) (Outlined, weight 400, Apache-2.0), the family Google's editors use. A map in [scripts/icons.mjs](../../scripts/icons.mjs) says which symbol draws each icon name the code uses; `node scripts/icons.mjs` reads the paths from `@material-symbols/svg-400` and writes [platform/client-core/src/ui/icons](../../platform/client-core/src/ui/icons), one module per icon, so a page carries only the icons it draws. [symbol.tsx](../../platform/client-core/src/ui/symbol.tsx) wraps a path as a component that takes the properties the earlier lucide icons took.
 
-The glyphs inside the seven product icons are not Material Symbols. They are this application's own marks: five are lucide line drawings, and Smart Docs and Whiteboard are drawn for it on lucide's grid ([glyphs.ts](../../src/apps/office/glyphs.ts)). Which symbol stands for which Google button was chosen by name; the icons were not compared with Google's pixel by pixel.
+The glyphs inside the seven product icons are not Material Symbols. They are this application's own marks: five are lucide line drawings, and Smart Docs and Whiteboard are drawn for it on lucide's grid ([glyphs.ts](../../modules/office/client/glyphs.ts)). Which symbol stands for which Google button was chosen by name; the icons were not compared with Google's pixel by pixel.
 
 ### Format at the cursor
 
-All three toolbars show the format of the selection. Docs' Facade has no reader for the format at the cursor, so [doc.ts](../../src/apps/office/doc.ts) asks the SDK's selection service and reads the style of the text the selection covers with `getStyleInTextRange`; the paragraph style is the named style of the paragraph the cursor is in. A heading shows the size its text was given. The bold that comes with a heading style does not count as bold being pressed, as in Google.
+All three toolbars show the format of the selection. Docs' Facade has no reader for the format at the cursor, so [doc.ts](../../modules/office/client/doc.ts) asks the SDK's selection service and reads the style of the text the selection covers with `getStyleInTextRange`; the paragraph style is the named style of the paragraph the cursor is in. A heading shows the size its text was given. The bold that comes with a heading style does not count as bold being pressed, as in Google.
 
 Still different from Google:
 

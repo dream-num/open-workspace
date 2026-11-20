@@ -4,7 +4,7 @@ How an AI assistant or any other MCP client uses the workspace today. The target
 
 ## The endpoint
 
-`POST /workspace-api/mcp`, served by [server/core/mcp.ts](../../server/core/mcp.ts) with the official `@modelcontextprotocol/sdk`.
+`POST /workspace-api/mcp`, served by [protocols/mcp/src/mcp.ts](../../protocols/mcp/src/mcp.ts) with the official `@modelcontextprotocol/sdk`.
 
 - Streamable HTTP without sessions: each POST carries one request and is answered with JSON. It works the same behind a proxy or with several servers.
 - It accepts only requests addressed to this machine (it checks `Host`), so a page elsewhere cannot reach it through the browser.
@@ -15,7 +15,7 @@ In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`.
 
 ## The tools
 
-Modules declare tools where they declare routes ([server/core/module.ts](../../server/core/module.ts), `Tool`), and the endpoint collects them. Ids come from `files_list`; the other tools take them.
+Modules declare tools where they declare routes ([platform/server-core/src/module.ts](../../platform/server-core/src/module.ts), `Tool`), and the endpoint collects them. Ids come from `files_list`; the other tools take them.
 
 | Tool | From | Does |
 | --- | --- | --- |
@@ -34,11 +34,11 @@ Modules declare tools where they declare routes ([server/core/module.ts](../../s
 | `doc_read` | office | Reads a document's text, a paragraph per line, headings marked with `#` |
 | `doc_write` | office | Adds paragraphs at the end, or replaces everything (Markdown for a smart doc) |
 
-Tools that change something need the `write` scope. The tools that organize files go by the catalog's rules in [shared/files.ts](../../shared/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Deleting for good is not a tool; that stays with people.
+Tools that change something need the `write` scope. The tools that organize files go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Deleting for good is not a tool; that stays with people.
 
 ## How documents are changed
 
-The office module ([server/modules/office](../../server/modules/office/index.ts)) makes a change in a Univer that runs without a page ([headless.ts](../../server/modules/office/headless.ts)). It is the SDK's standard composition for Node, with the models and the Facade the editors use and the same formula engine, so the page opens the result as it is. Markdown becomes native headings, lists and tables through the SDK's own compiler. The module reaches the files through the `Documents` port in [server/core/documents.ts](../../server/core/documents.ts) and knows neither the database nor the files module.
+The office module ([modules/office/server/tools](../../modules/office/server/tools/index.ts)) makes a change in a Univer that runs without a page ([headless.ts](../../modules/office/server/tools/headless.ts)). It is the SDK's standard composition for Node, with the models and the Facade the editors use and the same formula engine, so the page opens the result as it is. Markdown becomes native headings, lists and tables through the SDK's own compiler. The module reaches the files through the `Documents` port in [platform/server-core/src/documents.ts](../../platform/server-core/src/documents.ts) and knows neither the database nor the files module.
 
 Tools take named inputs: rows, a range, Markdown. The server does not run code a client sends; [decision 0002](../decisions/0002-document-tools.md) says why.
 

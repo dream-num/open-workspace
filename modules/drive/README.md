@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DRV-01 to DRV-09, AUTH-05 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
 | Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |
-| Today | `server/modules/files/`, `shared/files.ts`, `src/apps/drive/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work for one person per account. |
+| Today | `modules/drive/server/`, `platform/core/src/files.ts`, `modules/drive/client/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work for one person per account. |
 
 ## Owns
 

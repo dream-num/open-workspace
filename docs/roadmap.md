@@ -18,19 +18,19 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 
 ## What several agents can take today
 
-The parts of the repository are documents so far. The code is still one package in `src/`, `server/` and `shared/`, so two packages that each add a module meet in the same few files, the ones [AGENTS.md](../AGENTS.md#several-agents-at-once) lists as shared. Dividing the work safely needs the following first. Each is done by one hand, because it moves or defines what everybody else builds on.
+The code lives in the parts of the repository since the first step of W1, and it is still one package: a part is a folder with rules that `pnpm check` holds, not yet a package with an interface of its own. Two packages of work that each add a module still meet in the same few files, the ones [AGENTS.md](../AGENTS.md#several-agents-at-once) lists as shared. Dividing the work safely needs the following first. Each is done by one hand, because it moves or defines what everybody else builds on.
 
 | First | Why the others wait for it |
 | --- | --- |
 | The first green run of CI on the shared repository | The workflow exists and has never run on this branch |
-| W1 | Until the folders are packages, a part is a document and not a place a change can be kept inside. The end-to-end tests are divided by part already, so that a package adds to one file or brings its own |
-| W2 and W3 | Until capabilities register themselves and modules have manifests, adding a module means editing `server/main.ts`, `shared/api.ts` and `src/apps/index.ts`. After them, one module done end to end is the pattern the others copy |
+| The rest of W1 | The parts become packages with their own `package.json` and exports, and a check of the dependencies between packages takes the place of the check between folders |
+| W2 and W3 | Until capabilities register themselves and modules have manifests, adding a module means editing `apps/api/src/main.ts`, `platform/core/src/api.ts` and `apps/web/src/apps/index.ts`. After them, one module done end to end is the pattern the others copy |
 
 What does not wait, because it stays inside one place:
 
 | Package | Touches |
 | --- | --- |
-| D1.2 to D1.4 | The database layer, and `server/main.ts` where the database is chosen |
+| D1.2 to D1.4 | The database layer, and `apps/api/src/main.ts` where the database is chosen |
 | M1.0, the verification for Chat | Nothing in the repository: it is a report |
 | U1 | Stylesheets and one theme file |
 | T1 | The office module's tools |
@@ -42,10 +42,10 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
-| W1 | Workspace packages: turn folders into packages, move the boundary rules to package exports and a dependency graph check | whole repository | | AT-30 | in progress: branch `feat/six-products`, since 2026-11-20 |
+| W1 | Workspace packages, in two steps. Done: the code moved out of `src/`, `server/` and `shared/` into the parts, with the boundary rules following it. Open: turn the folders into packages, move the boundary rules to package exports and a dependency graph check | whole repository | | AT-30 | in progress: branch `feat/six-products`, since 2026-11-20 |
 | W2 | Core contracts and the execution pipeline: `ResourceRef`, `ExecutionContext`, errors, capability definitions, registry; existing routes and tools become capabilities | core, server-core, protocol adapters | W1 | AT-27, AT-37 | planned |
 | W3 | Module manifests and DI: tokens, scopes, start-up checks, lifecycle; a host that starts without Office and Drive | server-core | W2 | AT-25, AT-31, AT-32 | planned |
-| D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `server/db/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | in progress: branch `feat/six-products`, since 2026-11-20 |
+| D1 | PostgreSQL as the second database ([decision 0004](decisions/0004-postgresql.md)): asynchronous repositories, `platform/database/src/postgres`, the SDK's PostgreSQL adapters, contract tests on both databases, a command that moves an installation, the installation guide | database layer, every repository | | The contract tests on both databases; the end-to-end suite once on PostgreSQL | in progress: branch `feat/six-products`, since 2026-11-20 |
 | W4 | Workspaces and members: workspace id everywhere, organizations, memberships, invitations, guests | identity, organization | W3, D1 | AT-01, AT-03, AT-04, AT-23 | planned |
 | W5 | Authorization and sharing, in the three steps of [design/permissions.md](design/permissions.md): the service with roles, grants, inheritance, capabilities and batch checks; the Share dialog, guests and the permission settings of a file or folder, with the creator as its manager; the editors following them | authorization, drive, office | W4 | AT-05, AT-06, AT-07, AT-19 | planned |
 | W6 | Configuration, environment and Admin: definitions, loader, store, secrets, Admin API and generated forms, first-start command | server-core, admin | W3 | AT-39 to AT-46, AT-48, AT-49 | planned |

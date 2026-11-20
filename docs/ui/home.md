@@ -1,6 +1,6 @@
 # Product home pages, compared with Google's
 
-The home pages of the seven products (`#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf`) are one component, [ProductHome](../../src/platform/home/ProductHome.tsx), laid out like the home pages of Google Docs, Sheets and Slides. Sizes and colors were read from the computed styles of the live pages on 2026-11-19 and are in [home.css](../../src/platform/home/home.css). Base, Board and PDF have no home page at Google and use the same layout.
+The home pages of the seven products (`#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf`) are one component, [ProductHome](../../platform/client-core/src/home/ProductHome.tsx), laid out like the home pages of Google Docs, Sheets and Slides. Sizes and colors were read from the computed styles of the live pages on 2026-11-19 and are in [home.css](../../platform/client-core/src/home/home.css). Base, Board and PDF have no home page at Google and use the same layout.
 
 ## Layout
 
@@ -41,7 +41,7 @@ The list layout and the dialogs were not measured; they use the type sizes, colo
 
 Google draws a spreadsheet's thumbnail as the top of a printed page: the page is 8.5 inches wide with margins of 0.7 inch left and right and 0.75 inch at the top, so the content on a card has white around it (17px left and right and 18px above on a card 204px wide) and is cut off at the bottom. The cards for Sheets and Base files leave the same margins, in Drive too. A Docs thumbnail is the whole page with its own margins; a Slides thumbnail fills the card.
 
-Thumbnails of templates and files are drawn by [Thumbnail](../../src/apps/office/Thumbnail.tsx) from the template's definition or from the text preview an editor saved, without loading an editor. Docs is drawn as a page, Sheets as a grid showing the results of the template's formulas, Slides as the first slide. The colors of templates are in `templateStyles` in [templates.ts](../../src/apps/office/templates.ts), and the editors make the real content from the same colors, so a thumbnail matches the opened file. Base, Board and PDF have no content preview and show the product icon.
+Thumbnails of templates and files are drawn by [Thumbnail](../../modules/office/client/Thumbnail.tsx) from the template's definition or from the text preview an editor saved, without loading an editor. Docs is drawn as a page, Sheets as a grid showing the results of the template's formulas, Slides as the first slide. The colors of templates are in `templateStyles` in [templates.ts](../../modules/office/client/templates.ts), and the editors make the real content from the same colors, so a thumbnail matches the opened file. Base, Board and PDF have no content preview and show the product icon.
 
 Where the workspace server can draw covers, a file that has been saved shows its real first page, and the sketch is used only until the cover arrives. See [covers.md](covers.md).
 

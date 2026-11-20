@@ -12,5 +12,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["server", "shared"]
+  "include": ["platform/core", "platform/server-core", "platform/database", "modules/*/server", "protocols", "apps/api"]
 }

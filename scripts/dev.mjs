@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 
 const node = (args, stdio = "inherit") => spawn(process.execPath, args, { stdio });
 // The fourth channel is how the server says that it listens.
-const server = node(["--env-file-if-exists=.env.local", "--experimental-strip-types", "server/main.ts"], ["inherit", "inherit", "inherit", "ipc"]);
+const server = node(["--env-file-if-exists=.env.local", "--experimental-strip-types", "apps/api/src/main.ts"], ["inherit", "inherit", "inherit", "ipc"]);
 let web;
 
 let closing = false;

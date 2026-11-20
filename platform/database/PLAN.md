@@ -8,7 +8,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 2. Follow through the files module, the identity module, the office module and the tools
 3. No behavior changes: SQLite only, still
 
-Proves: The 21 end-to-end tests, and `server/db/sqlite/database.test.ts` for the turns and the transactions (`pnpm test:unit`).
+Proves: The 21 end-to-end tests, and `platform/database/src/sqlite/database.test.ts` for the turns and the transactions (`pnpm test:unit`).
 
 Can run beside: W1.
 

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
-| Today | `src/platform/`. |
+| Today | `platform/client-core/src/`. |
 
 ## Owns
 

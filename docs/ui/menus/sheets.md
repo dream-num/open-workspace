@@ -1,6 +1,6 @@
 # Sheets menus
 
-Compared with Google Sheets, whose menu structure was read from the live product on 2026-11-19. The verdicts follow [the menu rule](../README.md#the-menu-rule). The menus are defined in [sheet.menus.ts](../../../src/apps/office/sheet.menus.ts) and the plugins put together in [sheet.plugins.ts](../../../src/apps/office/sheet.plugins.ts).
+Compared with Google Sheets, whose menu structure was read from the live product on 2026-11-19. The verdicts follow [the menu rule](../README.md#the-menu-rule). The menus are defined in [sheet.menus.ts](../../../modules/office/client/sheet.menus.ts) and the plugins put together in [sheet.plugins.ts](../../../modules/office/client/sheet.plugins.ts).
 
 - **How it was verified.** On 2026-11-19 each entry was run in a headless Chrome against the development server and the result read back from the editing model. The "Verified" column says what was read back. For an entry that opens a panel or a dialog, a screenshot was checked.
 - Entries marked ⚠ are not verified yet.

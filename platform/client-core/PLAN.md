@@ -4,7 +4,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## W1: Become a package
 
-1. Move `src/platform` into the package with an `exports` map; apps import from the package name
+1. Move `platform/client-core/src` into the package with an `exports` map; apps import from the package name
 2. The size check keeps working on the first script
 
 Proves: The 21 end-to-end tests and the size budget.

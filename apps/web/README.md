@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-01, MOD-02 |
 | Read first | [The default client](../../docs/ui/README.md) |
 | Depends on | Client packages |
-| Today | `src/main.tsx`, `src/apps/index.ts`, `index.html`. |
+| Today | `apps/web/src/main.tsx`, `apps/web/src/apps/index.ts`, `index.html`. |
 
 ## Owns
 

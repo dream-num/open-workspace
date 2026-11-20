@@ -8,9 +8,9 @@ Every editor has to be usable by an AI assistant through MCP, including changing
 
 ## Decision
 
-1. **Changes are made on the server by a Univer without a page.** It is the SDK's standard composition, `@univer-cli/headless-univer`: the models and the Facade for sheets, documents, presentations, bases, boards and PDFs, with the Rust formula engine. These are the same models and the same Facade the editors use, so formulas are worked out and the page opens the saved snapshot as it is. The implementation is [server/modules/office](../../server/modules/office/index.ts).
+1. **Changes are made on the server by a Univer without a page.** It is the SDK's standard composition, `@univer-cli/headless-univer`: the models and the Facade for sheets, documents, presentations, bases, boards and PDFs, with the Rust formula engine. These are the same models and the same Facade the editors use, so formulas are worked out and the page opens the saved snapshot as it is. The implementation is [server/modules/office](../../modules/office/server/tools/index.ts).
 2. **A tool's input is named data, not code.** `sheet_write` takes rows and cells. `document_create` takes Markdown for a smart doc, which the SDK's `@univer-cli/doc-markdown-facade` compiles into native headings, lists and tables. The server does not run JavaScript a client sends.
-3. **A save carries its revision.** Content is handed out with its revision, and a save says which revision it was made from. If the file was saved elsewhere in between, the save is refused (409) and nobody's change is overwritten silently. The rule is `planSave` in [shared/files.ts](../../shared/files.ts). An editor that is refused asks the person to reload; a tool that is refused makes its change again on what the editor saved, up to three times.
+3. **A save carries its revision.** Content is handed out with its revision, and a save says which revision it was made from. If the file was saved elsewhere in between, the save is refused (409) and nobody's change is overwritten silently. The rule is `planSave` in [shared/files.ts](../../platform/core/src/files.ts). An editor that is refused asks the person to reload; a tool that is refused makes its change again on what the editor saved, up to three times.
 
 ## Why not run the code
 

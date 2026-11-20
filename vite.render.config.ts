@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 
-// Builds the render page the workspace server uses for file covers (see server/covers.ts).
+// Builds the render page the workspace server uses for file covers (see modules/office/server/covers).
 export default defineConfig({
   root: "render-page",
   base: "./",

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ARC-01, MOD-06 |
 | Read first | [Architecture, section 3](../../docs/architecture.md#3-system-overview) |
 | Depends on | Server packages |
-| Today | `server/main.ts`, which also does what the other processes will do. |
+| Today | `apps/api/src/main.ts`, which also does what the other processes will do. |
 
 ## Owns
 

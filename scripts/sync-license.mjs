@@ -2,8 +2,8 @@
 // Refreshes the Univer runtime development license that comes with this repository. It is the one the
 // public dream-num/univer-workspace repository ships, and dream-num allows this project to carry it too
 // (docs/decisions/0007-development-license.md). It comes as two generated files, which are committed:
-//   shared/license.ts        the browser runtime license, for the editors and the server's own Univer
-//   server/core/license.ts   the pair the server-side SDKs verify, which lifts the export quota
+//   platform/core/src/license.ts        the browser runtime license, for the editors and the server's own Univer
+//   platform/server-core/src/license.ts   the pair the server-side SDKs verify, which lifts the export quota
 // The license is valid for localhost and 127.0.0.1 and rotates every 90 days. After a rotation, run this
 // and commit the two files. Any other address needs licenses of its own, set in .env.local (README.md).
 //
@@ -106,8 +106,8 @@ const serverSource = option("--server-from") ?? `${RAW}/${SERVER_LICENSE_PATH}`;
 // Both are read before either is written, so the two files are always from the same rotation.
 const web = parse(await read(webSource, LICENSE_PATH), webSource, false);
 const server = parse(await read(serverSource, SERVER_LICENSE_PATH), serverSource, true);
-await writeFile(here("shared/license.ts"), module("The Univer runtime development license for the editors in a browser.", { ...web, key: undefined }));
-await writeFile(here("server/core/license.ts"), module("The Univer development license pair that the server-side Collaboration and Exchange SDKs verify.", server));
+await writeFile(here("platform/core/src/license.ts"), module("The Univer runtime development license for the editors in a browser.", { ...web, key: undefined }));
+await writeFile(here("platform/server-core/src/license.ts"), module("The Univer development license pair that the server-side Collaboration and Exchange SDKs verify.", server));
 
 // This script used to write the license into .env.local. Left there, those lines would go on overriding
 // the license in the repository after it has rotated, so they are taken out. Everything else stays.
@@ -124,6 +124,6 @@ try {
   if (error.code !== "ENOENT") throw error;
 }
 
-console.log("Wrote the Univer development license to shared/license.ts and server/core/license.ts" +
+console.log("Wrote the Univer development license to platform/core/src/license.ts and platform/server-core/src/license.ts" +
   ` (${[web.expires && `expires ${web.expires}`, web.domains && `domains ${web.domains}`].filter(Boolean).join(", ") || "no dates given"}).` +
   ` Commit both files.${moved}`);

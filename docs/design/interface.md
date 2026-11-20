@@ -151,11 +151,11 @@ A brand is applied while the page runs, as custom properties over the pack's tok
 
 There is one interface, Google's, and it is not yet a pack.
 
-- Colors: 19 custom properties named `--g-…` in `src/platform/styles.css`, and 169 color values written out in the four stylesheets (`styles.css`, `ui/ui.css`, `home/home.css`, `apps/drive/drive.css`). There is no dark mode.
-- The Univer theme is a second palette written by hand in `src/apps/office/theme.ts`.
+- Colors: 19 custom properties named `--g-…` in `platform/client-core/src/styles.css`, and 169 color values written out in the four stylesheets (`styles.css`, `ui/ui.css`, `home/home.css`, `apps/drive/drive.css`). There is no dark mode.
+- The Univer theme is a second palette written by hand in `modules/office/client/theme.ts`.
 - Components: Base UI for behavior and the project's own stylesheet for the look, which is the split this design keeps.
-- Arrangement: menus and toolbars are data (`src/platform/ui/menu.ts`), declared and arranged in one file per editor (`src/apps/office/*.menus.ts`).
-- Frames: the shell, the editor shell and the home page are components in `src/platform`, with Google's layout written into them.
+- Arrangement: menus and toolbars are data (`platform/client-core/src/ui/menu.ts`), declared and arranged in one file per editor (`modules/office/client/*.menus.ts`).
+- Frames: the shell, the editor shell and the home page are components in `platform/client-core/src`, with Google's layout written into them.
 - Brand: the name and the marks are in the code. There is no configuration for them.
 
 ## 11. Order of work

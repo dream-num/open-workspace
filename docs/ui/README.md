@@ -110,14 +110,14 @@ The application has its own interface layer with the job `@univerjs/ui` has, and
 | Part | Job |
 | --- | --- |
 | Editor shell | Title bar, menu bar, toolbar, content and status, for all seven products |
-| Menu definitions | One per product, as data in Google's structure: place, name, command id, shortcut, verdict ([menu.ts](../../src/platform/ui/menu.ts)). An entry can change its label with the state (`labelFor`) or disable itself with a reason (`blocked`) |
+| Menu definitions | One per product, as data in Google's structure: place, name, command id, shortcut, verdict ([menu.ts](../../platform/client-core/src/ui/menu.ts)). An entry can change its label with the state (`labelFor`) or disable itself with a reason (`blocked`) |
 | Command and state bridge | Checks with `hasCommand` that a command is registered; shows the selection's format from the SDK's state streams, or from the Facade where there is none |
 | Menus and toolbar | Submenus, separators, checks, shortcut hints, reasons on disabled entries; fully usable from the keyboard |
 | Layers | The application's own actions (rename, move, import, export) use its own dialogs |
 | Shortcuts | Only the shell's own. Editing shortcuts are the SDK's |
 | Language | English and Chinese for the application's texts, switching the SDK's language with them. The browser's language is the default; the choice is remembered. The SDK's Chinese loads with an editor |
 
-Styles are plain CSS with an `ow-` prefix and CSS variables ([ui.css](../../src/platform/ui/ui.css)). Univer's classes start with `univer-` and its variables with `--univer-tw-`, so the two do not collide. Colors are Google Workspace's, read from Google Drive and Google Sheets on 2026-11-19 and defined once as `--g-*` variables at the top of [styles.css](../../src/platform/styles.css). The fonts are Google Sans and Roboto where installed.
+Styles are plain CSS with an `ow-` prefix and CSS variables ([ui.css](../../platform/client-core/src/ui/ui.css)). Univer's classes start with `univer-` and its variables with `--univer-tw-`, so the two do not collide. Colors are Google Workspace's, read from Google Drive and Google Sheets on 2026-11-19 and defined once as `--g-*` variables at the top of [styles.css](../../platform/client-core/src/styles.css). The fonts are Google Sans and Roboto where installed.
 
 Toolbar behavior: a click on a format button keeps the canvas selection; focus is visible when the keyboard enters the toolbar, and editing continues afterwards. Buttons are pressed, not pressed or disabled, from the actual editing context; Sheets shows the active cell and does not scan the selection.
 

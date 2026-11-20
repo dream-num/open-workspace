@@ -1,66 +1,71 @@
-// Checks who imports whom. The workspace stays easy to extend only while these hold:
-//   - the platform (src/platform) knows no app, and shared/ knows neither side;
-//   - an app (src/apps/<name>) uses the platform and never another app;
-//   - only src/apps/index.ts and its neighbors name the installed apps;
-//   - a server module (server/modules/<name>) uses server/core and never another module;
-//   - a module holds no SQL: server/db answers the repository interface a module declares, so it may read
-//     the modules, and nothing but server/main.ts reads server/db;
-//   - only server/main.ts names the server's modules.
-// What two apps or two modules both need belongs one level down, in the platform or the core.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+// Checks who imports whom. The workspace stays easy to extend, and its parts stay separate pieces of work,
+// only while these hold:
+//   - the core (platform/core) knows neither the page nor the server;
+//   - the client core (platform/client-core) knows no module, and a module's client side
+//     (modules/<name>/client) uses the client core and never another module;
+//   - only the web app (apps/web) names the installed apps;
+//   - a module's server side (modules/<name>/server) uses the server core and never another module, and a
+//     protocol adapter (protocols/<name>) does the same;
+//   - a module holds no SQL: the database layer (platform/database) answers the repository interface a module
+//     declares, so it may read the modules, and nothing but the server's entry (apps/api) reads the database layer;
+//   - only the server's entry names the server's modules;
+//   - no client code imports server code, and no server code imports client code.
+// What two modules both need belongs one level down, in the client core or the server core.
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { posix } from "node:path";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-const isDirectory = (path) => existsSync(root + path) && statSync(root + path).isDirectory();
-
+/** The part a file belongs to, and which side of the product it is on. */
 function area(file) {
-  const [top, second, third, ...rest] = file.split("/");
-  if (top === "shared") return "shared";
-  if (top === "src") {
-    if (second === "platform") return "platform";
-    if (second === "apps") return third && isDirectory(`src/apps/${third}`) ? `app ${third}` : "the app list";
-    return "the page entry";
+  const [top, second, third] = file.split("/");
+  if (top === "platform") {
+    if (second === "core") return { name: "the core", side: "both" };
+    if (second === "client-core") return { name: "the client core", side: "client" };
+    if (second === "server-core") return { name: "the server core", side: "server" };
+    if (second === "database") return { name: "the database layer", side: "server" };
   }
-  if (top === "server") {
-    if (second === "core") return "the server core";
-    if (second === "db") return "the database layer";
-    if (second === "modules") return `module ${third.replace(/\.ts$/, "")}`;
-    return "the server entry";
-  }
+  if (top === "modules" && third === "client") return { name: `the client of module ${second}`, side: "client", module: second };
+  if (top === "modules" && third === "server") return { name: `the server of module ${second}`, side: "server", module: second };
+  if (top === "protocols") return { name: `the protocol adapter ${second}`, side: "server", adapter: true };
+  if (top === "apps" && second === "web") return { name: "the web app", side: "client", entry: true };
+  if (top === "apps") return { name: `the entry ${second}`, side: "server", entry: true };
+  return undefined;
 }
 
 function allowed(from, to) {
-  if (from === to) return true;
-  if (to === "shared") return from !== "shared";
-  if (from === "platform" || from === "shared" || from === "the server core") return false;
-  if (from.startsWith("app ")) return to === "platform";
-  if (from === "the app list") return to === "platform" || to.startsWith("app ");
-  if (from === "the page entry") return to === "platform" || to === "the app list";
-  if (from.startsWith("module ")) return to === "the server core";
-  if (from === "the database layer") return to === "the server core" || to.startsWith("module ");
-  if (from === "the server entry") return to === "the server core" || to === "the database layer" || to.startsWith("module ");
+  if (from.name === to.name) return true;
+  if (to.name === "the core") return true;
+  if (from.name === "the core") return false;
+  if (from.side !== to.side) return false;
+  // An entry puts together whatever it starts.
+  if (from.entry) return !to.entry;
+  if (from.name === "the client core" || from.name === "the server core") return false;
+  if (from.name === "the database layer") return to.name === "the server core" || Boolean(to.module);
+  if (from.module && from.side === "client") return to.name === "the client core";
+  if (from.module || from.adapter) return to.name === "the server core";
   return false;
 }
 
 function walk(directory, out = []) {
   for (const name of readdirSync(root + directory)) {
     const path = posix.join(directory, name);
-    if (statSync(root + path).isDirectory()) { if (name !== "icons") walk(path, out); }
+    if (statSync(root + path).isDirectory()) { if (name !== "icons" && name !== "node_modules") walk(path, out); }
     else if (/\.(ts|tsx)$/.test(name)) out.push(path);
   }
   return out;
 }
 
 const problems = [];
-for (const file of ["src", "server", "shared"].flatMap((directory) => walk(directory))) {
+for (const file of ["platform", "modules", "protocols", "apps"].flatMap((directory) => walk(directory))) {
+  const from = area(file);
+  if (!from) continue;
   const text = readFileSync(root + file, "utf8");
   for (const [, specifier] of text.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
     const target = posix.normalize(posix.join(posix.dirname(file), specifier));
-    const from = area(file);
     const to = area(target);
-    if (to && !allowed(from, to)) problems.push(`${file} (${from}) imports ${target} (${to})`);
+    if (to && !allowed(from, to)) problems.push(`${file} (${from.name}) imports ${target} (${to.name})`);
   }
 }
 if (problems.length) {

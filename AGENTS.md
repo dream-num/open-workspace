@@ -59,20 +59,21 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`engines`](engines/README.md) | What costs performance, in Rust | M2 |
 | [`interfaces`](interfaces/README.md) | Tokens, skin, arrangement and frames as packs that can be exchanged; `google` is the default | U1 to U4 |
 
-## Layout of today's code
+## Where the code is
 
 | Area | Folder | May import | Holds |
 | --- | --- | --- | --- |
-| Shared contracts | `shared/` | nothing | Routes and types between page and server, and the file catalog's rules. Types, constants and pure functions only |
-| Platform | `src/platform/` | `shared/` | File model, storage, routing, shell, editor shell, interface components |
-| App | `src/apps/<app>/` | the platform | A manifest plus the app's own pages and editors. Apps never import each other |
-| App list | `src/apps/index.ts` | apps, the platform | The one place that names every app |
-| Server core | `server/core/` | `shared/` | Settings, identity, the module contract, the MCP endpoint, ports between modules |
-| Server module | `server/modules/<module>` | the core | Its routes, tools and state. Modules never import each other |
-| Database layer | `server/db/` | the core, modules' repository interfaces | All SQL and the migrations |
-| Server entry | `server/main.ts` | everything on the server | The one place that names every module |
+| Core | `platform/core/src/` | nothing | Routes and types between page and server, and the file catalog's rules. Types, constants and pure functions only |
+| Client core | `platform/client-core/src/` | the core | File model, storage, routing, shell, editor shell, interface components |
+| A module's client side | `modules/<module>/client/` | the client core, the core | A manifest plus the app's own pages and editors. Modules never import each other |
+| Web app | `apps/web/src/` | every client side | `apps/index.ts` is the one place that names every installed app |
+| Server core | `platform/server-core/src/` | the core | Settings, identity, the module contract, ports between modules |
+| A module's server side | `modules/<module>/server/` | the server core, the core | Its routes, tools and state. Modules never import each other |
+| Protocol adapter | `protocols/<name>/src/` | the server core, the core | One protocol's way in: today the MCP endpoint |
+| Database layer | `platform/database/src/` | the server core, the core, modules' repository interfaces | All SQL and the migrations |
+| Server entry | `apps/api/src/main.ts` | everything on the server | The one place that names every module's server side |
 
-`scripts/boundaries.mjs` checks these directions. What two apps both need goes into the platform; what two modules both need goes into the core. Do not work around the check.
+The repository is still one package: these are folders, and `scripts/boundaries.mjs` checks the directions between them, and that no client code imports server code. What two modules both need goes into the client core or the server core. Do not work around the check.
 
 Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](docs/guides/accounts.md), [MCP](docs/guides/mcp.md). The default client's reference is in [docs/ui/](docs/ui/README.md).
 
@@ -82,7 +83,7 @@ Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](d
 | --- | --- | --- |
 | `pnpm dev` | Starts the workspace server and the page together | While developing |
 | `pnpm check` | Type-checks page and server, checks import directions and document links | After every change; it takes seconds |
-| `pnpm test:unit` | The server's own tests (`server/**/*.test.ts`), by Node's test runner, without a browser | After changing server code; it takes a second |
+| `pnpm test:unit` | The server's own tests (`*.test.ts` next to the code), by Node's test runner, without a browser | After changing server code; it takes a second |
 | `pnpm build` | Production build; ends by checking the size of the first script (budget 100 KB gzip) | After changing page code |
 | `pnpm test:e2e` | End-to-end tests on the production build with the installed Chrome. One file per part of the product in `tests/`, and what they share in `tests/support/workspace.ts` | Before handing over |
 | `pnpm verify` | The four above, in order | Before handing over; it must pass |
@@ -105,16 +106,16 @@ A piece of work is done when all of these hold:
 - **TypeScript only.** Page, server and scripts. Where native speed is needed, follow [decision 0001](docs/decisions/0001-stack.md); do not start a service in another language.
 - **Node runs the server code as it is** (`--experimental-strip-types`): no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`.
 - **The first script carries manifests only.** Heavy things (editors, the SDK, large libraries) load with `import()`. The size check stops what breaks this.
-- **Univer SDK.** All `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages are pinned to one exact version. Use the installed type declarations and [dream-num/skills](https://github.com/dream-num/skills) for the API; do not write it from memory. The SDK appears only in `src/apps/office` and in the server modules that need it.
+- **Univer SDK.** All `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages are pinned to one exact version. Use the installed type declarations and [dream-num/skills](https://github.com/dream-num/skills) for the API; do not write it from memory. The SDK appears only in `modules/office/client` and in the server modules that need it.
 - **Every way into the server asks who is calling.** Routes use `allow("read")` or `allow("write")`; tools declare a `scope`. Do not write a route around identity.
 - **A module serves the page and programs from one implementation.** The page calls routes, programs call tools, both run the same code under the same rules.
-- **A module owns its data.** It declares a repository interface; SQL lives in `server/db`. Another module reaches the data through a port in the core, never through the database.
+- **A module owns its data.** It declares a repository interface; SQL lives in `platform/database/src`. Another module reaches the data through a port in the core, never through the database.
 - **The server runs no code a client sends** ([decision 0002](docs/decisions/0002-document-tools.md)).
-- **Texts.** Interface texts are English keys; Chinese goes into `src/platform/i18n/zh-CN.ts`. Code comments are English and say why. Documents are English.
+- **Texts.** Interface texts are English keys; Chinese goes into `platform/client-core/src/i18n/zh-CN.ts`. Code comments are English and say why. Documents are English.
 - **Icons** are Material Symbols: add the name to the map in `scripts/icons.mjs` and run it. Do not redraw Google's trademarks.
 - **Dependencies** need a reason, given in the commit message. Use what the platform has before adding. Only released versions from the public registry: no private registry and no pre-release ([decision 0005](docs/decisions/0005-public-releases-only.md)). What costs performance is a Rust engine behind a TypeScript interface ([decision 0006](docs/decisions/0006-chat-and-meet-built-here.md)).
-- **Settings** are read in `server/core/config.ts` and nowhere else, and start with `WORKSPACE_`.
-- **Secrets.** Client secrets and a deployment's own license keys live in `.env.local` only: never committed, printed, logged or written into a document. One thing is committed by permission: the Univer development license in `shared/license.ts` and `server/core/license.ts` ([decision 0007](docs/decisions/0007-development-license.md)). `pnpm license:sync` writes those two files and nobody edits them by hand. Their content is still never printed, logged or written anywhere else.
+- **Settings** are read in `platform/server-core/src/config.ts` and nowhere else, and start with `WORKSPACE_`.
+- **Secrets.** Client secrets and a deployment's own license keys live in `.env.local` only: never committed, printed, logged or written into a document. One thing is committed by permission: the Univer development license in `platform/core/src/license.ts` and `platform/server-core/src/license.ts` ([decision 0007](docs/decisions/0007-development-license.md)). `pnpm license:sync` writes those two files and nobody edits them by hand. Their content is still never printed, logged or written anywhere else.
 
 ## Several agents at once
 
@@ -123,10 +124,10 @@ Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A packa
 - **Claim before you start.** Write `in progress`, the branch and the date into the package's row in [docs/roadmap.md](docs/roadmap.md), and commit that alone to the main line. A package that is claimed is not started by anyone else. A claim that sees no commit for a week is asked about and then released.
 - **One package, one branch, one working tree**, named `wp/<id>-<short-name>` and made with `git worktree add ../open-workspace-<id> -b wp/<id>-<short-name>`. Two agents never change the same working tree.
 - **Change only your package's parts.** A package names the parts it works in, and a part's README says what it owns. The boundary check keeps apps and modules independent, which is what lets packages run in parallel.
-- **Contracts first.** When page and server must meet, settle the routes and types in `shared/` first, commit and merge that alone, then build both sides. Contracts change by addition; changing an existing field puts page and server into one package.
+- **Contracts first.** When page and server must meet, settle the routes and types in `platform/core/src/` first, commit and merge that alone, then build both sides. Contracts change by addition; changing an existing field puts page and server into one package.
 - **To touch the platform or the core**, make that part a small commit of its own that says who needs it and why it cannot live in an app or a module. It affects everyone, so run the full `pnpm verify` before merging.
 - **Leave files another package is changing alone.** A problem found elsewhere goes into the handover or becomes a new package.
-- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, `src/apps/index.ts`, `server/main.ts`, `shared/api.ts`, the Chinese dictionary, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
+- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, `apps/web/src/apps/index.ts`, `apps/api/src/main.ts`, `platform/core/src/api.ts`, the Chinese dictionary, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
 - **Stay close to the main line.** Bring your branch up to date at least once a day and merge in small pieces. `pnpm verify` is the judge: nothing red is merged, and whoever breaks the main line repairs it before anything else.
 - **Keep the part's plan true.** When a step is merged, tick it in the part's README and correct its "Today" line, in the same merge.
 - **A question goes to a person, not into the code.** A choice the documents do not settle is written under "Open" in the design or asked of the owner. It is not decided silently in an implementation.
@@ -139,7 +140,7 @@ Package: <id and name, from docs/roadmap.md>
 Parts: <the only directories to change, from the map in AGENTS.md>
 Read first: AGENTS.md, the area's AGENTS.md, each part's README.md, <the designs that apply>
 Requirements: <ids from docs/requirements.zh-CN.md>
-Contracts: <what is settled in shared/, or "this package defines them">
+Contracts: <what is settled in platform/core/src/, or "this package defines them">
 Must pass: <acceptance scenarios from the roadmap>
 Do not: <what is excluded>
 Deliver: commits on wp/<id>-<short-name>, with a handover

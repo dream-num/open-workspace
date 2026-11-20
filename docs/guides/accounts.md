@@ -9,13 +9,13 @@ How identity works in the code today, and how to set it up. The target, with org
 | `local` (the default) | A workspace of one's own. There are no accounts; every request is the same local person and may do everything |
 | `oidc` | Accounts. People sign in with an OpenID Connect provider, and each has their own files |
 
-Every way into the server asks `identify` in [server/core/identity.ts](../../server/core/identity.ts): the HTTP routes, the Univer SDK's endpoints including WebSocket upgrades, and the MCP endpoint. It turns a request into a `Principal` ([shared/api.ts](../../shared/api.ts)): a user, whether it is a person or an agent, and scopes (`read`, `write`). Modules see only the principal and never how someone signed in.
+Every way into the server asks `identify` in [platform/server-core/src/identity.ts](../../platform/server-core/src/identity.ts): the HTTP routes, the Univer SDK's endpoints including WebSocket upgrades, and the MCP endpoint. It turns a request into a `Principal` ([platform/core/src/api.ts](../../platform/core/src/api.ts)): a user, whether it is a person or an agent, and scopes (`read`, `write`). Modules see only the principal and never how someone signed in.
 
 Any other value of `WORKSPACE_AUTH`, or settings that do not add up, stop the server at start with the reason. A server never runs open when it was meant to ask for a sign-in.
 
 ## Setting up accounts
 
-Accounts are the [identity module](../../server/modules/identity/index.ts). The protocol and the checks on the ID token are done by `openid-client`, which is certified for OpenID Connect. Put the settings into `.env.local`, which is not committed.
+Accounts are the [identity module](../../modules/identity/server/index.ts). The protocol and the checks on the ID token are done by `openid-client`, which is certified for OpenID Connect. Put the settings into `.env.local`, which is not committed.
 
 | Setting | Meaning |
 | --- | --- |
@@ -58,11 +58,11 @@ The rules the server holds to:
 - **Signing out** ends the workspace's own session. It does not sign the person out of the provider.
 - **MCP is closed with accounts.** A program has no way yet to say whom it acts for. A workspace of one's own is not affected.
 
-On the page, [workspace.tsx](../../src/platform/workspace.tsx) asks for the session before it lists any file. Someone unknown gets the sign-in page ([SignIn.tsx](../../src/platform/SignIn.tsx)) with one button per way the server reports, and returns to the address they asked for. Every header ends in the account picture and its menu ([AccountMenu.tsx](../../src/platform/AccountMenu.tsx)). When a session ends while the page is open, the next request is answered 401 and the page goes back to signing in.
+On the page, [workspace.tsx](../../platform/client-core/src/workspace.tsx) asks for the session before it lists any file. Someone unknown gets the sign-in page ([SignIn.tsx](../../platform/client-core/src/SignIn.tsx)) with one button per way the server reports, and returns to the address they asked for. Every header ends in the account picture and its menu ([AccountMenu.tsx](../../platform/client-core/src/AccountMenu.tsx)). When a session ends while the page is open, the next request is answered 401 and the page goes back to signing in.
 
 ## Other ways of signing in
 
-A way of signing in implements `SignInProvider` in [provider.ts](../../server/modules/identity/provider.ts): `begin` gives the address to send the browser to, `complete` checks what comes back and says who it is. Keeping the attempt, admitting the person and starting the session are the module's and are not written again.
+A way of signing in implements `SignInProvider` in [provider.ts](../../modules/identity/server/provider.ts): `begin` gives the address to send the browser to, `complete` checks what comes back and says who it is. Keeping the attempt, admitting the person and starting the session are the module's and are not written again.
 
 | Way | State | Note |
 | --- | --- | --- |

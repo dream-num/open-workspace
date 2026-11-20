@@ -12,7 +12,7 @@ univer-workspace carries that license in its own source, as generated files. dre
 
 ## Decision
 
-1. **The Univer runtime development license is part of the repository**, in two generated files. [shared/license.ts](../../shared/license.ts) holds the browser runtime license: the editors use it, and the server hands it to the page that draws covers and to the Univer it runs without a page. [server/core/license.ts](../../server/core/license.ts) holds the pair that the server-side Collaboration and Exchange SDKs verify.
+1. **The Univer runtime development license is part of the repository**, in two generated files. [shared/license.ts](../../platform/core/src/license.ts) holds the browser runtime license: the editors use it, and the server hands it to the page that draws covers and to the Univer it runs without a page. [server/core/license.ts](../../platform/server-core/src/license.ts) holds the pair that the server-side Collaboration and Exchange SDKs verify.
 2. **It is the license univer-workspace ships and no other.** Univer accepts it on `localhost` and `127.0.0.1`, and it rotates every 90 days. `pnpm license:sync` rewrites the two files from univer-workspace, and whoever runs it commits them. Nobody edits them by hand.
 3. **A deployment's own licenses replace it and stay out of the repository**: `VITE_UNIVER_LICENSE` when the page is built, and `UNIVER_LICENSE` with `UNIVER_LICENSE_KEY` for the server, set as a pair. They live in `.env.local`, as client secrets do.
 4. **Committed does not mean shown.** The content of the two files is not printed, logged, or written into a document, a commit message or a shared note. That part of the rule for secrets stays as it was.

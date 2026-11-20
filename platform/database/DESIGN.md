@@ -38,7 +38,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `WORKSPACE_DATABASE` chooses the kind at start, and `WORKSPACE_DATABASE_URL` names the PostgreSQL. The same choice selects the Univer Server SDK's adapters.
 - A module's migrations are one numbered list with the statement for each database side by side, so a step cannot exist in one and be forgotten in the other.
 - The contract tests of a repository run twice, once per database, from one file.
-- SQLite has one connection, and its work takes turns (`server/db/sqlite/database.ts`). A call is one turn. A transaction keeps its turn from `BEGIN` to `COMMIT`, whatever it waits for in between, and its work uses the repository `atomically` hands it. A repository of the same database used from outside that transaction would wait for it forever, so it is refused with an error instead, and so is the transaction's own repository once the transaction has ended. PostgreSQL gives a transaction a connection of its own from the pool, and the rule for callers is the same.
+- SQLite has one connection, and its work takes turns (`platform/database/src/sqlite/database.ts`). A call is one turn. A transaction keeps its turn from `BEGIN` to `COMMIT`, whatever it waits for in between, and its work uses the repository `atomically` hands it. A repository of the same database used from outside that transaction would wait for it forever, so it is refused with an error instead, and so is the transaction's own repository once the transaction has ended. PostgreSQL gives a transaction a connection of its own from the pool, and the rule for callers is the same.
 
 ## Open
 

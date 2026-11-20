@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["platform/core", "platform/client-core", "modules/*/client", "apps/web", "vite.config.ts"]
 }

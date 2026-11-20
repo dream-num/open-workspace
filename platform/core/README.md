@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02 |
 | Read first | [Architecture, section 5](../../docs/architecture.md#5-core-contracts) |
 | Depends on | Nothing |
-| Today | `shared/` holds routes, wire types and the file catalog's rules for files only. |
+| Today | `platform/core/src/` holds routes, wire types and the file catalog's rules for files only. |
 
 ## Owns
 

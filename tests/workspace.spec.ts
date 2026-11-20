@@ -600,7 +600,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(hello.result.capabilities.tools).toBeTruthy();
   const listed = await call("tools/list", {});
   expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status", "render_first_page", "files_list", "file_read",
-    "folder_create", "file_update", "file_trash", "file_restore", "file_copy"]);
+    "folder_create", "file_update", "file_trash", "file_restore", "file_copy",
+    "document_create", "sheet_read", "sheet_write", "sheet_reshape", "doc_read", "doc_write"]);
 
   const status = await call("tools/call", { name: "workspace_status", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
@@ -671,6 +672,112 @@ test("lets a program organize the files the way a person does in Drive", async (
   expect(await refusal("file_copy", { id: plans.id })).toContain("The file is unavailable.");
   expect(await refusal("file_trash", { id: "no-such-file" })).toContain("The file is unavailable.");
   expect(await refusal("folder_create", { name: "Lost", folder: "no-such-folder" })).toContain("The destination folder is unavailable.");
+});
+
+test("lets a program make documents and change what is in them, and the page shows it", async ({ page, request }) => {
+  const tool = async (name: string, input: object) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
+  })).json().then((answer) => answer.result);
+  const said = async (name: string, input: object) => {
+    const result = await tool(name, input);
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    return result.content[0].text as string;
+  };
+  const made = async (name: string, input: object) => JSON.parse(await said(name, input));
+  const refusal = async (name: string, input: object) => {
+    const result = await tool(name, input);
+    expect(result.isError).toBe(true);
+    return result.content[0].text as string;
+  };
+
+  // A spreadsheet that starts with rows. Formulas are worked out on the server, by the engine the editor uses.
+  const book = await made("document_create", {
+    kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"], ["Cards", 4, 3, "=B3*C3"], ["Sum", null, null, "=SUM(D2:D3)"]],
+  });
+  expect(book).toMatchObject({ kind: "sheet", name: "Budget", parentId: null, preview: expect.stringContaining("Pens\t1.5\t10\t15") });
+  expect(await made("sheet_read", { id: book.id })).toEqual({
+    sheets: [{ name: "Sheet1", rows: 4, columns: 4 }], sheet: "Sheet1", range: "A1:D4",
+    values: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, 15], ["Cards", 4, 3, 12], ["Sum", null, null, 27]],
+    formulas: { D2: "=B2*C2", D3: "=B3*C3", D4: "=SUM(D2:D3)" },
+  });
+  // One cell changes, and what depends on it follows.
+  expect((await made("sheet_write", { id: book.id, cell: "B2", rows: [[2]] })).values).toEqual([[2]]);
+  expect((await made("sheet_read", { id: book.id, range: "D2:D4" })).values).toEqual([[20], [12], [32]]);
+  // A sheet that is named and missing is added; true stays true, and null empties a cell.
+  expect(await made("sheet_write", { id: book.id, sheet: "Notes", rows: [["Checked", true], ["Gone", "x"]] }))
+    .toMatchObject({ sheets: [{ name: "Sheet1" }, { name: "Notes", rows: 2, columns: 2 }], range: "A1:B2", values: [["Checked", true], ["Gone", "x"]] });
+  expect((await made("sheet_write", { id: book.id, sheet: "Notes", cell: "A2", rows: [[null]] })).values).toEqual([[null]]);
+  // A column goes in, and the formulas that pointed past it point at the same cells as before.
+  await made("sheet_reshape", { id: book.id, change: "insert_columns", at: "B" });
+  expect(await made("sheet_read", { id: book.id })).toMatchObject({
+    range: "A1:E4", values: [["Item", null, "Cost", "Qty", "Total"], ["Pens", null, 2, 10, 20], ["Cards", null, 4, 3, 12], ["Sum", null, null, null, 32]],
+    formulas: { E2: "=C2*D2", E4: "=SUM(E2:E3)" },
+  });
+  expect(await made("sheet_reshape", { id: book.id, change: "rename_sheet", sheet: "Notes", name: "Remarks" })).toEqual({
+    sheets: [{ name: "Sheet1", rows: 4, columns: 5 }, { name: "Remarks", rows: 2, columns: 2 }],
+  });
+  // Rows past the sheet's end make it longer.
+  await made("sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
+  expect((await made("sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
+  expect(await refusal("sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  expect(await refusal("sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
+  expect(await refusal("sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
+  expect(await refusal("sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");
+
+  // A smart doc is written from Markdown and holds native headings, lists and tables.
+  const plan = await made("document_create", {
+    kind: "smartdoc", name: "Plan", text: "# Launch plan\n\nWe ship on **Friday**.\n\n- Draft\n- Review\n\n| Item | Owner |\n| --- | --- |\n| Docs | Ada |\n",
+  });
+  expect(plan.preview).toBe("Launch plan\nWe ship on Friday.\nDraft\nReview\nItem\nOwner");
+  expect(await said("doc_read", { id: plan.id })).toBe("# Launch plan\nWe ship on Friday.\nDraft\nReview\nItem\nOwner\nDocs\nAda");
+  const saved = await request.get(`${SERVER}/workspace-api/files/${plan.id}/content`).then((response) => response.json());
+  expect(saved.documentStyle.documentFlavor).toBe(2);
+  expect(saved.body.tables).toHaveLength(1);
+  expect(await said("doc_write", { id: plan.id, text: "## Risks\nNone yet." })).toMatch(/Ada\n## Risks\nNone yet\.$/);
+  expect(await said("doc_write", { id: plan.id, mode: "replace", text: "# Fresh start\n\nOne line." })).toBe("# Fresh start\nOne line.");
+  expect(await refusal("document_create", { kind: "smartdoc", name: "Bad", text: "<div>raw</div>" })).toContain("The Markdown cannot be made into a document. Line 1");
+
+  // A paged doc takes paragraphs, and one made empty takes its first words later.
+  const letter = await made("document_create", { kind: "doc", name: "Letter", text: "# Dear team\nThank you.\n## Next\nSee you Monday." });
+  expect(await said("doc_read", { id: letter.id })).toBe("# Dear team\nThank you.\n## Next\nSee you Monday.");
+  const blank = await made("document_create", { kind: "doc", name: "Blank" });
+  expect(blank.savedAt).toBeUndefined();
+  expect(await said("doc_read", { id: blank.id })).toBe("Blank is empty: nothing has been written in it yet.");
+  expect(await said("doc_write", { id: blank.id, text: "First words." })).toBe("First words.");
+  // The other editors' files can be made; a tool that works on another kind says which it works on.
+  expect(await made("document_create", { kind: "board", name: "Ideas" })).toMatchObject({ kind: "board", name: "Ideas" });
+  expect(await refusal("document_create", { kind: "slide", name: "Deck", rows: [[1]] })).toBe("Only a sheet starts with rows.");
+  expect(await refusal("doc_read", { id: book.id })).toBe("Budget is a sheet file. This tool works on doc and smartdoc files.");
+  expect(await refusal("sheet_read", { id: "no-such-file" })).toContain("There is no file with that id.");
+
+  // The page opens what the program made, with the program's values in it.
+  await page.goto(`/#/file/${book.id}`);
+  await expect(page.getByLabel("File name")).toHaveValue("Budget");
+  await expect(page.locator(".univer-host canvas").last()).toBeVisible();
+  const opened = await downloadSnapshot(page);
+  const first = opened.data.sheets[opened.data.sheetOrder[0]];
+  expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
+  expect(opened.data.sheetOrder).toHaveLength(2);
+
+  // While the file is open here, the program writes again. The editor does not have that change, so its
+  // next save would put the old content back: the server refuses it, and the page says why.
+  await made("sheet_write", { id: book.id, cell: "G1", rows: [["Written while it was open"]] });
+  const grid = page.locator(".univer-host canvas").last();
+  await grid.click({ position: { x: 76, y: 35 } });
+  await page.keyboard.type("Typed in the page");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("This file was changed somewhere else since it was opened here. Reload to see the changes. What was done here since then is not saved.");
+  expect((await made("sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Item"]]);
+  // Opened again, it has what the program wrote, and saves as before.
+  await page.reload();
+  await expect(page.getByLabel("File name")).toHaveValue("Budget");
+  const again = await downloadSnapshot(page);
+  expect(again.data.sheets[again.data.sheetOrder[0]].cellData[0][6].v).toBe("Written while it was open");
+  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.keyboard.type("Typed after reloading");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toContainText("Saved to Drive");
+  expect((await made("sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Typed after reloading"]]);
 });
 
 test("keeps the catalog and the content on the server, by the catalog's rules", async ({ request }) => {

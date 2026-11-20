@@ -13,7 +13,7 @@
 | P1 | 页面存储改为可换的端口：本地实现和服务端实现，现有浏览器数据的一次导入 | `src/platform/storage*` | S2 的契约 | 完成 |
 | S3 | 账号：用户与会话的存储，OIDC 登录，`identify` 读会话 | `server/core/identity*`、`server/modules/identity` | S2 | 完成。只有 OIDC；成员管理和从提供方同时退出没做 |
 | P2 | 登录页、头像和账号菜单 | `src/platform` | S3 的契约 | 完成。头像和面板取自 google.com 的实测值；登录页的版式没有实测 |
-| S4 | 文件工具：列出、读取、创建、导出，在无界面的 Univer 里修改文档内容 | `server/modules/files`、`server/modules/office` | S2 | 进行中：列出、读取和整理（新建文件夹、改名、移动、星标、回收站、复制）有了；新建文档、导出和修改内容没有 |
+| S4 | 文件工具：列出、读取、创建、导出，在无界面的 Univer 里修改文档内容 | `server/modules/files`、`server/modules/office` | S2 | 进行中：列出、读取、整理、新建文档，以及表格和文档内容的读写有了（[决定 0002](decisions/0002-document-tools.md)）；幻灯片、智能表格、白板的内容和导出没有 |
 | S5 | 给程序的授权：OAuth 2.1 授权服务器、个人访问令牌，MCP 端点对外 | `server/modules/identity` | S3 | 待做 |
 | S6 | 按文件和空间的权限，Share 对话框 | `server/modules/permissions`、`src/platform` | S3 | 待做 |
 

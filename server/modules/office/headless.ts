@@ -1,0 +1,53 @@
+import type { HeadlessUniverFactory } from "@univer-cli/headless-univer";
+import type { UniverInstanceType } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
+
+/*
+ * Univer without a page: the same models and the same Facade the editors use, running in this process. It
+ * is how a program's request ("put these rows in that sheet") becomes a change to a saved file. The
+ * composition is the SDK's standard one for Node, @univer-cli/headless-univer, which registers every kind of
+ * document and computes formulas with the Rust engine.
+ *
+ * The packages are large, so they load with the first request that needs them. Each piece of work gets a
+ * Univer of its own and lets go of it when done, and the pieces run one after another: a tool call is short,
+ * and two of them never read and write the same file at once.
+ */
+
+interface Runtime { create: HeadlessUniverFactory; facade(univer: Awaited<ReturnType<HeadlessUniverFactory>>): FUniver }
+
+let loading: Promise<Runtime> | undefined;
+const runtime = (license: string) => loading ??= import("@univer-cli/headless-univer")
+  .then(({ createStandardHeadlessUniverFactory, createStandardHeadlessUniverFacade }): Runtime =>
+    ({ create: createStandardHeadlessUniverFactory({ license }), facade: createStandardHeadlessUniverFacade }))
+  .catch((error: unknown) => {
+    loading = undefined;
+    // A server whose packages predate these tools still starts; it says what is missing when one is called.
+    if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") throw new Error("The packages for working on documents are not installed. Run `pnpm install` and start the server again.");
+    throw error;
+  });
+
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Runs `work` with a Facade of its own, after the work asked for before it. */
+export function withUniver<T>(license: string, unit: { id: string; type: UniverInstanceType }, work: (api: FUniver) => T | Promise<T>): Promise<T> {
+  const run = async () => {
+    const { create, facade } = await runtime(license);
+    const univer = await create({ unitId: unit.id, unitType: unit.type });
+    try { return await work(facade(univer)); } finally { univer.dispose(); }
+  };
+  const result = queue.then(run, run);
+  queue = result.catch(() => undefined);
+  return result;
+}
+
+/**
+ * A plugin stores what it knows of a document as a named resource in the snapshot, and saving collects the
+ * resources of the plugins that are registered. One the page has and this composition does not would be
+ * dropped by a save here; it is carried over as it was instead.
+ */
+export function keepResources<S extends object>(saved: S, before: unknown): S {
+  type Resource = { name: string };
+  const now = (saved as { resources?: Resource[] }).resources ?? [];
+  const lost = ((before as { resources?: Resource[] } | undefined)?.resources ?? []).filter((old) => !now.some((kept) => kept.name === old.name));
+  return lost.length ? { ...saved, resources: [...now, ...lost] } : saved;
+}

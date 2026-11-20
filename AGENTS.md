@@ -20,7 +20,7 @@
 
 依赖方向由 `scripts/boundaries.mjs` 检查。两个应用都要用的东西放进平台，两个模块都要用的放进核心，不要绕过检查。
 
-详细说明：[结构](docs/architecture.md)、[怎么加应用和模块](docs/extending.md)、[账号与 MCP](docs/identity-and-mcp.md)、[技术栈决定](docs/decisions/0001-stack.md)、[工作包](docs/roadmap.md)。界面对照表在 [drive.md](docs/drive.md)、[home.md](docs/home.md)、[editor.md](docs/editor.md)，菜单对照在 `docs/menus/`。
+详细说明：[结构](docs/architecture.md)、[怎么加应用和模块](docs/extending.md)、[账号与 MCP](docs/identity-and-mcp.md)、[技术栈决定](docs/decisions/0001-stack.md)、[文档工具的决定](docs/decisions/0002-document-tools.md)、[工作包](docs/roadmap.md)。界面对照表在 [drive.md](docs/drive.md)、[home.md](docs/home.md)、[editor.md](docs/editor.md)，菜单对照在 `docs/menus/`。
 
 ## 命令
 

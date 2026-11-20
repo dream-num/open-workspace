@@ -139,6 +139,8 @@ export const meet: ServerModule = {
 };
 ```
 
+模块之间不互相引用。一个模块要用到工作区里的文件时（读快照、保存、新建），向 [server/main.ts](../server/main.ts) 要 [server/core/documents.ts](../server/core/documents.ts) 里的 `Documents` 接口，`office` 模块就是这样做的：`office(documentsOf(fileStore))`。
+
 然后在 [server/main.ts](../server/main.ts) 的 `modules` 里加上它，在 [shared/api.ts](../shared/api.ts) 的 `ModuleStatus` 和 `routes` 里写上它的状态和路由。页面这边用 `serverStatus()` 判断模块在不在：服务端没开或者没装这个模块时，应用照常显示，只把依赖它的入口置灰并说明原因。
 
 服务端代码由 Node 直接运行 TypeScript（`--experimental-strip-types`），所以只能用可以直接擦除的语法：不用 `enum`、参数属性和命名空间，类型导入写 `import type`，相对路径带 `.ts` 后缀。`tsconfig.server.json` 会检查这些。

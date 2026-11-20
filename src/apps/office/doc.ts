@@ -79,7 +79,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         }),
         exports: { docx: () => univerAPI.exportDocBySnapshotAsync(document.save()) },
       },
-      preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").split("\n")
+      // The marks around tables and blocks are control characters; a file list shows the words only.
+      preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").split("\n")
         .map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n"),
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
       watermark: watermarkControl(univerAPI),

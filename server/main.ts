@@ -10,8 +10,10 @@ import { openDatabase } from "./db/sqlite/database.ts";
 import { filesMigrations, sqliteFiles } from "./db/sqlite/files.ts";
 import { covers } from "./modules/covers/index.ts";
 import { exchange } from "./modules/exchange.ts";
+import { documentsOf } from "./modules/files/documents.ts";
 import { files } from "./modules/files/index.ts";
 import { accounts } from "./modules/identity/index.ts";
+import { office } from "./modules/office/index.ts";
 
 /*
  * The local server of the workspace. It is put together from modules, and this file only starts them, answers
@@ -27,7 +29,9 @@ if (config.database !== "sqlite") {
 // The workspace's own data. A module that stores something is handed the database's answer to its repository
 // interface, so the module itself holds no SQL and another database is another set of answers.
 const database = openDatabase(config.data, [...filesMigrations, ...accountsMigrations]);
-const modules: ServerModule[] = [exchange, covers, files(sqliteFiles(database))];
+const fileStore = sqliteFiles(database);
+// The office module works on the files through the port the files module answers, not through the database.
+const modules: ServerModule[] = [exchange, covers, files(fileStore), office(documentsOf(fileStore))];
 
 // A workspace of one's own has one person and nothing to sign in to. Any other setting brings accounts, and
 // settings that do not add up to a way of signing in stop the server here, with the reason on one line.

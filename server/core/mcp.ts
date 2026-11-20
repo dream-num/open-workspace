@@ -43,7 +43,7 @@ export function serveTools({ app, config, identify }: ServerContext, tools: () =
     const offered = tools().filter((tool) => principal.scopes.includes(tool.scope));
     const server = new Server({ name: "open-workspace", version: "0.1.0" }, {
       capabilities: { tools: {} },
-      instructions: "Tools of an Open Workspace server. files_list and file_read give the files of the workspace and their content; an editor's file is a Univer snapshot. folder_create, file_update, file_trash, file_restore and file_copy organize them the way a person does in Drive. Tools that make documents and change what is in them are not available yet, and deleting for good is left to people.",
+      instructions: "Tools of an Open Workspace server. files_list gives the files and their ids, and the other tools take those ids. The tools named file_ and folder_ organize files the way a person does in Drive. document_create makes a file for one of the editors, and the tools named sheet_ and doc_ read and change what is in spreadsheets and documents. Presentations, smart tables and whiteboards can be made and organized; what is in them cannot be changed from here yet. Deleting for good is left to people.",
     });
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: offered.map(({ name, description, input }) => ({ name, description, inputSchema: input })),

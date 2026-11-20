@@ -25,6 +25,8 @@
     "@fontsource-variable/dm-sans": "5.2.8",
     "@fontsource-variable/manrope": "5.2.8",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@univer-cli/doc-markdown-facade": "1.5.2",
+    "@univer-cli/headless-univer": "1.5.2",
     "@univer-cli/unit-screenshot": "1.5.2",
     "@univer-cli/univer-render-page": "1.5.2",
     "@univer-cli/univer-render-runtime": "1.5.2",

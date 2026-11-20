@@ -33,6 +33,7 @@ Decisions so far:
 | [0008](decisions/0008-own-module-container.md) | Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators |
 | [0009](decisions/0009-globalization-baseline.md) | Globalization joins the requirements; Univer's 19 languages; format region to Univer as `region`; one resolved time zone, a meeting keeps its own |
 | [0010](decisions/0010-postgresql-in-practice.md) | PostgreSQL 15 or later; its transactions take turns under one lock; tests start PostgreSQL themselves; the move copies the workspace's tables |
+| [0011](decisions/0011-file-model-is-the-platforms.md) | The file model stays in `platform/core`; only Drive's own routes move to its contracts |
 
 ## Rules
 

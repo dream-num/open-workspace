@@ -44,8 +44,11 @@ interface TaskHandle { taskId: string; state: "queued" | "running" | "waiting" |
 - `CapabilityDefinition` and `EventEnvelope` are as in the architecture, sections 7 and 16.
 - The contract kit takes an implementation of an interface and runs the shared cases against it. A module's provider, a connector and both databases are tested this way.
 
+## Settled
+
+- Where the file model lives: here. `WorkspaceFile`, the containers, the kinds and the catalog rules are the platform's, because every app that makes files uses them and both cores need them; what only Drive uses moves to `modules/drive/contracts` when that package is made ([decision 0011](../../docs/decisions/0011-file-model-is-the-platforms.md))
+
 ## Open
 
 - How schemas are written so that types follow. W2 wrote the schemas of capability inputs and outputs by hand, next to TypeScript types written by hand, and the tests check every output against its schema (`WORKSPACE_TESTING`). Deriving types from schemas, by a library such as TypeBox or by generation, is still to be tried
 - How a contract's version is stated and checked between packages. The host refuses a module built for another `PLATFORM_API` (W3); versions between two modules' contracts are not checked
-- Where the file model lives. The architecture puts a domain's models into its contracts package (section 5), and W1's plan moved `files.ts` to `modules/drive/contracts`. But the client core keeps files in the browser and the server core hands files to other modules through `Documents`, and the dependency rules let both depend on the core only. Proposal: the file model (`WorkspaceFile`, the containers, the catalog rules) is the platform's, because every app that makes files uses it, and stays in the core; what only Drive uses moves to `modules/drive/contracts` when that package is made: its routes for uploads, conversion and the catalog import. The alternative lets both cores depend on Drive's contracts, which makes Drive a part of the platform. Settled by the owner before W4

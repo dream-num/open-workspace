@@ -5,7 +5,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 ## W1: Become a package
 
 1. Create the package with an `exports` map; nothing outside may import its files directly
-2. Move what is not about files out of `platform/core/src/api.ts`: users, sessions, server status. What is about files moves to `modules/drive/contracts` in the same package of work. Not done: the client core and the server core use the file model, and the dependency rules let them depend on the core only. The design's "Open" has the question and a proposal
+2. Move what is not about files out of `platform/core/src/api.ts`: users, sessions, server status. The file model stays here ([decision 0011](../../docs/decisions/0011-file-model-is-the-platforms.md)); what only Drive uses (its routes for uploads, conversion and the catalog import) moves to `modules/drive/contracts` when that package is made
 3. Keep `platform/core/src/` as a re-export until the last importer is moved, then remove it
 
 Proves: `pnpm check` with the boundary rules read from package exports.

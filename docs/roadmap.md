@@ -20,12 +20,11 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 
 W1 to W3 are done. The code lives in the parts of the repository, each part with code is a package that declares what it depends on and exports, a server module says in a manifest what it needs and provides, and what it offers to programs is a capability that every channel serves. A new server module is a folder under `modules/` and one line in `installed`; a new app is a manifest and one line in `apps/web/src/apps/index.ts`. Drive (`modules/drive`) is the module done end to end that the others copy.
 
-Two things are still done by one hand before several agents work at once:
+One thing is still done by one hand before several agents work at once:
 
 | First | Why |
 | --- | --- |
 | The first green run of CI on the shared repository | The workflow exists and has never run there. Every merge is judged by it |
-| An answer on where the file model lives ([platform/core/DESIGN.md](../platform/core/DESIGN.md#open)) | It decides whether `modules/drive/contracts` is made now. W4 and W5 change the file model, so it is settled before them |
 
 The packages that can start in parallel once CI is green, with what each touches. Two rows that share a part go to agents who talk, or one after the other:
 

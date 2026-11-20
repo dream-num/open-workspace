@@ -8,7 +8,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- |
 | Work packages | P1, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | COM-07, COM-08 |
-| Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors) |
+| Read first | [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Google Calendar, measured](../../docs/ui/calendar.md) |
 | Depends on | `platform/*`, `modules/authorization` |
 | Today | Nothing. |
 

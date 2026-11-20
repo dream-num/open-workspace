@@ -8,7 +8,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- |
 | Work packages | C1, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12 |
-| Read first | [Copilot](../../docs/design/copilot.md) |
+| Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
 | Today | Nothing. Outside assistants use the MCP endpoint. |
 

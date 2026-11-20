@@ -37,7 +37,7 @@ The packages that can start in parallel once CI is green, with what each touches
 | T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
 | U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
 | M1.0, the verification for Chat | | Nothing in the repository: it is a report |
-| The reference screens of [ui/references.md](ui/references.md) | | Nothing: screenshots are not committed |
+| What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
 
 W4 waits for D1, and W5 for W4; most later packages wait for W5. W6 and W7 both add to `platform/server-core` and both add to the manifest; they agree on the manifest's new fields in one small commit first, as the [repository guide](../AGENTS.md#several-agents-at-once) asks for contracts.
 

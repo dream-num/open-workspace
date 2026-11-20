@@ -1,0 +1,17 @@
+# The sign-in page, compared with Google's
+
+The page a workspace with accounts shows to someone it does not know yet ([SignIn.tsx](../../platform/client-core/src/SignIn.tsx), styles under `.sign-in` in [styles.css](../../platform/client-core/src/styles.css)). It follows Google's sign-in pages: the account chooser and the password step.
+
+Read from accounts.google.com on 2026-11-20 in a window 1440×747 CSS pixels, light theme. Nothing was typed and nothing was changed; the names and addresses on the page are not recorded. This application's column comes from its stylesheet and was not measured side by side in a browser.
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Page | `#f0f4f9`, the card centered | The same |
+| Card | 1040×420, white, radius 28px, 36px padding, two columns | 1040px wide, at least 384px high, radius 28px, 36px padding, two columns 48px apart |
+| Mark | The Google mark, 48px, at +36, +36 | The product icon, 48px, in the same place |
+| Heading | "Choose an account", or "Welcome" on the password step, in 36px/44px/400 `#1f1f1f`, its box 107px below the card's top | "Sign in" in 36px/44px/400, 24px below the mark: 108px below the card's top. Below it "to continue to Open Workspace" in 16px/24px |
+| Right column | The accounts as rows 492×68 from +528, radius 16px, padding 12px 16px: name in 16px/24px/500, address in 14px/20px `#444746`, a line between rows; then "Use another account" | One button per way of signing in: 40px high, radius 20px, 14px/20px/500, outlined in `#747775` with `#0b57d0` text; the first filled `#0b57d0`. There are no accounts to choose from, so the buttons stand where Google's rows are |
+| Password step | An account chip 32px high, radius 16px, border `#747775`, 14px/20px/500; an outlined field 456×52, radius 4px, 16px/24px, padding 12px 14px; "Show password"; "Try another way" as a text button and "Next" filled `#0b57d0`, 90×40, radius 20px, 14px/20px/500 | Not there: there are no passwords. A provider asks for them |
+| Error | Not seen | Above the buttons in `--g-error` with a 16px icon |
+| Under the card | The language menu in 12px/16px at +16 on the left; Help, Privacy and Terms as text buttons 48px high, radius 8px, padding 8px 12px, 12px/16px, on the right | The language switch in 12px/16px, radius 8px, padding 8px 16px. No Help, Privacy or Terms: a deployment has none of its own yet |
+| Narrow window | Not measured | One column, no card radius, 24px padding |

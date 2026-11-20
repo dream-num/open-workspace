@@ -10,6 +10,8 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [covers.md](covers.md) | The picture of a file's first page on its card |
 | [menus/](menus/) | Each product's menus, entry by entry, against Google's |
 | [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
+| [sign-in.md](sign-in.md) | The sign-in page against Google's |
+| [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
 
 ## What it follows
 

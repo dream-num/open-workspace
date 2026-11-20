@@ -8,7 +8,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- |
 | Work packages | M2, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | COM-01, COM-04, COM-08 |
-| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) |
+| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [Google Meet, measured](../../docs/ui/meet.md) |
 | Depends on | `modules/organization`, `modules/authorization`; `modules/chat` only for the card that starts a meeting from a conversation |
 | Today | Nothing. |
 

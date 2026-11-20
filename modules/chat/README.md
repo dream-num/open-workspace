@@ -8,7 +8,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- |
 | Work packages | M1, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | COM-01, COM-03, COM-08, SUP-01 |
-| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [which Google product each part follows](../../docs/ui/references.md) |
+| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive` |
 | Today | Nothing. |
 

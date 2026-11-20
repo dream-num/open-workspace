@@ -97,8 +97,22 @@ A project is a top-level container next to My files. It corresponds to a shared 
 
 A project has no members and no permissions yet; it only groups files.
 
+## The Share dialog, as Google has it
+
+Not built: sharing comes with W5 ([design/permissions.md](../design/permissions.md)), whose settings go beyond Google's on purpose. Read from Google Drive on 2026-11-20 in a window 1440×747, by opening the dialog from a file's menu and closing it with Esc, which changes nothing.
+
+| Part | Google |
+| --- | --- |
+| Dialog | 512×422 in the middle of the window, white, radius 8px, 24px padding |
+| Title | `Share "<name>"` in 22px/28px/400 `#1f1f1f`. Support and Settings as 40px round buttons at the top right |
+| Adding people | An outlined field 464×50, radius 4px, border `#747775`; the prompt "Add people, groups, spaces and calendar events" in 16px/24px |
+| People with access | A heading in 16px/24px/500. A row per person: picture 32px round, name in 14px/20px/500 `#1f1f1f`, address in 12px/16px `#444746`, the role at the right: "Owner" greyed, or a menu for the others |
+| General access | A heading in 16px/24px/500. A round icon, a menu "Restricted" or "Anyone with the link" in 14px/24px/500, a line saying what it means in 12px/16px `#444746`, and a role menu ("Viewer") at the right |
+| Buttons | "Copy link": outlined, 40px high, radius 20px, border `#747775`, a link icon and 14px/500 `#0b57d0`, padding 0 24px 0 16px. "Done": filled `#0b57d0`, white 14px/500, 40px high, radius 20px, padding 0 24px |
+| Settings | The gear turns the dialog to its settings: "Allow editors to change permissions and share", and under "People who can download, print and copy" the boxes Editors and Commenters and viewers, in 14px/20px with 48px checkbox targets |
+
 ## Not there yet
 
 - Thumbnails for uploaded PDFs and for PDF files. Pictures and videos have them. Files of Docs, Smart Docs, Sheets, Slides, Smart Tables and Whiteboard show the cover the server draws; see [covers.md](covers.md).
-- The viewer was not compared with Google's by measurement.
+- The viewer was not compared with Google's by measurement: opening a file in Google's viewer records a visit in the account, so it waits for the owner.
 - Home shows "Suggested files" and no "Suggested folders".

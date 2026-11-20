@@ -21,9 +21,10 @@ Decisions so far:
 
 | Record | Choice |
 | --- | --- |
-| [0001](decisions/0001-stack.md) | TypeScript on Node, Fastify, SQLite first, Rust only as an engine |
+| [0001](decisions/0001-stack.md) | TypeScript on Node, Fastify, SQL by hand behind repository interfaces, Rust only as an engine |
 | [0002](decisions/0002-document-tools.md) | Programs change documents through named inputs; no client code runs on the server |
 | [0003](decisions/0003-requirements-baseline.md) | The requirements govern; connectors first; `WORKSPACE_` prefix; English documentation; staged migration |
+| [0004](decisions/0004-postgresql.md) | SQLite by default, PostgreSQL as a supported choice at installation |
 
 ## Rules
 

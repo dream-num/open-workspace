@@ -352,14 +352,14 @@ A change to local state and its outbox record commit in one database transaction
 *Answers NFR-01 to NFR-08.*
 
 - **Tenancy.** Every request, resource, task, cache entry and index entry has a `workspaceId`. Global identity tables are separate from tenant data, and constraints across tables prevent references across workspaces. Row-level security may be a second line; it does not replace authorization.
-- **Database.** SQLite first, with the path to PostgreSQL kept open ([decision 0001](decisions/0001-stack.md)). A module declares a repository interface; SQL lives only in the database layer, with numbered migrations per module. The light and NAS tier runs on SQLite; the enterprise tier is expected to need PostgreSQL. This adjusts the requirements' recommendation of PostgreSQL for P0, which they allow.
+- **Database.** Two supported databases, chosen at installation ([decision 0004](decisions/0004-postgresql.md)): SQLite by default, which needs nothing installed and serves one machine, and PostgreSQL for a company that runs several instances or its own database operations. The choice is the deployment's and moves everything, the Univer Server SDK's tables included. A module declares a repository interface; SQL lives only in the database layer, once per database, with numbered migrations per module and one set of contract tests run against both ([decision 0001](decisions/0001-stack.md)). The requirements recommend PostgreSQL for P0 and allow another choice that keeps their meaning.
 - **Secrets and sessions.** Service credentials, model keys and source tokens never reach the browser or a published event. An embedded session is limited to a subject, resources, actions, an audience and a lifetime.
 - **Isolation of load.** Import, export, model calls and heavy calculation do not hold the API's event loop; long tasks have a timeout, cancellation, a concurrency limit and a visible state.
 - **Backup.** A backup covers the database, the file objects, the snapshots and the collaboration log with consistent references, and restoring is rehearsed.
 - **Measured targets.** Baselines for file lists, batch authorization, opening a document, collaboration delay, export, search and connector write-back are set from measurement, not assumed.
 - **Audit.** Sign-in administration, membership changes, grants, outside sharing, content changes, exports and agent acts are recorded, with who acted, for whom and through which application. Reading the audit log is itself authorized.
 
-**Today.** Data lives under `.data`: `workspace.sqlite` (catalog, content, accounts, sessions), `blobs/` (uploaded bytes), and the Univer Server SDK's own `collaboration.sqlite` and `files/`. No table has a workspace column: a row belongs to a user. Sessions are random tokens stored as hashes, in an HttpOnly cookie that counts only for requests from the workspace's own page. There is no audit log, no backup tooling and no task model. One budget is enforced: the script every visit starts with stays under 100 KB gzip.
+**Today.** Data lives under `.data`: `workspace.sqlite` (catalog, content, accounts, sessions), `blobs/` (uploaded bytes), and the Univer Server SDK's own `collaboration.sqlite` and `files/`. No table has a workspace column: a row belongs to a user. Sessions are random tokens stored as hashes, in an HttpOnly cookie that counts only for requests from the workspace's own page. There is no audit log, no backup tooling and no task model. PostgreSQL is not built: any `WORKSPACE_DATABASE` other than `sqlite` stops the server at start. One budget is enforced: the script every visit starts with stays under 100 KB gzip.
 
 ## 18. The default client
 
@@ -411,15 +411,18 @@ The order below keeps the product working at every step. Each step is a work pac
 10. **Embedding and the extension examples.** Embedded picker and editor; the three examples of EXT-10, one of them built with the public SDK.
 11. **Storage and Nextcloud.** `BlobStorage` with a local and an S3 implementation; the Nextcloud contract and read-only prototype.
 
+Beside these and before step 4: **PostgreSQL as the second database** (package D1). Repositories become asynchronous and get a second implementation, so that the tables of steps 4 to 7 are written for both databases from their first day.
+
 ## 21. Decisions and open parameters
 
 Decided:
 
 | Decision | Record |
 | --- | --- |
-| TypeScript everywhere on Node; Fastify; SQLite first with a path to PostgreSQL; Rust only as an engine behind a TypeScript interface | [0001](decisions/0001-stack.md) |
+| TypeScript everywhere on Node; Fastify; SQL by hand behind repository interfaces, no ORM; Rust only as an engine behind a TypeScript interface | [0001](decisions/0001-stack.md) |
 | Programs change documents through tools with named inputs; the server runs no client code | [0002](decisions/0002-document-tools.md) |
 | The requirements document governs; connectors before self-hosted communication modules; media editors as ordinary modules; the `WORKSPACE_` prefix stays; all documents in English | [0003](decisions/0003-requirements-baseline.md) |
+| SQLite by default and PostgreSQL as a supported choice at installation; repositories asynchronous, written once per database, held together by contract tests | [0004](decisions/0004-postgresql.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 

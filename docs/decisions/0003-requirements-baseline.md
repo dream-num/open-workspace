@@ -1,6 +1,6 @@
 # 0003 The requirements document governs
 
-Date: 2026-11-20. Status: accepted.
+Date: 2026-11-20. Status: accepted. Item 5 is replaced by [0004](0004-postgresql.md).
 
 ## Context
 

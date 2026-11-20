@@ -46,12 +46,16 @@ test("an administrator finds every module's settings and changes the organizatio
 test("the server's own settings are shown as its environment set them, and are not changed in Admin", async ({ page }) => {
   await page.goto("/#/admin/workspace");
   await expect(page.getByRole("heading", { name: "Server", exact: true })).toBeVisible();
+  // The suite runs once on SQLite and, in CI, once more on PostgreSQL: the row shows whichever the server was given.
+  const postgres = process.env.WORKSPACE_DATABASE === "postgres";
   const database = setting(page, "Database");
-  await expect(database.locator(".ad-value")).toHaveText("sqlite");
+  await expect(database.locator(".ad-value")).toHaveText(postgres ? "postgres" : "sqlite");
   await expect(database.locator(".ad-source")).toContainText("WORKSPACE_DATABASE");
   await expect(database.getByRole("button", { name: "Change" })).toHaveCount(0);
   // A secret is said to be set or not, never shown.
-  await expect(setting(page, "PostgreSQL address").locator(".ad-value")).toHaveText("Not set");
+  const address = setting(page, "PostgreSQL address").locator(".ad-value");
+  await expect(address).toHaveText(postgres && process.env.WORKSPACE_DATABASE_URL ? "Set" : "Not set");
+  if (process.env.WORKSPACE_DATABASE_URL) await expect(page.locator("body")).not.toContainText(process.env.WORKSPACE_DATABASE_URL);
   // Search finds a setting by its name or what it does, in every module.
   await page.getByLabel("Search settings").fill("upload");
   await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();

@@ -1,0 +1,229 @@
+# Permissions on files and documents
+
+Status: design, accepted as the target of work package W5 on 2026-11-20. None of it is built: today each person sees only their own files ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)).
+
+This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.zh-CN.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
+
+## 1. The three layers
+
+| Layer | Who sets it | Where | Example |
+| --- | --- | --- | --- |
+| Grant | Whoever may share the file | The Share dialog | Mei is an editor of this folder |
+| Setting | A manager of the file or folder | Permission settings, behind the Share dialog | Only editors may download |
+| Policy | The organization's administrator, within what the deployment allows | Admin | Nobody shares outside the organization; viewers never download |
+
+Each layer can only narrow what the one above it leaves. A grant gives a role. A setting moves the line for some actions among the roles. A policy fixes how low a setting's line may go, or takes the choice away. The answer to "may this person do this here" is the intersection (AUTH-06), together with what the application acting for the person was allowed and, for a mounted source, what the source says now.
+
+## 2. Subjects, roles, actions
+
+**Subjects.** A grant names a user, a group, all members of the workspace, or a link. A guest is a user whose membership is a guest's; an agent is never a subject of its own and acts within what its person has ([architecture.md, section 15](../architecture.md#15-agents-mcp-and-automation)).
+
+**Roles** (AUTH-01), in order: viewer, commenter, editor, manager. The owner of a file in a personal Drive is a manager who cannot be removed and who alone can hand the file over. A team Drive has no owner; its managers manage.
+
+**Actions** (AUTH-02). The Drive module registers these for its resource types. The interface shows roles; every check is on an action.
+
+| Action | Means |
+| --- | --- |
+| `read` | Open the file, read its current content, see its preview and cover, find it in a list or a search |
+| `comment` | Add comments |
+| `edit` | Change the content |
+| `create_child` | Create or upload inside a folder |
+| `move`, `trash`, `restore`, `delete` | Organize; `delete` is for good |
+| `list_access` | See who has access |
+| `share` | Give other people access, up to one's own role |
+| `manage_access` | Change or remove other people's access, change the settings, hand the file over |
+| `copy` | Copy content out of the editor |
+| `duplicate`, `print`, `download`, `export` | Take a whole copy: a copy in Drive, paper, the stored bytes, a converted file |
+| `read_history`, `restore_version` | Version history |
+| `read_activity` | See who opened the file |
+| `protect` | Create protected parts inside a document |
+
+A module with a different meaning of access (mail, chat, calendar) registers its own actions and does not use this table (AUTH-13).
+
+## 3. What a role may do
+
+"Setting" means the line is drawn per file, by the setting named; everything else is fixed.
+
+| Action | Viewer | Commenter | Editor | Manager | Decided by |
+| --- | --- | --- | --- | --- | --- |
+| `read` | yes | yes | yes | yes | role |
+| `comment` | setting | yes | yes | yes | setting `comment` |
+| `edit`, `create_child` | no | no | yes | yes | role |
+| `read_history`, `restore_version`, `protect` | no | no | yes | yes | role |
+| `list_access` | setting | setting | setting | yes | setting `collaborators.view` |
+| `share` | setting | setting | setting | yes | setting `collaborators.invite` |
+| `manage_access` | no | no | no | yes | role |
+| `move`, `trash`, `restore` | no | no | no | yes, where source and target allow | role |
+| `delete` | no | no | no | owner, or a manager of the team Drive | role |
+| `copy` | setting | setting | setting | yes | setting `copy` |
+| `duplicate`, `print`, `download`, `export` | setting | setting | setting | yes | setting `take_out` |
+| `read_activity` | no | no | setting | yes | setting `activity.view` |
+
+This is the requirements' default table with its three open rows filled: "managing access" stays with managers, "move and delete" stays with managers, and "download and export, decided by policy" becomes a setting that policy can cap. Everyone can remove their own access.
+
+Rules for giving access, whoever gives it:
+
+- Nobody gives more than their own role, and nobody changes or removes someone whose role is higher than theirs.
+- Sharing again is not managing (AUTH-05): `share` adds people; only `manage_access` changes or removes others.
+- Access to one file does not show its folder or its siblings (AT-06). The breadcrumb shows only what the person can read.
+
+## 4. The settings
+
+The panel a manager opens from the Share dialog. A setting's value is the lowest role that may do the action; "no one" exists only where policy puts it. The panel this design started from had the items behind `collaborators.view`, `collaborators.invite`, `copy`, `take_out`, `comment`, `link.password`, `activity.view` and `mentions.request`; the others are added.
+
+| Setting | In the panel | Governs | Choices | Default | Phase |
+| --- | --- | --- | --- | --- | --- |
+| `collaborators.view` | Who can see who has access | `list_access` | viewer, editor, manager | viewer | P0 |
+| `collaborators.invite` | Who can add people | `share` | viewer, editor, manager | editor | P0 |
+| `copy` | Who can copy content | `copy` | viewer, editor, manager | viewer | P0 |
+| `take_out` | Who can duplicate, print, download and export | `duplicate`, `print`, `download`, `export` | viewer, editor, manager | viewer | P0 |
+| `comment` | Who can comment | `comment` | viewer, commenter, editor | commenter | P0 |
+| `link.password` | Secure link: a password on the link | Opening through a link | off, on with a password | off | P1 |
+| `external` | Who can invite people from outside the organization | Whether a grant may name a guest | no one, manager | manager where the organization admits guests | P0 |
+| `general` | General access | A grant to all members of the workspace | restricted; members, as viewer, commenter or editor | restricted | P0 |
+| `link` | Anyone with the link | A grant to a link | off; viewer or commenter, with an expiry | off | P1 |
+| `requests` | Who can ask for access | Access requests | off, members | members | P1 |
+| `mentions.request` | Asking for access to files this document mentions | Requests started from a mention | anyone who can read this document, manager | readers | P1 |
+| `activity.view` | Who can see who opened the file | `read_activity` | editor, manager | editor | P1 |
+| `watermark` | Readers see their own name across the page | A watermark with the reader's name | off; viewers and commenters; everyone | off | P1 |
+| Expiry on a grant | Access that ends on a date | The grant itself | a date | none | P1 |
+
+Notes on the choices:
+
+- **One panel item became two.** "Who can view, invite and remove collaborators" is split into seeing and adding, and removing others is `manage_access`, which is fixed to managers. A viewer who could remove other viewers is hard to explain and nobody asked for it.
+- **Taking a whole copy is one setting, four actions.** A copy in Drive belongs to whoever made it, so it escapes the file's settings just as a download does. The actions stay separate underneath, because a mounted source may allow reading and forbid export (NC-04), and a policy may forbid export alone.
+- **Commenter is a role and comment is a setting.** With the default, commenters and above comment, which is the requirements' table. Set to viewer, everyone who can read may comment; set to editor, a commenter is a viewer on this file.
+- **Editors add people by default and do not manage.** This follows the requirements' default that editors cannot manage access, and the common default that an editor can bring a colleague in. It is the one default here that the owner of the project should confirm.
+
+**Settings on a folder are ceilings for what is inside.** A file's effective setting is the strictest of its own value, its folders' values and the Drive's. A folder set to "only editors download" guarantees that nothing inside can be downloaded by a viewer, whatever the file says. Grants add up downwards (AUTH-03) and settings narrow downwards; neither can lower someone's role on a child, so P0 keeps the rule that access is not reduced below what a folder gives. The file's own value is stored and not rewritten: moving it out of the folder restores it, and the explanation says which folder limits it (AT-07).
+
+**Policy.** Organization policy lives in the configuration service as constraints, which combine by intersection and are never widened by a lower layer (CFG-04):
+
+| Policy | Effect |
+| --- | --- |
+| Floor of a setting | The lowest role a setting may be put to in this organization, or "no one". The panel shows the excluded choices as locked, with the reason |
+| Defaults for new files | The value each setting starts with |
+| Sharing outside | Off, allowed for listed domains, or on. Caps `external` |
+| Links for anyone | Off by default (AUTH-05). When on: the highest role, whether a password is required, the longest life |
+| Guests | The highest role a guest may hold; whether a guest may add people or take copies |
+| Taking over | An administrator has no access to private files by role. Taking a file over is an action of its own, authorized, shown to the owner and audited (AUTH-01) |
+
+Classification, approval before sharing outside and limits on what models may read are P1, through `PolicyExtension`, which can only add limits (AUTH-12).
+
+## 5. Deciding
+
+```text
+decide(context, resource, action)
+  1  subjects   = the user, their groups, "members" if they are one, the link their session holds
+  2  role       = the highest role any subject has on the resource or a folder above it
+                  none: refuse, without saying whether the resource exists
+  3  line       = the action's fixed role, or the strictest of the setting on the resource,
+                  on the folders above it, and the organization's floor
+                  role below line: refuse, naming what drew the line
+  4  policy     = sharing outside, guest limits, the deployment's limits
+     source     = for a mounted file, what the source answers now
+  5  delegation = the application's scopes, the task's resources and actions, the session's limits
+  allowed only when every step allows; unknown and unsupported are refusals
+```
+
+This is stage 5 of the execution pipeline ([architecture.md, section 7](../architecture.md#7-capabilities-and-the-execution-pipeline)), behind the authorization service's four questions: one check, many checks, capabilities, explanation.
+
+**Capabilities** (AUTH-11) travel with every file a client receives: `canRead`, `canComment`, `canEdit`, `canCreateChild`, `canMove`, `canTrash`, `canDelete`, `canSeeAccess`, `canShare`, `canManageAccess`, `canCopy`, `canDuplicate`, `canPrint`, `canDownload`, `canExport`, `canReadHistory`, `canReadActivity`. A client shows and hides by them and never works out a role itself.
+
+**Explanation** (AUTH-04) says where the answer comes from:
+
+```ts
+interface AccessExplanation {
+  role: Role | null;
+  sources: { via: "direct" | "group" | "folder" | "drive" | "members" | "link"; on: ResourceRef; role: Role }[];
+  actions: Record<Action, {
+    allowed: boolean;
+    limitedBy?: { kind: "role" | "setting" | "policy" | "source" | "delegation"; where?: ResourceRef; needs?: Role };
+  }>;
+}
+```
+
+Removing a folder's grant does not remove a grant given directly on a file inside it, and the Share dialog lists both so nobody believes access is gone when it is not. A link for anyone is a channel of its own: removing a member does not close it, and the interface says so (AUTH-10).
+
+## 6. Where it is enforced
+
+Every way in checks (AUTH-07). A hidden button is not a check.
+
+| Action | The server refuses at | The editor shows it by |
+| --- | --- | --- |
+| `read` | Every route and tool that returns a name, content, a preview, a cover or a search hit; the collaboration service's `readUnitData` step | Not opening |
+| `edit` | The save route today; with collaboration, the `commitChangeset` step, which receives the permissions a change needs | The unit's editable permission point: the document is read-only |
+| `comment` | The comment's own write path | The comment permission point |
+| `download`, `export` | The download route, the conversion routes, the export tool | File › Download disabled, with the reason |
+| `duplicate` | The copy route and the copy tool | File › Make a copy disabled |
+| `share`, `manage_access`, `list_access` | The access routes | The Share dialog shows what the person may do |
+| `copy` | Nowhere: the content is already in the reader's browser | The copy permission point: copying is off in the editor |
+| `print` | Nowhere: printing happens in the browser | The print permission point; File › Print disabled |
+
+**What limiting copy and print is worth.** Someone who can read a file has its content. Turning off copy and print removes the easy ways, and the server really does refuse download, export and duplicate. Neither stops a screenshot or retyping. The panel says this in one line, and the watermark setting exists for that reason. Content that must not leave is not shared for reading.
+
+**Fit with Univer.** The SDK has the same actions and a place to answer them, so the editors do not need their own rules:
+
+| Ours | Univer `UnitAction` | Permission point in the editors |
+| --- | --- | --- |
+| `read` | `View` | Workbook view |
+| `edit` | `Edit` | Editable: workbook, document, presentation, base, board |
+| `comment` | `Comment` | Comment: the same five |
+| `copy` | `Copy` | Copy: the same five |
+| `print` | `Print` | Print: workbook, document, presentation, board |
+| `export` | `Export` | Export: the same five |
+| `duplicate`, `share`, `manage_access` | `Duplicate`, `Share`, `ManageCollaborator` | Workbook only; elsewhere the application's own menus |
+| `read_history`, `restore_version` | `ViewHistory`, `RecoverHistory` | Workbook |
+| `protect` | `CreatePermissionObject` | Protected ranges and sheets; sections, slides and elements in the other editors |
+
+- In the browser the editors ask an `IAuthzIoService` what is allowed. The application provides one that answers from the file's capabilities, so the SDK's own menus, shortcuts and context menus follow the same answer as the application's. To be verified first in W5: that replacing the SDK's local implementation covers every editor. The PDF editor has no permission points in 1.5.2, so there the application's menus are the only place.
+- On the server the collaboration service can work out, for each change, which unit permissions it needs (`enableUnitPermissionAnalysis`) and hands them to the `commitChangeset` step. The workspace's check runs there and refuses with `PERMISSION_DENIED`. Each participant is checked as themselves (DOC-05).
+- **Protected parts** are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. They are stored and evaluated by the SDK; the workspace answers who the people are. P1.
+
+## 7. Data
+
+In the workspace database, in both of its forms ([decision 0004](../decisions/0004-postgresql.md)). Every row has the workspace's id.
+
+| Table | Holds |
+| --- | --- |
+| `grants` | Resource, subject (user, group, members or link), role, who gave it and when, optional expiry. One row per subject and resource |
+| `resource_settings` | Resource, setting key, value, who changed it and when, a version for conditional writes. A missing row means the default |
+| `share_links` | Resource, the hash of the link's secret, audience, role, optional password hash and expiry, who made it, when it was revoked |
+| `access_requests` | Resource, requester, role asked for, message, the document it was asked from, state, who decided |
+
+Policy is configuration, not a table here. Every change to a grant, a setting or a link writes an audit record with who acted and for whom.
+
+A role is resolved along the folders above a file, by a recursive query that both databases have. A list checks its folder once and adds what is granted directly on each child (AUTH-09). "Shared with me" is the grants that name the person directly on something outside the places they can browse. A permission change takes effect at the next check; an open collaboration session is told and checked again on its next change (AUTH-08).
+
+## 8. Capabilities offered
+
+Defined once and served to the page, MCP and the CLI alike:
+
+| Capability | Needs |
+| --- | --- |
+| `drive.access.get`: who has access, the settings in effect and the caller's own capabilities | `list_access` for the people; the caller's own part is always answered |
+| `drive.access.explain` | `manage_access`, or about oneself |
+| `drive.access.grant`, `drive.access.update`, `drive.access.revoke` | `share` to add; `manage_access` to change or remove |
+| `drive.access.leave` | Any role |
+| `drive.access.settings.update`, with the expected version | `manage_access` |
+| `drive.access.transfer` | Owner |
+| `drive.link.create`, `drive.link.update`, `drive.link.revoke` | `manage_access`, and policy |
+| `drive.access.request`, `drive.access.decide` | A member; `manage_access` |
+
+Through MCP the writing ones are off until an organization's administrator turns them on. An assistant led astray by what a document says must not be able to share it.
+
+## 9. The default client
+
+The Share dialog follows Google's: people with their roles, and general access below. Its gear opens **Permission settings**, which is where this client goes beyond Google on purpose: Google has two switches there (editors may share; viewers and commenters may download, print and copy), and this panel has the settings of section 4. A choice that a folder or a policy excludes is shown locked with the reason. An entry a person may not use stays in its place, disabled, and says who drew the line: "Downloading is limited to editors by the folder Contracts." [ui/](../ui/README.md) records the layout when it is built.
+
+## 10. Order of work
+
+| Step | Delivers | Passes |
+| --- | --- | --- |
+| W5a | Roles, grants on users, groups and members, inheritance, the authorization service with its four questions, capabilities on every file, all existing routes and tools checked | AT-05, AT-07, AT-19 |
+| W5b | The Share dialog, sharing with members and guests, "Shared with me", the P0 settings with folder ceilings and policy floors, explanation | AT-06 |
+| W5c | The editors follow the capabilities through the SDK's permission points; download, export and duplicate refused on the server | AT-05 |
+| With W8 | The collaboration service checks each participant on reading and on every change | AT-08, AT-09 |
+| P1 | Links for anyone with password and expiry, expiry on grants, access requests, activity, watermark, protected parts, classification and approval policy | |
+
+W5 needs W4 (workspaces and members): without members there is nobody to share with.

@@ -221,6 +221,8 @@ Folders have one parent. Grants are inherited downwards and add up; P0 has no wa
 
 Organization roles are stored as role assignments, file access as grants with parent and group relations, policy as conditions, all in the workspace database. Replacing the engine later must not change the public meaning.
 
+**Grant, setting, policy.** For Drive and the editors the answer has three layers, detailed in [design/permissions.md](design/permissions.md). A grant gives a role. A setting on a file or folder says how much a role may do there: who may comment, copy content, take a whole copy (duplicate, print, download, export), see who has access and add people. A policy of the organization says how far a setting may go. Each layer only narrows the one before it, settings on a folder are ceilings for what is inside, and the editors follow the result through the SDK's own permission points while the server refuses what it can refuse.
+
 **Today.** Two ways of identifying a caller exist behind one seam, `identify(request)`: a workspace of one's own, where everyone is the same local person, and accounts with OpenID Connect sign-in, sessions in a cookie and the issuer-and-subject binding. A `Principal` is a user, a kind (person or agent) and two scopes, read and write. Each person sees only their own files: the catalog is filtered by owner. There are no workspaces, memberships, groups, grants or sharing, and no action-level checks. [guides/accounts.md](guides/accounts.md) describes what exists.
 
 ## 9. Drive and files
@@ -382,7 +384,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | DI | Partly | Explicit bindings by hand | Tokens, module scopes, start-up checks, execution context |
 | CAP capabilities | Partly | Tool definitions listed by scope | Registry, one definition for all channels, availability states |
 | ID identity | Partly | OpenID Connect sign-in, issuer-and-subject binding | Workspaces, memberships, invitations, guests |
-| AUTH authorization | No | Two scopes, files by owner | Everything in section 8 |
+| AUTH authorization | No | Two scopes, files by owner. The design is written: [design/permissions.md](design/permissions.md) | Everything in section 8 |
 | DRV Drive | Partly | Catalog, lifecycle, conditional save | Drives, versions, blob interface, type registry on the server |
 | DOC collaboration | No | Conflict detection on save | The collaboration write path |
 | WT worktree | Yes | Not built, nothing shows | A switch to keep it that way once configuration exists |
@@ -434,7 +436,7 @@ Open, with the current proposal. These are the parameters the requirements leave
 | First MCP clients and protocol version | The version the installed MCP SDK negotiates; clients to be named and tested | Step 9 |
 | Secret store | A file-backed store for the light tier, behind `ISecretStore` | Step 6 |
 | How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
-| Sharing defaults | Editors cannot manage access; anonymous links off | Step 5 |
+| Sharing defaults | Editors add people and do not manage access; links for anyone off; the other defaults in [design/permissions.md](design/permissions.md) | The owner, before step 5 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |
 | Performance and recovery targets | Set from measurement | Step 8 |

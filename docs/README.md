@@ -8,6 +8,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | --- | --- | --- |
 | What must the system do, and how is that checked | [requirements.zh-CN.md](requirements.zh-CN.md) | The requirements. Chinese, kept as written. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
+| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md) |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
@@ -30,7 +31,7 @@ Decisions so far:
 
 1. **English.** Every document is in English. The requirements are the one exception: they stay in the language they were written in, so their wording is not ours to change.
 2. **One fact, one place.** A fact is written in the document that owns it and linked from the others. The table above says who owns what. A guide does not restate the architecture; the architecture does not restate a guide's steps.
-3. **Target and today are told apart.** The architecture describes the target and marks what exists under "Today". Guides describe only what runs. Nothing describes a plan as if it were built.
+3. **Target and today are told apart.** The architecture describes the target and marks what exists under "Today". A design says in its status line what of it is built. Guides describe only what runs. Nothing describes a plan as if it were built.
 4. **Requirements are quoted by id.** A section, a work package or a test that implements a requirement names it.
 5. **Documents change with the code.** A change that makes a document wrong fixes the document in the same commit. A new module or app updates the guide that lists them; a structural change updates the architecture's "Today" and its coverage table.
 6. **Decisions are records.** Add `decisions/NNNN-short-name.md` with context, decision and consequences. Do not rewrite an old record: write a new one and mark the old one superseded in its status line.
@@ -43,6 +44,7 @@ Decisions so far:
 | --- | --- |
 | A requirement | Not here: the requirements are changed by their owner, and the new version replaces the file |
 | A structure, a contract, a boundary | A section of [architecture.md](architecture.md) |
+| The detail of one section, when it would outgrow it | `design/`, linked from the section and naming the requirements it answers |
 | A how-to for something that runs | `guides/` |
 | A reference for the default client | `ui/` |
 | A choice between alternatives | `decisions/` |

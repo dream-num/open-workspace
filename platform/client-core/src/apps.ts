@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
-import type { CoverUnit } from "../../core/src/api";
+import type { CoverUnit } from "@open-workspace/core/api";
 import type { EditorModule } from "./editor/session";
 import { containers, isContainer, type Kind, type WorkspaceFile } from "./model";
 

@@ -1,5 +1,5 @@
-import type { ContentKind } from "../../../platform/core/src/api.ts";
-import type { WorkspaceFile } from "../../../platform/core/src/files.ts";
+import type { ContentKind } from "@open-workspace/core/api";
+import type { WorkspaceFile } from "@open-workspace/core/files";
 
 /*
  * What the files module asks of a database. The module's rules and routes use only this; the SQL that answers

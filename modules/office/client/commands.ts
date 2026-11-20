@@ -1,7 +1,7 @@
 import { ICommandService, IContextService, LocaleType, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import type { ITextWatermarkConfig } from "@univerjs/engine-render";
-import type { Locale } from "../../../platform/client-core/src/i18n";
+import type { Locale } from "@open-workspace/client-core/i18n";
 import type { CommandBridge } from "./session";
 
 export function commandBridge(univer: Univer): CommandBridge {

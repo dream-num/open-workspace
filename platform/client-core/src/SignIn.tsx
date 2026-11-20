@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { SignInMethod } from "../../core/src/api";
+import type { SignInMethod } from "@open-workspace/core/api";
 import { signInAddress, takeSignInError } from "./account";
 import { homeApp } from "./apps";
 import { getLocale, localeNames, setLocale, useT } from "./i18n";

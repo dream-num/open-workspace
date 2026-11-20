@@ -1,5 +1,5 @@
 // The file model is shared with the workspace server, which keeps the same catalog by the same rules.
-export * from "../../core/src/files";
+export * from "@open-workspace/core/files";
 
 export function formatDate(time: number) {
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(time);

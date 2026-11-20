@@ -1,5 +1,5 @@
-import type { User } from "../../../core/src/api.ts";
-import type { AccountsRepository, SignInAttempt } from "../../../../modules/identity/server/repository.ts";
+import type { User } from "@open-workspace/core/api";
+import type { AccountsRepository, SignInAttempt } from "@open-workspace/identity-server/repository";
 import { repositoryOf, type Migration, type SqliteDatabase } from "./database.ts";
 
 export const accountsMigrations: Migration[] = [{

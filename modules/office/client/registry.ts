@@ -1,6 +1,6 @@
 import { CommandType } from "@univerjs/core";
 import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
-import type { EditorEvents, EditorModule } from "../../../platform/client-core/src/editor/session";
+import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
 import type { OfficeKind } from "./kinds";
 import type { EditorSession, ProductModule } from "./session";
 

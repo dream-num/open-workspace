@@ -1,8 +1,8 @@
-import { Redo2, Undo2 } from "../../../platform/client-core/src/ui/icons";
-import { localeNames, locales, translate } from "../../../platform/client-core/src/i18n";
-import { fileKinds } from "../../../platform/client-core/src/apps";
-import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "../../../platform/client-core/src/ui/menu";
-import type { ToolEntry } from "../../../platform/client-core/src/ui/Toolbar";
+import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
+import { localeNames, locales, translate } from "@open-workspace/client-core/i18n";
+import { fileKinds } from "@open-workspace/client-core/apps";
+import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext, EditorSession } from "./session";
 
 // Menu and toolbar pieces every product shares. Product modules compose them with their own entries.

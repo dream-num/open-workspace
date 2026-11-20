@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import type { Principal, SignInMethod } from "../../core/src/api.ts";
+import type { Principal, SignInMethod } from "@open-workspace/core/api";
 
 /*
  * Who is asking. Every way into the server asks here: its HTTP routes, the collaboration transport and the

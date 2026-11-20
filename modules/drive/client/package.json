@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/drive-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Drive in the page",
+  "exports": {
+    ".": "./manifest.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*"
+  }
+}

@@ -15,7 +15,7 @@
     "check": "tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node scripts/docs.mjs",
     "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
-    "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"apps/**/*.test.ts\"",
+    "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "test:e2e": "playwright test",
     "serve": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
     "license:sync": "node scripts/sync-license.mjs"

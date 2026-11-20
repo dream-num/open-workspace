@@ -4,12 +4,12 @@ import { copyFile, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "../../../platform/core/src/api.ts";
+import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import {
   CatalogError, contentRevision, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
   type FilePatch, type NewFile, type WorkspaceFile,
-} from "../../../platform/core/src/files.ts";
-import { WHOLE_FILE, type ServerModule, type Tool } from "../../../platform/server-core/src/module.ts";
+} from "@open-workspace/core/files";
+import { WHOLE_FILE, type ServerModule, type Tool } from "@open-workspace/server-core/module";
 import type { FilesRepository } from "./repository.ts";
 
 /*

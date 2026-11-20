@@ -1,0 +1,12 @@
+{
+  "name": "@open-workspace/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The page: the default client, put together from the client packages",
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/drive-client": "workspace:*",
+    "@open-workspace/office-client": "workspace:*"
+  }
+}

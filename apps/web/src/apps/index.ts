@@ -1,7 +1,7 @@
-import { install } from "../../../../platform/client-core/src/apps";
-import { setStarterFiles } from "../../../../platform/client-core/src/storage";
-import { drive } from "../../../../modules/drive/client/manifest";
-import { office } from "../../../../modules/office/client/manifest";
+import { install } from "@open-workspace/client-core/apps";
+import { setStarterFiles } from "@open-workspace/client-core/storage";
+import { drive } from "@open-workspace/drive-client";
+import { office } from "@open-workspace/office-client";
 import { starterFiles } from "./samples";
 
 /*

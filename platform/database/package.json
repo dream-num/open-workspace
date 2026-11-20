@@ -1,0 +1,17 @@
+{
+  "name": "@open-workspace/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The databases and all SQL: the repositories of the modules",
+  "exports": {
+    "./sqlite/accounts": "./src/sqlite/accounts.ts",
+    "./sqlite/database": "./src/sqlite/database.ts",
+    "./sqlite/files": "./src/sqlite/files.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/drive-server": "workspace:*",
+    "@open-workspace/identity-server": "workspace:*"
+  }
+}

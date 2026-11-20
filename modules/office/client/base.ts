@@ -21,7 +21,7 @@ import { commandBridge, watermarkControl } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
-import type { MenuGroup } from "../../../platform/client-core/src/ui/menu";
+import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 
 const localePacks = {
   "en-US": () => Promise.all([

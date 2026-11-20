@@ -1,0 +1,17 @@
+{
+  "name": "@open-workspace/server-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What every server module is built on: settings, identity, the module contract, ports between modules",
+  "exports": {
+    "./config": "./src/config.ts",
+    "./cookies": "./src/cookies.ts",
+    "./documents": "./src/documents.ts",
+    "./identity": "./src/identity.ts",
+    "./module": "./src/module.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

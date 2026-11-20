@@ -481,6 +481,119 @@ importers:
         specifier: ^7.3.1
         version: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)
 
+  apps/api:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/database':
+        specifier: workspace:*
+        version: link:../../platform/database
+      '@open-workspace/drive-server':
+        specifier: workspace:*
+        version: link:../../modules/drive/server
+      '@open-workspace/identity-server':
+        specifier: workspace:*
+        version: link:../../modules/identity/server
+      '@open-workspace/office-server':
+        specifier: workspace:*
+        version: link:../../modules/office/server
+      '@open-workspace/protocol-mcp':
+        specifier: workspace:*
+        version: link:../../protocols/mcp
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  apps/web:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../platform/client-core
+      '@open-workspace/drive-client':
+        specifier: workspace:*
+        version: link:../../modules/drive/client
+      '@open-workspace/office-client':
+        specifier: workspace:*
+        version: link:../../modules/office/client
+
+  modules/drive/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+
+  modules/drive/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  modules/identity/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  modules/office/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
+  modules/office/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  platform/client-core:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../core
+
+  platform/core: {}
+
+  platform/database:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../core
+      '@open-workspace/drive-server':
+        specifier: workspace:*
+        version: link:../../modules/drive/server
+      '@open-workspace/identity-server':
+        specifier: workspace:*
+        version: link:../../modules/identity/server
+
+  platform/server-core:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../core
+
+  protocols/mcp:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
 packages:
 
   '@babel/code-frame@7.29.7':

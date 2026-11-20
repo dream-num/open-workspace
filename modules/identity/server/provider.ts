@@ -1,4 +1,4 @@
-import type { SignInKind } from "../../../platform/core/src/api.ts";
+import type { SignInKind } from "@open-workspace/core/api";
 import type { ExternalIdentity } from "./repository.ts";
 
 /**

@@ -1,5 +1,5 @@
-import { routes } from "../../../platform/core/src/api.ts";
-import { WHOLE_FILE, type ServerContext, type Tool, type ToolOutput } from "../../../platform/server-core/src/module.ts";
+import { routes } from "@open-workspace/core/api";
+import { WHOLE_FILE, type ServerContext, type Tool, type ToolOutput } from "@open-workspace/server-core/module";
 
 /*
  * The Model Context Protocol endpoint: where an AI assistant or any other MCP client finds the tools of the

@@ -1,75 +1,144 @@
-// Checks who imports whom. The workspace stays easy to extend, and its parts stay separate pieces of work,
-// only while these hold:
-//   - the core (platform/core) knows neither the page nor the server;
-//   - the client core (platform/client-core) knows no module, and a module's client side
-//     (modules/<name>/client) uses the client core and never another module;
-//   - only the web app (apps/web) names the installed apps;
-//   - a module's server side (modules/<name>/server) uses the server core and never another module, and a
-//     protocol adapter (protocols/<name>) does the same;
+// Checks who may depend on whom. Every part with code is a workspace package (pnpm-workspace.yaml lists them), and
+// the workspace stays easy to extend, and its parts stay separate pieces of work, only while these hold:
+//   - the core (platform/core) depends on nothing, and a module's contracts only on the core;
+//   - the client core (platform/client-core) knows no module, and a module's client side (modules/<name>/client)
+//     uses the client core and never another module;
+//   - the server core (platform/server-core) knows no module, and a module's server side (modules/<name>/server)
+//     uses the server core and never another module; a protocol adapter (protocols/<name>) does the same;
 //   - a module holds no SQL: the database layer (platform/database) answers the repository interface a module
-//     declares, so it may read the modules, and nothing but the server's entry (apps/api) reads the database layer;
-//   - only the server's entry names the server's modules;
-//   - no client code imports server code, and no server code imports client code.
-// What two modules both need belongs one level down, in the client core or the server core.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+//     declares, so it may depend on a module's server side, and nothing but an entry depends on it;
+//   - only the entries (apps/<name>) put modules together: the web app the client sides, the others the server sides;
+//   - no client package depends on a server package, and no server package on a client package;
+//   - there are no cycles.
+// A package reaches another only through a dependency it declares and a subpath the other exports, and a relative
+// import never leaves its own package. What two modules both need belongs one level down, in a core.
+//
+// Usage: node scripts/boundaries.mjs [root]
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { posix } from "node:path";
+import { join, posix, resolve } from "node:path";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = resolve(process.argv[2] ?? fileURLToPath(new URL("..", import.meta.url)));
+const SCOPE = "@open-workspace/";
 
-/** The part a file belongs to, and which side of the product it is on. */
-function area(file) {
-  const [top, second, third] = file.split("/");
-  if (top === "platform") {
-    if (second === "core") return { name: "the core", side: "both" };
-    if (second === "client-core") return { name: "the client core", side: "client" };
-    if (second === "server-core") return { name: "the server core", side: "server" };
-    if (second === "database") return { name: "the database layer", side: "server" };
-  }
-  if (top === "modules" && third === "client") return { name: `the client of module ${second}`, side: "client", module: second };
-  if (top === "modules" && third === "server") return { name: `the server of module ${second}`, side: "server", module: second };
-  if (top === "protocols") return { name: `the protocol adapter ${second}`, side: "server", adapter: true };
-  if (top === "apps" && second === "web") return { name: "the web app", side: "client", entry: true };
-  if (top === "apps") return { name: `the entry ${second}`, side: "server", entry: true };
+/** What a package is, from where it is: its kind and the side of the product it is on. */
+function kindOf(dir) {
+  const [top, second, third] = dir.split("/");
+  if (dir === "platform/core") return { kind: "core", side: "both" };
+  if (dir === "platform/client-core") return { kind: "client core", side: "client" };
+  if (dir === "platform/server-core") return { kind: "server core", side: "server" };
+  if (dir === "platform/database") return { kind: "database layer", side: "server" };
+  if (top === "modules" && third === "contracts") return { kind: "contracts", side: "both", module: second };
+  if (top === "modules" && third === "client") return { kind: "module client", side: "client", module: second };
+  if (top === "modules" && third === "server") return { kind: "module server", side: "server", module: second };
+  if (top === "protocols") return { kind: "protocol adapter", side: "server" };
+  if (top === "interfaces") return { kind: "interface pack", side: "client" };
+  if (dir === "apps/web") return { kind: "web app", side: "client" };
+  if (top === "apps") return { kind: "server entry", side: "server" };
   return undefined;
 }
 
-function allowed(from, to) {
-  if (from.name === to.name) return true;
-  if (to.name === "the core") return true;
-  if (from.name === "the core") return false;
-  if (from.side !== to.side) return false;
-  // An entry puts together whatever it starts.
-  if (from.entry) return !to.entry;
-  if (from.name === "the client core" || from.name === "the server core") return false;
-  if (from.name === "the database layer") return to.name === "the server core" || Boolean(to.module);
-  if (from.module && from.side === "client") return to.name === "the client core";
-  if (from.module || from.adapter) return to.name === "the server core";
-  return false;
+/** Why `from` may not depend on `to`, or nothing when it may. */
+function refusal(from, to) {
+  if (from.side !== "both" && to.side !== "both" && from.side !== to.side) return `a ${from.side} package depends on a ${to.side} package`;
+  const allowed = {
+    "core": [],
+    "contracts": ["core"],
+    "client core": ["core"],
+    "server core": ["core"],
+    "database layer": ["core", "server core", "contracts", "module server"],
+    "protocol adapter": ["core", "server core", "contracts"],
+    "module client": ["core", "client core", "contracts"],
+    "module server": ["core", "server core", "contracts"],
+    "interface pack": ["core", "client core"],
+    "web app": ["core", "client core", "contracts", "module client", "interface pack"],
+    "server entry": ["core", "server core", "contracts", "database layer", "protocol adapter", "module server"],
+  }[from.kind];
+  if (!allowed.includes(to.kind)) return `a ${from.kind} may not depend on a ${to.kind}`;
+  // A module's sides may use its own contracts; one module never reaches into another.
+  if ((from.kind === "module client" || from.kind === "module server") && to.kind === "contracts" && to.module !== from.module) return "a module may not depend on another module";
+  return undefined;
 }
 
 function walk(directory, out = []) {
-  for (const name of readdirSync(root + directory)) {
+  for (const name of readdirSync(join(root, directory))) {
+    if (name === "node_modules") continue;
     const path = posix.join(directory, name);
-    if (statSync(root + path).isDirectory()) { if (name !== "icons" && name !== "node_modules") walk(path, out); }
+    if (statSync(join(root, path)).isDirectory()) { if (name !== "icons") walk(path, out); }
     else if (/\.(ts|tsx)$/.test(name)) out.push(path);
   }
   return out;
 }
 
 const problems = [];
-for (const file of ["platform", "modules", "protocols", "apps"].flatMap((directory) => walk(directory))) {
-  const from = area(file);
-  if (!from) continue;
-  const text = readFileSync(root + file, "utf8");
-  for (const [, specifier] of text.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
-    const target = posix.normalize(posix.join(posix.dirname(file), specifier));
-    const to = area(target);
-    if (to && !allowed(from, to)) problems.push(`${file} (${from.name}) imports ${target} (${to.name})`);
+const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+// The list under `packages:`, up to the next key of the file.
+const listed = [];
+for (const line of (yaml.split(/^packages:\s*$/m)[1] ?? "").split("\n")) {
+  if (/^\S/.test(line)) break;
+  const dir = /^\s+-\s+(\S+)/.exec(line)?.[1];
+  if (dir && !listed.includes(dir)) listed.push(dir);
+}
+const packages = new Map();
+for (const dir of listed) {
+  const where = kindOf(dir);
+  if (!where) { problems.push(`${dir}: a package in a place that has no rules (pnpm-workspace.yaml)`); continue; }
+  const manifest = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8"));
+  packages.set(manifest.name, { ...where, dir, name: manifest.name, manifest, deps: Object.keys(manifest.dependencies ?? {}).filter((name) => name.startsWith(SCOPE)) });
+}
+const byDir = [...packages.values()].sort((a, b) => b.dir.length - a.dir.length);
+const ownerOf = (file) => byDir.find((entry) => file.startsWith(`${entry.dir}/`));
+
+// Declared dependencies.
+for (const entry of packages.values()) {
+  for (const name of entry.deps) {
+    const to = packages.get(name);
+    if (!to) { problems.push(`${entry.dir}/package.json: depends on ${name}, which is not a package of the workspace`); continue; }
+    const why = refusal(entry, to);
+    if (why) problems.push(`${entry.dir}/package.json: ${entry.name} (${entry.kind}) depends on ${name} (${to.kind}): ${why}`);
   }
 }
+
+// Cycles.
+const state = new Map();
+function visit(name, path) {
+  if (state.get(name) === "done") return;
+  if (state.get(name) === "open") { problems.push(`a cycle: ${[...path.slice(path.indexOf(name)), name].join(" -> ")}`); return; }
+  state.set(name, "open");
+  for (const next of packages.get(name)?.deps ?? []) if (packages.has(next)) visit(next, [...path, name]);
+  state.set(name, "done");
+}
+for (const name of packages.keys()) visit(name, []);
+
+// Imports.
+const exported = (entry, subpath) => {
+  const exports = entry.manifest.exports;
+  if (!exports) return false;
+  if (typeof exports === "string") return subpath === ".";
+  return Object.hasOwn(exports, subpath);
+};
+const places = ["platform", "modules", "protocols", "interfaces", "apps"].filter((directory) => existsSync(join(root, directory)));
+for (const file of places.flatMap((directory) => walk(directory))) {
+  const from = ownerOf(file);
+  if (!from) { problems.push(`${file}: code outside any package`); continue; }
+  const text = readFileSync(join(root, file), "utf8");
+  for (const [, specifier] of text.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g)) {
+    if (specifier.startsWith(".")) {
+      const target = posix.normalize(posix.join(posix.dirname(file), specifier));
+      if (!target.startsWith(`${from.dir}/`)) problems.push(`${file}: imports ${specifier}, outside ${from.name}. Use the package's name and what it exports`);
+    } else if (specifier.startsWith(SCOPE)) {
+      const name = specifier.split("/").slice(0, 2).join("/");
+      const subpath = `.${specifier.slice(name.length)}`;
+      const to = packages.get(name);
+      if (!to) problems.push(`${file}: imports ${specifier}, and there is no package ${name}`);
+      else if (!from.deps.includes(name)) problems.push(`${file}: imports ${name}, which ${from.dir}/package.json does not declare${refusal(from, to) ? `, and may not: ${refusal(from, to)}` : ""}`);
+      else if (!exported(to, subpath)) problems.push(`${file}: imports ${specifier}, which ${name} does not export`);
+    }
+  }
+}
+
 if (problems.length) {
-  console.error(`${problems.length} import${problems.length === 1 ? "" : "s"} cross a boundary:\n  ${problems.join("\n  ")}`);
+  console.error(`${problems.length} boundar${problems.length === 1 ? "y is" : "ies are"} crossed:\n  ${problems.join("\n  ")}`);
   process.exit(1);
 }
-console.log("Boundaries hold.");
+console.log(`Boundaries hold: ${packages.size} packages.`);

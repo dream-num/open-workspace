@@ -1,0 +1,16 @@
+{
+  "name": "@open-workspace/office-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Conversion, covers and the document tools on the server",
+  "exports": {
+    "./covers": "./covers/index.ts",
+    "./exchange": "./exchange.ts",
+    "./tools": "./tools/index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { UNIVER_LICENSE as BROWSER_LICENSE } from "../../core/src/license.ts";
+import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
 import { readConfig } from "./config.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 

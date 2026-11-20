@@ -116,7 +116,7 @@ Rules, checked in CI (MONO-03):
 - A module never imports another module's repository or internals, and there are no cycles.
 - An app entry may depend on whatever it puts together.
 
-**Today.** The repository is a single package. The same rules are enforced between folders by `scripts/boundaries.mjs`, which `pnpm check` runs: shared knows nothing, the platform knows no app, an app never imports another app, a server module uses only the core, SQL lives only in `platform/database/src`, and only the two entry files name the installed apps and modules. The split into packages keeps these rules and moves their enforcement to package `exports` and a dependency graph check.
+**Today.** Every part with code is a workspace package: the core, the client core, the server core, the database layer, the MCP adapter, the client and server sides of Drive and Office, the server side of identity, and the two entries. Each declares its dependencies on the others and lists what it exports, and `scripts/boundaries.mjs`, which `pnpm check` runs, checks the declarations against the rules above, finds cycles, and checks every import against the declarations and the exports. Contracts are not yet packages of their own: the core still holds the wire types of every module. Third-party dependencies are declared in the root `package.json`, so that every package uses the same copy of Univer.
 
 **Outside repositories** (MONO-02) build against a versioned module SDK and a contract test kit. Neither exists yet.
 
@@ -390,7 +390,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | --- | --- | --- | --- |
 | MOD product modes | Partly | Standalone use | Embedding; minimal host without Office and Drive |
 | ARC structure | Partly | Modules, shared implementation for routes and tools | Separate processes, correlation ids, one pipeline |
-| MONO repository | Partly | Boundary rules checked in CI | Packages, SDK for outside repositories |
+| MONO repository | Partly | Workspace packages with exports; dependency rules and cycles checked in CI | Contracts as packages; SDK for outside repositories |
 | CORE contracts | Partly | Shared wire types and catalog rules | `ResourceRef`, `ExecutionContext`, errors, schemas as the source |
 | DI | Partly | Explicit bindings by hand | Tokens, module scopes, start-up checks, execution context |
 | CAP capabilities | Partly | Tool definitions listed by scope | Registry, one definition for all channels, availability states |

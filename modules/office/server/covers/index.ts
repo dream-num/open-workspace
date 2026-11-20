@@ -1,5 +1,5 @@
-import { COVER_CROP, coverUnits, routes, type CoverUnit, type ModuleStatus } from "../../../../platform/core/src/api.ts";
-import { WHOLE_FILE, type ServerModule } from "../../../../platform/server-core/src/module.ts";
+import { COVER_CROP, coverUnits, routes, type CoverUnit, type ModuleStatus } from "@open-workspace/core/api";
+import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
 
 /**

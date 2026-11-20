@@ -1,6 +1,6 @@
 import { FileText, FileType, Presentation, Sheet, TableProperties } from "lucide-react";
-import type { AppManifest, FileKind } from "../../../platform/client-core/src/apps";
-import { FileAppHome } from "../../../platform/client-core/src/home";
+import type { AppManifest, FileKind } from "@open-workspace/client-core/apps";
+import { FileAppHome } from "@open-workspace/client-core/home";
 import { SmartDoc, Whiteboard } from "./glyphs";
 import { officeKinds, type OfficeKind } from "./kinds";
 import { templates } from "./templates";

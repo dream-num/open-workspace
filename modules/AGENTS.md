@@ -3,6 +3,7 @@
 This applies together with the [repository guide](../AGENTS.md).
 
 - A module is one directory: `contracts/` (models, service interfaces, capability and event definitions; it depends on core only), `server/` and `client/`. Its plan is its `README.md`. Read that before anything else.
+- Each side of a module is a package of its own: `modules/<module>/client` is `@open-workspace/<module>-client`, `modules/<module>/server` is `@open-workspace/<module>-server`, and `contracts/` will be `@open-workspace/<module>-contracts`. A side lists in its `exports` what others may use; the rest is its own.
 - One work package at a time works in a module, unless the steps in its README are independent and say so.
 - A module reaches another only through that module's `contracts/`: never its server, its client or its tables.
 - A module registers what it offers: capabilities, events, resource types, settings, admin pages, context providers. It does not edit a list somewhere else. If it has to, report that as a defect of the platform.

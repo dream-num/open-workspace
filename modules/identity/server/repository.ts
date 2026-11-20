@@ -1,4 +1,4 @@
-import type { User } from "../../../platform/core/src/api.ts";
+import type { User } from "@open-workspace/core/api";
 
 /*
  * What the identity module asks of a database. The SQL that answers it lives with each database

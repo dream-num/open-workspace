@@ -1,5 +1,5 @@
-import type { WorkspaceFile } from "../../../../platform/client-core/src/model";
-import { templateById } from "../../../../modules/office/client/templates";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { templateById } from "@open-workspace/office-client/templates";
 
 // The sample files of a new workspace. Templates added later are offered on the home pages only.
 const samples = ["brief", "notes", "guidelines", "budget", "roadmap", "inventory", "launch", "pitch", "workshop"];

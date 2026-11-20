@@ -1,0 +1,16 @@
+{
+  "name": "@open-workspace/drive-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The file catalog and the content of files on the server",
+  "exports": {
+    ".": "./index.ts",
+    "./documents": "./documents.ts",
+    "./repository": "./repository.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

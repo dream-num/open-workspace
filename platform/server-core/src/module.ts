@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
-import type { Principal, Scope } from "../../core/src/api.ts";
+import type { Principal, Scope } from "@open-workspace/core/api";
 import type { Config } from "./config.ts";
 import type { Identity } from "./identity.ts";
 

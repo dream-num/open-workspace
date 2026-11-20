@@ -1,4 +1,4 @@
-import type { User } from "../../core/src/api";
+import type { User } from "@open-workspace/core/api";
 import { signOut, useSession } from "./account";
 import { useT } from "./i18n";
 import { Popover } from "./shell";

@@ -2,7 +2,7 @@ import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   Baseline, Bold, ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter,
   Merge, MessageSquarePlus, PaintBucket, PaintRoller, Percent, Printer, RotateCw, Sigma, Strikethrough, WrapText,
-} from "../../../platform/client-core/src/ui/icons";
+} from "@open-workspace/client-core/ui/icons";
 import { BorderStyleTypes, BorderType, DataValidationType, WrapStrategy } from "@univerjs/core";
 import { ChartTypeBits } from "@univerjs/preset-sheets-advanced";
 import {
@@ -12,8 +12,8 @@ import {
   InsertSheetCommand, RemoveColConfirmCommand, RemoveRowConfirmCommand, ResetBackgroundColorCommand, ResetTextColorCommand, SetSelectionFrozenCommand,
   SheetPasteFormatCommand, SheetPasteValueCommand, ToggleGridlinesCommand,
 } from "@univerjs/preset-sheets-core";
-import type { MenuAction, MenuGroup } from "../../../platform/client-core/src/ui/menu";
-import type { ToolEntry } from "../../../platform/client-core/src/ui/Toolbar";
+import type { MenuAction, MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {

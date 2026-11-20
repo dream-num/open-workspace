@@ -2,7 +2,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
   RemoveFormatting, Underline, UnfoldVertical,
-} from "../../../platform/client-core/src/ui/icons";
+} from "@open-workspace/client-core/ui/icons";
 import { NamedStyleType, PresetListType, SectionType } from "@univerjs/core";
 import {
   AlignCenterCommand, AlignJustifyCommand, AlignLeftCommand, AlignRightCommand, BulletListCommand, CheckListCommand,
@@ -15,9 +15,9 @@ import {
   SetParagraphNamedStyleCommand,
 } from "@univerjs/docs-ui";
 import { DocumentEditArea } from "@univerjs/engine-render";
-import { translate } from "../../../platform/client-core/src/i18n";
-import type { MenuEntry, MenuGroup } from "../../../platform/client-core/src/ui/menu";
-import type { ToolEntry } from "../../../platform/client-core/src/ui/Toolbar";
+import { translate } from "@open-workspace/client-core/i18n";
+import type { MenuEntry, MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { DocSession } from "./doc";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";

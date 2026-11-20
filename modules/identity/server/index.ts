@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { routes, SIGN_IN_ERROR, type SignInError, type User } from "../../../platform/core/src/api.ts";
-import type { Config } from "../../../platform/server-core/src/config.ts";
-import { cookie, readCookie } from "../../../platform/server-core/src/cookies.ts";
-import { LOCAL_USER, type Identity } from "../../../platform/server-core/src/identity.ts";
-import type { ServerModule } from "../../../platform/server-core/src/module.ts";
+import { routes, SIGN_IN_ERROR, type SignInError, type User } from "@open-workspace/core/api";
+import type { Config } from "@open-workspace/server-core/config";
+import { cookie, readCookie } from "@open-workspace/server-core/cookies";
+import { LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
+import type { ServerModule } from "@open-workspace/server-core/module";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
 import type { AccountsRepository, ExternalIdentity } from "./repository.ts";

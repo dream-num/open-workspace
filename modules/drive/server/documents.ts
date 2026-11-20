@@ -1,5 +1,5 @@
-import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "../../../platform/core/src/files.ts";
-import type { Documents } from "../../../platform/server-core/src/documents.ts";
+import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
+import type { Documents } from "@open-workspace/server-core/documents";
 import type { FilesRepository } from "./repository.ts";
 
 /** The files as other modules work on them: the same repository and the same rules as the module's routes. */

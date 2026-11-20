@@ -1,4 +1,4 @@
-import { UNIVER_LICENSE } from "../../../platform/core/src/license";
+import { UNIVER_LICENSE } from "@open-workspace/core/license";
 
 /**
  * The Univer license the editors run with. A build that was given one of its own in VITE_UNIVER_LICENSE uses

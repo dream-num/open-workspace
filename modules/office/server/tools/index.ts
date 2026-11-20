@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { UniverInstanceType } from "@univerjs/core";
-import type { Principal } from "../../../../platform/core/src/api.ts";
-import { CHANGED_ELSEWHERE } from "../../../../platform/core/src/files.ts";
-import type { Documents } from "../../../../platform/server-core/src/documents.ts";
-import type { ServerModule, Tool } from "../../../../platform/server-core/src/module.ts";
+import type { Principal } from "@open-workspace/core/api";
+import { CHANGED_ELSEWHERE } from "@open-workspace/core/files";
+import type { Documents } from "@open-workspace/server-core/documents";
+import type { ServerModule, Tool } from "@open-workspace/server-core/module";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change } from "./sheets.ts";

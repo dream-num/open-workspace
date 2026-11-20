@@ -1,12 +1,12 @@
 import type { FUniver } from "@univerjs/core/facade";
-import type * as shell from "../../../platform/client-core/src/editor/session";
+import type * as shell from "@open-workspace/client-core/editor/session";
 
 /*
  * What the Univer editors add to the platform's editor contract (platform/client-core/src/editor/session.ts): the Facade
  * and the command registry, which their menus and tools run on. The names below are the platform's, narrowed
  * to a Univer session, so a product module reads the same whichever editor it is.
  */
-export type { AppActions, Exchange, MountOptions, SelectionFormat } from "../../../platform/client-core/src/editor/session";
+export type { AppActions, Exchange, MountOptions, SelectionFormat } from "@open-workspace/client-core/editor/session";
 
 /** Access to the editor's registered commands, so the UI can tell an installed feature from a missing one. */
 export interface CommandBridge {

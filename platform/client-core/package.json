@@ -1,0 +1,33 @@
+{
+  "name": "@open-workspace/client-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What every client is built from: the shell, the editor shell, storage, the interface components",
+  "exports": {
+    "./AccountMenu": "./src/AccountMenu.tsx",
+    "./apps": "./src/apps.ts",
+    "./covers": "./src/covers.tsx",
+    "./editor/session": "./src/editor/session.ts",
+    "./FileDetails": "./src/FileDetails.tsx",
+    "./home": "./src/home/index.ts",
+    "./home/dialogs": "./src/home/dialogs.tsx",
+    "./home/home.css": "./src/home/home.css",
+    "./home/preferences": "./src/home/preferences.ts",
+    "./i18n": "./src/i18n/index.ts",
+    "./Miniature": "./src/Miniature.tsx",
+    "./model": "./src/model.ts",
+    "./server": "./src/server.ts",
+    "./shell": "./src/shell.tsx",
+    "./storage": "./src/storage.ts",
+    "./styles.css": "./src/styles.css",
+    "./ui/icons": "./src/ui/icons/index.ts",
+    "./ui/menu": "./src/ui/menu.ts",
+    "./ui/Toolbar": "./src/ui/Toolbar.tsx",
+    "./uploads": "./src/uploads.ts",
+    "./workspace": "./src/workspace.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

@@ -5,22 +5,22 @@ import {
   Settings, Star, Trash2, X,
   StarFilled,
   ArrowRight,
-} from "../../../platform/client-core/src/ui/icons";
+} from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { AccountMenu } from "../../../platform/client-core/src/AccountMenu";
-import { Cover } from "../../../platform/client-core/src/covers";
-import { readPreference, usePreference, writePreference } from "../../../platform/client-core/src/home/preferences";
-import { HelpDialog, SettingsDialog } from "../../../platform/client-core/src/home/dialogs";
-import { appOfKind, describe, fileKinds, kindById, type AppPageProps } from "../../../platform/client-core/src/apps";
-import { DetailsDialog, formatSize, typeLabel } from "../../../platform/client-core/src/FileDetails";
-import { Miniature } from "../../../platform/client-core/src/Miniature";
-import { useLocale, useT } from "../../../platform/client-core/src/i18n";
-import { ancestry, formatWhen, isContainer, isDocument, isTrashed, type Kind, type WorkspaceFile } from "../../../platform/client-core/src/model";
-import { serverStatus } from "../../../platform/client-core/src/server";
-import { AppsLauncher, download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "../../../platform/client-core/src/shell";
-import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, updateFile } from "../../../platform/client-core/src/storage";
-import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "../../../platform/client-core/src/uploads";
+import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { Cover } from "@open-workspace/client-core/covers";
+import { readPreference, usePreference, writePreference } from "@open-workspace/client-core/home/preferences";
+import { HelpDialog, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
+import { appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
+import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
+import { Miniature } from "@open-workspace/client-core/Miniature";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { ancestry, formatWhen, isContainer, isDocument, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { serverStatus } from "@open-workspace/client-core/server";
+import { AppsLauncher, download, errorText, FileDialog, filePath, format, ProductIcon, type Action, NewMark } from "@open-workspace/client-core/shell";
+import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, updateFile } from "@open-workspace/client-core/storage";
+import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import "./drive.css";
 

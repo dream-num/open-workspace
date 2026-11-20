@@ -1,13 +1,13 @@
 import {
   Baseline, Bold, ImagePlus, Italic, Link, MessageSquarePlus, PaintRoller, Play, Plus, Printer, Sparkles, Square, Type,
   Underline,
-} from "../../../platform/client-core/src/ui/icons";
+} from "@open-workspace/client-core/ui/icons";
 import { SLIDE_THEME_PRESETS } from "@univerjs-pro/slides";
 import { SlideCopySelectionOperation, SlideCutSelectionOperation } from "@univerjs-pro/slides-ui";
 import { BulletListCommand, CheckListCommand, OrderListCommand } from "@univerjs/docs-ui";
 import { PasteCommand } from "@univerjs/ui";
-import type { MenuGroup } from "../../../platform/client-core/src/ui/menu";
-import type { ToolEntry } from "../../../platform/client-core/src/ui/Toolbar";
+import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext } from "./session";
 import { shapes } from "./shapes";
 import {

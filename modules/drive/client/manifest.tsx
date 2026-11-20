@@ -1,7 +1,7 @@
 import { lazy, useId } from "react";
-import type { AppManifest } from "../../../platform/client-core/src/apps";
-import { isContainer, isTrashed } from "../../../platform/client-core/src/model";
-import { File, HardDrive } from "../../../platform/client-core/src/ui/icons";
+import type { AppManifest } from "@open-workspace/client-core/apps";
+import { isContainer, isTrashed } from "@open-workspace/client-core/model";
+import { File, HardDrive } from "@open-workspace/client-core/ui/icons";
 import { Drive, drivePages } from "./Drive";
 
 /**

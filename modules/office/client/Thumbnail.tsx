@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
-import type { MiniatureProps } from "../../../platform/client-core/src/apps";
-import { PlainMiniature } from "../../../platform/client-core/src/Miniature";
+import type { MiniatureProps } from "@open-workspace/client-core/apps";
+import { PlainMiniature } from "@open-workspace/client-core/Miniature";
 import { templateById, templateStyles } from "./templates";
 
 /** A heading in a document preview: a short line that does not end like a sentence. */

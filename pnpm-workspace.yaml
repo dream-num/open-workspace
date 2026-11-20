@@ -1,3 +1,18 @@
+# The parts of the repository that hold code. Each is a package; AGENTS.md says which may depend on which.
+packages:
+  - platform/core
+  - platform/client-core
+  - platform/server-core
+  - platform/database
+  - protocols/mcp
+  - modules/drive/client
+  - modules/drive/server
+  - modules/identity/server
+  - modules/office/client
+  - modules/office/server
+  - apps/web
+  - apps/api
+
 onlyBuiltDependencies:
   - esbuild
   - protobufjs

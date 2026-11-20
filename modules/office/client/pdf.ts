@@ -1,6 +1,6 @@
 import { UniverPdfsExchangeClientPlugin } from "@univerjs-pro/pdfs-exchange-client";
 import "@univerjs-pro/pdfs-exchange-client/facade";
-import { FilePlus2, Highlighter, ImagePlus, MousePointer2, Pencil, Printer, Strikethrough, Type, Underline } from "../../../platform/client-core/src/ui/icons";
+import { FilePlus2, Highlighter, ImagePlus, MousePointer2, Pencil, Printer, Strikethrough, Type, Underline } from "@open-workspace/client-core/ui/icons";
 import { getPdfsEmptySnapshot, PdfEditorToolMode, UniverPdfsPlugin } from "@univerjs-pro/pdfs";
 import { UniverPdfEditorPlugin } from "@univerjs-pro/pdfs-editor";
 import { UniverPdfsPrintPlugin } from "@univerjs-pro/pdfs-print";
@@ -15,8 +15,8 @@ import "@univerjs/docs-ui/lib/index.css";
 import "@univerjs-pro/pdfs-ui/lib/index.css";
 import "@univerjs-pro/pdfs-print/lib/index.css";
 import "@univerjs-pro/pdfs/facade";
-import type { MenuGroup } from "../../../platform/client-core/src/ui/menu";
-import type { ToolEntry } from "../../../platform/client-core/src/ui/Toolbar";
+import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import { commandBridge } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";

@@ -61,19 +61,23 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 
 ## Where the code is
 
-| Area | Folder | May import | Holds |
-| --- | --- | --- | --- |
-| Core | `platform/core/src/` | nothing | Routes and types between page and server, and the file catalog's rules. Types, constants and pure functions only |
-| Client core | `platform/client-core/src/` | the core | File model, storage, routing, shell, editor shell, interface components |
-| A module's client side | `modules/<module>/client/` | the client core, the core | A manifest plus the app's own pages and editors. Modules never import each other |
-| Web app | `apps/web/src/` | every client side | `apps/index.ts` is the one place that names every installed app |
-| Server core | `platform/server-core/src/` | the core | Settings, identity, the module contract, ports between modules |
-| A module's server side | `modules/<module>/server/` | the server core, the core | Its routes, tools and state. Modules never import each other |
-| Protocol adapter | `protocols/<name>/src/` | the server core, the core | One protocol's way in: today the MCP endpoint |
-| Database layer | `platform/database/src/` | the server core, the core, modules' repository interfaces | All SQL and the migrations |
-| Server entry | `apps/api/src/main.ts` | everything on the server | The one place that names every module's server side |
+Every part with code is a workspace package named `@open-workspace/<name>`, listed in `pnpm-workspace.yaml`. A package reaches another only through a dependency its `package.json` declares and a subpath the other's `exports` lists; a relative import never leaves its package.
 
-The repository is still one package: these are folders, and `scripts/boundaries.mjs` checks the directions between them, and that no client code imports server code. What two modules both need goes into the client core or the server core. Do not work around the check.
+| Package | Folder | May depend on | Holds |
+| --- | --- | --- | --- |
+| `core` | `platform/core/` | nothing | Routes and types between page and server, and the file catalog's rules. Types, constants and pure functions only |
+| `client-core` | `platform/client-core/` | core | File model, storage, routing, shell, editor shell, interface components |
+| `<module>-client` | `modules/<module>/client/` | client-core, core | A manifest plus the app's own pages and editors |
+| `web` | `apps/web/` | the client packages | The page. `src/apps/index.ts` is the one place that names every installed app |
+| `server-core` | `platform/server-core/` | core | Settings, identity, the module contract, ports between modules |
+| `<module>-server` | `modules/<module>/server/` | server-core, core | Its routes, tools and state |
+| `protocol-<name>` | `protocols/<name>/` | server-core, core | One protocol's way in: today the MCP endpoint |
+| `database` | `platform/database/` | server-core, core, the module servers' repository interfaces | All SQL and the migrations |
+| `api` | `apps/api/` | the server packages | The workspace server. `src/main.ts` is the one place that names every module's server side |
+
+`scripts/boundaries.mjs` checks this in `pnpm check`: the declared dependencies against the table, no cycles, no client package depending on a server package or the other way round, no module depending on another module, and every import against the declarations and the exports. Its own tests are in `scripts/boundaries.test.mjs`. What two modules both need goes into a core. Do not work around the check.
+
+Third-party dependencies are declared once, in the root `package.json`, so that every package uses the same copy of Univer and React. A package that adds or removes one changes that file and the lockfile, which are shared files.
 
 Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](docs/guides/accounts.md), [MCP](docs/guides/mcp.md). The default client's reference is in [docs/ui/](docs/ui/README.md).
 
@@ -82,7 +86,7 @@ Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](d
 | Command | Does | Run it |
 | --- | --- | --- |
 | `pnpm dev` | Starts the workspace server and the page together | While developing |
-| `pnpm check` | Type-checks page and server, checks import directions and document links | After every change; it takes seconds |
+| `pnpm check` | Type-checks page and server, checks the dependencies between packages and the document links | After every change; it takes seconds |
 | `pnpm test:unit` | The server's own tests (`*.test.ts` next to the code), by Node's test runner, without a browser | After changing server code; it takes a second |
 | `pnpm build` | Production build; ends by checking the size of the first script (budget 100 KB gzip) | After changing page code |
 | `pnpm test:e2e` | End-to-end tests on the production build with the installed Chrome. One file per part of the product in `tests/`, and what they share in `tests/support/workspace.ts` | Before handing over |

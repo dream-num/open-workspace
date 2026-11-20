@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import type { WorkspaceFile } from "../../../core/src/files.ts";
+import type { WorkspaceFile } from "@open-workspace/core/files";
 import { accountsMigrations, sqliteAccounts } from "./accounts.ts";
 import { openDatabase } from "./database.ts";
 import { filesMigrations, sqliteFiles } from "./files.ts";

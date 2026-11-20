@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { UNIVER_LICENSE as BROWSER_LICENSE } from "../../core/src/license.ts";
+import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /** Everything the server takes from its environment, read in one place. */

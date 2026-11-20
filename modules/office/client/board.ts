@@ -40,9 +40,9 @@ import { commandBridge } from "./commands";
 import { createProUniver } from "./pro";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
-import { translate } from "../../../platform/client-core/src/i18n";
-import { routes } from "../../../platform/client-core/src/server";
-import type { MenuGroup } from "../../../platform/client-core/src/ui/menu";
+import { translate } from "@open-workspace/client-core/i18n";
+import { routes } from "@open-workspace/client-core/server";
+import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
 
 const localePacks = {
   "en-US": () => Promise.all([

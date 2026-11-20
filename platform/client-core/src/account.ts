@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMethod } from "../../core/src/api";
+import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMethod } from "@open-workspace/core/api";
 
 /*
  * Who is using this browser, as the workspace server says (platform/server-core/src/identity.ts). A workspace of one's

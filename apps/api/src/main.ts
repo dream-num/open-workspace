@@ -1,19 +1,19 @@
 import swagger from "@fastify/swagger";
 import fastify from "fastify";
-import { API, routes, type ServerStatus, type Session } from "../../../platform/core/src/api.ts";
-import { readConfig } from "../../../platform/server-core/src/config.ts";
-import { localIdentity } from "../../../platform/server-core/src/identity.ts";
-import { serveTools } from "../../../protocols/mcp/src/mcp.ts";
-import { createContext, SettingError, type RunningModule, type ServerModule, type Tool } from "../../../platform/server-core/src/module.ts";
-import { accountsMigrations, sqliteAccounts } from "../../../platform/database/src/sqlite/accounts.ts";
-import { openDatabase } from "../../../platform/database/src/sqlite/database.ts";
-import { filesMigrations, sqliteFiles } from "../../../platform/database/src/sqlite/files.ts";
-import { covers } from "../../../modules/office/server/covers/index.ts";
-import { exchange } from "../../../modules/office/server/exchange.ts";
-import { documentsOf } from "../../../modules/drive/server/documents.ts";
-import { files } from "../../../modules/drive/server/index.ts";
-import { accounts } from "../../../modules/identity/server/index.ts";
-import { office } from "../../../modules/office/server/tools/index.ts";
+import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
+import { readConfig } from "@open-workspace/server-core/config";
+import { localIdentity } from "@open-workspace/server-core/identity";
+import { serveTools } from "@open-workspace/protocol-mcp";
+import { createContext, SettingError, type RunningModule, type ServerModule, type Tool } from "@open-workspace/server-core/module";
+import { accountsMigrations, sqliteAccounts } from "@open-workspace/database/sqlite/accounts";
+import { openDatabase } from "@open-workspace/database/sqlite/database";
+import { filesMigrations, sqliteFiles } from "@open-workspace/database/sqlite/files";
+import { covers } from "@open-workspace/office-server/covers";
+import { exchange } from "@open-workspace/office-server/exchange";
+import { documentsOf } from "@open-workspace/drive-server/documents";
+import { files } from "@open-workspace/drive-server";
+import { accounts } from "@open-workspace/identity-server";
+import { office } from "@open-workspace/office-server/tools";
 
 /*
  * The local server of the workspace. It is put together from modules, and this file only starts them, answers

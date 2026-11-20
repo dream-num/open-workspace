@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { createUnitScreenshot, isUnitScreenshotError, type UnitScreenshotInput } from "@univer-cli/unit-screenshot";
 import { createUniverRenderRuntime, isUniverRenderError, resolveUniverRenderBrowser } from "@univer-cli/univer-render-runtime";
 // The Unit types the screenshot SDK draws are the cover units of platform/core/src/api.ts. PDF Units are not among them.
-import type { CoverUnit } from "../../../../platform/core/src/api.ts";
+import type { CoverUnit } from "@open-workspace/core/api";
 
 
 type Runtime = Awaited<ReturnType<typeof createUniverRenderRuntime>>;

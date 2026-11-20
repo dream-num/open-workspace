@@ -1,5 +1,5 @@
-import type { WorkspaceFile } from "../../../core/src/files.ts";
-import type { FilesRepository, StoredContent } from "../../../../modules/drive/server/repository.ts";
+import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { FilesRepository, StoredContent } from "@open-workspace/drive-server/repository";
 import { repositoryOf, type Migration, type SqliteDatabase } from "./database.ts";
 
 // Text ids, integer milliseconds and plain columns: nothing here that PostgreSQL would not take as it is.

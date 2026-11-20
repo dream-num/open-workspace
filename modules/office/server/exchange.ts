@@ -16,8 +16,8 @@ import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node"
 import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
-import { routes, type ModuleStatus } from "../../../platform/core/src/api.ts";
-import { SettingError, WHOLE_FILE, type ServerModule } from "../../../platform/server-core/src/module.ts";
+import { routes, type ModuleStatus } from "@open-workspace/core/api";
+import { SettingError, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 
 /**
  * Office and PDF conversion. It assembles the Univer Server SDK the way the official exchange example does

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 const root = fileURLToPath(new URL("..", import.meta.url));
 function guides(directory, out = []) {
   for (const name of readdirSync(join(root, directory))) {
+    if (name === "node_modules") continue;
     const path = join(directory, name);
     if (statSync(join(root, path)).isDirectory()) guides(path, out);
     else if (name.endsWith(".md")) out.push(path);

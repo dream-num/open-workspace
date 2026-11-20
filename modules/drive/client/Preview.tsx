@@ -1,12 +1,12 @@
-import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2, StarFilled } from "../../../platform/client-core/src/ui/icons";
+import { ArrowLeft, Download, EllipsisVertical, Pencil, Star, Trash2, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { useT } from "../../../platform/client-core/src/i18n";
-import { appOfKind, type FileViewProps } from "../../../platform/client-core/src/apps";
-import { formatBytes, type Kind } from "../../../platform/client-core/src/model";
-import { serverStatus } from "../../../platform/client-core/src/server";
-import { download, errorText, FileDialog, filePath, format, Popover, ProductIcon } from "../../../platform/client-core/src/shell";
-import { createFromUpload, readContent, updateFile } from "../../../platform/client-core/src/storage";
-import { editorsFor, uploadIcon, viewerFor } from "../../../platform/client-core/src/uploads";
+import { useT } from "@open-workspace/client-core/i18n";
+import { appOfKind, type FileViewProps } from "@open-workspace/client-core/apps";
+import { formatBytes, type Kind } from "@open-workspace/client-core/model";
+import { serverStatus } from "@open-workspace/client-core/server";
+import { download, errorText, FileDialog, filePath, format, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { createFromUpload, readContent, updateFile } from "@open-workspace/client-core/storage";
+import { editorsFor, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import "./drive.css";
 
 // The Markdown renderer is the largest part of the viewer; it loads when a Markdown file opens.

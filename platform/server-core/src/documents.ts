@@ -1,4 +1,4 @@
-import type { WorkspaceFile } from "../../core/src/files.ts";
+import type { WorkspaceFile } from "@open-workspace/core/files";
 
 /*
  * The files of the workspace, for a module that works on what is inside them. The files module answers this

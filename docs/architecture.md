@@ -448,7 +448,7 @@ Open, with the current proposal. These are the parameters the requirements leave
 | How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
 | Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
 | First agent runtime for Copilot, and whether AG-UI is used | Chosen by the experience it gives, in a comparison against [design/copilot.md](design/copilot.md), section 7 | Package C1 |
-| The media engine for Meet | A Rust engine from the candidates of decision 0006, with LiveKit as the fallback | An evaluation when the Meet package starts |
+| The media engine for Meet | Settled: mediasoup, because it installs with npm; LiveKit stays possible as a provider for large installations ([decision 0006](decisions/0006-chat-and-meet-built-here.md)) | Confirmed against a real meeting in package M2 |
 | Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
 | First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
 | Retention of content and trash | Configurable, set per delivery tier | Step 6 |

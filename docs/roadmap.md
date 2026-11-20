@@ -55,7 +55,7 @@ From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch 
 | S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; a context provider for sites | S1 | SAT-08, SAT-10, SAT-11 | planned |
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
 | M1 | Chat, built here: rooms and direct conversations among members and guests, messages with files as references, notifications and unread counts, the live channel other modules can use | W4, W5, W7 | AT-20, and scenarios of its own | planned |
-| M2 | Meet, built here: a meeting with a link, joining as a member or a guest, audio, video and screen through a Rust media engine chosen by evaluation, files as references, recordings as files | M1, W5 | AT-20, and scenarios of its own | planned |
+| M2 | Meet, built here: a meeting with a link, joining as a member or a guest, audio, video and screen through mediasoup, files as references, recordings as files | M1, W5 | AT-20, and scenarios of its own | planned |
 
 ## Phase P1: connecting a company
 

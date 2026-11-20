@@ -1,6 +1,6 @@
 # Chat
 
-People writing to people: rooms, direct conversations, messages, notifications. Built here.
+People writing to people: direct conversations, group conversations and spaces. The interface and the module are built here. The messages are carried by Matrix: `matrix-js-sdk` in the client and Tuwunel, a Rust homeserver, behind a provider.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
@@ -8,31 +8,40 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- |
 | Work packages | M1, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | COM-01, COM-03, COM-08, SUP-01 |
-| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) |
-| Depends on | `platform/*`, `modules/organization`, `modules/authorization` |
+| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [which Google product each part follows](../../docs/ui/references.md) |
+| Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive` |
 | Today | Nothing. |
 
 ## Owns
 
-- Rooms, memberships of rooms, messages, attachments as references to files
-- The live channel, notifications and unread counts, which other modules use too
+- Conversations as resources of the workspace, and their mapping to Matrix rooms
+- The Chat client, which follows Google Chat
+- The Matrix provider: accounts, sessions, members and roles carried over to the homeserver
+- The file card and the meeting card in a message; notifications and unread counts from chat
 
 ## Offers to others
 
-- The chat contract with our implementation as the default provider; `chat.message.send` and events for flows
+- The chat contract, with the Matrix provider as the default
+- `chat.room.*`, `chat.message.send` for the API, MCP and flows; events when a message is posted
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M1.1 | The contract; rooms and messages in the workspace database; the live channel | planned |
-| M1.2 | Notifications and unread counts in the launcher; files as references that grant nothing | planned |
-| Later | A Rust gateway for delivery when measurement asks for it; Matrix at the edge | planned |
+| M1.0 | The verification of `matrix-js-sdk` with Tuwunel against the criteria in the plan, written down, with a yes or a no | planned |
+| M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
+| M1.2 | The client: direct and group conversations, spaces, threads, mentions, reactions, read and unread, editing and removing | planned |
+| M1.3 | File cards from Drive, the meeting card, notifications in the launcher | planned |
+| M1.4 | Search, history, retention, the Admin page | planned |
+| Later | Federation and bridges, where an organization wants them | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 
 ## Rules here
 
+- The workspace is where the rules come from, and the homeserver has to enforce them: hiding something in the client is not a rule
+- No end-to-end encryption in the workspace's conversations, so that search, retention, flows and audit work. The client says so
+- A file in a message is a reference to Drive, never bytes in the homeserver. Reading a message gives no access to the file
+- Federation is off unless an administrator turns it on
 - Does not depend on Copilot or AG-UI
-- Receiving a message gives no access to a file it mentions
 - Nextcloud Talk is a reference for design, not code to copy

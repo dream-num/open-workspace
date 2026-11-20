@@ -8,7 +8,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## M2.2: Meetings
 
-Needs: M1.1, W5.
+Needs: W4, W5.
 
 1. A meeting with a link; lobby, joining as member or guest; audio, video, screen
 

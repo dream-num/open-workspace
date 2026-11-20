@@ -29,7 +29,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## How it works
 
-- Signaling goes over the live channel of `modules/chat`; media goes peer to server over UDP, with a relay for networks that block it.
+- Signaling goes over a WebSocket of the module's own; media goes peer to server over UDP, with a relay for networks that block it.
 - Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
 
 ## Interface

@@ -29,7 +29,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W4 | Workspaces and members: workspace id everywhere, organizations, memberships, invitations, guests | identity, organization | W3, D1 | AT-01, AT-03, AT-04, AT-23 | planned |
 | W5 | Authorization and sharing, in the three steps of [design/permissions.md](design/permissions.md): the service with roles, grants, inheritance, capabilities and batch checks; the Share dialog, guests and the permission settings of a file or folder, with the creator as its manager; the editors following them | authorization, drive, office | W4 | AT-05, AT-06, AT-07, AT-19 | planned |
 | W6 | Configuration, environment and Admin: definitions, loader, store, secrets, Admin API and generated forms, first-start command | server-core, admin | W3 | AT-39 to AT-46, AT-48, AT-49 | planned |
-| W7 | Events and one automation: outbox, envelope, delivery, a trigger in one module running a capability of another | server-core, automation | W2 | AT-21, AT-33, AT-34 | planned |
+| W7 | Events and one automation ([design/automation.md](design/automation.md)): outbox, envelope, delivery, a trigger in one module running a capability of another | server-core, automation | W2 | AT-21, AT-33, AT-34 | planned |
 | W8 | Collaboration: editors on the collaboration service, document tools as participants, version history, restore after restart | office | W5 | AT-08, AT-09 | planned |
 | W9 | Programs: authorization for MCP clients, delegation, tasks, paging and list changes, CLI | identity, protocol-mcp, cli | W5 | AT-13, AT-28, AT-29, AT-38, AT-50 | planned |
 | W10 | Embedding and extension examples: embedded picker and editor; brand and navigation, a file action, a company rule, one of them with the public SDK | client-core, sdk | W5, W6 | AT-02, AT-11, AT-12, AT-22, AT-26 | planned |
@@ -53,7 +53,8 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Nextcloud write-back, both entries, conflict handling and visible save states (NC-02 to NC-07).
 - Outside drives through `DriveProvider`; an existing NAS share read-only or by import (NAS-02, NAS-04).
 - Mail, chat, contacts, calendar and meetings: contracts and a first provider each, connecting to what the customer has (COM-02 to COM-07).
-- Durable flows across modules (AG-07, EVT-04); company policy extensions (AUTH-12).
+- Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); smart tables, outside connections and agents over A2A.
+- Company policy extensions (AUTH-12).
 - Permissions, second part ([design/permissions.md](design/permissions.md)): links for anyone with password and expiry, access that ends on a date, access requests, who opened a file, a watermark with the reader's name, protected parts inside a document, classification and approval policy (AUTH-12).
 - Worktree as an option (WT-03, WT-04).
 - Collaboration across several instances (DOC-06); upgrades without loss (NFR-08).

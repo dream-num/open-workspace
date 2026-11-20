@@ -4,7 +4,7 @@ For the people and the AI agents who work in this repository. Read this first, t
 
 ## What is being built
 
-Open Workspace: a workspace platform that modules plug into, self-hostable. The first set of modules is Drive, the Office editors built on the Univer SDK, and access for AI agents through MCP. [docs/requirements.zh-CN.md](docs/requirements.zh-CN.md) says what it must do, [docs/architecture.md](docs/architecture.md) how it is built and where the code stands, and [docs/README.md](docs/README.md) lists every document.
+Open Workspace: a workspace platform that modules plug into, self-hostable. The first set of modules is Drive, the Office editors built on the Univer SDK, and access for AI agents through MCP. [docs/requirements.md](docs/requirements.md) says what it must do, [docs/architecture.md](docs/architecture.md) how it is built and where the code stands, and [docs/README.md](docs/README.md) lists every document.
 
 The code is on its way to that architecture. Until a work package moves a part, the layout below is the one to follow.
 
@@ -150,7 +150,7 @@ Brief for handing a package to an agent:
 Package: <id and name, from docs/roadmap.md>
 Parts: <the only directories to change, from the map in AGENTS.md>
 Read first: AGENTS.md, the area's AGENTS.md, each part's README.md, <the designs that apply>
-Requirements: <ids from docs/requirements.zh-CN.md>
+Requirements: <ids from docs/requirements.md>
 Contracts: <what is settled in platform/core/src/, or "this package defines them">
 Must pass: <acceptance scenarios from the roadmap>
 Do not: <what is excluded>

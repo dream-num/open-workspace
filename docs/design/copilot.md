@@ -2,7 +2,7 @@
 
 Status: design, written on 2026-11-20. Nothing of it is built.
 
-This places the Copilot of the [supplement](../requirements-copilot-sites.zh-CN.md) on the platform. It answers SUP-01 to SUP-03 and COP-01 to COP-12, and the scenarios SAT-01 to SAT-05. The supplement says what Copilot must do; this says where each part sits, what it relies on and in which order it can be built.
+This places the Copilot of the [supplement](../requirements-copilot-sites.md) on the platform. It answers SUP-01 to SUP-03 and COP-01 to COP-12, and the scenarios SAT-01 to SAT-05. The supplement says what Copilot must do; this says where each part sits, what it relies on and in which order it can be built.
 
 ## 1. Three ways an agent meets the workspace
 

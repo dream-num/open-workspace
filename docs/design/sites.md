@@ -2,7 +2,7 @@
 
 Status: design, written on 2026-11-20. Nothing of it is built.
 
-This places the Sites module of the [supplement](../requirements-copilot-sites.zh-CN.md) on the platform. It answers SITE-01 to SITE-11 and the scenarios SAT-06 to SAT-12. Its permissions follow [permissions.md](permissions.md).
+This places the Sites module of the [supplement](../requirements-copilot-sites.md) on the platform. It answers SITE-01 to SITE-11 and the scenarios SAT-06 to SAT-12. Its permissions follow [permissions.md](permissions.md).
 
 ## 1. What a site is
 

@@ -2,7 +2,7 @@
 
 Status: design, written on 2026-11-20. Nothing of it is built. The engine's first step is work package W7; everything a person sees is P1.
 
-This is the detail of the architecture's [section 15](../architecture.md#15-agents-mcp-and-automation) and [section 16](../architecture.md#16-events) for automation. It answers AG-06, AG-07 and AG-08, EVT-04 and EVT-06 of the [requirements](../requirements.zh-CN.md), and AT-33 and AT-34. The requirements describe the engine: triggers, conditions and actions come from the capability registry. They do not describe what a person works with. For that the reference is Google Workspace Studio, which grew out of Workspace Flows.
+This is the detail of the architecture's [section 15](../architecture.md#15-agents-mcp-and-automation) and [section 16](../architecture.md#16-events) for automation. It answers AG-06, AG-07 and AG-08, EVT-04 and EVT-06 of the [requirements](../requirements.md), and AT-33 and AT-34. The requirements describe the engine: triggers, conditions and actions come from the capability registry. They do not describe what a person works with. For that the reference is Google Workspace Studio, which grew out of Workspace Flows.
 
 Settled by the owner of the project on 2026-11-20: flows are the product for people; processes driven by records are not a category of their own; one language, JavaScript and TypeScript, down to the scripts; the script layer is called Workspace Script and is plain JavaScript with what the workspace gives it.
 

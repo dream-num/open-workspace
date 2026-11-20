@@ -2,7 +2,7 @@
 
 Status: design, accepted as the target of work package W5 on 2026-11-20. None of it is built: today each person sees only their own files ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)).
 
-This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.zh-CN.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
+This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
 
 Settled by the owner of the project on 2026-11-20: editors add people by default; whoever creates a document manages it; an organization's administrators manage any document's settings and access from Admin without seeing its content; they may loosen, tighten and lock; there is no level for departments.
 

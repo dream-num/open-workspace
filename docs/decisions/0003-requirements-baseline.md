@@ -1,12 +1,12 @@
 # 0003 The requirements document governs
 
-Date: 2026-11-20. Status: accepted. Item 5 is replaced by [0004](0004-postgresql.md). Item 2 is replaced for chat and meetings by [0006](0006-chat-and-meet-built-here.md).
+Date: 2026-11-20. Status: accepted. Item 5 is replaced by [0004](0004-postgresql.md). Item 2 is replaced for chat and meetings by [0006](0006-chat-and-meet-built-here.md). The language of the requirements in items 1 and 6 is replaced by [0014](0014-requirements-in-english.md): they are English now.
 
 ## Context
 
 Until now the project followed an informal brief: build a self-hostable suite that looks and works like Google Workspace, with Drive and the Univer editors first and a video editor, an image editor, meetings, chat and mail to follow as applications of its own. The architecture grew from that brief, one work package at a time.
 
-[requirements.zh-CN.md](../requirements.zh-CN.md) (version 1.2) replaces the brief. It describes a workspace platform that modules plug into, with priorities and fifty acceptance scenarios. It disagrees with the brief in places, and it leaves some choices open. The owner of the project settled the ones below.
+[requirements.md](../requirements.md) (version 1.2) replaces the brief. It describes a workspace platform that modules plug into, with priorities and fifty acceptance scenarios. It disagrees with the brief in places, and it leaves some choices open. The owner of the project settled the ones below.
 
 ## Decision
 

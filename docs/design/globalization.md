@@ -2,7 +2,7 @@
 
 Status: design, written on 2026-11-20. Of it, only what "Today" in section 12 says is built.
 
-This places the globalization requirements, [requirements-globalization.zh-CN.md](../requirements-globalization.zh-CN.md) (`GLB-001` to `GLB-060`, scenarios `GAT-01` to `GAT-32`), on the platform, with the owner's adjustments in [decision 0009](../decisions/0009-globalization-baseline.md). The requirements say what has to hold; this says which part does it, what it relies on and in which package it is built.
+This places the globalization requirements, [requirements-globalization.md](../requirements-globalization.md) (`GLB-001` to `GLB-060`, scenarios `GAT-01` to `GAT-32`), on the platform, with the owner's adjustments in [decision 0009](../decisions/0009-globalization-baseline.md). The requirements say what has to hold; this says which part does it, what it relies on and in which package it is built.
 
 ## 1. Four things kept apart
 

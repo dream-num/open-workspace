@@ -1,6 +1,6 @@
 # Roadmap
 
-What gets built, in which order, and what counts as done. The order comes from the migration in [architecture.md](architecture.md#20-migration); the phases and acceptance scenarios (`AT-…`) come from [requirements.zh-CN.md](requirements.zh-CN.md). [AGENTS.md](../AGENTS.md) says how a work package is taken on and handed over.
+What gets built, in which order, and what counts as done. The order comes from the migration in [architecture.md](architecture.md#20-migration); the phases and acceptance scenarios (`AT-…`) come from [requirements.md](requirements.md). [AGENTS.md](../AGENTS.md) says how a work package is taken on and handed over.
 
 A package is `planned`, `in progress` or `done`. Whoever starts one writes the status and the branch here in a commit of its own.
 
@@ -85,7 +85,7 @@ From [design/interface.md](design/interface.md): the interface becomes something
 
 ## Globalization
 
-From the [globalization requirements](requirements-globalization.zh-CN.md) and [decision 0009](decisions/0009-globalization-baseline.md); the design is [design/globalization.md](design/globalization.md). Their work packages W01 to W10 are G1 to G10 here. The first phase is G1 to G4 and the first step of G9: from a person's settings to a task on the server. The second is G5 to G8 and the rest of G9. The third is G10. All of it is in scope.
+From the [globalization requirements](requirements-globalization.md) and [decision 0009](decisions/0009-globalization-baseline.md); the design is [design/globalization.md](design/globalization.md). Their work packages W01 to W10 are G1 to G10 here. The first phase is G1 to G4 and the first step of G9: from a person's settings to a task on the server. The second is G5 to G8 and the rest of G9. The third is G10. All of it is in scope.
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ From the [globalization requirements](requirements-globalization.zh-CN.md) and [
 
 ## After the platform: Copilot, Sites, Chat and Meet
 
-From the [supplement](requirements-copilot-sites.zh-CN.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat and Meet come from [decision 0006](decisions/0006-chat-and-meet-built-here.md).
+From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat and Meet come from [decision 0006](decisions/0006-chat-and-meet-built-here.md).
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |

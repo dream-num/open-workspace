@@ -53,7 +53,7 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Nextcloud write-back, both entries, conflict handling and visible save states (NC-02 to NC-07).
 - Outside drives through `DriveProvider`; an existing NAS share read-only or by import (NAS-02, NAS-04).
 - Mail, chat, contacts, calendar and meetings: contracts and a first provider each, connecting to what the customer has (COM-02 to COM-07).
-- Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); starters and steps from smart tables, outside connections and agents over A2A. Scripts follow when an isolated runtime exists.
+- Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); starters and steps from smart tables, outside connections and agents over A2A. Workspace Script follows when an isolated runtime exists.
 - Company policy extensions (AUTH-12).
 - Permissions, second part ([design/permissions.md](design/permissions.md)): links for anyone with password and expiry, access that ends on a date, access requests, who opened a file, a watermark with the reader's name, protected parts inside a document, classification and approval policy (AUTH-12).
 - Worktree as an option (WT-03, WT-04).

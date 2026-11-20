@@ -4,14 +4,14 @@ Status: design, written on 2026-11-20. Nothing of it is built. The engine's firs
 
 This is the detail of the architecture's [section 15](../architecture.md#15-agents-mcp-and-automation) and [section 16](../architecture.md#16-events) for automation. It answers AG-06, AG-07 and AG-08, EVT-04 and EVT-06 of the [requirements](../requirements.zh-CN.md), and AT-33 and AT-34. The requirements describe the engine: triggers, conditions and actions come from the capability registry. They do not describe what a person works with. For that the reference is Google Workspace Studio, which grew out of Workspace Flows.
 
-Settled by the owner of the project on 2026-11-20: flows are the product for people; processes driven by records are not a category of their own; one language, JavaScript and TypeScript, down to the scripts.
+Settled by the owner of the project on 2026-11-20: flows are the product for people; processes driven by records are not a category of their own; one language, JavaScript and TypeScript, down to the scripts; the script layer is called Workspace Script and is plain JavaScript with what the workspace gives it.
 
 ## 1. Two kinds of automation, one language
 
 | At Google | What it is | Here | When |
 | --- | --- | --- | --- |
 | Workspace Studio | Flows that a person describes in words or puts together from steps, with AI steps, across applications. A visual way of arranging steps, not a programming language | **Flows**, the subject of this document | Engine W7, product P1 |
-| Apps Script | Code that runs against documents and services | **Scripts**, the requirements' UaC. They need an isolated runtime first ([decision 0002](../decisions/0002-document-tools.md)); a script is then one more kind of step | After isolation exists |
+| Apps Script | Code that runs against documents and services | **Workspace Script**, the requirements' UaC: scripts in plain JavaScript or TypeScript ([section 5](#5-workspace-script)). It needs an isolated runtime first ([decision 0002](../decisions/0002-document-tools.md)); a script is then one more kind of step | After isolation exists |
 
 Google has a third product, AppSheet Automation, for processes driven by the records of a business application. It is not a kind of its own here. A smart table contributes its record events as starters and its record operations as steps, as every module does, and a flow uses them.
 
@@ -21,7 +21,7 @@ Google has a third product, AppSheet Automation, for processes driven by the rec
 | --- | --- |
 | A flow | Data: a definition checked by the same JSON Schemas the TypeScript types come from. Nobody writes code to make a flow |
 | An expression inside a flow, for a condition or for filling an input | JavaScript's expression syntax, limited to reading earlier steps' outputs, comparing, arithmetic and a fixed list of functions. The engine has its own evaluator for it and never hands it to `eval`. A proposal, settled in step F1 |
-| A script | JavaScript or TypeScript. It is given two things: Univer's Facade for what is inside a document, and a typed client for the workspace's capabilities, generated from the registry |
+| A Workspace Script | Plain JavaScript or TypeScript, not a dialect. It is given two things: Univer's Facade for what is inside a document, and a typed client for the workspace's capabilities, generated from the registry |
 
 The same Facade code then runs in three places: in the editor in the browser, in the headless Univer on the server, which the document tools use today, and later in the isolated script runtime. It is also what Univer's skills teach an assistant to write, so a script written by an assistant and one written by a person are the same thing and run the same way.
 
@@ -70,11 +70,36 @@ The model writes a definition and runs nothing. That is the rule of [decision 00
 
 **Run history.** Each run lists its steps with what went in and out as references, how long each took and what failed. The flow's owner sees their runs. Reading a run does not show content the reader may not read.
 
-## 5. Administration
+## 5. Workspace Script
+
+The name of the script layer, as Apps Script is Google's. A Workspace Script is ordinary JavaScript or TypeScript: no dialect and no syntax of its own, so editors, type checking and assistants work with it as they are. What makes it a Workspace Script is what it is given and where it runs.
+
+| | |
+| --- | --- |
+| Given | `workspace`, the typed client for the capabilities its runner may use. For a document it opens, Univer's Facade objects, the same ones the editors use |
+| Runs | In an isolated runtime and never in the server process: a process of its own, no network and no files beyond what it is given, limits on time and memory. As the person who started it, with every call going through the execution pipeline |
+| Kept | As a file in Drive of its own type, with versions and the permissions of a file. Running it needs an action of its own; being able to read a script is not being able to run it |
+| Started | As a step of a flow. Later from a document's menu, and as a tool for assistants, which is what [decision 0002](../decisions/0002-document-tools.md) left open |
+
+```ts
+// A sketch of the shape, not a published interface.
+export default async function run({ workspace, input }) {
+  const file = await workspace.drive.file.create({ kind: "sheet", name: `Report ${input.month}` });
+  const book = await workspace.office.open(file.id);            // Univer's Facade workbook
+  book.getActiveSheet().getRange("A1:B1").setValues([["Item", "Amount"]]);
+  return { file: file.id };
+}
+```
+
+A script changes a document the way an editor does: it joins the document as one more participant ([architecture.md, section 10](../architecture.md#10-documents-and-collaboration)), so nothing is written behind the collaboration state.
+
+None of this exists before the isolated runtime does. Until then the tools with named inputs are the way in for programs.
+
+## 6. Administration
 
 The automation module contributes to Admin (ADM-02): who may make flows; which modules, capabilities, models and outside connections flows may use; every flow of the organization with its owner, its last run and its failures; pausing or switching off any flow. Connecting an outside service is an administrator's decision. An administrator sees that a flow exists and what it is built from, not what its runs read.
 
-## 6. Standards for agents
+## 7. Standards for agents
 
 What exists, and what the workspace does with it.
 
@@ -84,14 +109,14 @@ What exists, and what the workspace does with it.
 | Authorizing such a caller | OAuth 2.1, as the MCP specification profiles it | Work package W9 |
 | One agent handing work to another | Agent2Agent (A2A), 1.0 since 2026, at the same foundation | Not in P0. Candidates for P1: publishing a flow as an agent others can call, and calling an outside agent as a step |
 | Telling a coding agent how to work in a repository | `AGENTS.md` | In use: [AGENTS.md](../../AGENTS.md) |
-| Teaching an assistant a kind of work | Skills: a folder with a `SKILL.md` | Univer's own skills teach Facade code, which the server does not run. A skill for the workspace's tools comes with W9 |
+| Teaching an assistant a kind of work | Skills: a folder with a `SKILL.md` | Univer's own skills teach Facade code, which the server does not run today and which Workspace Script gives a place to run. A skill for the workspace's tools comes with W9 |
 | Describing the HTTP interface | OpenAPI | In use: `GET /workspace-api/openapi.json` |
 | The envelope of events | CloudEvents | With W7 |
 | The definition of a flow | None has won: the CNCF's Serverless Workflow, BPMN 2.0 and OpenAPI's Arazzo each cover part | The workspace's own definition, checked against the registry. Export to one of these when a customer needs to move flows |
 
 A2A and MCP do different jobs: MCP gives an agent tools, A2A lets agents give each other tasks. A flow is close to what A2A calls an agent's skill, which is why publishing flows that way is the natural second step and not the first.
 
-## 7. Order of work
+## 8. Order of work
 
 | Step | Delivers | Passes |
 | --- | --- | --- |
@@ -100,4 +125,4 @@ A2A and MCP do different jobs: MCP gives an agent tools, A2A lets agents give ea
 | F2 | Describing a flow in words; AI steps; templates | |
 | F3 | Durable runs, approvals, schedules; organization flows with service principals | |
 | F4 | Starters and steps contributed by smart tables; connections to outside services; calls from outside; publishing and calling agents over A2A | |
-| Later | Script steps in JavaScript and TypeScript with the Facade and the typed client, once an isolated runtime exists | |
+| Later | Workspace Script: the isolated runtime, scripts as files, script steps in flows, running a script as a tool for assistants | |

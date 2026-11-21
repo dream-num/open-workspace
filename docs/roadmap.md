@@ -2,7 +2,7 @@
 
 What gets built, in which order, and what counts as done. The order comes from the migration in [architecture.md](architecture.md#20-migration); the phases and acceptance scenarios (`AT-…`) come from [requirements.md](requirements.md). [AGENTS.md](../AGENTS.md) says how a work package is taken on and handed over.
 
-A package is `planned`, `in progress` or `done`. Whoever starts one writes the status and the branch here in a commit of its own.
+A package is `planned`, `in progress` or `done`. Each has a GitHub issue that carries its brief and is assigned to whoever takes it; its status here changes in its pull requests ([AGENTS.md](../AGENTS.md#several-agents-at-once)).
 
 ## Done so far
 
@@ -19,26 +19,26 @@ A package is `planned`, `in progress` or `done`. Whoever starts one writes the s
 
 ## What several agents can take today
 
-W1 to W3 are done. The code lives in the parts of the repository, each part with code is a package that declares what it depends on and exports, a server module says in a manifest what it needs and provides, and what it offers to programs is a capability that every channel serves. A module registers itself by its package.json, and `pnpm new:module` makes its place; every module of the plan has one, its server side listed as planned and its app greyed in the launcher until its first work package ([extending](guides/extending.md#registering-a-module)). Drive (`modules/drive`) is the module done end to end that the others copy. What has to be prepared before and during the work, by whom, is in [preparation.md](preparation.md).
+The platform under the modules is built: packages and their boundaries, the capability pipeline, manifests, both databases, organizations, authorization and sharing, configuration and Admin, events, tasks and queues, collaboration in every editor, sign-in for apps, the command line (W1 to W9, W13, W14, D1, K1, X2, G1, G3.1). CI judges every merge. A module registers itself, and `pnpm new:module` makes its place ([extending](guides/extending.md#registering-a-module)); Drive (`modules/drive`) is the module done end to end that the others copy. What has to be prepared, by whom, is in [preparation.md](preparation.md); how a package is taken, worked and handed over is in [AGENTS.md](../AGENTS.md#several-agents-at-once).
 
-CI ran green on the shared repository on 2026-11-21, on a push and on a pull request, image included, so every merge is judged by it from here on.
+Each package below has everything it needs done. Rows in one lane touch the same parts: give a lane to one agent at a time, or to agents who talk.
 
-The packages that can start in parallel, with what each touches. Two rows that share a part go to agents who talk, or one after the other:
+| Lane | Package | Touches | Unlocks |
+| --- | --- | --- | --- |
+| Platform | K2, the live channel | `platform/server-core` (events), `apps/api`, `platform/client-core` | R2, L2, WA2, CAL-030 and every view that updates live |
+| Platform | X4, then X1 and X3 | `scripts`, `protocols/mcp`, `protocols/http`, `platform/server-core`, `apps/worker` | X5, X6, X7; outside programs on events |
+| Models | A1, the models module | `modules/models`, admin | C1, V1, R6, R7, KG1, F2, WA1 |
+| Flows | F1, the Flows app | `modules/automation` and its client, drive | F2, F3, WA4 |
+| Drive | W15, Team Drives | `modules/drive`, `modules/authorization`, admin | S4, the company home |
+| Drive | N1, shared storage, then W11 | `connectors/storage`, `modules/drive`, office | W11, N4, several machines |
+| Office | T1, then T5 | `modules/office/server`, `services/` | Content tools for every editor; no browser in the main install |
+| Sites | S1, sites without binding | `modules/sites` | S2, S3, S4 |
+| Calls | R1, contracts and permissions | the four modules R1 makes | R2 to R10 |
+| Localization | G2, settings and Admin | `modules/localization`, admin | G4, then L1 and the calendar |
+| Interface | U1, tokens; MW1, Drive on a phone | the stylesheets, `interfaces/`, `modules/drive/client` | U2 to U4 |
+| Reports | M1.0, the verification for Chat; the Google screens still to capture | Nothing in the code | M1, and the measures of the interfaces |
 
-| Package | Needs | Touches |
-| --- | --- | --- |
-| W4, workspaces and members | W3, D1 | A workspace id in every repository and table (`platform/database/src/schema`, both databases), `modules/identity`, `modules/organization` (its place is made). It touches every repository, so it goes alone or first |
-| W7, events and one automation | W2 | `platform/server-core` (new files under `events/`), `modules/automation` (its place is made), `apps/worker`. The event contracts and the manifest's `events` are in place |
-| T1, tools for presentations, smart tables and boards | | `modules/office/server/tools` |
-| U1, tokens | | The stylesheets, `modules/office/client/theme.ts`, `interfaces/` |
-| M1.0, the verification for Chat | | Nothing in the repository: it is a report |
-| W14, tasks and queues | W2 | `platform/server-core` (new files under `tasks/`), `platform/database` (the tasks' tables in both databases), `apps/worker`, which W7 starts too: the two talk |
-| N0, one machine with one command | | A new command-line package and the release workflow; publishing waits for the npm scope ([preparation](preparation.md)) |
-| K1, sign-in for apps and programs | W3 | `modules/identity` (an OAuth authorization server), `protocols/mcp`. Beside W4: tokens name the default workspace until W4 gives them one |
-| MW1, Drive and the home pages on a phone | | `modules/drive/client`, `platform/client-core/src/home`: the `mobile` pages of the apps |
-| What is left of the reference screens ([ui/references.md](ui/references.md)): the Admin console, a Meet call, an open Chat conversation, Gemini's side panel in the editors, Drive's viewer. Each needs the owner there, to sign in again or to allow a change in the account | | Pages under `docs/ui/` |
-
-W4 can start now that D1 is done, and W5 waits for W4; most later packages wait for W5. G1 and G3.1 were done by one hand before the work was divided, as G3.1 moved the page's texts to message ids and so touched every client file. W6 added `configuration` to the manifest, and the event declarations are beside it; W7 publishes and delivers them.
+A first wave of six agents, each in its own lane: K2, A1, F1, W15, N1 and G2. They share only the shared files, changed in small commits of their own. N0, and Mail after it, wait for the npm scope ([preparation.md](preparation.md)).
 
 ## Phase P0: the platform under the default suite
 

@@ -38,13 +38,13 @@ On 2026-11-19, in a window 2152px wide, the sizes and the order of the toolbar w
 | Ends | On the left, a 100×38 "Menus" search box (Alt+/) that lists matching menu entries as you type. On the right, Docs has the editing mode ("Editing"), and all three have the arrow that hides the menus (Ctrl+Shift+F) | The same. The search box lists up to 8 matching entries with the menu each is in; Enter runs one; an unavailable entry is disabled. In the editing mode only Editing can be chosen; Suggesting and Viewing are disabled (the SDK has no suggesting mode, and the read-only view is not connected). Hiding the menus hides title and menu bar and leaves the toolbar |
 | Order | Zoom is in the first group with no separator before it. In Docs, align through clear formatting is one group. In Slides, Background, Theme and Transition are each set apart by separators | The same |
 
-Entries by product:
+Entries by product, with · between groups:
 
 | Product | Google's toolbar | This application |
 | --- | --- | --- |
-| Docs | Undo, redo, print, spell check, paint format, zoom ｜ style ｜ font ｜ size ｜ bold, italic, underline, text color, highlight color ｜ link, comment, image ｜ align, line spacing, checklist, bullets, numbering, decrease indent, increase indent, clear formatting ｜ input tools | The same, without spell check and input tools (the SDK has neither). Strikethrough is only in Format › Text |
-| Sheets | Undo, redo, print, paint format, zoom ｜ currency, percent, fewer decimals, more decimals, 123 ｜ font ｜ size ｜ bold, italic, strikethrough, text color ｜ fill color, borders, merge ｜ horizontal align, vertical align, wrap, rotate ｜ link, comment, chart, filter, filter views, functions | The same, without filter views. Underline is only in Format › Text |
-| Slides | New slide ｜ undo, redo, print, paint format, zoom in, zoom ｜ select, text box, shape, line ｜ comment ｜ Background ｜ Layout ｜ Theme ｜ Transition | Tools show icons only; the last three are text. Select, line and Layout are absent (the SDK has no command for them). Text formatting (font, size, bold and so on) is always shown; Google shows it only while a text box is selected |
+| Docs | Undo, redo, print, spell check, paint format, zoom · style · font · size · bold, italic, underline, text color, highlight color · link, comment, image · align, line spacing, checklist, bullets, numbering, decrease indent, increase indent, clear formatting · input tools | The same, without spell check and input tools (the SDK has neither). Strikethrough is only in Format › Text |
+| Sheets | Undo, redo, print, paint format, zoom · currency, percent, fewer decimals, more decimals, 123 · font · size · bold, italic, strikethrough, text color · fill color, borders, merge · horizontal align, vertical align, wrap, rotate · link, comment, chart, filter, filter views, functions | The same, without filter views. Underline is only in Format › Text |
+| Slides | New slide · undo, redo, print, paint format, zoom in, zoom · select, text box, shape, line · comment · Background · Layout · Theme · Transition | Tools show icons only; the last three are text. Select, line and Layout are absent (the SDK has no command for them). Text formatting (font, size, bold and so on) is always shown; Google shows it only while a text box is selected |
 
 ### Components
 

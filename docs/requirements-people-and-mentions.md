@@ -66,7 +66,7 @@ The directory and mentions are capabilities like any other (AGF-001): `organizat
 | PAT-06 | Text "@Bob" pasted from elsewhere, without picking | No mention, no notification |
 | PAT-07 | Bob is mentioned in a chat thread and in a to-do, and opens the thread first | He is told once for each mention, and nothing again once read |
 | PAT-08 | An outside program searches the directory over MCP as a guest | Only the people the guest may find |
-| PAT-09 | 吴 is searched as "wu" and as "w" | 吴 is found, by the reading and by the initial |
+| PAT-09 | A person with a Chinese name is searched by the name's full pinyin reading, then by its initial letter | The person is found both ways |
 
 ## 5. Relation to the main requirements
 

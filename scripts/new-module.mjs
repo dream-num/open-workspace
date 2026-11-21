@@ -2,7 +2,7 @@
 // (scripts/modules.mjs), so that the module's first work package starts by filling it in rather than by wiring it up.
 //
 //   pnpm new:module <id> [--server] [--client "<App name>"] [--planned] [--order <n>] [--icon <Icon>] [--color <#hex>]
-//                         [--name "<Feature name>"] [--description "<what it does>"] [--zh-name "<名称>"] [--zh-description "<说明>"]
+//                         [--name "<Feature name>"] [--description "<what it does>"] [--zh-name "<name in Chinese>"] [--zh-description "<description in Chinese>"]
 //
 // It also writes modules/<id>/module.json, the module as a feature chosen at install (scripts/features.mjs): its name
 // (the app's, or --name), what it does and its order. Mark it `"core": true` there, or list `"requires"`, by hand.

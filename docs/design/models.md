@@ -21,18 +21,18 @@ A module says in its manifest where it uses a model, as it declares its settings
 
 | Module | Uses |
 | --- | --- |
-| `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision`, `copilot.voice` (speech to text, streaming preferred), `copilot.speech` (reading answers aloud, later) |
+| `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision`, `copilot.voice` (speech to text, streaming preferred), `copilot.speech` (reading answers aloud, later), `copilot.autonomous` (the Workspace Agent's proactive runs, tools) |
 | `chat` | `chat.voice` (speech to text, streaming preferred), `chat.voiceMessage` (transcripts of voice messages, later) |
 | `translation` | `translation.document`, `translation.message`, `translation.caption` (later) |
 | `transcription` | `transcription.speech`, `transcription.speakers` |
 | `minutes` | `minutes.summary` (structured output) |
 | `office` | `office.writing` (Docs and Slides), `office.formula` (explaining and writing formulas), `office.data` (analysis in Sheets and smart tables) |
-| `drive` and search | `search.embedding`, `search.rerank`, `search.answer` |
+| `knowledge` | `knowledge.embedding`, `knowledge.rerank`, `knowledge.extract` (structured output), `knowledge.answer` ([decision 0031](../decisions/0031-knowledge.md)) |
 | `automation` | `automation.step` (AI steps in flows) |
 | `sites` | `sites.generate` |
 | `models` | `models.voiceTidy` (tidying a spoken text, later) |
 
-Each use needs some capabilities (`minutes.summary` needs structured output; `search.embedding` needs embeddings), and Admin offers only the models that have them.
+Each use needs some capabilities (`minutes.summary` needs structured output; `knowledge.embedding` needs embeddings), and Admin offers only the models that have them.
 
 **Defaults by kind.** An administrator sets a default model for each kind: a capable chat model, a fast one, an embedding model, a speech model, a translation service. A use that is not assigned takes its kind's default, so that one connection and five defaults make every use work, and assigning one by one is only for exceptions.
 
@@ -144,4 +144,3 @@ Copilot (C1), transcription and minutes (R6, R7), voice input (V1 to V5, [design
 
 - How a deployment file declares connections, and where it takes their keys from, for deployments configured without Admin. Proposal: connections in the file, each key from a variable it names, declared so the loader does not report it as unknown.
 - Which providers' presets come in A1 and which later. Proposal: OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, and the OpenAI-compatible model server; the others as presets of the same kind soon after.
-- Whether search's embeddings live in PostgreSQL (pgvector) or in a service of their own. To settle with the search package, which does not exist yet.

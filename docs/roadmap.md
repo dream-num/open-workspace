@@ -216,6 +216,17 @@ From [the requirements on Mail](requirements-mail.md) and [decision 0027](decisi
 | E6 | Handing a leaver's mailbox over; bulk management | `modules/mail` | E5 | MAT-20, MAT-21 | later |
 | E7 | End-to-end encrypted and password-protected mail, privacy aliases, encrypted file sharing | `modules/mail` | E5 | MAT-22 | later |
 
+## Calendar and to-dos
+
+From [the requirements on the calendar and to-dos](requirements-calendar-todos.md) and [decision 0029](decisions/0029-calendar-and-todos.md): calendars, events and to-dos in the workspace's own database; to-dos as the module `todos`, shown as Tasks beside the calendar in Open Calendar; action items from minutes waiting for their owner; agents taking the to-dos over after the first release. Connections to CalDAV, Google and Microsoft come later as providers.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| L1 | The calendar on its own store: calendars and events in the workspace database, the week, day and month grid following Google Calendar, creating and changing events, free and busy, the `calendar.*` capabilities and events (COM-07) | `modules/calendar`, `platform/database` | W5, W7, G4 | AT-36, GAT-14 to GAT-17 | planned |
+| L2 | To-dos: the module `todos` and its place, lists, to-dos with a source, a due date and a planned time; the Calendar and Tasks switch; the Due mark and the planned block in the grid; done in one view done in the other through the live channel; the port for busy time; the capabilities, events and commands (CAL-001 to CAL-004, CAL-020 to CAL-032) | `modules/todos`, `modules/calendar`, `platform/server-core` for the port | L1, K2 | LAT-01 with a to-do made by hand, LAT-02 to LAT-06, LAT-09 to LAT-13 | planned |
+| L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item (CAL-010 to CAL-013) | `modules/todos`, minutes | L2, R7 | LAT-01 from minutes, LAT-07, LAT-08 | planned |
+| L4 | Agents take over: doing a to-do as an agent task, managing the list within the person's rules, confirming by rule; each turned on by the person and allowed by the organization (CAL-040 to CAL-042) | `modules/todos`, copilot | L2, C1, X1 | LAT-20 to LAT-22 | later |
+
 ## Phase P1: connecting a company
 
 Not ordered yet. Each becomes a package when a customer need fixes its scope.
@@ -224,7 +235,7 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Authorization for third-party applications; remote applications with their own origin (EXT-07).
 - Nextcloud write-back, both entries, conflict handling and visible save states (NC-02 to NC-07).
 - Outside drives through `DriveProvider`; an existing NAS share read-only or by import (NAS-02, NAS-04).
-- Contacts and calendar: contracts and a first provider each, connecting to what the customer has (COM-06, COM-07). Mail has its own packages above.
+- Contacts: its contract and a first provider, connecting to what the customer has (COM-06). The calendar's connections to CalDAV, Google and Microsoft follow its packages above (L1 to L4); Mail has its own packages above.
 - Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); starters and steps from smart tables, outside connections and agents over A2A. Workspace Script follows when an isolated runtime exists.
 - Company policy extensions (AUTH-12).
 - Sites, later part: grants on a binding for visitors without access to the source (SAT-09), anonymous sites, data snapshots, and builds once an isolated runtime exists.

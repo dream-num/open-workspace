@@ -22,7 +22,7 @@ Needs: L1, K2, and the `todos` module's place made in the same package.
 3. Due marks and planned blocks drawn from `todos.item.list`; dragging a block, moving a Due mark, removing from the calendar
 4. Live updates from `todos.item.*` events
 
-Proves: LAT-01 with a to-do made by hand, LAT-03 to LAT-06, LAT-12, LAT-13.
+Proves: LAT-01 with a to-do made by hand, LAT-03 to LAT-06, LAT-12 to LAT-16.
 
 ## Every step
 

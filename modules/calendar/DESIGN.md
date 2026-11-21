@@ -25,8 +25,11 @@ interface Todo {
   id: string; list: { id: string }; owner: { id: string };
   title: string; notes?: string;
   state: "pending" | "open" | "done";
-  due?: { date: string };                                  // a date in the owner's zone (CAL-024); a time on it in P1
+  due?: { date: string; time?: string; zone?: string };    // a date in the owner's zone, or a time with its zone (CAL-024)
   planned?: { start: string; end: string; zone: string };  // the block in the calendar; never moves `due`
+  repeat?: { rrule: string; from: string };                // the next occurrence is made when this one is done (CAL-005)
+  parent?: { id: string };                                 // a step of another to-do, one level deep (CAL-006)
+  related: { id: string }[];                               // people added with @, through the shared picker (CAL-007)
   source?: { ref: ResourceRef; anchor?: { actionItem?: string; segment?: string; at?: number } };   // minutes and the action item
   createdBy: { kind: "person" | "agent" | "app"; id: string; onBehalfOf?: string };
   busy: boolean; completedAt?: string;
@@ -45,7 +48,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 - Read-only, free and busy only, and details visible are three different answers.
 - The top of Open Calendar switches between Calendar and Tasks; both pages share the header, and the choice is remembered (CAL-001).
-- A to-do with a due date is drawn in the day's all-day row as a Due mark; one with a planned time as a block apart from events. Dragging or stretching the block calls `todos.item.schedule`; dragging the Due mark calls `todos.item.update` with the due date; "Remove from calendar" calls `todos.item.unschedule` (CAL-020 to CAL-022).
+- A to-do with a due date is drawn as a Due mark, in the day's all-day row without a time and at its time in the grid with one, taking no height and no busy time; one with a planned time as a block apart from events. Dragging or stretching the block calls `todos.item.schedule`; dragging the Due mark calls `todos.item.update` with the due date; "Remove from calendar" calls `todos.item.unschedule` (CAL-020 to CAL-022).
 - Changes reach every open view through the live channel (K2) as `todos.item.*` events; done is struck through and kept unless hidden (CAL-030).
 
 ## Interface
@@ -57,5 +60,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Repetition rules and time zones supported in the first version
-- Whether Tasks also has a tile of its own in the launcher; proposed no, reached from Calendar and later the side panel of other apps
 - How a planned time goes out over CalDAV: the scheduling extension of VTODO or a derived VEVENT, by the clients in use

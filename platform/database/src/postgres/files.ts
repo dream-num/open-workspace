@@ -29,6 +29,9 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
       await on.query(`INSERT INTO file_marks (workspace_id, file_id, user_id, starred, opened_at) SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
         ON CONFLICT (workspace_id, file_id, user_id) DO UPDATE SET starred = excluded.starred, opened_at = excluded.opened_at`, [workspace, file, user, starred ? 1 : 0, openedAt]);
     },
+    async setOwner(on, workspace, id, owner) {
+      return ((await on.query("UPDATE files SET owner = $1 WHERE workspace_id = $2 AND id = $3", [owner, workspace, id])).rowCount ?? 0) > 0;
+    },
     async taken(on, ids) {
       const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1)", [ids])).rows.map((row) => row.id));
       return ids.filter((id) => found.has(id));

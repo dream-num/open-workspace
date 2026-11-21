@@ -16,6 +16,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     WHERE files.workspace_id = excluded.workspace_id
   `);
   const taken = database.prepare("SELECT 1 FROM files WHERE id = ?");
+  const setOwner = database.prepare("UPDATE files SET owner = ? WHERE workspace_id = ? AND id = ?");
   const remove = database.prepare("DELETE FROM files WHERE workspace_id = ? AND id = ?");
   const marks = database.prepare("SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = ? AND user_id = ?");
   const putMark = database.prepare(`
@@ -34,6 +35,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     catalog: (workspace) => (catalog.all(workspace) as (FileRow & { owner_name: string | null })[]).map(ownedEntry),
     put: (workspace, owner, file) => void put.run(...fileValues(workspace, owner, file)),
     taken: (ids) => ids.filter((id) => taken.get(id)),
+    setOwner: (workspace, id, owner) => setOwner.run(owner, workspace, id).changes > 0,
     // The content goes with its entry by the constraint between them.
     remove(workspace, ids) {
       for (const id of ids) remove.run(workspace, id);

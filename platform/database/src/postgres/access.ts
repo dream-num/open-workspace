@@ -1,5 +1,5 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
-import { grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
+import { administeredColumns, grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresAccess(database: PostgresDatabase): AccessRepository {
@@ -24,12 +24,13 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     settings: async (on, workspace, type, resources) => (await on.query<SettingDbRow>(
       "SELECT * FROM resource_settings WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY resource_id, key", [workspace, type, resources])).rows.map(settingRow),
     async putSetting(on, workspace, setting, expectedVersion) {
-      const values = [workspace, setting.type, setting.resource, setting.key, setting.value, setting.changedBy, setting.changedAt];
+      const values = [workspace, setting.type, setting.resource, setting.key, setting.value, setting.changedBy, setting.changedAt, ...administeredColumns(setting)];
       // Written only against the version it was read at, in one statement.
       const changed = expectedVersion === 0
-        ? await on.query(`INSERT INTO resource_settings (workspace_id, resource_type, resource_id, key, value, changed_by, changed_at, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 1) ON CONFLICT DO NOTHING`, values)
-        : await on.query(`UPDATE resource_settings SET value = $5, changed_by = $6, changed_at = $7, version = version + 1
-            WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3 AND key = $4 AND version = $8`, [...values, expectedVersion]);
+        ? await on.query(`INSERT INTO resource_settings (workspace_id, resource_type, resource_id, key, value, changed_by, changed_at, version, by_administrator, lock_json)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9) ON CONFLICT DO NOTHING`, values)
+        : await on.query(`UPDATE resource_settings SET value = $5, changed_by = $6, changed_at = $7, version = version + 1, by_administrator = $8, lock_json = $9
+            WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = $3 AND key = $4 AND version = $10`, [...values, expectedVersion]);
       return (changed.rowCount ?? 0) > 0;
     },
     async forget(on, workspace, type, resources) {

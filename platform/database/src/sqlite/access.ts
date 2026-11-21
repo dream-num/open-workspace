@@ -1,5 +1,5 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
-import { grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
+import { administeredColumns, grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAccess(database: SqliteDatabase): AccessRepository {
@@ -9,9 +9,10 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     ON CONFLICT (workspace_id, resource_type, resource_id, subject_kind, subject_id) DO UPDATE SET role = excluded.role, granted_by = excluded.granted_by, granted_at = excluded.granted_at`);
   const removeGrant = sql("DELETE FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND subject_kind = ? AND subject_id = ?");
   const getSetting = sql("SELECT version FROM resource_settings WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND key = ?");
-  const putSetting = sql(`INSERT INTO resource_settings (workspace_id, resource_type, resource_id, key, value, changed_by, changed_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+  const putSetting = sql(`INSERT INTO resource_settings (workspace_id, resource_type, resource_id, key, value, changed_by, changed_at, version, by_administrator, lock_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     ON CONFLICT (workspace_id, resource_type, resource_id, key) DO UPDATE SET value = excluded.value, changed_by = excluded.changed_by, changed_at = excluded.changed_at,
-      version = resource_settings.version + 1`);
+      version = resource_settings.version + 1, by_administrator = excluded.by_administrator, lock_json = excluded.lock_json`);
   return repositoryOf<AccessRepository>(database, {
     grants: (workspace, type, resources) => resources.length ? (sql(`SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
       ORDER BY granted_at, subject_kind, subject_id`).all(workspace, type, ...resources) as GrantDbRow[]).map(grantRow) : [],
@@ -28,7 +29,7 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     putSetting: (workspace, setting, expectedVersion) => {
       const there = getSetting.get(workspace, setting.type, setting.resource, setting.key) as { version: number } | undefined;
       if ((there?.version ?? 0) !== expectedVersion) return false;
-      putSetting.run(workspace, setting.type, setting.resource, setting.key, setting.value, setting.changedBy, setting.changedAt);
+      putSetting.run(workspace, setting.type, setting.resource, setting.key, setting.value, setting.changedBy, setting.changedAt, ...administeredColumns(setting));
       return true;
     },
     forget: (workspace, type, resources) => {

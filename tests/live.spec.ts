@@ -11,9 +11,11 @@ import { actions, cell, menuItem, SERVER, startEmpty } from "./support/workspace
 const LOCAL = "http://127.0.0.1:4382";
 interface Record { id: string; types: string[]; sent: { type: string; event?: { id: string; type: string; subject?: string } }[] }
 const records = async (request: APIRequestContext, at: string) => (await (await request.get(at)).json()) as Record[];
-/** Waits until this many of the caller's connections have subscribed to the files' events. */
-async function subscribed(request: APIRequestContext, at: string, count = 1) {
-  await expect.poll(async () => (await records(request, at)).filter((record) => record.types.includes("files.file.*")).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(count);
+/** The caller's connections now, to tell the ones a page opens next from those still open. */
+const connectionsOf = async (request: APIRequestContext, at: string) => new Set((await records(request, at)).map((record) => record.id));
+/** Waits until this many connections opened since `before` have subscribed to the files' events. */
+async function subscribed(request: APIRequestContext, at: string, before: Set<string>, count = 1) {
+  await expect.poll(async () => (await records(request, at)).filter((record) => !before.has(record.id) && record.types.includes("files.file.*")).length, { timeout: 10_000 }).toBe(count);
 }
 const entry = (page: Page, name: string) => cell(page, name);
 /** Marks the page, so that a reload would show: the mark goes with it. */
@@ -26,11 +28,12 @@ test("a file renamed in one page shows its new name in another, within a second 
   expect(made.status()).toBe(201);
   // Two browsers, so that nothing but the server connects them.
   const [one, two] = await Promise.all([0, 1].map(async () => (await browser.newContext()).newPage()));
+  const before = await connectionsOf(request, `${SERVER}/workspace-api/testing/live`);
   for (const page of [one, two]) {
     await page.goto(`${LOCAL}/#/files`);
     await expect(entry(page, "Budget")).toBeVisible();
   }
-  await subscribed(request, `${SERVER}/workspace-api/testing/live`, 2);
+  await subscribed(request, `${SERVER}/workspace-api/testing/live`, before, 2);
   await mark(two);
 
   await actions(one, "Budget").click();
@@ -57,9 +60,10 @@ test("Grace's page follows a file shared with her, and is sent nothing about one
   const secret = await make(ada, "doc", `Salaries ${stamp}`);
   await call(ada, "drive.access.grant", { id: shared, subject: { kind: "user", id: graceId }, role: "viewer" });
 
+  const before = await connectionsOf(grace.request, api("testing/live"));
   await visit(grace, "#/shared");
   await expect(entry(grace, `Agenda ${stamp}`)).toBeVisible();
-  await subscribed(grace.request, api("testing/live"));
+  await subscribed(grace.request, api("testing/live"), before);
   await mark(grace);
 
   // Ada renames both: the one Grace may read changes on her page, and of the other her connection hears nothing.
@@ -79,35 +83,43 @@ test("Grace's page follows a file shared with her, and is sent nothing about one
 test("a page that lost its connection resumes after the last event it received, and is sent what it missed", async ({ page, request }) => {
   await startEmpty({ request });
   const id = (await (await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "doc", name: "Notes", parentId: null } })).json()).id as string;
-  // The page's connections pass through here, so the test can cut one and read what the page asks for.
-  const asked: string[] = [];
-  const connections: { cut(): Promise<void> }[] = [];
+  // The page's connections pass through here, so the test can cut one and read what goes each way.
+  const fromPage: unknown[][] = [];
+  const toPage: { type: string; event?: { id: string; subject?: string } }[][] = [];
+  const cuts: (() => Promise<void>)[] = [];
   await page.routeWebSocket(/\/workspace-api\/live$/, (ws) => {
+    const index = cuts.length;
+    fromPage[index] = [];
+    toPage[index] = [];
     const server = ws.connectToServer();
-    ws.onMessage((message) => { asked.push(String(message)); server.send(message); });
-    connections.push({ async cut() { await ws.close(); await server.close(); } });
+    ws.onMessage((message) => { fromPage[index].push(JSON.parse(String(message))); server.send(message); });
+    server.onMessage((message) => { toPage[index].push(JSON.parse(String(message))); ws.send(message); });
+    cuts.push(async () => { await ws.close(); await server.close(); });
   });
+  const hook = `${SERVER}/workspace-api/testing/live`;
+  const before = await connectionsOf(request, hook);
   await page.goto("/#/files");
   await expect(entry(page, "Notes")).toBeVisible();
-  await subscribed(request, `${SERVER}/workspace-api/testing/live`);
+  await subscribed(request, hook, before);
   await mark(page);
   const rename = async (name: string) => expect((await request.patch(`${SERVER}/workspace-api/files/${id}`, { data: { name } })).ok()).toBe(true);
+  const about = (index: number) => (toPage[index] ?? []).filter((message) => message.event?.subject === id);
   await rename("Notes 1");
   await expect(entry(page, "Notes 1")).toBeVisible({ timeout: 1_000 });
-  const last = (await records(request, `${SERVER}/workspace-api/testing/live`)).flatMap((record) => record.sent).findLast((message) => message.event?.subject === id)!.event!.id;
+  await expect.poll(() => about(0).length).toBe(1);
+  const last = about(0)[0].event!.id;
 
-  // The connection drops; a change is made before the page reconnects, a second or so later.
-  await connections[0].cut();
+  // The connection drops, and a change is made before the page reconnects, a second or so later.
+  await cuts[0]();
   await rename("Notes 2");
-  await expect(entry(page, "Notes 2")).toBeVisible({ timeout: 10_000 });
-  expect(connections.length).toBe(2);
-  expect(asked.map((message) => JSON.parse(message))).toEqual([
-    { type: "subscribe", types: ["files.file.*"] },
-    { type: "subscribe", types: ["files.file.*"], after: last },
+  expect(cuts.length).toBe(1);
+  await expect.poll(() => about(1).length, { timeout: 10_000 }).toBe(1);
+  await expect(entry(page, "Notes 2")).toBeVisible();
+  // It asked for what came after the last event it had, and was sent that change once, not the one it had.
+  expect(fromPage).toEqual([
+    [{ type: "subscribe", types: ["files.file.*"] }],
+    [{ type: "subscribe", types: ["files.file.*"], after: last }],
   ]);
-  // The new connection was sent the change it missed, and nothing it had received already.
-  const sent = (await records(request, `${SERVER}/workspace-api/testing/live`)).flatMap((record) => record.sent).filter((message) => message.event?.subject === id);
-  expect(sent.map((message) => message.event!.type)).toEqual(["files.file.changed"]);
-  expect(sent[0].event!.id).not.toBe(last);
+  expect(about(1)[0].event!.id).not.toBe(last);
   expect(await marked(page)).toBe(true);
 });

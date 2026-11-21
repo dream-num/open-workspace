@@ -12,7 +12,13 @@ const accountsDatabase = (() => {
 })();
 export default defineConfig({
   testDir: "./tests",
+  // One worker: every case empties the servers' workspace first. CI runs shards side by side instead, each with
+  // servers of its own (.github/workflows/ci.yml).
   workers: 1,
+  // On CI a failure is tried once more and reported as flaky if it then passes, so one slow moment does not fail a
+  // run; the report says which.
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [["github"], ["list"], ["html", { open: "never" }]] : "list",
   use: { baseURL, channel: "chrome", viewport: { width: 1440, height: 900 } },
   webServer: [
     {

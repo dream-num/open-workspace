@@ -110,9 +110,9 @@ export interface ExecutionRecord {
  * has none: an adapter answers it as refused (`NO_ORGANIZATION` in module.ts).
  */
 export function contextFor(principal: Principal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
-  const { user, kind, scopes, workspace } = principal;
+  const { user, kind, scopes, workspace, via } = principal;
   if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.");
-  return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId };
+  return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId, ...(via ? { delegation: via } : {}) };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */

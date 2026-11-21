@@ -1,4 +1,4 @@
-import type { Scope } from "./api.ts";
+import type { Delegation, Scope } from "./api.ts";
 import type { Channel } from "./capability.ts";
 import type { LocalizationContext } from "./localization.ts";
 import type { WorkspaceRole } from "./organization.ts";
@@ -53,6 +53,8 @@ export interface ExecutionContext {
   idempotencyKey?: string;
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
+  /** Set when an app does the work for the actor, by a grant the actor gave it (K1). */
+  delegation?: Delegation;
   /**
    * The language, format region and time zone the work is done in (GLB-008). Resolved from the person's and the
    * organization's settings once those exist (G2); until then absent, and the product's defaults apply.

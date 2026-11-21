@@ -37,6 +37,23 @@ export const routes = {
   signOut: `${API}/sign-out`,
   /** POST: the Model Context Protocol endpoint (Streamable HTTP), where programs call the server's tools. */
   mcp: `${API}/mcp`,
+  /*
+   * The workspace as an OAuth 2.1 authorization server for apps and programs (K1): the metadata at the addresses
+   * RFC 8414 and RFC 9728 give, client registration (RFC 7591), authorization with PKCE, the token endpoint,
+   * revocation (RFC 7009) and device authorization (RFC 8628). The page's own steps: describing a request, and
+   * the person's answer to it.
+   */
+  oauthMetadata: "/.well-known/oauth-authorization-server",
+  resourceMetadata: "/.well-known/oauth-protected-resource",
+  oauthRegister: `${API}/oauth/register`,
+  oauthAuthorize: `${API}/oauth/authorize`,
+  oauthToken: `${API}/oauth/token`,
+  oauthRevoke: `${API}/oauth/revoke`,
+  oauthDevice: `${API}/oauth/device`,
+  /** POST the parameters of an authorization request, or `{ userCode }`: what the page shows the person before they answer. */
+  oauthRequest: `${API}/oauth/request`,
+  /** POST the same with `{ approve }`: the person's answer. For a code flow it answers `{ redirect }`. */
+  oauthConsent: `${API}/oauth/consent`,
   /**
    * GET: the link to a file that people share and apps open, outside the page's own addresses: it answers with a
    * redirect to the page, which opens the file as its kind wants (`#/open/<id>`). An iOS or Android app that claims
@@ -104,7 +121,24 @@ export type Scope = "read" | "write" | "admin";
  * `workspace` is the organization the request works in, with the caller's role there; it is absent for someone
  * who signed in and belongs to no organization yet, who can do nothing but accept an invitation.
  */
-export interface Principal { user: User; kind: "person" | "agent"; scopes: Scope[]; workspace?: WorkspaceSummary }
+export interface Principal {
+  user: User;
+  kind: "person" | "agent";
+  scopes: Scope[];
+  workspace?: WorkspaceSummary;
+  /** Set when an app acts for the person with a token they granted it (K1): what they may do, narrowed by the grant. */
+  via?: Delegation;
+}
+
+/** An app acting for a person, by the grant they gave it in one organization. */
+export interface Delegation {
+  /** The app's client id. */
+  client: string;
+  /** The app's name, as it registered. */
+  name: string;
+  /** The grant; taking it away stops the app's calls and its tasks at once. */
+  grant: string;
+}
 
 /**
  * The ways people can sign in to a workspace. `local` is a workspace on one's own machine: no accounts, one

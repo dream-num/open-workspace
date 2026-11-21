@@ -200,6 +200,7 @@ From [the requirements on every app for programs and agents](requirements-agent-
 | X3 | The published description and client: OpenAPI with every capability's errors and examples, published with each release; a TypeScript client generated from it on the public registry | `protocols/http`, a new client package | W2 | AGT-09 | planned |
 | X4 | The check and the annotations: `pnpm check` refuses a capability without a schema, a description or a reason for a channel it leaves out, and an event without a schema; MCP tools annotated from each capability's effect and idempotency | `scripts`, `protocols/mcp` | W2, W7 | AGT-01 | planned |
 | X5 | The developer page in Admin: the catalog of capabilities and events, the organization's apps with their grants, subscriptions with their deliveries | `modules/admin` | X1 | AGT-01, AGT-08 | planned |
+| X7 | Ways in for agents ([decision 0035](decisions/0035-ways-in-for-agents.md)): toolsets on MCP with `core` by default; server instructions and skills versioned with the server, `open-workspace skills get`; the "Connect an AI assistant" page; `hint`, `retryable` and `retryAfter` on every error; results cut with a cursor and binaries as addresses | `protocols/mcp`, `apps/cli`, `platform/core`, identity | X4, K1 | AGT-12 to AGT-16 | planned |
 | X6 | Outside connections for flows: an administrator authorizes each outside service with its proof, operations, users, the data it may receive and whether first use needs approval; steps that call through a connection and wait for a signed callback; approvals by policy | `modules/automation`, admin | X1, F1 | AGT-10, AGT-11 | planned |
 
 ## Mail
@@ -227,6 +228,17 @@ From [the requirements on the calendar and to-dos](requirements-calendar-todos.m
 | L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item (CAL-010 to CAL-013) | `modules/todos`, minutes | L2, R7 | LAT-01 from minutes, LAT-07, LAT-08 | planned |
 | L4 | The Workspace Agent takes the to-dos over: doing a to-do as an agent task, managing the list within its autonomy, confirming by rule (CAL-040 to CAL-042) | `modules/todos`, `modules/copilot` | L2, WA2 | LAT-20 to LAT-22 | later |
 
+## Flows
+
+From [the requirements on Flows](requirements-flows.md), [design/automation.md](design/automation.md) and [decision 0034](decisions/0034-flows.md): an app after Google Workspace Studio, flows drawn as a flowchart from a definition verified before it runs, a durable engine of the workspace's own with Temporal's semantics. W7 built the first starter and step.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| F1 | The Flows app: the launcher entry and the panel in every app, Discover, My flows, Activity; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history; failures people can act on; the Admin page | `modules/automation` with its client, drive | W5, W7, W14 | FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12 | planned |
+| F2 | Describing a flow in words; AI steps, Decide among them; templates; running from Copilot with @ | `modules/automation` | F1, A1 | FAT-02, FAT-07, FAT-09, FAT-10 | planned |
+| F3 | Durable runs: waits, approvals, schedules with G4's zones, resuming from a failed step; organization flows with service principals | `modules/automation` | F1, G4 | Scenarios of its own for EVT-04 | planned |
+| F4 | Starters and steps from smart tables; outside connections and callbacks (X6); agents over A2A | `modules/automation` | F3, X1 | AGT-10, AGT-11 | planned |
+
 ## People and mentions
 
 From [the requirements on people and mentions](requirements-people-and-mentions.md) and [decision 0030](decisions/0030-people-and-mentions.md): one directory, one person card and one @ picker that every app uses, as it uses authorization.
@@ -252,7 +264,7 @@ From [the requirements on the Workspace Agent](requirements-workspace-agent.md) 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | WA1 | The agent's identity: the principal kind `agent` bound to its member, its access as the intersection with its person's; name, persona and picture from the shipped sets or uploaded; memory; the autonomy levels with the organization's ceiling or fixed level; Admin › Apps › Workspace Agent | `modules/copilot`, `modules/identity`, `modules/authorization`, admin | C1, W4, W5, W6 | WAT-01, WAT-05, WAT-09 | planned |
-| WA2 | Proactive runs: wakes by schedule in working hours and by events, rules before the fast model before the main one, the use `copilot.autonomous`, proposals, the activity list with undo, the daily budget, the stop; conversation and background at once, conversations first; wakes spread and bursts taken together; capabilities and events; the load test of WSA-054 | `modules/copilot` | WA1, W14, A2, K2 | WAT-02, WAT-10 to WAT-13, WAT-18 | planned |
+| WA2 | Proactive runs: wakes by schedule in working hours and by events, rules before the fast model before the main one, the use `copilot.autonomous`, proposals, the activity list with undo, the daily budget, the stop; conversation and background at once, conversations first; wakes spread and bursts taken together; the Agent page with its outputs and failures people can act on; capabilities and events; the load test of WSA-054 | `modules/copilot` | WA1, W14, A2, K2 | WAT-02, WAT-10 to WAT-13, WAT-18 to WAT-21 | planned |
 | WA3 | The routines: reminders, the calendar, a context document before meetings and to-dos, after meetings, daily and weekly reports, following up from chat and mail; what many agents need made once for the organization | `modules/copilot` | WA2, L2, L3, M1, E2, KG1 | WAT-03, WAT-04, WAT-06 to WAT-08, WAT-17 | planned |
 | WA4 | The agent and flows ([decision 0033](decisions/0033-flows-and-the-agent.md)): the agent starter, deciding when a flow runs from what it watches; the agent step; flows the agent proposes; approvals answered by rule | `modules/copilot`, `modules/automation` | WA2, F3 | WAT-14 to WAT-16 | planned |
 
@@ -265,7 +277,6 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Nextcloud write-back, both entries, conflict handling and visible save states (NC-02 to NC-07).
 - Outside drives through `DriveProvider`; an existing NAS share read-only or by import (NAS-02, NAS-04).
 - Contacts: its contract and a first provider, connecting to what the customer has (COM-06). The calendar's connections to CalDAV, Google and Microsoft follow its packages above (L1 to L4); Mail has its own packages above.
-- Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); starters and steps from smart tables, outside connections and agents over A2A. Workspace Script follows when an isolated runtime exists.
 - Company policy extensions (AUTH-12).
 - Sites, later part: grants on a binding for visitors without access to the source (SAT-09), anonymous sites, data snapshots, and builds once an isolated runtime exists.
 - Permissions, second part ([design/permissions.md](design/permissions.md)): links for anyone with password and expiry, access that ends on a date, access requests, who opened a file, a watermark with the reader's name, protected parts inside a document, classification and approval policy (AUTH-12).

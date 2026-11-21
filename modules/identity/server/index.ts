@@ -51,7 +51,7 @@ class Refused extends Error {
  */
 export const identity: ServerModule = {
   manifest: {
-    id: "identity", version: "0.1.0", platform: 1, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION], provides: [IDENTITY],
+    id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION], provides: [IDENTITY],
     configuration: appSettings,
   },
   start(context, services) {
@@ -177,6 +177,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const { principal, workspaces } = await principalOf(holder);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },
+    ...(apps ? { delegation: (grant: string, user: User) => apps.delegation(grant, user) } : {}),
   };
 
   const signIn = {

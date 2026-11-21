@@ -15,7 +15,7 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
  * organization's owners and administrators see their organization's; nothing here shows what a file holds.
  */
 
-const base = { version: 1, module: "admin", channels: ["http"], execution: "inline" } as const;
+const base = { version: 1, module: "admin", channels: ["http"], execution: "inline", administrative: true } as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
 const limit = { type: "integer", minimum: 1, maximum: 500 };
@@ -30,6 +30,7 @@ const auditSchema: JsonSchema = {
     id: { type: "string" }, at: { type: "number" }, channel: { type: "string" }, capability: { type: "string" }, outcome: { type: "string" },
     requestId: { type: "string" }, correlationId: { type: "string" }, taskId: { type: "string" }, workspace: { type: "string" },
     actor: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } },
+    delegation: { type: "object", description: "The app the actor acted through, when an app did it for them.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" } } },
   },
 };
 const eventSchema: JsonSchema = {

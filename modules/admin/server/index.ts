@@ -17,7 +17,8 @@ import { workCapabilities } from "./work.ts";
  * are not changed here (ENV-03); an organization's are changed with the version they were read at (ADM-05). A
  * module's settings appear here by being declared in its manifest, with nothing to add to Admin (ADM-02, AT-39).
  *
- * These capabilities are served over HTTP to the Admin page and never to MCP clients (ADM-06). The deployment's
+ * These capabilities are served over HTTP to the Admin page, and to apps over MCP only where an organization opened
+ * administration to them (`workspace.mcpAdministration`, ADM-06), still checked call by call. The deployment's
  * settings are shown to the deployment's administrators (the `admin` scope), and an organization's to its owners and
  * administrators as well, who change them for their organization alone (ADM-03).
  */
@@ -34,7 +35,7 @@ export interface AdminSetting extends Omit<ConfigDefinition, "default"> {
   own?: StoredSettingState;
 }
 
-const query = { version: 1, module: "admin", channels: ["http"], requires: { scopes: ["read"] }, execution: "inline" } as const;
+const query = { version: 1, module: "admin", channels: ["http"], requires: { scopes: ["read"] }, execution: "inline", administrative: true } as const;
 const anything: JsonSchema = {};
 const effectiveSchema: JsonSchema = {
   type: "object", required: ["key", "source"],
@@ -141,7 +142,7 @@ export function adminCapabilities(configuration: ConfigurationService): Capabili
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS] },
   start(_context, services) {
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
     return { capabilities: [...adminCapabilities(services.get(CONFIGURATION)), ...work] };

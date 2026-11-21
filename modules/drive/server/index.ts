@@ -71,7 +71,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION], provides: [DOCUMENTS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION], provides: [DOCUMENTS],
     configuration: settings, events: fileEvents,
   },
   async start({ app, config, allow, directory }, services) {

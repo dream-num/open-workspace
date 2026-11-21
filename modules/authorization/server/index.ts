@@ -36,7 +36,7 @@ const settings: ConfigDefinition[] = [
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, EVENTS],
     provides: [AUTHORIZATION], configuration: settings,
     events: [{
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",

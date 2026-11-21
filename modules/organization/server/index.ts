@@ -34,7 +34,8 @@ const base = { version: 1, module: "organization", execution: "inline" } as cons
 const query = { ...base, kind: "query", effect: "none", idempotent: true } as const;
 const command = { ...base, kind: "command", effect: "write" } as const;
 // Administration goes over HTTP to Admin only, never to MCP clients (ADM-06). The directory is offered to programs.
-const admin = { channels: ["http"], requires: { scopes: ["read"] } } as const;
+// Administration: over HTTP to the page, and to apps over MCP only where the organization opened it (ADM-06).
+const admin = { channels: ["http"], requires: { scopes: ["read"] }, administrative: true } as const;
 const directory = { channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] } } as const;
 
 const role: JsonSchema = { enum: [...workspaceRoles] };
@@ -443,7 +444,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
     optional: [EVENTS],
     events: [
       {

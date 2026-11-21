@@ -26,7 +26,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TASKS } from "@open-workspace/server-core/tasks";
-import { SettingError, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
+import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import type { UnitAction } from "@univerjs/protocol";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
 import { queuedConversions } from "./conversions.ts";
@@ -60,7 +60,7 @@ export const exchange: ServerModule = {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS],
     provides: [COLLABORATION], configuration: settings,
   },
-  async start({ app, http, config, identify, allow }, services) {
+  async start({ app, http, config, identify, allow, isOn }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
     const documents = services.find(DOCUMENTS);
     const memberships = services.find(MEMBERSHIPS);
@@ -111,6 +111,11 @@ export const exchange: ServerModule = {
       if (!principal || !principal.workspace) {
         context.response.writeHead(principal ? 403 : 401, { "Content-Type": "application/json" })
           .end(JSON.stringify({ message: principal ? "You are not a member of an organization in this workspace yet." : "Sign in to use the workspace." }));
+        return;
+      }
+      // Where the organization turned this service off, nobody joins its documents (EXT-11).
+      if (!await isOn(principal.workspace.id)) {
+        context.response.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ code: "not_enabled", message: turnedOffReason("exchange") }));
         return;
       }
       context.userID = principal.user.id;

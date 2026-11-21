@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { routes, type Principal, type Scope } from "@open-workspace/core/api";
+import { routes, type Principal, type Scope, type User } from "@open-workspace/core/api";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -132,18 +132,34 @@ export function appsServer(options: AppsOptions) {
     if (!match) return null;
     const now = Date.now();
     const held = await repository.token(hash(match[1]));
-    if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now || held.grant.revokedAt) return null;
-    const { grant, client, user } = held;
-    // Membership, the organization's word on the app and the person's own rights are read for every call.
+    if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now) return null;
+    const principal = await standing(held.grant, held.client, held.user);
+    if (principal) await repository.touchGrant(held.grant.id, now);
+    return principal;
+  }
+
+  /**
+   * Who a grant lets the app act as now: membership, the organization's word on the app and the person's own rights,
+   * read afresh each time. `null` once any of them no longer holds.
+   */
+  async function standing(grant: AppGrant, client: AppClient, user: User): Promise<Principal | null> {
+    if (grant.revokedAt) return null;
     const workspace = (await memberships.of(user.id)).find((entry) => entry.id === grant.workspace);
     if (!workspace || !(await admitted(grant.workspace, client.id)).ok) return null;
     const scopes: Scope[] = (["read", "write"] as const).filter((scope) => grant.scopes.includes(scope));
     if (grant.scopes.includes("administer") && await accounts.isAdministrator(user.id)) scopes.push("admin");
-    await repository.touchGrant(grant.id, now);
     return {
       user, kind: "person", scopes, workspace: { ...workspace, role: roleFor(workspace.role, grant.scopes) },
       via: { client: client.id, name: client.name, grant: grant.id },
     };
+  }
+
+  /** What an app's grant lets it do now as `user`, for work it asked for that runs later (AG-04, AT-13). */
+  async function delegation(grantId: string, user: User): Promise<Principal | null> {
+    const grant = await repository.grant(grantId);
+    if (!grant || grant.userId !== user.id) return null;
+    const client = await repository.client(grant.clientId);
+    return client ? standing(grant, client, user) : null;
   }
 
   /** Tokens for a grant: the access token and the refresh token that replaces itself (OAuth 2.1, section 4.3.1). */
@@ -446,7 +462,7 @@ export function appsServer(options: AppsOptions) {
     });
   }
 
-  return { identify, serve, admitted, issuer };
+  return { identify, delegation, serve, admitted, issuer };
 }
 
 /* ---- the capabilities: a person's apps, and an organization's ---- */
@@ -500,7 +516,7 @@ export function appCapabilities(repository: AppsRepository): Capability[] {
       return { revoked: true };
     }),
     capability<Record<string, never>>({
-      ...base, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      ...base, administrative: true, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
       description: "The apps the organization's people use, and those its administrators trusted or blocked, with how many people use each.",
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
@@ -510,7 +526,7 @@ export function appCapabilities(repository: AppsRepository): Capability[] {
       }));
     }),
     capability<{ id: string; policy: AppPolicy | null }>({
-      ...base, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      ...base, administrative: true, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       input: {
         type: "object", required: ["id", "policy"], additionalProperties: false,
         properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },

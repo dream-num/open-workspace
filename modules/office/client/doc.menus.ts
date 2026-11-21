@@ -99,7 +99,7 @@ function plainText(session: DocSession) {
 function wordCount({ session, locale }: Context) {
   // Control characters mark paragraphs, tables and embedded objects in the stream.
   const text = (session.document.getBody().dataStream ?? "").replace(/[\u0000-\u001f]/g, " ");
-  const ideographs = /[぀-ヿ㐀-鿿가-힯豈-﫿]/g;
+  const ideographs = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g;
   const words = (text.match(ideographs)?.length ?? 0) + text.replace(ideographs, " ").split(/\s+/).filter(Boolean).length;
   const characters = Array.from(text.replace(/\s/g, "")).length;
   return session.api.showMessage({

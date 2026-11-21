@@ -5,7 +5,7 @@ import { useLocale } from "@open-workspace/client-core/i18n";
 import { localTemplate, templateStyles } from "./templates";
 
 /** A heading in a document preview: a short line that does not end like a sentence. */
-const isHeading = (line: string) => line.length < 30 && !/[.?!,:;。？！，：；]$/.test(line);
+const isHeading = (line: string) => line.length < 30 && !/[.?!,:;\u3002\uff1f\uff01\uff0c\uff1a\uff1b]$/.test(line);
 
 type Cell = string | number;
 

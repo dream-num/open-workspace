@@ -40,6 +40,9 @@
 .sh-setting { display: flex !important; align-items: center; gap: 12px; margin: 8px 0 8px 20px; color: #1f1f1f !important; }
 .sh-setting > span { flex: 1; display: grid; }
 .sh-setting small { color: #444746; font-size: 12px; }
+/* What an administrator set or locked (W13), under the setting it is about. */
+.sh-settings > small { display: block; margin: -4px 0 8px 20px; color: #444746; font-size: 12px; }
+.sh-settings small.sh-locked { color: #b06000; }
 .app-dialog.sh-dialog .sh-setting select { width: 200px; height: 40px; font-size: 14px; }
 .sh-note { margin: 8px 0 !important; color: #444746; }
 .sh-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; }

@@ -212,17 +212,25 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
         const lowest = (value: Role) => [takeOut?.value, copy?.value].every((each) => each !== undefined && atLeast(value, each));
         const some = (value: Role) => [takeOut?.value, copy?.value].some((each) => each !== undefined && atLeast(value, each));
         const takeOutTo = async (value: Role) => { if (await change("take_out", value)) await change("copy", value); };
+        // A setting an administrator locked is shown as it is, with their reason, and cannot be changed here (W13).
+        const lockedOf = (...entries: (SettingInEffect | undefined)[]) => entries.find((entry) => entry?.locked)?.locked;
+        const takenOutLock = lockedOf(takeOut, copy);
+        const note = (entry: SettingInEffect | undefined, lock = entry?.locked) => lock
+          ? <small className="sh-locked">{t("workspace.share.locked", { reason: lock.reason })}</small>
+          : entry?.byAdministrator ? <small>{t("workspace.share.setByAdministrator")}</small> : null;
         const box = (label: string, checked: boolean, mixed: boolean, onChange: (checked: boolean) => unknown, disabled = false) =>
-          <label className="sh-check"><input type="checkbox" checked={checked} disabled={!canManage || busy || !takeOut || disabled}
+          <label className="sh-check"><input type="checkbox" checked={checked} disabled={!canManage || busy || !takeOut || disabled || Boolean(takenOutLock)}
             ref={(input) => { if (input) input.indeterminate = mixed; }} onChange={(event) => void onChange(event.target.checked)}/>{label}</label>;
         return <>
           <h3 className="sh-small">{t("workspace.share.access")}</h3>
-          <label className="sh-check"><input type="checkbox" disabled={!canManage || busy || !invite} checked={invite?.value === "editor" || invite?.value === "viewer"}
+          <label className="sh-check"><input type="checkbox" disabled={!canManage || busy || !invite || Boolean(invite?.locked)} checked={invite?.value === "editor" || invite?.value === "viewer"}
             onChange={(event) => void change("collaborators.invite", event.target.checked ? "editor" : "manager")}/>{t("workspace.share.editorsCanShare")}</label>
+          {note(invite)}
           <h3 className="sh-small">{t("workspace.share.whoCanDownload")}</h3>
           {box(t("workspace.share.editors"), lowest("editor"), some("editor") && !lowest("editor"), (checked) => takeOutTo(checked ? "editor" : "manager"))}
           {box(t("workspace.share.commentersAndViewers"), lowest("viewer"), some("viewer") && !lowest("viewer"), (checked) => takeOutTo(checked ? "viewer" : "editor"),
             !lowest("editor"))}
+          {note(takeOut?.locked ? takeOut : copy?.locked ? copy : takeOut?.byAdministrator ? takeOut : copy, takenOutLock)}
           <h3 className="sh-small">{t("workspace.share.moreSettings")}</h3>
           {(["collaborators.view", "comment"] as AccessSetting[]).map((key) => {
             const current = setting(key);
@@ -230,8 +238,9 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
             return <label key={key} className="sh-setting">
               <span>{t(`workspace.share.setting.${key.replace(".", "_")}`)}
                 {current.from === "folder" && <small>{t("workspace.share.limitedByFolder", { name: folderName(current.where ?? "") })}</small>}
-                {current.from === "policy" && <small>{t("workspace.share.limitedByPolicy")}</small>}</span>
-              <select value={current.value} disabled={!canManage || busy} onChange={(event) => void change(key, event.target.value as Role)}>
+                {current.from === "policy" && <small>{t("workspace.share.limitedByPolicy")}</small>}
+                {note(current)}</span>
+              <select value={current.value} disabled={!canManage || busy || Boolean(current.locked)} onChange={(event) => void change(key, event.target.value as Role)}>
                 {current.choices.map((choice) => <option key={choice.value} value={choice.value} disabled={!choice.available}>
                   {t(`workspace.share.atLeast.${choice.value}`)}{choice.excludedBy ? ` (${t(`workspace.share.excludedBy.${choice.excludedBy}`)})` : ""}</option>)}
               </select>

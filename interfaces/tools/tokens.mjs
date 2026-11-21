@@ -87,6 +87,7 @@ const pairs = [
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
   ["on-secondary-container", "secondary-container"], ["error", "surface"],
   ["on-error-container", "error-container"], ["on-inverse-surface", "inverse-surface"],
+  ["on-paper-tab", "paper-tab"],
 ];
 
 export function lowContrast(tokens) {

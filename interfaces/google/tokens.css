@@ -102,6 +102,7 @@
   --ow-color-on-paper-variant: #444444;
   --ow-color-paper-grid: #e1e3e1;
   --ow-color-paper-tab: var(--ow-palette-neutral-50);
+  --ow-color-on-paper-tab: var(--ow-palette-neutral-600);
   --ow-color-primary-shade: var(--ow-palette-neutral-1000);
   --ow-color-on-avatar: var(--ow-palette-neutral-0);
   --ow-color-scrim: rgb(0 0 0 / 0.32);

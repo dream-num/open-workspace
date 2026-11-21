@@ -183,7 +183,7 @@
 .ph-thumb-plain { position: relative; display: grid; place-items: center; height: 100%; color: color-mix(in srgb, var(--product) 55%, var(--ow-color-paper)); }
 .ph-thumb-plain svg { width: 30cqw; height: 30cqw; }
 .ph-thumb-tabs { position: absolute; inset: auto 0 0; display: flex; gap: 1.5cqw; padding: 0 4cqw; border-top: 1px solid var(--ow-color-paper-grid); background: var(--ow-color-paper-tab); }
-.ph-thumb-tabs i { max-width: 34cqw; padding: 2.4cqw 2cqw; font: var(--ow-font-weight-medium) 3.6cqw/1 var(--ow-font-family-body); color: var(--ow-color-on-paper-variant); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ph-thumb-tabs i { max-width: 34cqw; padding: 2.4cqw 2cqw; font: var(--ow-font-weight-medium) 3.6cqw/1 var(--ow-font-family-body); color: var(--ow-color-on-paper-tab); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Dialogs */
 .app-dialog.ph-picker { width: min(560px, calc(100vw - 32px)); }

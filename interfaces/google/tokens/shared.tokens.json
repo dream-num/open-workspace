@@ -134,6 +134,7 @@
     "on-paper-variant": {"$value": {"colorSpace": "srgb", "components": [0.2666667, 0.2666667, 0.2666667], "hex": "#444444"}},
     "paper-grid": {"$value": {"colorSpace": "srgb", "components": [0.8823529, 0.8901961, 0.8823529], "hex": "#e1e3e1"}},
     "paper-tab": {"$value": "{palette.neutral.50}"},
+    "on-paper-tab": {"$value": "{palette.neutral.600}"},
     "primary-shade": {"$value": "{palette.neutral.1000}"},
     "on-avatar": {"$value": "{palette.neutral.0}"},
     "scrim": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.32}}

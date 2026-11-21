@@ -133,7 +133,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-ways p { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
 .sign-in-ways a { display: flex; align-items: center; justify-content: center; min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-primary); text-align: center; text-decoration: none; }
 .sign-in-ways a:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
-.sign-in-ways a:first-of-type { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-surface); }
+.sign-in-ways a:first-of-type { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .sign-in-ways a:first-of-type:hover { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
 .sign-in-ways a:focus-visible, .sign-in-foot button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-error { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; color: var(--ow-color-error); }
@@ -146,7 +146,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-invitation p { color: var(--ow-color-on-surface); }
 .sign-in-ways button { min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: transparent; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-primary); cursor: pointer; }
 .sign-in-ways button:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
-.sign-in-ways button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-surface); }
+.sign-in-ways button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .sign-in-ways button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-out { align-self: flex-start; }
 .sign-in-foot { display: flex; width: min(1040px, 100%); padding: 12px 20px 0; }

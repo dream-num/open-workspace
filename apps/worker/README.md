@@ -26,7 +26,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | W7 | Delivers events from the outbox | done, in `platform/server-core/src/worker.ts` |
 | W14 | Runs the tasks of every queue | done |
-| X1 | Delivers events to outside subscriptions and callbacks, signed, on the queue `events.outside` | in progress on `wp/x1-subscriptions`, in `platform/server-core/src/subscriptions/` |
+| X1 | Delivers events to outside subscriptions and callbacks, signed, on the queue `events.outside` | done, in `platform/server-core/src/subscriptions/` |
 | Later | Import and export, covers, model calls, site builds | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

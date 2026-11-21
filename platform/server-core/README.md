@@ -36,7 +36,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W14 | Tasks and queues: states, leases, limits, shares, quotas, retries, `Retry-After`, circuit breakers, cancelling; the worker beside the API or apart | done ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)) |
 | W9 | Per-organization enablement (`modulesOff` for the registry, the queues and the events; a module's own context whose `allow` and `isOn` refuse it where it is off; `essential` modules), administration over MCP opened per organization, long capabilities deferred to tasks, task contexts that re-check an app's grant through `Identity.delegation` (AT-13, AT-28, AT-29, AT-50) | done ([decision 0024](../../docs/decisions/0024-services-per-organization.md)) |
 | G2 | The localization context resolved from the session and carried in the `ExecutionContext` of requests and tasks; the `WORKSPACE_I18N_…` and `WORKSPACE_TIME_DEFAULT_ZONE` definitions (GAT-05) | planned |
-| X1 | Outside subscriptions: capabilities, signed deliveries on `events.outside`, access before each attempt, retries, pausing, the log, the test delivery, the cursor, task events and callbacks (AGT-03, AGT-04, AGT-06's callback) | in progress on `wp/x1-subscriptions` ([decision 0038](../../docs/decisions/0038-outside-subscriptions.md)) |
+| X1 | Outside subscriptions: capabilities, signed deliveries on `events.outside`, access before each attempt, retries, pausing, the log, the test delivery, the cursor, task events and callbacks (AGT-03, AGT-04, AGT-06's callback) | done ([decision 0038](../../docs/decisions/0038-outside-subscriptions.md)) |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

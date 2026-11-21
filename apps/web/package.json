@@ -12,6 +12,7 @@
     "@open-workspace/contacts-client": "workspace:*",
     "@open-workspace/drive-client": "workspace:*",
     "@open-workspace/identity-client": "workspace:*",
+    "@open-workspace/localization-client": "workspace:*",
     "@open-workspace/mail-client": "workspace:*",
     "@open-workspace/meet-client": "workspace:*",
     "@open-workspace/office-client": "workspace:*",

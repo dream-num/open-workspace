@@ -660,6 +660,9 @@ importers:
       '@open-workspace/identity-client':
         specifier: workspace:*
         version: link:../../modules/identity/client
+      '@open-workspace/localization-client':
+        specifier: workspace:*
+        version: link:../../modules/localization/client
       '@open-workspace/mail-client':
         specifier: workspace:*
         version: link:../../modules/mail/client
@@ -829,11 +832,26 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/localization/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
   modules/localization/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
@@ -1010,6 +1028,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../intl
 
   protocols/http:
     dependencies:

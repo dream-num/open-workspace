@@ -142,7 +142,7 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
     && !moved.some((file) => file.id === folder.id || ancestry(files, folder).some((parent) => parent.id === file.id));
   const current = live.find((file) => file.id === place);
   const inProject = current ? [...ancestry(files, current), current][0].kind === "project" : false;
-  const choices = place === undefined ? live.filter((file) => file.kind === "project")
+  const choices = place === undefined ? live.filter((file) => file.kind === "project" && allowed(file))
     : live.filter((file) => file.kind === "folder" && file.parentId === place && allowed(file));
   const title = action.type === "name" ? t("workspace.rename") : action.type === "folder" ? t("workspace.newFolder") : action.type === "project" ? t("workspace.newProject")
     : action.type === "purge" ? t("workspace.deleteForever")

@@ -1,5 +1,6 @@
 import { CircleAlert, CloudCheck, CloudUpload, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { FileCapabilities } from "@open-workspace/core/access";
 import { AccountMenu } from "../AccountMenu";
 import { declareMessages, getLocale, loadLocale, nounParams, setLocale, translate, translateText, useLocale } from "../i18n";
 import { coverAfterEditing } from "../covers";
@@ -9,9 +10,9 @@ import { DetailsDialog } from "../FileDetails";
 import { can, type Kind, type WorkspaceFile } from "../model";
 import { session as whoIsHere } from "../account";
 import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
-import { isAvailable, menuTexts, type MenuAction, type MenuEntry } from "../ui/menu";
+import { isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
-import { Toolbar, toolTexts } from "../ui/Toolbar";
+import { Toolbar, toolTexts, type ToolEntry } from "../ui/Toolbar";
 import "../ui/ui.css";
 import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
 import { serverStatus } from "../server";
@@ -30,6 +31,30 @@ function findEntry<C>(entries: MenuEntry<C>[], id: string): MenuAction<C> | unde
     const nested = entry.children && findEntry(entry.children, id);
     if (nested) return nested;
   }
+}
+
+function menuAllowed(id: string, file: WorkspaceFile) {
+  if (id === "edit.copy" || id === "edit.cut") return can(file, "canCopy");
+  if (id === "file.print") return can(file, "canPrint");
+  if (id === "file.copy") return can(file, "canDuplicate");
+  if (id === "file.download.snapshot") return can(file, "canDownload");
+  if (id === "file.download.pdf" && file.kind !== "pdf") return can(file, "canExport") && can(file, "canPrint");
+  if (id.startsWith("file.download.")) return can(file, "canExport");
+  return true;
+}
+
+function restrictMenu(entry: MenuEntry<EditorContext>, file: WorkspaceFile): MenuEntry<EditorContext> {
+  if (entry === "separator") return entry;
+  if (entry.children) return {
+    ...entry, children: entry.children.map((child) => restrictMenu(child, file)),
+    ...(entry.id === "file.download" && !can(file, "canDownload") && !can(file, "canExport") ? { reason: "access" as const } : {}),
+  };
+  return menuAllowed(entry.id, file) ? entry : { ...entry, run: undefined, reason: "access" };
+}
+
+function restrictTool(entry: ToolEntry<EditorContext>, file: WorkspaceFile): ToolEntry<EditorContext> {
+  return entry !== "separator" && entry.type === "button" && entry.id === "tool.print" && !can(file, "canPrint")
+    ? { ...entry, run: undefined, reason: "access" } : entry;
 }
 
 function readFormat(session: EditorSession): SelectionFormat {
@@ -98,6 +123,33 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const [panel, setPanel] = useState<{ type: "move" | "details" | "share"; files: WorkspaceFile[] }>();
   // A viewer or a commenter opens the file to read it (W5): nothing is saved, and the editor is told when it can be.
   const editable = can(file, "canEdit");
+  const permissions = JSON.stringify(file.capabilities);
+  const canCopy = can(file, "canCopy");
+  const canPrint = can(file, "canPrint");
+  const dialogOpen = Boolean(panel);
+  useEffect(() => {
+    if (canCopy && canPrint) return;
+    const fromEditor = (event: Event) => (event.target instanceof Node && host.current?.contains(event.target))
+      // Sheets can listen at the page when no cell or other control has focus.
+      || (!dialogOpen && event.target === document.body && document.activeElement === document.body);
+    const block = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+    const clipboard = (event: ClipboardEvent) => { if (fromEditor(event)) block(event); };
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || !fromEditor(event)) return;
+      const key = event.key.toLowerCase();
+      if ((!canCopy && (key === "c" || key === "x")) || (!canPrint && key === "p")) block(event);
+    };
+    if (!canCopy) {
+      window.addEventListener("copy", clipboard, true);
+      window.addEventListener("cut", clipboard, true);
+    }
+    window.addEventListener("keydown", shortcut, true);
+    return () => {
+      window.removeEventListener("copy", clipboard, true);
+      window.removeEventListener("cut", clipboard, true);
+      window.removeEventListener("keydown", shortcut, true);
+    };
+  }, [canCopy, canPrint, dialogOpen]);
   // On a workspace server the file's access is asked again every few seconds while it is open (AUTH-08): a change
   // reaches the page's list, and access taken away closes the document here.
   const [lost, setLost] = useState(false);
@@ -108,11 +160,11 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       const now = await fileAsNow(file.id).catch(() => undefined);
       if (!live || now === undefined) return;
       if (now === null) setLost(true);
-      else if (now.role !== file.role || now.capabilities?.canEdit !== file.capabilities?.canEdit) filesChanged();
+      else if (now.role !== file.role || JSON.stringify(now.capabilities) !== permissions) filesChanged();
     };
     const timer = window.setInterval(() => void check(), 3000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [file.id, file.role, file.capabilities?.canEdit]);
+  }, [file.id, file.role, permissions]);
   const [note, setNote] = useState("");
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
@@ -343,10 +395,10 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
 
   // Built per session and again each time the editor has grown: availability depends on what it has loaded by then.
   const view = useMemo(() => loaded && {
-    menus: loaded.product.menus(loaded.session),
-    tools: loaded.product.toolbar(loaded.session),
-    actions: loaded.product.actions?.(loaded.session) ?? [],
-  }, [loaded, stage]);
+    menus: loaded.product.menus(loaded.session).map((group) => ({ ...group, entries: group.entries.map((entry) => restrictMenu(entry, file)) })),
+    tools: loaded.product.toolbar(loaded.session).map((entry) => restrictTool(entry, file)),
+    actions: loaded.product.actions?.(loaded.session).map((entry) => restrictTool(entry, file)) ?? [],
+  }, [loaded, stage, file]);
 
   function handleError(error: unknown) {
     // A browser lets a page reach the clipboard from a menu only while the page has focus and permission.
@@ -373,9 +425,15 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       handleError(error);
     });
   }
+  async function requireFileAccess(capability: keyof FileCapabilities) {
+    const current = sharingHere() ? await fileAsNow(file.id) : file;
+    if (!current || !can(current, capability)) throw new Error(t("workspace.askForAccess"));
+  }
+
   async function exportFile() {
     if (!loaded) return;
     await flushRef.current();
+    await requireFileAccess("canDownload");
     download(new Blob([JSON.stringify({ sdk: "1.5.2", kind, name: file.name, data: loaded.session.save() }, null, 2)], { type: "application/json" }),
       `${file.name}.univer.json`);
   }
@@ -388,7 +446,10 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const app: AppActions = {
     newFile: (next) => leave(async () => `#/file/${(await createFile(next, file.parentId, { name: t(describe(next).title) })).id}`),
     openFiles: () => leave(() => back),
-    makeCopy: () => leave(async () => `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`),
+    makeCopy: () => leave(async () => {
+      await requireFileAccess("canDuplicate");
+      return `#/file/${(await duplicateFile(file.id, translate("workspace.copyOfName", locale, { name: file.name }))).id}`;
+    }),
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
@@ -398,7 +459,10 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
     setLocale,
     zoom: (ratio) => { setZoom(ratio); return loaded?.session.zoom(ratio); },
-    saveAs: (content, extension) => download(content, `${file.name}.${extension}`),
+    saveAs: async (content, extension) => {
+      await requireFileAccess("canExport");
+      download(content, `${file.name}.${extension}`);
+    },
     watermark: async (text) => {
       loaded?.session.watermark?.(text);
       await updateFile(file.id, { watermark: text });
@@ -426,6 +490,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       const convert = loaded?.session.exchange?.exports[extension];
       if (!convert) return false;
       await flushRef.current();
+      await requireFileAccess("canExport");
       const result = await convert();
       // Each export counts against the server's monthly quota, so the next check reads it again.
       void serverStatus(true);
@@ -458,7 +523,8 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
 
   // On a phone the frame is one row for an editor that draws its own controls there, and the desktop frame otherwise.
   const phoneFrame = form === "mobile" && (loaded ? loaded.product.phone === true : true);
-  return <main ref={shell} className={`editor-shell editor-${kind} editor-${phoneFrame ? "mobile" : "desktop"} ${menusHidden ? "menus-hidden" : ""}`}>
+  return <main ref={shell} className={`editor-shell editor-${kind} editor-${phoneFrame ? "mobile" : "desktop"} ${menusHidden ? "menus-hidden" : ""}`}
+    data-print-restricted={!canPrint || lost || undefined}>
     <header className="editor-header">
       {/* As in the Google editors, the product icon leads to that product's home page. */}
       <a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {
@@ -510,7 +576,8 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} title={t("workspace.comments")}
           onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
         {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
-          <button key={action.id} className="secondary" disabled={!action.run} onClick={() => run(() => action.run!(context))}>
+          <button key={action.id} className="secondary" disabled={!action.run}
+            title={!action.run && action.reason ? reasonText(action, locale, context) : undefined} onClick={() => run(() => action.run!(context))}>
             <action.icon size={18}/> {translateText(`${messages}.menu.${action.id}`, action.label, locale)}
           </button>)}
         <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>

@@ -252,8 +252,9 @@ From [the requirements on the Workspace Agent](requirements-workspace-agent.md) 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | WA1 | The agent's identity: the principal kind `agent` bound to its member, its access as the intersection with its person's; name, persona and picture from the shipped sets or uploaded; memory; the autonomy levels with the organization's ceiling or fixed level; Admin › Apps › Workspace Agent | `modules/copilot`, `modules/identity`, `modules/authorization`, admin | C1, W4, W5, W6 | WAT-01, WAT-05, WAT-09 | planned |
-| WA2 | Proactive runs: wakes by schedule in working hours and by events, rules before the model, the use `copilot.autonomous`, proposals, the activity list with undo, the daily budget, the stop; conversation and background at once; capabilities and events | `modules/copilot` | WA1, W14, A2, K2 | WAT-02, WAT-10 to WAT-13 | planned |
-| WA3 | The routines: reminders, the calendar, a context document before meetings and to-dos, after meetings, daily and weekly reports, following up from chat and mail | `modules/copilot` | WA2, L2, L3, M1, E2, KG1 | WAT-03, WAT-04, WAT-06 to WAT-08 | planned |
+| WA2 | Proactive runs: wakes by schedule in working hours and by events, rules before the fast model before the main one, the use `copilot.autonomous`, proposals, the activity list with undo, the daily budget, the stop; conversation and background at once, conversations first; wakes spread and bursts taken together; capabilities and events; the load test of WSA-054 | `modules/copilot` | WA1, W14, A2, K2 | WAT-02, WAT-10 to WAT-13, WAT-18 | planned |
+| WA3 | The routines: reminders, the calendar, a context document before meetings and to-dos, after meetings, daily and weekly reports, following up from chat and mail; what many agents need made once for the organization | `modules/copilot` | WA2, L2, L3, M1, E2, KG1 | WAT-03, WAT-04, WAT-06 to WAT-08, WAT-17 | planned |
+| WA4 | The agent and flows ([decision 0033](decisions/0033-flows-and-the-agent.md)): the agent starter, deciding when a flow runs from what it watches; the agent step; flows the agent proposes; approvals answered by rule | `modules/copilot`, `modules/automation` | WA2, F3 | WAT-14 to WAT-16 | planned |
 
 ## Phase P1: connecting a company
 

@@ -22,10 +22,10 @@ interface Authorization {
   sharedWith(context, type): Promise<string[]>;
   forget(workspace, type, ids): Promise<void>;
 }
-interface ResourceResolver { type: string; resolve(workspace, ids): Promise<Map<string, { owner: string; parents: string[] }>> }
+interface ResourceResolver { type: string; resolve(workspace, ids, context): Promise<Map<string, Placement>> }
 ```
 
-The resolver is handed the whole catalog's placements by Drive for a list, so a list costs one read of the catalog, one of the grants of the caller's subjects and one of the settings, whatever its length.
+Drive passes the catalog placements in a batch. For files under a Team Drive it resolves membership and policy for the caller and provides an access boundary with role, restrictions, and setting ceilings. The Authorization service does not import Drive.
 
 ## Data
 
@@ -39,7 +39,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 ## How it works
 
 - One recursive query resolves the highest role along the folders above a file; a list is checked once for its folder plus the direct grants on its children.
-- The line for an action is its fixed role or the strictest of the setting on the resource, the folders above it and the organization's floor.
+- The line for an action is its fixed role or the strictest of the setting on the resource, the folders above it, the Team Drive, and the organization's floor. A Drive boundary can reject access altogether or reserve an action such as moving content for certain Drive roles.
+- A creator's default grant inside a Team Drive can be replaced or revoked. Revocation is stored separately from normal grants so the default does not reappear after another policy change.
 - The answer is the intersection with policy, the source's own answer and the delegation. Every refusal names what drew the line.
 
 ## Open

@@ -45,9 +45,9 @@ The Drive's role supplies a file role to everything it holds. The file's own gra
 | Content manager | Editor | Add, edit, move, trash and restore content |
 | Manager | Manager | Manage membership and settings, organize content and delete it permanently |
 
-A file's Drive is determined by its project ancestor. Moving a folder re-evaluates its descendants against the destination without changing any file ids. The source Drive checks permission to move out, and the destination checks permission to add. The settings for guests, outside collaborators and viewer and commenter copies apply to both Drive and the editors.
+A file's Drive is determined by its project ancestor. Moving a folder re-evaluates its descendants against the destination without changing any file IDs. The source Drive checks permission to move out, and the destination checks permission to add. A move to personal storage assigns personal ownership to the entire subtree, in the same transaction as changing its parent ([decision 0037](../../docs/decisions/0037-team-drive-ownership.md)). The settings for guests, outside collaborators and viewer and commenter copies apply to both Drive and the editors.
 
-An organization administrator manages Drive metadata and can appoint a manager to a Drive without one. The administrative capability alone grants no file access. The interface continues to show Projects pending an owner decision on the name.
+An organization administrator manages Drive metadata and can appoint a manager to a Drive without one. The administrative capability alone grants no file access. The interface continues to show Projects.
 
 ## Interface
 
@@ -58,4 +58,3 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Storage quotas; retention of the trash
-- Personal ownership of the files in a folder moved out of a team Drive into another member's personal folder.

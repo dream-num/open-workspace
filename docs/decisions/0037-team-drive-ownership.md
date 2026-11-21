@@ -1,0 +1,19 @@
+# 0037 Team Drive ownership follows the catalog ancestry
+
+Date: 2026-11-22. Status: accepted for W15.
+
+## Context
+
+Team Drives must take ownership of files moved into them, and a member who leaves must lose access without deleting any files. Existing Projects already have stable catalog IDs and parent links on both databases. Storing a second Drive ID on every file would require rewriting an entire folder subtree whenever a folder moves and keeping that value in sync with its parent.
+
+## Decision
+
+A project root remains the catalog entry and is the identity of the Team Drive. A file belongs to its closest project ancestor. The catalog exposes the derived `driveId` and the Drive as owner. Inside the Drive, the stored person's ID identifies the default creator grant. Migration registers each existing project's recorded owner as its first manager, including projects that were previously transferred.
+
+A move out needs a Manager or Content manager of the source. The destination must allow adding files. On a move to the personal root the caller becomes owner. On a move to a personal folder its owner takes ownership. The move changes the parent and assigns personal ownership to the whole subtree in one catalog transaction. File IDs, content and revisions stay with the files. Direct grants are still evaluated in the new location, without the source Drive's inherited permissions.
+
+The Drive module owns the new `drive.drive.*` events. The legacy `files` module keeps its published setting, routes, events, and files-only deployment mode. Both use the same project creation service.
+
+## Consequences
+
+Drive membership and settings have one source of truth at the project root. The authorization service calculates roles and policy with the ancestry of the file it sees. A team Drive's removed-member record prevents access through older file and folder grants. The move rechecks its source and destination placement and Drive policy versions before writing. Admin can appoint a manager to a Drive without gaining access to its contents.

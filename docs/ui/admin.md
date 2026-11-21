@@ -28,9 +28,9 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 
 The [Google Workspace administrator guide](https://knowledge.workspace.google.com/admin/drive/manage-shared-drives-as-an-admin) documents the path through Apps › Google Workspace › Drive and Docs › Manage shared drives. The list filters by name and can find Drives with no managers. Each Drive has a members view with role changes and removal, and a settings view with sharing restrictions and an option to lock them against Drive managers.
 
-Open Workspace's Apps › Drive page will use the Admin console's existing table and settings controls. The recovery scenario starts with the filter for Drives without managers, opens the members view, and appoints a manager without opening a file. The settings view covers the ceilings and locks listed in [Drive's design](../../modules/drive/DESIGN.md#team-drive-roles-w15).
+Open Workspace's Apps › Manage Team Drives page uses the Admin console's existing table and settings controls. The list can show archived Drives alongside active ones, with the same recovery workflow. The recovery scenario starts with the filter for Drives without managers, opens the members view, and appoints a manager without opening a file. The settings view covers the ceilings and locks listed in [Drive's design](../../modules/drive/DESIGN.md#team-drive-roles-w15).
 
-This records the flows from the public guide. Measurements of the signed-in console at 1440×900 and 390×844 are pending access to an administrator session.
+The interactions follow the public guide. The signed-in Google Admin console was unavailable for direct measurement. The workspace implementation uses the existing Admin styling and is covered by the Team Drives browser scenario.
 
 ## What differs
 

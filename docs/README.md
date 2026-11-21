@@ -62,6 +62,7 @@ Decisions so far:
 | [0034](decisions/0034-flows.md) | Flows: an app after Google Workspace Studio; a flowchart drawn from a definition, edited by insertion and verified before it runs; the workspace's own durable engine with Temporal's semantics; n8n's code not used for its license |
 | [0035](decisions/0035-ways-in-for-agents.md) | Ways in for agents: MCP for every agent, the command line for agents with a shell; toolsets, server instructions and skills; errors with a hint, `retryable` and sign-in as 401; results cut with a cursor; after Univer Workspace's `uvw` and MCP server |
 | [0036](decisions/0036-flows-in-open-workflow.md) | A flow is an Open Workflow DSL 1.0 document (the CNCF's specification, formerly Serverless Workflow): capabilities as functions of a catalog, Check if as `switch`, approvals as `listen`, the agent starter from standard tasks; jq expressions; import and export are the file |
+| [0037](decisions/0037-team-drive-ownership.md) | Team Drive ownership follows the catalog ancestry, with stable file IDs and atomic transfer to a personal owner when moving out |
 
 ## Rules
 

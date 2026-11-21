@@ -5,7 +5,7 @@ import { useSession } from "./account";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
-import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
+import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
 
@@ -55,6 +55,12 @@ export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }
 const overlays = import("./overlays");
 const PopoverMenu = lazy(() => overlays.then((module) => ({ default: module.PopoverMenu })));
 const ModalDialog = lazy(() => overlays.then((module) => ({ default: module.ModalDialog })));
+const ShareDialogPart = lazy(() => import("./sharing/ShareDialog"));
+
+/** Google's Share dialog for a file the workspace server keeps (sharing/ShareDialog.tsx), loaded when first opened. */
+export function ShareDialog(props: { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }) {
+  return <Suspense fallback={null}><ShareDialogPart {...props}/></Suspense>;
+}
 
 /**
  * A dialog over a dimmed page. It is drawn where it is used, so the page's own colors and type apply to it,
@@ -131,8 +137,9 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
   }, []);
   const live = files.filter((file) => isContainer(file.kind) && !isTrashed(files, file));
   const moved = action.type === "move" ? action.files : [];
-  // A folder cannot go into itself or into anything it holds.
-  const allowed = (folder: WorkspaceFile) => !moved.some((file) => file.id === folder.id || ancestry(files, folder).some((parent) => parent.id === file.id));
+  // A folder cannot go into itself or into anything it holds, nor into one the person may not add to.
+  const allowed = (folder: WorkspaceFile) => can(folder, "canCreateChild")
+    && !moved.some((file) => file.id === folder.id || ancestry(files, folder).some((parent) => parent.id === file.id));
   const current = live.find((file) => file.id === place);
   const inProject = current ? [...ancestry(files, current), current][0].kind === "project" : false;
   const choices = place === undefined ? live.filter((file) => file.kind === "project")

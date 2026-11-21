@@ -7,7 +7,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 Needs: W4.
 
 1. The tables; grant, change, revoke; inheritance
-2. `check` in stage 5 of the pipeline, replacing the two scopes
+2. `check` in the pipeline's authorization stage, for capabilities that name their resources; the two scopes stay for what a token may do at all
 
 Proves: AT-05, AT-07.
 

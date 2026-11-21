@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AUTH-01 to AUTH-13 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
 | Depends on | `platform/server-core`, `modules/organization` |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Two scopes, read and write, and files filtered by owner. |
+| Today | Running (W5). `server/` is the module: the service of `platform/server-core/src/authorization.ts` over a repository of grants and settings (`grants`, `resource_settings` in both databases, migration 10), the organization's floors and whether a file may be shared with all members as configuration, and the event `authorization.access.changed`. Drive registers its files and asks on every way in; the pipeline asks for capabilities that name their resources. The checks inside the collaboration service come with W8. |
 
 ## Owns
 
@@ -20,15 +20,16 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `IAuthorizationService`; stage 5 of the execution pipeline
+- `Authorization` under the token `AUTHORIZATION` (`@open-workspace/server-core/authorization`): `check`, `reach` for many at once, `explain`, `access`, `grant`, `revoke`, `setSetting`, `sharedWith`, `forget`, and `register` for a module's resource type; stage 6 of the execution pipeline
+- The vocabulary in `@open-workspace/core/access`: roles, actions, the P0 settings, `FileCapabilities`, explanations
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| W5a.1 | Grants on users, groups and members; inheritance along folders; the check (AT-05, AT-07) | planned |
-| W5a.2 | Capabilities on every file; checks for lists and search (AT-19); every existing route and tool checked | planned |
-| W5b | Settings with folder ceilings and policy floors; explanation; with `modules/drive` | planned |
+| W5a.1 | Grants on users, groups and members; inheritance along folders; the check (AT-05, AT-07) | done |
+| W5a.2 | Capabilities on every file; checks for lists and search (AT-19); every existing route and tool checked | done |
+| W5b | Settings with folder ceilings and policy floors; explanation; with `modules/drive` | done |
 | W8 | Checks in the collaboration service on reading and on every change | planned |
 | P1 | Links for anyone, expiry, access requests, policy extensions (AUTH-12) | planned |
 

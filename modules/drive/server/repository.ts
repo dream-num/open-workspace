@@ -12,15 +12,30 @@ import { token } from "@open-workspace/server-core/module";
 /** What is stored for a file's content. A snapshot is kept as text; bytes are kept on disk, by the module. */
 export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string }
 
+/** An entry of an organization's catalog with whose it is. */
+export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
+
+/** One person's own marks on a file, which nobody else sees (W5). */
+export interface FileMark { starred?: boolean; openedAt?: number }
+
 export interface FilesRepository {
-  /** One person's files in one organization. */
+  /** One person's own files in one organization. */
   list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
-  /** Adds an entry to an organization or replaces the one with the same id there, when the owner is the same. */
+  /** Every file of an organization, whoever's it is, with its owner and the owner's name. */
+  catalog(workspace: string): Promise<OwnedFile[]>;
+  /**
+   * Adds an entry, as `owner`'s, or replaces the one with the same id in the organization, which keeps its owner.
+   * Another organization's entry is never replaced. Stars and openings are not the entry's: they are marks.
+   */
   put(workspace: string, owner: string, file: WorkspaceFile): Promise<void>;
   /** Which of these ids already name a file, in any organization. An id names one file in the whole deployment. */
   taken(ids: string[]): Promise<string[]>;
-  /** Removes entries and what is stored of their content. */
-  remove(workspace: string, owner: string, ids: string[]): Promise<void>;
+  /** Removes an organization's entries, what is stored of their content and everyone's marks on them. */
+  remove(workspace: string, ids: string[]): Promise<void>;
+  /** A person's marks on the files of an organization, by file. */
+  marks(workspace: string, user: string): Promise<Record<string, FileMark>>;
+  /** Sets what is given of a person's mark on a file, which must be the organization's. */
+  putMark(workspace: string, user: string, file: string, mark: FileMark): Promise<void>;
   /** A file's content, when the file is the organization's. */
   content(workspace: string, id: string): Promise<StoredContent | undefined>;
   putContent(workspace: string, id: string, content: StoredContent): Promise<void>;

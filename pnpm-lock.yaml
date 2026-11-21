@@ -926,6 +926,9 @@ importers:
 
   platform/database:
     dependencies:
+      '@open-workspace/authorization-server':
+        specifier: workspace:*
+        version: link:../../modules/authorization/server
       '@open-workspace/automation-server':
         specifier: workspace:*
         version: link:../../modules/automation/server

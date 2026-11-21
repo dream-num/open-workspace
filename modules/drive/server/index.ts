@@ -10,7 +10,8 @@ import {
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -18,8 +19,9 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import type { FastifyRequest } from "fastify";
+import { accessCapabilities, fileRef, filesAccess, FILE } from "./access.ts";
 import { documentsOf, type Announce } from "./documents.ts";
-import { FILES_REPOSITORY } from "./repository.ts";
+import { FILES_REPOSITORY, type OwnedFile } from "./repository.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -27,8 +29,8 @@ import { FILES_REPOSITORY } from "./repository.ts";
  * (platform/core/src/files.ts), which the page also follows when it keeps a catalog of its own without a server.
  *
  * An entry and an editor's snapshot are rows in the database, reached only through the repository. The bytes
- * of an uploaded file are files on disk, named by the entry's id. Everything is one person's: a route only
- * ever touches the catalog of the principal that calls it.
+ * of an uploaded file are files on disk, named by the entry's id. The catalog is the organization's; what each person
+ * sees of it and may do there, every route and every capability asks the authorization service (access.ts).
  */
 
 // Ids are made here or come from a browser's catalog on import. Either way they also name files on disk.
@@ -36,6 +38,10 @@ const ID = "^[A-Za-z0-9_-]{1,80}$";
 const idParams = { type: "object", properties: { id: { type: "string", pattern: ID } }, required: ["id"] } as const;
 type WithId = { Params: { id: string } };
 const tags = ["files"];
+const statusOf: Record<ErrorCode, number> = {
+  invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412, unsupported: 501,
+  not_enabled: 503, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
+};
 /** Text an uploaded file may be read as by a tool, and up to what size. */
 const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
 const READABLE_SIZE = 1024 * 1024;
@@ -65,7 +71,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS], provides: [DOCUMENTS],
+    id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION], provides: [DOCUMENTS],
     configuration: settings, events: fileEvents,
   },
   async start({ app, config, allow, directory }, services) {
@@ -90,26 +96,48 @@ export const files: ServerModule = {
       });
       return Object.assign(stream, { over: () => seen > limit });
     };
-    // Other modules work on the files through this port, not through the database or this module.
-    services.provide(DOCUMENTS, documentsOf(repository, announce));
+    const authorization = services.find(AUTHORIZATION);
+    const access = filesAccess(repository, authorization);
+    // Other modules work on the files through this port, not through the database or this module, and by the same rules.
+    services.provide(DOCUMENTS, documentsOf(repository, announce, access));
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
-    const mine = async ({ workspace, user }: Caller, id: string) => (await repository.list(workspace, user)).find((file) => file.id === id);
+    /** A file of the organization the caller may do `action` to, or a refusal. */
+    const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
+      await access.check(caller, id, action);
+      return (await repository.catalog(caller.workspace)).find((file) => file.id === id)!;
+    };
+    /** Where something made from a file goes: next to it, when the caller may add to its folder; at the top of their files otherwise. */
+    const besides = async (caller: Caller, source: OwnedFile) => source.parentId && await access.may(caller, source.parentId, "create_child") ? source.parentId : null;
     /** The person a page's request is from, in the organization it works in. */
     const me = (request: FastifyRequest): Caller => ({
       workspace: request.principal!.workspace!.id, user: request.principal!.user.id, context: contextFor(request.principal!, "page", request.id),
     });
 
-    /** Changes one entry by the catalog's rules and stores the outcome. */
-    const change = (caller: Caller, id: string, patch: FilePatch) => repository.atomically(async (store) => {
+    /**
+     * Changes one entry by the catalog's rules and stores the outcome, after asking what each field needs: a star
+     * and an opening are the caller's own marks, a name is editing, a new folder is moving there, Trash is trashing.
+     */
+    async function change(caller: Caller, id: string, patch: FilePatch) {
       const { workspace, user } = caller;
-      const entry = planUpdate(await store.list(workspace, user), id, patch, Date.now());
-      await store.put(workspace, user, entry);
-      // Opening a file says when it was last opened, which changes nothing anyone else would act on.
-      const fields = Object.keys(patch).filter((field) => field !== "openedAt");
-      if (fields.length) await announce(caller, "files.file.changed", { id, kind: entry.kind, fields }, id);
-      return entry;
-    });
+      const { starred, openedAt, ...fields } = patch;
+      const marking = "starred" in patch || "openedAt" in patch;
+      await access.check(caller, id, "read");
+      if ("parentId" in fields) {
+        await access.check(caller, id, "move");
+        if (fields.parentId) await access.check(caller, fields.parentId, "create_child");
+      }
+      if ("trashedAt" in fields) await access.check(caller, id, fields.trashedAt ? "trash" : "restore");
+      if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) await access.check(caller, id, "edit");
+      await repository.atomically(async (store) => {
+        if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
+        if (!Object.keys(fields).length) return;
+        const entry = planUpdate(await store.catalog(workspace), id, fields, Date.now());
+        await store.put(workspace, user, entry);
+        await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
+      });
+      return (await access.view(caller, id))!;
+    }
     // What a program is told of an entry: what it needs to find it again, without the text of its first page.
     const described = ({ preview: _preview, ...entry }: WorkspaceFile) => entry;
     function named(value: unknown) {
@@ -118,16 +146,21 @@ export const files: ServerModule = {
       return name;
     }
 
-    /** Stores the entry `plan` gives next to `source`, with a copy of the source's content. */
+    /**
+     * Stores the entry `plan` gives next to `source`, with a copy of the source's content: taking a whole copy, which
+     * the file's settings may keep from the caller. The copy is the caller's.
+     */
     async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
       const { workspace, user } = caller;
-      const stored = await mine(caller, source) && await repository.content(workspace, source);
+      const original = await allowed(caller, source, "duplicate");
+      const parentId = await besides(caller, original);
+      const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
       const id = randomUUID();
       if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
       try {
         return await repository.atomically(async (store) => {
-          const entry = plan(await store.list(workspace, user), id);
+          const entry = { ...plan(await store.catalog(workspace), id), parentId };
           await store.put(workspace, user, entry);
           if (stored) await store.putContent(workspace, id, stored);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
@@ -141,16 +174,15 @@ export const files: ServerModule = {
 
     await app.register(async (scope) => {
       // A change the catalog refuses is the caller's to fix, and says how.
+      // A refusal of the authorization service answers as the capabilities do.
       scope.setErrorHandler((error, _request, reply) =>
-        error instanceof CatalogError ? reply.code(409).send({ message: error.message }) : reply.send(error));
+        error instanceof CatalogError ? reply.code(409).send({ message: error.message })
+          : isWorkspaceError(error) ? reply.code(statusOf[error.code]).send({ code: error.code, message: error.message }) : reply.send(error));
       // The bytes of a file arrive as a stream and go to disk without being held in memory.
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 
       scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
-        async (request, reply) => {
-          const { workspace, user } = me(request);
-          return reply.header("Cache-Control", "no-store").send(await repository.list(workspace, user));
-        });
+        async (request, reply) => reply.header("Cache-Control", "no-store").send((await access.visible(me(request))).views));
 
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
         preHandler: allow("write"),
@@ -168,13 +200,14 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const { workspace, user } = caller;
+        if (request.body.parentId) await access.check(caller, request.body.parentId, "create_child");
         const file = await repository.atomically(async (store) => {
-          const entry = planCreate(await store.list(workspace, user), { ...request.body, id: randomUUID() }, Date.now());
+          const entry = planCreate(await store.catalog(workspace), { ...request.body, id: randomUUID() }, Date.now());
           await store.put(workspace, user, entry);
           await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
           return entry;
         });
-        return reply.code(201).send(file);
+        return reply.code(201).send(await access.view(caller, file.id));
       });
 
       scope.put<WithId & { Body: Readable }>(routes.fileBytes(":id"), {
@@ -184,8 +217,7 @@ export const files: ServerModule = {
         const caller = me(request);
         const { workspace, user } = caller;
         const { id } = request.params;
-        const file = await mine(caller, id);
-        if (!file) return reply.code(404).send({ message: "The file is unavailable." });
+        const file = await allowed(caller, id, "edit");
         const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024;
         const limit = megabytes * 1024 * 1024;
         if (Number(request.headers["content-length"] ?? 0) > limit) {
@@ -200,13 +232,13 @@ export const files: ServerModule = {
           await pipeline(request.body, cap, target);
           if (cap.over()) return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
           await rename(arriving, blob(id));
-          const entry = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
+          const entry: WorkspaceFile = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
           await repository.atomically(async (store) => {
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: file.mediaType });
             await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
           });
-          return reply.send(entry);
+          return reply.send(await access.view(caller, id));
         } finally {
           await rm(arriving, { force: true });
         }
@@ -236,13 +268,15 @@ export const files: ServerModule = {
         preHandler: allow("write"), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
       }, async (request, reply) => {
         const caller = me(request);
-        const { workspace, user } = caller;
+        const { workspace } = caller;
+        await access.check(caller, request.params.id, "delete");
         const removed = await repository.atomically(async (store) => {
-          const ids = planRemoval(await store.list(workspace, user), request.params.id);
-          await store.remove(workspace, user, ids);
+          const ids = planRemoval(await store.catalog(workspace), request.params.id);
+          await store.remove(workspace, ids);
           await announce(caller, "files.file.deleted", { ids }, request.params.id);
           return ids;
         });
+        await access.forget(workspace, removed);
         await Promise.all(removed.map((id) => rm(blob(id), { force: true })));
         return reply.send({ removed });
       });
@@ -252,8 +286,7 @@ export const files: ServerModule = {
         schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file. A file with nothing saved yet answers 204.`, tags, params: idParams },
       }, async (request, reply) => {
         const caller = me(request);
-        const file = await mine(caller, request.params.id);
-        if (!file) return reply.code(404).send({ message: "The file is unavailable." });
+        const file = await allowed(caller, request.params.id, "read");
         const stored = await repository.content(caller.workspace, file.id);
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
         reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
@@ -273,8 +306,9 @@ export const files: ServerModule = {
         const caller = me(request);
         const { workspace, user } = caller;
         const { id } = request.params;
+        await access.check(caller, id, "edit");
         const file = await repository.atomically(async (store) => {
-          const entry = planSave(await store.list(workspace, user), id, request.body.preview, Date.now(), request.body.base);
+          const entry = planSave(await store.catalog(workspace), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
           await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
           await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
@@ -282,14 +316,17 @@ export const files: ServerModule = {
         });
         // An Office file that waited here to be converted has become the snapshot just saved.
         await rm(blob(id), { force: true });
-        return reply.send(file);
+        return reply.send(await access.view(caller, file.id));
       });
 
       scope.post<WithId & { Body: { name: string } }>(routes.fileCopy(":id"), {
         preHandler: allow("write"),
         schema: { summary: "Copy a file and its content", tags, params: idParams, body: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1 } } } },
-      }, async (request, reply) => reply.code(201).send(await derive(me(request), request.params.id,
-        (all, id) => planCopy(all, request.params.id, id, request.body.name, Date.now()))));
+      }, async (request, reply) => {
+        const caller = me(request);
+        const made = await derive(caller, request.params.id, (all, id) => planCopy(all, request.params.id, id, request.body.name, Date.now()));
+        return reply.code(201).send(await access.view(caller, made.id));
+      });
 
       scope.post<WithId & { Body: { kind: string } }>(routes.fileConversion(":id"), {
         preHandler: allow("write"),
@@ -297,8 +334,11 @@ export const files: ServerModule = {
           summary: "Open an uploaded file with an editor", description: "Adds an editor file next to the upload. It holds the upload's bytes until its editor converts them.",
           tags, params: idParams, body: { type: "object", required: ["kind"], properties: { kind: { type: "string" } } },
         },
-      }, async (request, reply) => reply.code(201).send(await derive(me(request), request.params.id,
-        (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true)));
+      }, async (request, reply) => {
+        const caller = me(request);
+        const made = await derive(caller, request.params.id, (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true);
+        return reply.code(201).send(await access.view(caller, made.id));
+      });
 
       scope.post<{ Body: { files: WorkspaceFile[] } }>(routes.catalogImport, {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
@@ -313,7 +353,10 @@ export const files: ServerModule = {
           if ((await store.list(workspace, user)).length) throw new CatalogError("This workspace already has files.");
           for (const id of await store.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
           for (const file of request.body.files) {
-            await store.put(workspace, user, { ...file, id: ids[file.id] ?? file.id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+            const id = ids[file.id] ?? file.id;
+            await store.put(workspace, user, { ...file, id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+            // The browser kept the stars and the openings with the files; here they are the person's marks.
+            if (file.starred || file.openedAt) await store.putMark(workspace, user, id, { ...(file.starred ? { starred: true } : {}), ...(file.openedAt ? { openedAt: file.openedAt } : {}) });
           }
         });
         return reply.send({ ids });
@@ -324,8 +367,7 @@ export const files: ServerModule = {
         schema: { summary: "The snapshot of an imported file", description: "Stores an editor's content for an entry that came with an imported catalog. The entry keeps its dates.", tags, params: idParams },
       }, async (request, reply) => {
         const caller = me(request);
-        const file = await mine(caller, request.params.id);
-        if (!file) return reply.code(404).send({ message: "The file is unavailable." });
+        const file = await allowed(caller, request.params.id, "edit");
         await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
         return reply.code(204).send();
       });
@@ -335,7 +377,8 @@ export const files: ServerModule = {
         scope.post(`${API}/testing/reset`, { preHandler: allow("write"), schema: { hide: true } }, async (request, reply) => {
           const { workspace, user } = me(request);
           const ids = (await repository.list(workspace, user)).map((file) => file.id);
-          await repository.atomically((store) => store.remove(workspace, user, ids));
+          await repository.atomically((store) => store.remove(workspace, ids));
+          await access.forget(workspace, ids);
           await Promise.all(ids.map((id) => rm(blob(id), { force: true })));
           return reply.code(204).send();
         });
@@ -349,7 +392,6 @@ export const files: ServerModule = {
     const base = { version: 1, module: "drive", channels: ["http", "mcp", "automation"], execution: "inline" } as const;
     const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
     const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
-    const unknownFile = () => new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
     const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
     const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
       definition, run,
@@ -360,13 +402,19 @@ export const files: ServerModule = {
     const capabilities: Capability[] = [
       capability({
         ...query, id: "drive.file.list",
-        description: "Lists the files of the workspace: documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top) and when it last changed. Files in Trash are left out.",
+        description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, and their role on it: viewer, commenter, editor or manager. Files in Trash are left out.",
         input: { type: "object" },
-        output: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, modifiedAt: { type: "number" } }, required: ["id", "name", "kind", "parentId", "modifiedAt"] } },
+        output: {
+          type: "array",
+          items: {
+            type: "object", required: ["id", "name", "kind", "parentId", "modifiedAt", "mine", "role"],
+            properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] } },
+          },
+        },
       }, async (_input, context) => {
-        const { workspace, user } = callerOf(context);
-        const all = await repository.list(workspace, user);
-        return all.filter((file) => !isTrashed(all, file)).map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }));
+        const { views } = await access.visible(callerOf(context));
+        return views.filter((file) => !isTrashed(views, file))
+          .map(({ id, name, kind, parentId, modifiedAt, owner, role }) => ({ id, name, kind, parentId, modifiedAt, mine: owner.me, role }));
       }),
       capability<{ id: string }>({
         ...query, id: "drive.file.read",
@@ -374,8 +422,7 @@ export const files: ServerModule = {
         input: { type: "object", properties: { id }, required: ["id"] },
         output: { type: "string", description: "The snapshot as JSON text, the file's text, or a sentence about the file." },
       }, async ({ id }, context) => {
-        const file = await mine(callerOf(context), id);
-        if (!file) throw unknownFile();
+        const file = await allowed(callerOf(context), id, "read");
         const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
         if (stored.kind === "snapshot") return stored.body ?? "";
@@ -397,13 +444,15 @@ export const files: ServerModule = {
       }, async ({ name, folder, project }, context) => {
         const caller = callerOf(context);
         const { workspace, user } = caller;
-        return described(await repository.atomically(async (store) => {
-          const entry = planCreate(await store.list(workspace, user),
+        if (folder && !project) await access.check(caller, folder, "create_child");
+        const made = await repository.atomically(async (store) => {
+          const entry = planCreate(await store.catalog(workspace),
             { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null }, Date.now());
           await store.put(workspace, user, entry);
           await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
           return entry;
-        }));
+        });
+        return described((await access.view(caller, made.id))!);
       }),
       capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
         ...command, id: "drive.file.update", idempotent: true,
@@ -450,12 +499,13 @@ export const files: ServerModule = {
         output: fileEntrySchema,
       }, async ({ id, name }, context) => {
         const caller = callerOf(context);
-        const source = await mine(caller, id);
-        if (!source) throw unknownFile();
-        return described(await derive(caller, source.id,
-          (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now())));
+        const source = await allowed(caller, id, "duplicate");
+        const made = await derive(caller, source.id,
+          (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now()));
+        return described((await access.view(caller, made.id))!);
       }),
     ];
+    if (authorization) capabilities.push(...accessCapabilities(authorization));
     return { status: (): ModuleStatus["files"] => ({ ready: true }), capabilities };
   },
 };

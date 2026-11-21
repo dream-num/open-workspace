@@ -21,7 +21,7 @@ import { token } from "./module.ts";
  *   3. the caller's scopes;
  *   4. availability: missing, switched off, not set up or out of reach, each with its reason;
  *   5. the input, against the capability's schema;
- *   6. the resources the input points at, handed to authorization (today the scopes; per resource with W5);
+ *   6. the resources the input points at, each with what the call does to it, handed to authorization (W5);
  *   7. for a command that names an idempotency key, the answer kept under it, when there is one;
  *   8. the implementation;
  *   9. in testing, the output against its schema, so that no schema says one thing while the code does another;
@@ -35,10 +35,17 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   definition: CapabilityDefinition;
   /** Whether it can run now. Absent: whenever its module runs. */
   availability?(): Availability | Promise<Availability>;
-  /** The resources an input points at, for authorization. */
-  resources?(input: Input, context: ExecutionContext): ResourceRef[];
+  /**
+   * The resources an input points at and what the call does to each, such as `read` or `edit` (core/access.ts),
+   * for authorization to decide before the implementation runs. A capability whose implementation asks on its
+   * own, as Drive's do through the routes' code, leaves it out.
+   */
+  resources?(input: Input, context: ExecutionContext): ResourceUse[];
   run(input: Input, context: ExecutionContext): Output | Promise<Output>;
 }
+
+/** A resource a call works on, and what it does to it. */
+export interface ResourceUse { resource: ResourceRef; action: string }
 
 /** What `register` throws: capabilities that break the rules of the catalog, with every reason. */
 export class CapabilityRuleError extends Error {}
@@ -75,8 +82,8 @@ export interface RegistryOptions {
    * records from here (W7); until then the tests read them.
    */
   onExecuted?(record: ExecutionRecord): void;
-  /** Decides whether the context may act on the resources a call points at. Today nothing beyond scopes does. */
-  authorize?(context: ExecutionContext, definition: CapabilityDefinition, resources: ResourceRef[]): void | Promise<void>;
+  /** Decides whether the context may do what a call does to the resources it points at, and throws when not. */
+  authorize?(context: ExecutionContext, definition: CapabilityDefinition, resources: ResourceUse[]): void | Promise<void>;
   /** Where commands, and calls refused, are recorded. */
   audit?: AuditRepository;
   /** Where the answers to calls with an idempotency key are kept. */

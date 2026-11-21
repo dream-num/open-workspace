@@ -30,12 +30,14 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `workspace.task.get`, `workspace.task.list` | `workspace_task_get`, `workspace_task_list` | Where the caller's tasks stand: queued with their position, running, waiting for a service, retrying, done with the output, failed with the reason, cancelled |
 | `workspace.task.cancel` | `workspace_task_cancel` | Stops a task: at once while it waits, as soon as it can while it runs |
 | `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where covers can be drawn |
-| `drive.file.list` | `drive_file_list` | Lists files and folders, without Trash |
+| `drive.file.list` | `drive_file_list` | Lists the files and folders the caller has, their own and those shared with them, without Trash; each says whether it is the caller's and their role on it |
 | `drive.file.read` | `drive_file_read` | Reads one file: an editor's file as its Univer snapshot, an uploaded text file as text |
 | `drive.folder.create` | `drive_folder_create` | Makes a folder or a project |
 | `drive.file.update` | `drive_file_update` | Renames, moves or stars; changes only what is given |
 | `drive.file.trash`, `drive.file.restore` | `drive_file_trash`, `drive_file_restore` | Moves to Trash with everything inside; brings back |
 | `drive.file.copy` | `drive_file_copy` | Copies a file with its content |
+| `drive.access.get` | `drive_access_get` | Who has access to a file or folder: its owner, each grant with its role and the folder it comes from, the settings in effect with what limits them. Needs the right to see who has access |
+| `drive.access.explain` | `drive_access_explain` | Why the caller may or may not do each thing to a file: their role, where it comes from, and for each action what draws the line |
 | `office.document.create` | `office_document_create` | Makes a spreadsheet, document, smart doc, presentation, smart table or whiteboard. A sheet can start with rows, a smart doc with Markdown, a document with paragraphs |
 | `office.sheet.read` | `office_sheet_read` | Reads cells: a range, or everything a sheet holds. Returns values with formulas worked out, and the formulas by cell |
 | `office.sheet.write` | `office_sheet_write` | Writes rows from one cell onwards. Text starting with `=` is a formula and is worked out before the answer. A sheet that is named and missing is added |
@@ -50,11 +52,11 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `automation.flow.list`, `automation.flow.update`, `automation.flow.delete` | `automation_flow_list`, `automation_flow_update`, `automation_flow_delete` | The organization's flows; switching one on or off; deleting one |
 | `automation.run.list` | `automation_run_list` | The times flows were set off: each with its event and how it went, or why it was stopped (it set itself off, or it ran as often as it may this minute) |
 
-A program works in the organization its caller works in, and sees and changes only that organization's files ([decision 0020](../decisions/0020-organizations.md)). Administering an organization (its members, invitations, domains, groups and settings) is offered over HTTP to Admin and not to MCP clients (ADM-06).
+A program works in the organization its caller works in, and sees and changes only that organization's files ([decision 0020](../decisions/0020-organizations.md)), and of those only what its caller may: every tool asks the authorization service, by the caller's role on the file and the file's settings ([design/permissions.md](../design/permissions.md)). A file the caller has no role on is answered as not there. Giving, changing and removing access and changing a file's settings are offered over HTTP to the page's Share dialog and not to MCP clients: an assistant led astray by what a document says must not share it. Administering an organization (its members, invitations, domains, groups and settings) is offered over HTTP to Admin and not to MCP clients (ADM-06).
 
 The tools had shorter names before W2 (`files_list`, `sheet_write`); a client configured with those needs the new ones.
 
-Capabilities that change something need the `write` scope. Drive's capabilities go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Deleting for good is not a tool; that stays with people.
+Capabilities that change something need the `write` scope. Drive's capabilities go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Renaming needs an editor's role, moving and trashing a manager's, adding to a folder an editor's role on it, copying what the file's settings allow; a star is the caller's own. Deleting for good is not a tool; that stays with people.
 
 ## How documents are changed
 

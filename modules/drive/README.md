@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DRV-01 to DRV-09, AUTH-05, GLB-047, GLB-048 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
 | Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |
-| Today | `modules/drive/server/`, `platform/core/src/files.ts`, `modules/drive/client/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work for one person per account, in the organization they work in. Every change publishes its event in its transaction: `files.file.created`, `changed`, `saved` and `deleted` (W7). The module requires a files repository by token and provides `Documents`; `memory.ts` is a second store and `testing.ts` the contract both stores pass. |
+| Today | `modules/drive/server/`, `platform/core/src/files.ts`, `modules/drive/client/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work in the organization a person works in. The catalog is the organization's: `access.ts` registers files with the authorization service and asks it on every route, every capability and every call of the documents port, so each person sees and may do what their grants and the files' settings say (W5). Lists carry each file's owner, the person's role and capabilities; stars and openings are each person's marks (`file_marks`). The page has "Shared with me", an owner column, the Share dialog of `platform/client-core` and menus that follow the capabilities. `drive.access.get` and `.explain` are offered to programs; granting, revoking and settings to the page only. Every change publishes its event in its transaction: `files.file.created`, `changed`, `saved` and `deleted` (W7). The module requires a files repository by token and provides `Documents`; `memory.ts` is a second store and `testing.ts` the contract both stores pass. |
 
 ## Owns
 
@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | Done | Catalog on the server, uploads, covers on cards, safe saving | done |
 | W4 | Personal and team Drives | planned |
-| W5b | Sharing with members and guests, the settings panel, the creator as manager (AT-06) | planned |
+| W5b | Sharing with members and groups, the settings panel, the creator as manager (AT-06) | done; guests' own limits come with P1 |
 | W8 | Version history | planned |
 | W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |
 | W13 | The files page in Admin | planned |

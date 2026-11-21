@@ -1,6 +1,6 @@
 # Permissions on files and documents
 
-Status: design, accepted as the target of work package W5 on 2026-11-20. None of it is built: today each person sees only their own files ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)).
+Status: accepted as the target of work package W5 on 2026-11-20. Steps W5a and W5b are built (2026-11-21): roles, grants on users, groups and members, inheritance, the P0 settings with folder ceilings and organization floors, explanation, capabilities on every file, every Drive route, capability and documents call checked, the Share dialog and "Shared with me" ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)). Of W5c, duplicating is refused on the server and the editor shell does not save for someone who may not edit; the editors' permission points and the refusal of exports on the server come with W8, where the editors and exports run through the collaboration service. Links, expiry, access requests, transfer and leaving as capabilities of their own are P1; leaving is removing one's own grant today.
 
 This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
 
@@ -277,7 +277,7 @@ Defined once and served to the page, MCP and the CLI alike:
 | Capability | Needs |
 | --- | --- |
 | `drive.access.get`: who has access, the settings in effect and the caller's own capabilities | `list_access` for the people; the caller's own part is always answered |
-| `drive.access.explain` | `manage_access`, or about oneself |
+| `drive.access.explain` | `manage_access`, or about oneself. Built: about oneself |
 | `drive.access.grant`, `drive.access.update`, `drive.access.revoke` | `share` to add; `manage_access` to change or remove |
 | `drive.access.leave` | Any role |
 | `drive.access.settings.update`, with the expected version | `manage_access` |

@@ -26,20 +26,48 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual((await store.list(two, "ada")), [], "the same person in another organization has none of them");
   });
 
-  test(`${name}: an entry is replaced by its id, and only by its owner in its organization`, async () => {
+  test(`${name}: an entry is replaced by its id within its organization, and keeps its owner`, async () => {
     const store = await make();
-    await store.put(one, "ada", entry("a1", { starred: true, size: 5 }));
+    await store.put(one, "ada", entry("a1", { size: 5 }));
     await store.put(one, "ada", entry("a1", { name: "Renamed" }));
     const [file] = await store.list(one, "ada");
     assert.equal(file.name, "Renamed");
     // A field left out is absent, as the page keeps it.
-    assert.equal(file.starred, undefined);
     assert.equal(file.size, undefined);
-    await store.put(one, "grace", entry("a1", { name: "Taken over" }));
+    // An editor's change is kept, and the file stays its owner's; another organization changes nothing.
+    await store.put(one, "grace", entry("a1", { name: "Edited by Grace" }));
     await store.put(two, "ada", entry("a1", { name: "Taken across" }));
-    assert.equal((await store.list(one, "ada"))[0].name, "Renamed");
+    assert.equal((await store.list(one, "ada"))[0].name, "Edited by Grace");
     assert.deepEqual(await store.list(one, "grace"), []);
     assert.deepEqual(await store.list(two, "ada"), []);
+  });
+
+  test(`${name}: the catalog is the organization's, whoever's each entry is`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("a1"));
+    await store.put(one, "grace", entry("g1", { parentId: "a1", createdAt: 2 }));
+    await store.put(two, "eve", entry("e1"));
+    assert.deepEqual(plain(await store.catalog(one)).map(({ id, owner, parentId }: { id: string; owner: string; parentId: string | null }) => ({ id, owner, parentId })),
+      [{ id: "a1", owner: "ada", parentId: null }, { id: "g1", owner: "grace", parentId: "a1" }]);
+    assert.deepEqual((await store.catalog(two)).map((file) => file.id), ["e1"]);
+  });
+
+  test(`${name}: a star and an opening are each person's own, and go with the file`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("a1", { starred: true, openedAt: 5 }));
+    assert.equal((await store.list(one, "ada"))[0].starred, undefined, "the entry keeps no star");
+    await store.putMark(one, "ada", "a1", { starred: true });
+    await store.putMark(one, "grace", "a1", { openedAt: 9 });
+    await store.putMark(one, "ada", "a1", { openedAt: 7 });
+    await store.putMark(one, "ada", "nothing", { starred: true });
+    await store.putMark(two, "ada", "a1", { starred: true });
+    assert.deepEqual(await store.marks(one, "ada"), { a1: { starred: true, openedAt: 7 } });
+    assert.deepEqual(await store.marks(one, "grace"), { a1: { openedAt: 9 } });
+    assert.deepEqual(await store.marks(two, "ada"), {});
+    await store.putMark(one, "ada", "a1", { starred: false });
+    assert.deepEqual(await store.marks(one, "ada"), { a1: { openedAt: 7 } });
+    await store.remove(one, ["a1"]);
+    assert.deepEqual(await store.marks(one, "grace"), {});
   });
 
   test(`${name}: an id names one file in the whole deployment`, async () => {
@@ -60,10 +88,9 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(plain(await store.content(one, "a1")), { kind: "snapshot", body: '{"id":"a1"}' }, "nor write it");
     await store.putContent(one, "a1", { kind: "bytes", mediaType: "text/csv" });
     assert.deepEqual(plain(await store.content(one, "a1")), { kind: "bytes", mediaType: "text/csv" });
-    await store.remove(one, "grace", ["a1"]);
-    await store.remove(two, "ada", ["a1"]);
-    assert.equal((await store.list(one, "ada")).length, 1, "someone else's entry is not removed, nor another organization's");
-    await store.remove(one, "ada", ["a1"]);
+    await store.remove(two, ["a1"]);
+    assert.equal((await store.list(one, "ada")).length, 1, "another organization's entry is not removed");
+    await store.remove(one, ["a1"]);
     assert.deepEqual(await store.list(one, "ada"), []);
     assert.equal(await store.content(one, "a1"), undefined);
   });

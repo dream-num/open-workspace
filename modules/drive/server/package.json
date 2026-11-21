@@ -9,7 +9,8 @@
     "./documents": "./documents.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
-    "./testing": "./testing.ts"
+    "./testing": "./testing.ts",
+    "./access": "./access.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

@@ -14,15 +14,15 @@ Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, 
 | Launcher | The grid button opens a panel 344px wide: outside `#e9eef6`, radius 28px, 8px padding; inside a card on `#f8fafd` with radius 24px. Three apps per row in cells of about 109×96px, 40px icons, 14px names. While open, the button has a gray round background. A click outside, Esc or choosing an app closes it | The same. Drive and the home pages share one component (`AppsLauncher` in [shell.tsx](../../platform/client-core/src/shell.tsx)). There is no "Your favorites" heading and no edit button: all apps are on one card, and the current one is highlighted |
 | Account | A 32px picture in a 40px round button after the launcher. Its panel is 400px wide on `#f0f4f9` with radius 28px and 16px padding, 14px below the button, its edge 29px in from the button's; a 102px card with the picture, the name in 22px and the address in 14px; 56px rows below | The same measures, taken from google.com on 2026-11-20. The panel holds who is signed in and Sign out, or says that the workspace has no accounts. With accounts, the card names the organization one works in under the address, as Google's names the domain that manages an account; the other organizations are rows under "Switch organization", as Google lists one's other accounts; an invitation waiting has its own card with Decline and Join. These were not measured against Google's |
 | New button | At (16, 72), 56px high, radius 16px, white with a shadow, 24px icon, text 14px/500 | The same |
-| Navigation | Entries 224×32, fully rounded; 20px icon at x=34, text at x=68; 16px between groups. Current entry on `#c2e7ff` with text `#004a77` | The same. Entries: Home, Projects, My files, Recent, Starred, Trash, Storage. Computers, Shared with me and Spam have nothing behind them and do not appear |
+| Navigation | Entries 224×32, fully rounded; 20px icon at x=34, text at x=68; 16px between groups. Current entry on `#c2e7ff` with text `#004a77` | The same. Entries: Home, Projects, My files, Shared with me, Recent, Starred, Trash, Storage. Computers and Spam have nothing behind them and do not appear |
 | Storage | A 4px bar and "used of total" | The same, from the browser's `navigator.storage.estimate()` |
 | Content panel | A white panel from (257, 64), radius 16px | The same. Google has a 56px side panel on the right; here the panel's right margin is 16px |
 | Title row | 64px high, title 24px/32px, text at x=277. On the right a segmented list and grid switch, 55×32 each, the chosen one on `#c2e7ff` with a check | The same. Inside a folder the title is a breadcrumb. No details panel button |
 | Filter row | Chips 32px high, radius 8px, border `#747775`, 14px/500, 8px apart | Type and Modified. People and Source do not appear |
-| Selection toolbar | Replaces the filter row; 40px high, `#f0f4f9`, radius 28px, 32px icon buttons | The same: clear selection, count, download, move, move to Trash, more. No Share or Copy link |
+| Selection toolbar | Replaces the filter row; 40px high, `#f0f4f9`, radius 28px, 32px icon buttons | The same: clear selection, count, share (one file, on a workspace server), download, move, move to Trash, more. A button the person may not use is disabled and says why. No Copy link button |
 | Grid | Content has 20px on the left and 12px on the right. A folder is a 48px bar, a file a square card, both `#f0f4f9` with radius 12px, 16px apart, 7 columns at 2152px. Card head 48px: 16px icon at +16, name at +48, a 32px more button. The thumbnail has 8px around it and radius 4px | The same. Columns are laid out with a minimum of 220px, which also gives 7 at 2152px |
 | Home cards | One more 48px row under the thumbnail: a 24px picture and "You opened • time" in 12px type | The same, with a generic picture |
-| List | Rows 48px high with a `#c4c7c5` line below; 16px icon at +21; name 14px/500 at +57 | The same. Columns: name, owner, modified, size. Rename and star appear on hover |
+| List | Rows 48px high with a `#c4c7c5` line below; 16px icon at +21; name 14px/500 at +57 | The same. Columns: name, owner ("me", or the owner's name), modified, size. Share, rename and star appear on hover |
 | Menus | 320px wide, `#f0f4f9`, radius 4px; entries 32px high, 20px icon at +12, text at +48, shortcut in 11px/500 | The same |
 | Dialogs | 405px wide, radius 28px, 24px padding, 24px title, a 56px outlined field, text buttons | The same. Every dialog in the application has this style |
 
@@ -33,7 +33,8 @@ The list view was not measured directly: switching the view would have changed a
 | Google Drive | This application |
 | --- | --- |
 | One click selects, a double click opens | The same. On a touch screen one tap opens. Ctrl/⌘ adds to the selection, Shift extends it, Ctrl/⌘+A selects all, Esc clears, Delete moves to Trash, Enter opens |
-| The context menu and a card's ⋮ are the same menu | The same: Open with ▸, Download, Rename, Make a copy, Organize ▸ (move, star), File information, Available offline (disabled), Move to Trash |
+| The context menu and a card's ⋮ are the same menu | The same: Open with ▸, Download, Rename, Make a copy, Share ▸ (Share, Copy link), Organize ▸ (move, star), File information, Available offline (disabled), Move to Trash. What the person's role or the file's settings do not allow is disabled, with "Ask the file's owner or a manager for access to do this"; Google hides some of these instead |
+| Shared with me lists what others shared | Yes: what was shared on its own, not what is inside a folder of theirs one already sees, with the owner's name. Without a workspace server it says that sharing needs one |
 | New menu | New folder, File upload, Folder upload, New project, then the products. Google offers "blank" and "from a template" under each product; here a blank file is made directly |
 | Dropping files on the page uploads them | Yes. A dropped folder is rebuilt from the relative paths |
 | Dragging a file onto a folder moves it | Yes: onto folder and project cards, onto "My files" and each project in the side column, and onto a parent in the breadcrumb. Everything selected moves, and the move can be undone |
@@ -43,7 +44,7 @@ The list view was not measured directly: switching the view would have changed a
 | Recent grouped by date | Yes: today, yesterday, previous 7 days, previous 30 days, earlier |
 | Storage sorted by size | Lists uploads. The size of an editor's file is not recorded |
 | Download | An upload downloads as it was uploaded; an editor's file as a Univer snapshot |
-| Details panel, activity, Share, the full table of keyboard shortcuts | Not there. File information is a dialog |
+| Details panel, activity, the full table of keyboard shortcuts | Not there. File information is a dialog |
 
 ## How uploads are shown
 
@@ -97,19 +98,19 @@ A project is a top-level container next to My files. It corresponds to a shared 
 
 A project has no members and no permissions yet; it only groups files.
 
-## The Share dialog, as Google has it
+## The Share dialog
 
-Not built: sharing comes with W5 ([design/permissions.md](../design/permissions.md)), whose settings go beyond Google's on purpose. Read from Google Drive on 2026-11-20 in a window 1440×747, by opening the dialog from a file's menu and closing it with Esc, which changes nothing.
+Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.tsx](../../platform/client-core/src/sharing/ShareDialog.tsx) and [sharing.css](../../platform/client-core/src/sharing/sharing.css), opened from Drive's Share ▸ Share, the list's hover button, the selection toolbar and the editors' Share menu. Google's was read on 2026-11-20 in a window 1440×747, and again on 2026-11-21 in one 1790×1123 with the same measures, by opening the dialog from a file's menu, turning to its settings and closing it with Esc, which changes nothing.
 
-| Part | Google |
-| --- | --- |
-| Dialog | 512×422 in the middle of the window, white, radius 8px, 24px padding |
-| Title | `Share "<name>"` in 22px/28px/400 `#1f1f1f`. Support and Settings as 40px round buttons at the top right |
-| Adding people | An outlined field 464×50, radius 4px, border `#747775`; the prompt "Add people, groups, spaces and calendar events" in 16px/24px |
-| People with access | A heading in 16px/24px/500. A row per person: picture 32px round, name in 14px/20px/500 `#1f1f1f`, address in 12px/16px `#444746`, the role at the right: "Owner" greyed, or a menu for the others |
-| General access | A heading in 16px/24px/500. A round icon, a menu "Restricted" or "Anyone with the link" in 14px/24px/500, a line saying what it means in 12px/16px `#444746`, and a role menu ("Viewer") at the right |
-| Buttons | "Copy link": outlined, 40px high, radius 20px, border `#747775`, a link icon and 14px/500 `#0b57d0`, padding 0 24px 0 16px. "Done": filled `#0b57d0`, white 14px/500, 40px high, radius 20px, padding 0 24px |
-| Settings | The gear turns the dialog to its settings: "Allow editors to change permissions and share", and under "People who can download, print and copy" the boxes Editors and Commenters and viewers, in 14px/20px with 48px checkbox targets |
+| Part | Google | This application |
+| --- | --- | --- |
+| Dialog | 512×422 in the middle of the window, white, radius 8px, 24px padding | The same |
+| Title | `Share "<name>"` in 22px/28px/400 `#1f1f1f`. Support and Settings as 40px round buttons at the top right | The same, with curly quotes. Support is disabled: the workspace has no help pages yet |
+| Adding people | An outlined field 464×50, radius 4px, border `#747775`; the prompt "Add people, groups, spaces and calendar events" in 16px/24px. Choosing someone turns the dialog to the people chosen, a role, "Notify people", a message, Cancel and Send | "Add people and groups": the organization's members and groups, as one types. The chosen are chips; beside them a role menu, up to one's own role. "Notify people" is there and disabled, since the workspace sends no mail yet, so the button says Share. Someone who may not add people sees the field disabled with the reason |
+| People with access | A heading in 16px/24px/500. A row per person: picture 32px round, name in 14px/20px/500 `#1f1f1f`, address in 12px/16px `#444746`, the role at the right: "Owner" greyed, or a menu for the others | The same; the menu ends with Remove access, and someone may remove themselves. A grant that comes from a folder says from which, and is changed there. Groups have a group icon. Who may not see who has access is told so in place of the list |
+| General access | A heading in 16px/24px/500. A round icon, a menu "Restricted" or "Anyone with the link" in 14px/24px/500, a line saying what it means in 12px/16px `#444746`, and a role menu ("Viewer") at the right | "Restricted" or the organization's name: everyone who is a member, never guests. Links for anyone are P1 |
+| Buttons | "Copy link": outlined, 40px high, radius 20px, border `#747775`, a link icon and 14px/500 `#0b57d0`, padding 0 24px 0 16px. "Done": filled `#0b57d0`, white 14px/500, 40px high, radius 20px, padding 0 24px | The same. The link is the file's `/d/<id>` address |
+| Settings | The gear turns the dialog to `Settings for "<name>"` with a back arrow: under "Access" (12px/16px/500) "Allow editors to change permissions and share", and under "People who can download, copy, print, and access via Gemini" the boxes Editors and Commenters and viewers, in 14px/20px with 48px checkbox targets | The same two parts, the second named "People who can download, copy and print"; its boxes set both settings that govern taking content out, copying and taking a whole copy. Below, "More settings" has what Google does not: who can see who has access and who can comment, each a menu of roles. A choice a folder or the organization's policy excludes is disabled with the reason, and only managers change any of them |
 
 ## Not there yet
 

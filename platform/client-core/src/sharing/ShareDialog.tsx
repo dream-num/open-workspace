@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { atLeast, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
+import { useSession } from "../account";
+import { callCapability, CapabilityRefusal } from "../capabilities";
+import { useT } from "../i18n";
+import type { WorkspaceFile } from "../model";
+import { errorText, Modal } from "../shell";
+import { filesChanged } from "../storage";
+import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Users, X } from "../ui/icons";
+import "./sharing.css";
+
+/*
+ * The Share dialog, after Google Drive's (W5; docs/design/permissions.md, section 9): who has access, adding
+ * people and groups, general access for the whole organization, and behind the gear what people sharing may
+ * do. Everything it shows and changes goes through Drive's capabilities; the server decides, and what it
+ * refuses is said here in its words.
+ */
+
+interface AccessList {
+  owner: string;
+  grants: { subject: Subject; role: Role; inherited?: string }[];
+  settings: SettingInEffect[];
+}
+interface Member { userId: string; name: string; email?: string; picture?: string; state: string; role: string }
+interface Group { id: string; name: string; email?: string }
+type Person = { kind: "user"; id: string; name: string; email?: string } | { kind: "group"; id: string; name: string; email?: string };
+
+const keyOf = (subject: Subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
+const initial = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
+/** The roles a file may be shared with in the dialog: up to the giver's own, as the server allows. */
+const offered = (mine: Role | undefined) => roles.filter((role) => role !== "manager" || mine === "manager").filter((role) => atLeast(mine, role));
+
+export default function ShareDialog({ file, files, onClose }: { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }) {
+  const t = useT();
+  const title = useId();
+  const who = useSession();
+  const me = who?.principal?.user.id;
+  const organization = who?.principal?.workspace?.name ?? t("workspace.share.yourOrganization");
+  const [access, setAccess] = useState<AccessList>();
+  const [hidden, setHidden] = useState("");
+  const [members, setMembers] = useState<Member[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"people" | "adding" | "settings">("people");
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<Person[]>([]);
+  const [role, setRole] = useState<Role>("editor");
+  const [copied, setCopied] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const mine = file.role;
+  const canShare = file.capabilities?.canShare ?? false;
+  const canManage = file.capabilities?.canManageAccess ?? false;
+
+  const load = useCallback(async () => {
+    try {
+      setAccess(await callCapability<AccessList>("drive.access.get", { id: file.id }));
+      setHidden("");
+    } catch (error) {
+      // Who has access may be kept from viewers by the file's settings; the rest of the dialog still works.
+      if (error instanceof CapabilityRefusal && error.code === "forbidden") setHidden(error.message);
+      else setFailure(errorText(error));
+    }
+  }, [file.id]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    // Guests do not see the directory: they add people by what the server already knows, which is nothing here.
+    void callCapability<Member[]>("organization.member.list").then(setMembers, () => undefined);
+    void callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
+  }, []);
+  useEffect(() => { if (offered(mine).length && !offered(mine).includes(role)) setRole(offered(mine).at(-1)!); }, [mine, role]);
+
+  const person = (subject: Subject) => {
+    if (subject.kind === "group") {
+      const group = groups.find((entry) => entry.id === subject.id);
+      return { name: group?.name ?? subject.id, email: group?.email, group: true };
+    }
+    if (subject.kind === "user") {
+      const member = members.find((entry) => entry.userId === subject.id);
+      return { name: member?.name ?? subject.id, email: member?.email, picture: member?.picture, group: false };
+    }
+    return { name: organization, group: true };
+  };
+  const folderName = (id: string) => files.find((entry) => entry.id === id)?.name ?? t("workspace.share.aFolder");
+
+  async function act(change: () => Promise<AccessList>) {
+    setBusy(true);
+    setFailure("");
+    try {
+      setAccess(await change());
+      filesChanged();
+      return true;
+    } catch (error) {
+      setFailure(errorText(error));
+      return false;
+    } finally { setBusy(false); }
+  }
+  const grant = (subject: Subject, given: Role) => callCapability<AccessList>("drive.access.grant", { id: file.id, subject, role: given });
+  const revoke = (subject: Subject) => callCapability<AccessList>("drive.access.revoke", { id: file.id, subject });
+  const leaving = useRef(false);
+
+  /* ---- people with access ---- */
+  const byKey = new Map<string, AccessList["grants"][number]>();
+  // A direct grant stands for its subject; an inherited one is shown when there is no direct one.
+  for (const entry of [...(access?.grants ?? [])].sort((left, right) => Number(Boolean(left.inherited)) - Number(Boolean(right.inherited)))) {
+    if (!byKey.has(keyOf(entry.subject))) byKey.set(keyOf(entry.subject), entry);
+  }
+  const people = [...byKey.values()].filter((entry) => entry.subject.kind !== "members");
+  const general = byKey.get("members");
+
+  /* ---- adding people ---- */
+  const granted = new Set(people.map((entry) => keyOf(entry.subject)));
+  const needle = query.trim().toLowerCase();
+  const suggestions: Person[] = needle ? [
+    ...members.filter((member) => member.state === "active" && member.userId !== access?.owner)
+      .map((member): Person => ({ kind: "user", id: member.userId, name: member.name, email: member.email })),
+    ...groups.map((group): Person => ({ kind: "group", id: group.id, name: group.name, email: group.email })),
+  ].filter((entry) => !granted.has(keyOf(entry)) && !picked.some((chosen) => chosen.kind === entry.kind && chosen.id === entry.id))
+    .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle)).slice(0, 8) : [];
+  const add = (entry: Person) => {
+    setPicked([...picked, entry]);
+    setQuery("");
+    setView("adding");
+    field.current?.focus();
+  };
+  async function send() {
+    if (!picked.length) return;
+    let done = true;
+    for (const entry of picked) {
+      done = await act(() => grant({ kind: entry.kind, id: entry.id }, role)) && done;
+      if (!done) break;
+    }
+    if (done) { setPicked([]); setView("people"); }
+  }
+  const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && suggestions[0]) { event.preventDefault(); add(suggestions[0]); }
+    else if (event.key === "Backspace" && !query && picked.length) setPicked(picked.slice(0, -1));
+  };
+
+  /* ---- settings ---- */
+  const setting = (key: AccessSetting) => access?.settings.find((entry) => entry.key === key);
+  const change = (key: AccessSetting, value: Role) => {
+    const current = setting(key);
+    if (!current || current.value === value) return Promise.resolve(true);
+    return act(() => callCapability<AccessList>("drive.access.settings.update", { id: file.id, key, value, expectedVersion: current.version }));
+  };
+  const copyLink = async () => {
+    await navigator.clipboard?.writeText(`${window.location.origin}/d/${file.id}`).catch(() => undefined);
+    setCopied(true);
+  };
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const roleName = (value: Role) => t(`workspace.share.role.${value}`);
+  const roleSelect = (value: Role, onChange: (next: string) => void, label: string, extra = false) =>
+    <select className="sh-role" value={value} aria-label={label} disabled={busy} onChange={(event) => onChange(event.target.value)}>
+      {offered(mine).map((choice) => <option key={choice} value={choice}>{roleName(choice)}</option>)}
+      {!offered(mine).includes(value) && <option value={value}>{roleName(value)}</option>}
+      {extra && <><option disabled>──────────</option><option value="remove">{t("workspace.share.removeAccess")}</option></>}
+    </select>;
+
+  const heading = <div className="sh-head">
+    {view !== "people" && <button type="button" className="sh-icon" aria-label={t("workspace.share.back")} title={t("workspace.share.back")}
+      onClick={() => { setView("people"); setPicked([]); setFailure(""); }}><ArrowLeft size={24}/></button>}
+    <h2 id={title}>{view === "settings" ? t("workspace.share.settingsFor", { name: file.name }) : t("workspace.share.shareName", { name: file.name })}</h2>
+    {/* The workspace has no help pages of its own yet: the help button of Google's dialog is there, greyed out. */}
+    {view !== "settings" && <button type="button" className="sh-icon" disabled aria-label={t("workspace.share.help")} title={t("workspace.share.helpUnavailable")}><CircleHelp size={24}/></button>}
+    {view === "people" && <button type="button" className="sh-icon" aria-label={t("workspace.share.settings")} title={t("workspace.share.settings")}
+      onClick={() => setView("settings")}><Settings size={24}/></button>}
+  </div>;
+
+  return <Modal className="sh-dialog" labelledBy={title} onClose={onClose} focus={field}>
+    {heading}
+    {failure && <p className="sh-error" role="alert">{failure}</p>}
+
+    {view !== "settings" && <div className={`sh-add ${view === "adding" ? "adding" : ""}`}>
+      <div className="sh-field">
+        {picked.map((entry) => <span key={keyOf(entry)} className="sh-chip">
+          <span className="sh-avatar small" aria-hidden>{entry.kind === "group" ? <Users size={14}/> : initial(entry.name)}</span>{entry.name}
+          <button type="button" aria-label={t("workspace.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button>
+        </span>)}
+        <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={keys} disabled={!canShare}
+          placeholder={canShare ? t("workspace.share.addPeopleAndGroups") : t("workspace.share.cannotAddPeople")}
+          aria-label={t("workspace.share.addPeopleAndGroups")} role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"/>
+      </div>
+      {view === "adding" && roleSelect(role, (next) => setRole(next as Role), t("workspace.share.roleForNew"))}
+      {suggestions.length > 0 && <ul className="sh-suggestions" role="listbox">
+        {suggestions.map((entry) => <li key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); add(entry); }}>
+          <span className="sh-avatar" aria-hidden>{entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
+          <span className="sh-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
+        </li>)}
+      </ul>}
+    </div>}
+
+    {view === "adding" ? <>
+      {/* Mail is not part of this workspace yet: the notice that goes with a share in Google is greyed out. */}
+      <label className="sh-check disabled" title={t("workspace.share.notifyUnavailable")}><input type="checkbox" disabled/>{t("workspace.share.notifyPeople")}</label>
+      <div className="dialog-actions">
+        <button type="button" className="sh-text" onClick={() => { setPicked([]); setView("people"); }}>{t("workspace.share.cancel")}</button>
+        <button type="button" className="sh-filled" disabled={busy || !picked.length} onClick={() => void send()}>{t("workspace.share.share")}</button>
+      </div>
+    </> : view === "settings" ? <div className="sh-settings">
+      {(() => {
+        const invite = setting("collaborators.invite");
+        const takeOut = setting("take_out");
+        const copy = setting("copy");
+        // Google's two boxes for taking a copy out: who may download, copy and print, editors and the roles below
+        // them. Here they set both settings that govern it, copying the content and taking a copy out.
+        const lowest = (value: Role) => [takeOut?.value, copy?.value].every((each) => each !== undefined && atLeast(value, each));
+        const some = (value: Role) => [takeOut?.value, copy?.value].some((each) => each !== undefined && atLeast(value, each));
+        const takeOutTo = async (value: Role) => { if (await change("take_out", value)) await change("copy", value); };
+        const box = (label: string, checked: boolean, mixed: boolean, onChange: (checked: boolean) => unknown, disabled = false) =>
+          <label className="sh-check"><input type="checkbox" checked={checked} disabled={!canManage || busy || !takeOut || disabled}
+            ref={(input) => { if (input) input.indeterminate = mixed; }} onChange={(event) => void onChange(event.target.checked)}/>{label}</label>;
+        return <>
+          <h3 className="sh-small">{t("workspace.share.access")}</h3>
+          <label className="sh-check"><input type="checkbox" disabled={!canManage || busy || !invite} checked={invite?.value === "editor" || invite?.value === "viewer"}
+            onChange={(event) => void change("collaborators.invite", event.target.checked ? "editor" : "manager")}/>{t("workspace.share.editorsCanShare")}</label>
+          <h3 className="sh-small">{t("workspace.share.whoCanDownload")}</h3>
+          {box(t("workspace.share.editors"), lowest("editor"), some("editor") && !lowest("editor"), (checked) => takeOutTo(checked ? "editor" : "manager"))}
+          {box(t("workspace.share.commentersAndViewers"), lowest("viewer"), some("viewer") && !lowest("viewer"), (checked) => takeOutTo(checked ? "viewer" : "editor"),
+            !lowest("editor"))}
+          <h3 className="sh-small">{t("workspace.share.moreSettings")}</h3>
+          {(["collaborators.view", "comment"] as AccessSetting[]).map((key) => {
+            const current = setting(key);
+            if (!current) return null;
+            return <label key={key} className="sh-setting">
+              <span>{t(`workspace.share.setting.${key.replace(".", "_")}`)}
+                {current.from === "folder" && <small>{t("workspace.share.limitedByFolder", { name: folderName(current.where ?? "") })}</small>}
+                {current.from === "policy" && <small>{t("workspace.share.limitedByPolicy")}</small>}</span>
+              <select value={current.value} disabled={!canManage || busy} onChange={(event) => void change(key, event.target.value as Role)}>
+                {current.choices.map((choice) => <option key={choice.value} value={choice.value} disabled={!choice.available}>
+                  {t(`workspace.share.atLeast.${choice.value}`)}{choice.excludedBy ? ` (${t(`workspace.share.excludedBy.${choice.excludedBy}`)})` : ""}</option>)}
+              </select>
+            </label>;
+          })}
+          {!canManage && <p className="sh-note">{t("workspace.share.onlyManagersChangeSettings")}</p>}
+        </>;
+      })()}
+    </div> : <>
+      <h3>{t("workspace.share.peopleWithAccess")}</h3>
+      {hidden ? <p className="sh-note">{hidden}</p> : <ul className="sh-people">
+        {access && (() => {
+          const owner = person({ kind: "user", id: access.owner });
+          return <li key="owner"><span className="sh-avatar" aria-hidden>{initial(owner.name)}</span>
+            <span className="sh-who"><strong>{owner.name}{access.owner === me ? ` ${t("workspace.share.you")}` : ""}</strong>{owner.email && <small>{owner.email}</small>}</span>
+            <span className="sh-fixed">{t("workspace.share.owner")}</span></li>;
+        })()}
+        {people.map((entry) => {
+          const shown = person(entry.subject);
+          const self = entry.subject.kind === "user" && entry.subject.id === me;
+          return <li key={keyOf(entry.subject)}><span className="sh-avatar" aria-hidden>{shown.group ? <Users size={18}/> : initial(shown.name)}</span>
+            <span className="sh-who"><strong>{shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>
+              {shown.email && <small>{shown.email}</small>}
+              {entry.inherited && <small>{t("workspace.share.fromFolder", { name: folderName(entry.inherited) })}</small>}</span>
+            {entry.inherited || !(canManage || self) ? <span className="sh-fixed">{roleName(entry.role)}</span>
+              : roleSelect(entry.role, (next) => {
+                if (next === "remove") {
+                  if (self) leaving.current = true;
+                  void act(() => revoke(entry.subject)).then((done) => { if (done && leaving.current) onClose(); });
+                } else void act(() => grant(entry.subject, next as Role));
+              }, t("workspace.share.roleOf", { name: shown.name }), true)}
+          </li>;
+        })}
+      </ul>}
+
+      <h3>{t("workspace.share.generalAccess")}</h3>
+      <div className="sh-general">
+        <span className={`sh-avatar ${general ? "open" : ""}`} aria-hidden>{general ? <Building size={20}/> : <Lock size={20}/>}</span>
+        <span className="sh-who">
+          {general?.inherited || !(canShare || canManage) ? <strong>{general ? organization : t("workspace.share.restricted")}</strong>
+            : <select className="sh-plain" value={general ? "members" : "restricted"} disabled={busy} aria-label={t("workspace.share.generalAccess")}
+              onChange={(event) => void act(() => event.target.value === "members" ? grant({ kind: "members" }, "viewer") : revoke({ kind: "members" }))}>
+              <option value="restricted">{t("workspace.share.restricted")}</option>
+              <option value="members">{organization}</option>
+            </select>}
+          <small>{general ? t(`workspace.share.anyoneInOrganization.${general.role}`)
+            : t("workspace.share.onlyPeopleWithAccess")}{general?.inherited ? ` · ${t("workspace.share.fromFolder", { name: folderName(general.inherited) })}` : ""}</small>
+        </span>
+        {general && (general.inherited || !canManage ? <span className="sh-fixed">{roleName(general.role)}</span>
+          : roleSelect(general.role, (next) => void act(() => grant({ kind: "members" }, next as Role)), t("workspace.share.roleOfOrganization")))}
+      </div>
+      <div className="sh-foot">
+        <button type="button" className="sh-outlined" onClick={() => void copyLink()}><Link size={18}/>{t("workspace.share.copyLink")}</button>
+        <button type="button" className="sh-filled" onClick={onClose}>{t("workspace.share.done")}</button>
+      </div>
+      {copied && <p className="sh-toast" role="status">{t("workspace.share.linkCopied")}</p>}
+    </>}
+  </Modal>;
+}

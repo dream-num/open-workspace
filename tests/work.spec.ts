@@ -44,10 +44,10 @@ test("a flow runs when its event happens, and Admin's reports show its run, the 
     await page.getByLabel("Action", { exact: true }).press("Enter");
     await expect(log.getByRole("row").filter({ hasText: "drive.folder.create" })).toHaveCount(0);
     // A refused call is recorded too.
-    expect((await request.post(api("drive.file.trash"), { data: { id: "no-such-file" } })).status()).toBe(409);
+    expect((await request.post(api("drive.file.trash"), { data: { id: "no-such-file" } })).status()).toBe(404);
     await page.getByLabel("Action", { exact: true }).fill("drive.file.trash");
     await page.getByLabel("Action", { exact: true }).press("Enter");
-    await expect(log.getByRole("row").filter({ hasText: "drive.file.trash" }).first()).toContainText("Conflict");
+    await expect(log.getByRole("row").filter({ hasText: "drive.file.trash" }).first()).toContainText("Not found");
   } finally {
     await request.post(api("automation.flow.delete"), { data: { id: flow.id } });
   }

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "What page and server both need: routes, wire types, the contracts of capabilities, events, settings and localization, the file catalog's rules",
   "exports": {
+    "./access": "./src/access.ts",
     "./api": "./src/api.ts",
     "./capability": "./src/capability.ts",
     "./configuration": "./src/configuration.ts",

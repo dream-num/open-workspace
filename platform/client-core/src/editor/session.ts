@@ -54,6 +54,11 @@ export interface EditorSession {
   zoom: (ratio: number) => unknown;
   /** Absent when the product cannot report the selection's format yet. */
   selectionFormat?: () => SelectionFormat;
+  /**
+   * Keeps the person from changing the content, for someone who may only read or comment (W5). The editor shows
+   * its viewing mode; the shell saves nothing either way. Absent: the editor cannot be held, and edits are not kept.
+   */
+  readOnly?: (readOnly: boolean) => unknown;
   /** Shows a text watermark over the canvas, or removes it. Absent without the watermark plugin. */
   watermark?: (text: string | undefined) => unknown;
   /**

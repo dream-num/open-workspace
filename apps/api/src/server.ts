@@ -6,6 +6,7 @@ import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
+import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
@@ -15,6 +16,7 @@ import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS } from "@open-workspace/server-core/events";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
@@ -125,7 +127,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The kinds of event every loaded module declares, before any of them publishes one.
   for (const module of [...loaded, ...(config.auth === "local" ? [] : [accounts])]) events.declare(module.manifest.id, module.manifest.events ?? []);
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
-  const registry = createRegistry({ checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency });
+  let started: Awaited<ReturnType<typeof startModules>> | undefined;
+  const registry = createRegistry({
+    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency,
+    // What a capability says it does to each resource, the authorization service decides, before it runs (W5).
+    async authorize(context, _definition, uses) {
+      if (!uses.length) return;
+      const authorization = started?.find(AUTHORIZATION);
+      if (!authorization) return;
+      for (const { resource, action } of uses) await authorization.check(context, resource, action as Parameters<typeof authorization.check>[2]);
+    },
+  });
   const bindings = new Bindings()
     .bind(TASKS, tasks)
     .bind(EVENTS, events)
@@ -135,6 +147,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
+    .bind(ACCESS_REPOSITORY, database.access)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
@@ -142,7 +155,6 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());
   // A workspace of one's own has one person and nothing to sign in to, who works in the deployment's first
   // organization as its owner. Any other setting brings accounts, which provide who is asking.
-  let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
   if (config.auth === "local") {
     bindings.bind(IDENTITY, localIdentity(local));

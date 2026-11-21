@@ -11,7 +11,7 @@ The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/e
 | File name | At x=54, y=10; 24px high, 18px type, as wide as its text | The same. A hidden copy in the same type sets the field's width |
 | Icons after the name | Star, move and cloud state, 28px each, 4px apart | The same. Move opens the move dialog. The cloud shows that the file is saved; while saving, "Saving…" appears next to it, and after a failure it becomes a retry button |
 | Menu bar | At x=54, y=34; buttons 24px high, padding 2px 7px, 14px type | The same |
-| Right side | Version history and comments as 42px round buttons; Slides adds a Slideshow capsule; Share is a split capsule, 40px high, `#c2e7ff`; the account picture is last | Version history is disabled until the server keeps versions. The comments button runs the product's View › Comments and is absent where the product has no comments. Share opens a small menu: "Share with others" is disabled, "Copy link" works. The account picture and its menu are last. Meet and Gemini do not appear |
+| Right side | Version history and comments as 42px round buttons; Slides adds a Slideshow capsule; Share is a split capsule, 40px high, `#c2e7ff`; the account picture is last | Version history is disabled until the server keeps versions. The comments button runs the product's View › Comments and is absent where the product has no comments. Share opens a small menu: "Share with others" opens Drive's Share dialog ([drive.md](drive.md#the-share-dialog)) when the files are on a workspace server and is disabled otherwise; "Copy link" works. The account picture and its menu are last. Meet and Gemini do not appear |
 
 ## Menus
 
@@ -75,6 +75,7 @@ A "Download snapshot" button used to sit where Google has Share. The Univer snap
 
 ## Not there yet
 
-- The Share dialog and the version history panel wait for the server.
+- The version history panel waits for W8.
+- Someone who may only view or comment sees a "View only" pill after the move button, 28px high, radius 14px, an eye and 14px/500 type on `#e9eef6`; the name cannot be changed, Move is disabled, and nothing they do in the editor is saved. Google shows the same with its mode switch set to Viewing. The editors' own read-only state through Univer's permission points comes with W8.
 - The toolbar's remaining differences are listed in its section above.
 - Base and Board keep the SDK's own toolbars; below the title bar they do not follow Google's layout.

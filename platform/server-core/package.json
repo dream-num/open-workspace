@@ -6,6 +6,7 @@
   "description": "What every server module is built on: settings, identity, the module contract, the capability registry and its pipeline, ports between modules",
   "exports": {
     "./audit": "./src/audit.ts",
+    "./authorization": "./src/authorization.ts",
     "./capabilities": "./src/capabilities.ts",
     "./config": "./src/config.ts",
     "./config/loader": "./src/config/loader.ts",

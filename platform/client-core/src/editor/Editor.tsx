@@ -1,4 +1,4 @@
-import { CircleAlert, CloudCheck, CloudUpload, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
+import { CircleAlert, CloudCheck, CloudUpload, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { declareMessages, getLocale, loadLocale, nounParams, setLocale, translate, translateText, useLocale } from "../i18n";
@@ -6,13 +6,13 @@ import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, type FileViewProps } from "../apps";
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
-import type { Kind, WorkspaceFile } from "../model";
-import { createFile, duplicateFile, filesPlace, listFiles, readContent, saveContent, updateFile } from "../storage";
+import { can, type Kind, type WorkspaceFile } from "../model";
+import { createFile, duplicateFile, filesPlace, listFiles, readContent, saveContent, sharingHere, updateFile } from "../storage";
 import { isAvailable, menuTexts, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts } from "../ui/Toolbar";
 import "../ui/ui.css";
-import { download, FileDialog, Popover, ProductIcon } from "../shell";
+import { download, FileDialog, Popover, ProductIcon, ShareDialog } from "../shell";
 import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorModule, EditorSession, SelectionFormat } from "./session";
 
@@ -91,7 +91,9 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const [server, setServer] = useState(false);
   const [busy, setBusy] = useState("");
   // The move and details dialogs read the file catalog when they open.
-  const [panel, setPanel] = useState<{ type: "move" | "details"; files: WorkspaceFile[] }>();
+  const [panel, setPanel] = useState<{ type: "move" | "details" | "share"; files: WorkspaceFile[] }>();
+  // A viewer or a commenter opens the file to read it (W5): nothing is saved, and the editor is told when it can be.
+  const editable = can(file, "canEdit");
   const [note, setNote] = useState("");
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
@@ -117,6 +119,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     container.className = "univer-mount";
     host.current?.appendChild(container);
     let engine: EditorSession | undefined;
+    const writable = can(entry, "canEdit");
     let unwatch: (() => void) | undefined;
     let alive = true;
     let version = 0;
@@ -206,8 +209,11 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         }
         if (!alive) return;
         if (!snapshot) throw new Error(translate("workspace.theFileCouldNotBeImported", getLocale()));
-        await saveContent(entry.id, snapshot, "");
-        await updateFile(entry.id, { importName: undefined });
+        // Someone who may not change the file reads the conversion and leaves the file as it came.
+        if (writable) {
+          await saveContent(entry.id, snapshot, "");
+          await updateFile(entry.id, { importName: undefined });
+        }
         if (!alive) return;
       }
       const session: EditorSession = await product.mount(container, entry, snapshot, { locale: getLocale(), formFactor: form });
@@ -217,15 +223,16 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       }
       engine = session;
       session.watermark?.(entry.watermark);
+      if (!writable) void session.readOnly?.(true);
       unwatch = session.watch({
-        edited: () => { if (touched) markDirty(); },
+        edited: () => { if (touched && writable) markDirty(); },
         acted: refresh,
         // An editor registers many of its commands only once it has rendered or settled.
         grew: () => { if (alive) setStage((stage) => stage + 1); },
       });
       setLoaded({ session, product });
       // A new file is saved once so it has content; a converted one so its card gets a preview.
-      if (!snapshot || converted) markDirty();
+      if ((!snapshot || converted) && writable) markDirty();
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
         if (alive) setActionError(error instanceof Error ? error.message : String(error));
       });
@@ -390,13 +397,15 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         <div className="editor-titlerow">
           {/* The hidden copy of the name gives the field the width of its text. */}
           <span className="editor-name"><span aria-hidden>{title || " "}</span>
-            <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)}
+            <input ref={nameInput} aria-label={t("workspace.fileName")} value={title} maxLength={200} readOnly={!editable} onChange={(event) => setTitle(event.target.value)}
               onBlur={rename} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
           </span>
           <button className={`editor-tool ${file.starred ? "starred" : ""}`} type="button" title={t(file.starred ? "workspace.removeStar" : "workspace.addStar")}
             aria-label={t(file.starred ? "workspace.removeStar" : "workspace.addStar")} aria-pressed={Boolean(file.starred)}
             onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
-          <button className="editor-tool" type="button" title={t("workspace.move")} aria-label={t("workspace.move")} onClick={() => app.move()}><FolderInput size={18}/></button>
+          <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
+            disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
+          {!editable && <span className="editor-view-only" title={t("workspace.viewOnlyMeans")}><Eye size={18}/>{t("workspace.viewOnly")}</span>}
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
@@ -424,7 +433,8 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
           </button>)}
         <Popover className="editor-share" label={t("workspace.share")} icon={<><Lock size={18}/><span>{t("workspace.share")}</span>
           <svg className="editor-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg></>}>
-          <button type="button" disabled title={t("workspace.availableOnceTheServerIsConnected")}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
+          <button type="button" disabled={!sharingHere()} title={sharingHere() ? undefined : t("workspace.availableOnceTheServerIsConnected")}
+            onClick={() => run(async () => setPanel({ type: "share", files: await listFiles() }))}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
           <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
         </Popover>
         <AccountMenu/>
@@ -442,5 +452,6 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
       onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}
     {panel?.type === "details" && <DetailsDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
+    {panel?.type === "share" && <ShareDialog file={file} files={panel.files} onClose={() => setPanel(undefined)}/>}
   </main>;
 }

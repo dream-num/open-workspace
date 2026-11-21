@@ -8,29 +8,32 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+As built in W5. The port is `platform/server-core/src/authorization.ts`; the vocabulary is `platform/core/src/access.ts`.
 
 ```ts
-interface AuthorizationService {
-  check(context: ExecutionContext, resource: ResourceRef, action: string): Promise<Decision>;
-  checkMany(context: ExecutionContext, resources: ResourceRef[], action: string): Promise<Decision[]>;
-  capabilities(context: ExecutionContext, resource: ResourceRef): Promise<Record<string, boolean>>;
-  explain(context: ExecutionContext, resource: ResourceRef): Promise<AccessExplanation>;
+interface Authorization {
+  register(resolver: ResourceResolver): void;                  // a module's resource type: owner and folders above
+  check(context, resource, action): Promise<Reach>;            // not_found without a role, forbidden below the line
+  reach(context, type, placements): Promise<Map<string, Reach>>; // many at once, for lists (AUTH-09)
+  explain(context, resource): Promise<AccessExplanation>;      // role, its sources, and per action what draws the line
+  access(context, resource): Promise<AccessList>;              // who has access and the settings in effect; list_access
+  grant(context, resource, subject, role); revoke(context, resource, subject);
+  setSetting(context, resource, key, value, expectedVersion);
+  sharedWith(context, type): Promise<string[]>;
+  forget(workspace, type, ids): Promise<void>;
 }
-
-interface ResourceTypeDefinition {             // contributed by the owning module
-  type: string; actions: string[];
-  parents(resource: ResourceRef): Promise<ResourceRef[]>;     // the folders above, the Drive
-  settings?: SettingDefinition[];
-}
+interface ResourceResolver { type: string; resolve(workspace, ids): Promise<Map<string, { owner: string; parents: string[] }>> }
 ```
+
+The resolver is handed the whole catalog's placements by Drive for a list, so a list costs one read of the catalog, one of the grants of the caller's subjects and one of the settings, whatever its length.
 
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.
 
-- `grants` (workspace, resource, subject kind, subject, role, by, at, expires)
-- `resource_settings` (resource, key, value, changed as, locked, reason, version)
+- `grants` (workspace, resource type, resource, subject kind, subject, role, by, at); all members are the subject kind `members` with an empty id. Expiry is P1
+- `resource_settings` (workspace, resource type, resource, key, value, by, at, version). Locks by administrators come with W13
+- `file_marks` (workspace, user, file, starred, opened at) belongs to Drive: a star and an opening are each person's
 - `share_links`, `access_requests`: P1
 
 ## How it works

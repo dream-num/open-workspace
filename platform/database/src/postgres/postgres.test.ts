@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { accessRepositoryContract } from "@open-workspace/authorization-server/testing";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract } from "@open-workspace/identity-server/testing";
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
@@ -11,6 +12,7 @@ import { openWorkspaceDatabase } from "../open.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
+import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
 import { postgresCollaboration } from "./collaboration.ts";
 import { postgresConfig } from "./config.ts";
@@ -45,6 +47,11 @@ filesRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresFiles(database);
+});
+accessRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresAccess(database);
 });
 organizationRepositoryContract("postgres", async (people) => {
   const database = await fresh();

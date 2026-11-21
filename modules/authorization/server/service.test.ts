@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Role } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { WorkspaceRole } from "@open-workspace/core/organization";
+import type { Placement } from "@open-workspace/server-core/authorization";
+import { memoryAccess } from "./memory.ts";
+import { createAuthorization, type AccessPolicy } from "./service.ts";
+
+/* The decisions (docs/design/permissions.md, sections 3 to 6): AT-05, AT-07, and the rules of giving access. */
+
+// Ada owns a folder "plans" with "budget" in it, and a file "notes" at the top. Bob is in the group "finance".
+const tree = new Map<string, Placement>([
+  ["plans", { owner: "ada", parents: [] }], ["budget", { owner: "ada", parents: ["plans"] }], ["notes", { owner: "ada", parents: [] }],
+  ["archive", { owner: "ada", parents: [] }],
+]);
+const as = (id: string, role: WorkspaceRole = "member"): ExecutionContext => ({ workspace: "acme", role, actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r" });
+const file = (id: string) => ({ workspace: "acme", type: "drive.file", id });
+
+function setup(policy: Partial<AccessPolicy> = {}) {
+  const authorization = createAuthorization({
+    repository: memoryAccess(), groupsOf: async (_workspace, user) => user === "bob" ? ["finance"] : [],
+    isMember: async (_workspace, user) => user !== "stranger", policy: async () => ({ floors: {}, shareWithMembers: true, ...policy }), now: () => 1000,
+  });
+  authorization.register({ type: "drive.file", resolve: async (_workspace, ids) => new Map(ids.filter((id) => tree.has(id)).map((id) => [id, tree.get(id)!])) });
+  return authorization;
+}
+const refused = async (work: Promise<unknown>) => {
+  try { await work; } catch (error) { return { code: (error as { code: string }).code, message: (error as Error).message }; }
+  assert.fail("it was allowed");
+};
+
+test("the owner manages; someone without a role is told nothing exists", async () => {
+  const authorization = setup();
+  const mine = await authorization.check(as("ada"), file("budget"), "delete");
+  assert.deepEqual([mine.role, mine.owner, mine.capabilities.canManageAccess], ["manager", true, true]);
+  assert.deepEqual(await refused(authorization.check(as("grace"), file("budget"), "read")), { code: "not_found", message: "There is no such file, or it has not been shared with you." });
+  assert.equal((await refused(authorization.check(as("grace"), file("nothing-here"), "read"))).code, "not_found");
+  // Another organization's file is not there either.
+  assert.equal((await refused(authorization.check({ ...as("ada"), workspace: "other" }, file("budget"), "read"))).code, "not_found");
+});
+
+test("a viewer reads and cannot edit or manage, whatever it sends (AT-05)", async () => {
+  const authorization = setup();
+  await authorization.grant(as("ada"), file("notes"), { kind: "user", id: "grace" }, "viewer");
+  const reach = await authorization.check(as("grace"), file("notes"), "read");
+  assert.deepEqual([reach.role, reach.capabilities.canEdit, reach.capabilities.canDownload, reach.capabilities.canShare, reach.capabilities.canSeeAccess], ["viewer", false, true, false, true]);
+  assert.deepEqual(await refused(authorization.check(as("grace"), file("notes"), "edit")), { code: "forbidden", message: "Changing it needs an editor's access." });
+  assert.equal((await refused(authorization.check(as("grace"), file("notes"), "trash"))).code, "forbidden");
+  assert.equal((await refused(authorization.grant(as("grace"), file("notes"), { kind: "user", id: "bob" }, "viewer"))).code, "forbidden");
+});
+
+test("access comes down from folders, and a file moved into another folder answers by its new place (AT-07)", async () => {
+  const authorization = setup();
+  await authorization.grant(as("ada"), file("plans"), { kind: "group", id: "finance" }, "editor");
+  assert.equal((await authorization.check(as("bob"), file("budget"), "edit")).role, "editor");
+  const explained = await authorization.explain(as("bob"), file("budget"));
+  assert.deepEqual(explained.sources, [{ via: "folder", on: "plans", role: "editor", subject: { kind: "group", id: "finance" } }]);
+  // Moved out of the folder, it is no longer Bob's to see; moved back, it is.
+  tree.set("budget", { owner: "ada", parents: ["archive"] });
+  try {
+    assert.equal((await refused(authorization.check(as("bob"), file("budget"), "read"))).code, "not_found");
+  } finally {
+    tree.set("budget", { owner: "ada", parents: ["plans"] });
+  }
+  assert.equal((await authorization.check(as("bob"), file("budget"), "read")).role, "editor");
+});
+
+test("everyone in the organization can be given access, guests apart, when the policy lets files be shared that way", async () => {
+  const authorization = setup();
+  await authorization.grant(as("ada"), file("notes"), { kind: "members" }, "commenter");
+  assert.equal((await authorization.check(as("grace"), file("notes"), "comment")).role, "commenter");
+  assert.equal((await refused(authorization.check(as("guest", "guest"), file("notes"), "read"))).code, "not_found");
+  const closed = setup({ shareWithMembers: false });
+  assert.match((await refused(closed.grant(as("ada"), file("notes"), { kind: "members" }, "viewer"))).message, /does not let files be shared with all of its members/);
+  assert.match((await refused(closed.grant(as("ada"), file("notes"), { kind: "user", id: "stranger" }, "viewer"))).message, /not in this organization/);
+});
+
+test("adding people goes no higher than one's own role; changing or removing them is managing; anyone may leave", async () => {
+  const authorization = setup();
+  await authorization.grant(as("ada"), file("notes"), { kind: "user", id: "grace" }, "editor");
+  // Editors add people by default, up to editor.
+  await authorization.grant(as("grace"), file("notes"), { kind: "user", id: "eve" }, "viewer");
+  assert.match((await refused(authorization.grant(as("grace"), file("notes"), { kind: "user", id: "mallory" }, "manager"))).message, /at most the access you have yourself: editor/);
+  assert.equal((await refused(authorization.grant(as("grace"), file("notes"), { kind: "user", id: "eve" }, "editor"))).code, "forbidden");
+  assert.equal((await refused(authorization.revoke(as("grace"), file("notes"), { kind: "user", id: "eve" }))).code, "forbidden");
+  await authorization.revoke(as("eve"), file("notes"), { kind: "user", id: "eve" });
+  assert.equal((await refused(authorization.check(as("eve"), file("notes"), "read"))).code, "not_found");
+  const list = await authorization.access(as("ada"), file("notes"));
+  assert.deepEqual(list.grants.map((grant) => [grant.subject, grant.role]), [[{ kind: "user", id: "grace" }, "editor"]]);
+  assert.equal(list.owner, "ada");
+});
+
+test("a setting moves a line, a folder's setting is a ceiling for what is inside, and the policy a floor", async () => {
+  const authorization = setup({ floors: { copy: "editor" } });
+  await authorization.grant(as("ada"), file("plans"), { kind: "user", id: "grace" }, "viewer");
+  assert.equal((await authorization.check(as("grace"), file("budget"), "download")).role, "viewer");
+  const set = await authorization.setSetting(as("ada"), file("plans"), "take_out", "editor", 0);
+  assert.equal(set.settings.find((setting) => setting.key === "take_out")?.value, "editor");
+  assert.deepEqual(await refused(authorization.check(as("grace"), file("budget"), "download")),
+    { code: "forbidden", message: "Downloading it is limited to editors and above by the folder it is in." });
+  const inside = (await authorization.access(as("ada"), file("budget"))).settings.find((setting) => setting.key === "take_out")!;
+  assert.deepEqual([inside.value, inside.from, inside.where, inside.choices.map((choice) => [choice.value, choice.available])],
+    ["editor", "folder", "plans", [["viewer", false], ["editor", true], ["manager", true]]]);
+  // The file itself cannot go below its folder, and a stale save is refused.
+  assert.match((await refused(authorization.setSetting(as("ada"), file("budget"), "take_out", "viewer", 0))).message, /folder this is in does not allow/);
+  assert.equal((await refused(authorization.setSetting(as("ada"), file("plans"), "take_out", "manager", 0))).code, "conflict");
+  // The organization's floor holds everywhere.
+  assert.deepEqual(await refused(authorization.check(as("grace"), file("budget"), "copy")), { code: "forbidden", message: "Copying from it is limited to editors and above by your organization's policy." });
+  assert.equal((await refused(authorization.setSetting(as("ada"), file("notes"), "copy", "viewer", 0))).code, "forbidden");
+  // Only managers change settings.
+  assert.equal((await refused(authorization.setSetting(as("grace"), file("plans"), "take_out", "viewer", 1))).code, "forbidden");
+});
+
+test("what is shared with someone is found by them, their groups and their membership; lists reach only what they may see (AT-19)", async () => {
+  const authorization = setup();
+  await authorization.grant(as("ada"), file("notes"), { kind: "user", id: "grace" }, "viewer");
+  await authorization.grant(as("ada"), file("plans"), { kind: "group", id: "finance" }, "viewer");
+  assert.deepEqual(await authorization.sharedWith(as("grace"), "drive.file"), ["notes"]);
+  assert.deepEqual(await authorization.sharedWith(as("bob"), "drive.file"), ["plans"]);
+  const reached = await authorization.reach(as("bob"), "drive.file", tree);
+  assert.deepEqual([...reached.keys()].sort(), ["budget", "plans"]);
+  assert.deepEqual([...reached.values()].map((reach) => reach.role as Role), ["viewer", "viewer"]);
+  await authorization.forget("acme", "drive.file", ["notes"]);
+  assert.deepEqual(await authorization.sharedWith(as("grace"), "drive.file"), []);
+});

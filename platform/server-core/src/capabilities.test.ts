@@ -95,13 +95,19 @@ test("what an implementation throws becomes a refusal with a code", async () => 
 test("authorization is asked about the resources a call points at", async () => {
   const asked: string[] = [];
   const registry = createRegistry({ authorize: (context, definition, resources) => {
-    asked.push(`${context.actor.id} ${definition.id} ${resources.map((resource) => resource.id).join(",")}`);
-    if (resources.some((resource) => resource.id === "secret")) throw new WorkspaceError("forbidden", "Not yours.");
+    asked.push(`${context.actor.id} ${definition.id} ${resources.map(({ resource, action }) => `${action} ${resource.id}`).join(",")}`);
+    if (resources.some(({ resource }) => resource.id === "secret")) throw new WorkspaceError("forbidden", "Not yours.");
   } });
-  registry.register([note({ resources: (input, context) => [{ workspace: context.workspace, type: "notes.note", id: String(input.text) }] })]);
+  let ran = 0;
+  registry.register([note({
+    resources: (input, context) => [{ resource: { workspace: context.workspace, type: "notes.note", id: String(input.text) }, action: "edit" }],
+    run: () => ({ id: String(++ran), name: "x" }),
+  })]);
   await registry.execute("notes.note.add", { text: "mine" }, person());
   assert.equal((await refusal(registry.execute("notes.note.add", { text: "secret" }, person()))).code, "forbidden");
-  assert.deepEqual(asked, ["u1 notes.note.add mine", "u1 notes.note.add secret"]);
+  assert.deepEqual(asked, ["u1 notes.note.add edit mine", "u1 notes.note.add edit secret"]);
+  // A refusal is decided before the implementation runs.
+  assert.equal(ran, 1);
 });
 
 test("in testing, an output its schema does not allow is an error", async () => {

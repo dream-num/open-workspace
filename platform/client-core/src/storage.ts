@@ -66,6 +66,12 @@ function notify() {
  * How the interface says where the files are: on the save badge, in the drawer and wherever it explains
  * what working offline means here. Asked after the catalog was first read, which is when it is known.
  */
+/** Whether files may be shared here: they are on the workspace server, where other people are too. */
+export const sharingHere = () => onServer;
+
+/** Says that the catalog may have changed for reasons the page did not cause itself, such as a share. */
+export const filesChanged = () => notify();
+
 export const filesPlace = () => onServer
   ? { saved: "workspace.place.server.saved", name: "workspace.place.server.name", kept: "workspace.place.server.kept", note: "workspace.place.server.note" }
   : { saved: "workspace.place.local.saved", name: "workspace.place.local.name", kept: "workspace.place.local.kept", note: "workspace.place.local.note" };

@@ -6,6 +6,7 @@
   "description": "The databases and all SQL: the repositories of the modules",
   "exports": {
     "./open": "./src/open.ts",
+    "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/automation": "./src/postgres/automation.ts",
     "./postgres/collaboration": "./src/postgres/collaboration.ts",
@@ -14,6 +15,7 @@
     "./postgres/organization": "./src/postgres/organization.ts",
     "./postgres/work": "./src/postgres/work.ts",
     "./schema": "./src/schema/index.ts",
+    "./sqlite/access": "./src/sqlite/access.ts",
     "./sqlite/accounts": "./src/sqlite/accounts.ts",
     "./sqlite/automation": "./src/sqlite/automation.ts",
     "./sqlite/collaboration": "./src/sqlite/collaboration.ts",
@@ -25,6 +27,7 @@
     "./tools/move": "./src/tools/move.ts"
   },
   "dependencies": {
+    "@open-workspace/authorization-server": "workspace:*",
     "@open-workspace/automation-server": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",

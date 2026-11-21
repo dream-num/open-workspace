@@ -44,7 +44,7 @@ async function capability<T>(id: string, input: object): Promise<T> {
 /** A module's name in the left column. The platform's own settings are the server's. */
 // The names people know the parts by, where a module's id is not one: the files are Drive, conversion and
 // collaboration are Office's, and the platform's own settings are the server's.
-const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", exchange: "Office" };
+const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", exchange: "Office", authorization: "Permissions" };
 const moduleName = (module: string) => translateText(`admin.module.${module}`, knownAs[module] ?? module[0].toUpperCase() + module.slice(1));
 const label = (setting: Setting) => translateText(`admin.setting.${setting.key}.label`, setting.label);
 const description = (setting: Setting) => translateText(`admin.setting.${setting.key}.description`, setting.description);

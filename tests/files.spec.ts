@@ -42,7 +42,9 @@ test("keeps the catalog and the content on the server, by the catalog's rules", 
   expect((await request.patch(`${api}/files/${doc.id}`, { data: { trashedAt: null } }).then(json)).trashedAt).toBeUndefined();
 
   const copy = await request.post(`${api}/files/${doc.id}/copy`, { data: { name: "Copy of Minutes" } }).then(json);
-  expect(copy).toMatchObject({ name: "Copy of Minutes", parentId: folder.id, starred: false });
+  // A star is each person's own: the copy is a new file, and nobody has starred it.
+  expect(copy).toMatchObject({ name: "Copy of Minutes", parentId: folder.id });
+  expect(copy.starred).toBeUndefined();
   expect((await request.get(`${api}/files/${copy.id}/content`).then(json)).body.dataStream).toBe("hello\r\n");
 
   // An upload is an entry and then its bytes, which come back as they went in.

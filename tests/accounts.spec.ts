@@ -113,8 +113,9 @@ test("signs people in through the directory, keeps their files apart and signs t
   ];
   const { ids } = await page.request.post(api("import"), { data: { files: brought } }).then((response) => response.json());
   expect(Object.keys(ids)).toEqual(["sample-studio"]);
-  const arrived: { id: string; name: string; parentId: string | null }[] = await page.request.get(api("files")).then((response) => response.json());
-  expect(arrived.map(({ id, name, parentId }) => ({ id, name, parentId })).sort((left, right) => left.name.localeCompare(right.name))).toEqual([
+  // What others shared with her is theirs, and stays apart from what she brought.
+  const arrived: { id: string; name: string; parentId: string | null; owner: { me: boolean } }[] = await page.request.get(api("files")).then((response) => response.json());
+  expect(arrived.filter((file) => file.owner.me).map(({ id, name, parentId }) => ({ id, name, parentId })).sort((left, right) => left.name.localeCompare(right.name))).toEqual([
     { id: brought[1].id, name: "Grace's note", parentId: ids["sample-studio"] },
     { id: ids["sample-studio"], name: "Grace's studio", parentId: null },
   ]);

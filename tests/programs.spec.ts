@@ -27,18 +27,20 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Each tool is a capability, named after its module. Drawing pages is offered only where pages can be drawn.
   const listed = await call("tools/list", {});
   expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel", ...modules.covers.ready ? ["office_page_render"] : [],
-    "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
-    "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
+    // Drive starts after the authorization service it asks, which starts after the organization it reads.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
+    "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    "drive_access_get", "drive_access_explain",
+    "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list"]);
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "automation running"]);
+    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running", "automation running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["authorization", "mail", "calendar", "chat", "meet", "contacts", "sites"]));
+    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });
@@ -82,12 +84,13 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   expect(overHttp).toMatchObject({ kind: "folder", parentId: null });
   expect(overMcp).toMatchObject({ kind: "folder", parentId: null });
 
-  // A refusal is the same on both, with its code over HTTP.
+  // A refusal is the same on both, with its code over HTTP. A folder one has no role on is answered as one that is not
+  // there, so a refusal says nothing of what exists.
   const refused = await http("drive.folder.create", { name: "Lost", folder: "no-such-folder" });
-  expect(refused.status()).toBe(409);
-  expect(await refused.json()).toEqual({ code: "conflict", message: "The destination folder is unavailable." });
+  expect(refused.status()).toBe(404);
+  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
   expect((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Lost", folder: "no-such-folder" } })).result)
-    .toMatchObject({ isError: true, content: [{ text: "The destination folder is unavailable." }] });
+    .toMatchObject({ isError: true, content: [{ text: "There is no such file, or it has not been shared with you." }] });
   const invalid = await http("drive.folder.create", { project: "yes" });
   expect(invalid.status()).toBe(400);
   expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean." });
@@ -144,8 +147,8 @@ test("lets a program organize the files the way a person does in Drive", async (
   expect(await refusal("drive_file_update", { id: plans.id, folder: inner.id })).toContain("A folder cannot be moved into itself.");
   expect(await refusal("drive_file_update", { id: brief.id, name: "   " })).toContain("A name is needed.");
   expect(await refusal("drive_file_copy", { id: plans.id })).toContain("The file is unavailable.");
-  expect(await refusal("drive_file_trash", { id: "no-such-file" })).toContain("The file is unavailable.");
-  expect(await refusal("drive_folder_create", { name: "Lost", folder: "no-such-folder" })).toContain("The destination folder is unavailable.");
+  expect(await refusal("drive_file_trash", { id: "no-such-file" })).toContain("There is no such file, or it has not been shared with you.");
+  expect(await refusal("drive_folder_create", { name: "Lost", folder: "no-such-folder" })).toContain("There is no such file, or it has not been shared with you.");
 });
 
 test("lets a program make documents and change what is in them, and the page shows it", async ({ page, request }) => {

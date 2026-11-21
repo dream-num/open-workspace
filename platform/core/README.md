@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02, GLB-007, GLB-008, GLB-012, GLB-027 |
 | Read first | [Architecture, section 5](../../docs/architecture.md#5-core-contracts) |
 | Depends on | Nothing |
-| Today | `platform/core/src/`: what the page and the server say to each other (`api.ts`), the file model and its rules (`files.ts`), the models every module shares: `ResourceRef`, `ExecutionContext`, the error set, capability definitions and event definitions with their envelope (`event.ts`); the settings' definitions (`configuration.ts`); and the localization contracts with the interface languages (`localization.ts`). |
+| Today | `platform/core/src/`: what the page and the server say to each other (`api.ts`), the file model and its rules (`files.ts`), the models every module shares: `ResourceRef`, `ExecutionContext`, the error set, capability definitions and event definitions with their envelope (`event.ts`); who may do what to a file, its roles, actions, P0 settings and capabilities (`access.ts`, W5); the settings' definitions (`configuration.ts`); and the localization contracts with the interface languages (`localization.ts`). |
 
 ## Owns
 

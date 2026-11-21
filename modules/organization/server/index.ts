@@ -156,6 +156,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       const joined = await store.member(invitation.workspace, user.id);
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
+    groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
     async local(): Promise<WorkspaceSummary> {
       const organization = await repository.organization(DEFAULT_WORKSPACE);
       return { id: DEFAULT_WORKSPACE, name: organization?.name ?? "My organization", role: "owner" };

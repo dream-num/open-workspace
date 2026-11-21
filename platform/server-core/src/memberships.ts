@@ -24,6 +24,8 @@ export interface Memberships {
   answer(person: { user: User; emailVerified: boolean }, invitation: string, accept: boolean, now: number): Promise<WorkspaceSummary | undefined>;
   /** The organization a deployment without accounts works in, with its one person as its owner. */
   local(): Promise<WorkspaceSummary>;
+  /** The groups of an organization a person is in, directly or through other groups. */
+  groupsOf(workspace: string, userId: string): Promise<string[]>;
 }
 
 /** The organization module provides it. */

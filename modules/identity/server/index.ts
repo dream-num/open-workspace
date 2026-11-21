@@ -62,6 +62,7 @@ const everyoneInFirst: Memberships = {
   invitations: async () => [],
   answer: async () => undefined,
   local: async () => ({ id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" }),
+  groupsOf: async () => [],
 };
 
 /**

@@ -4,6 +4,7 @@
  * here, so a move that one refuses the other refuses too. The functions are pure: they are given the catalog
  * as it is and answer with the entry to store, or throw a `CatalogError` that says what is wrong.
  */
+import type { FileCapabilities, Role } from "./access.ts";
 
 /**
  * What a file is. `folder`, `project` and `upload` belong to the catalog itself; every other kind is declared
@@ -67,6 +68,19 @@ export function ancestry(files: WorkspaceFile[], file: WorkspaceFile) {
 export function isTrashed(files: WorkspaceFile[], file: WorkspaceFile) {
   return Boolean(file.trashedAt || ancestry(files, file).some((parent) => parent.trashedAt));
 }
+
+/**
+ * A file as a server shows it to one person (W5): their own star and opening, whose it is, their role and what
+ * they may do with it. A workspace kept in the browser alone has no one else, and shows plain entries.
+ */
+export interface FileAccess {
+  owner: { id: string; name?: string; me: boolean };
+  role: Role;
+  capabilities: FileCapabilities;
+  /** Reached through being shared rather than through a folder the person sees: it belongs under "Shared with me". */
+  shared?: boolean;
+}
+export type FileView = WorkspaceFile & FileAccess;
 
 /** A change the catalog refuses, in words for the person who asked for it. */
 export class CatalogError extends Error {}
@@ -196,6 +210,10 @@ export const fileEntrySchema = {
     mediaType: { type: "string" },
     size: { type: "number", description: "Bytes, for an upload." },
     preview: { type: "string", description: "A few lines of its text." },
+    owner: { type: "object", description: "Whose it is: their id and name, and whether it is the caller.", properties: { id: { type: "string" }, name: { type: "string" }, me: { type: "boolean" } } },
+    role: { enum: ["viewer", "commenter", "editor", "manager"], description: "The caller's role on it." },
+    capabilities: { type: "object", description: "What the caller may do with it, as canEdit, canShare and the like." },
+    shared: { type: "boolean", description: "Shared with the caller on its own, rather than through a folder they see." },
   },
   required: ["id", "name", "kind", "parentId", "createdAt", "modifiedAt"],
 } as const;

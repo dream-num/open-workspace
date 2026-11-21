@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import Database from "libsql";
+import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { workspaceMigrations } from "../schema/index.ts";
+import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
@@ -34,6 +36,11 @@ async function seeded(context: TestContext) {
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
   await files.put("default", "u-grace", { id: "upload", name: "notes.txt", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "text/plain", size: 12 });
   await files.putContent("default", "upload", { kind: "bytes", mediaType: "text/plain" });
+  // Ada shares her folder with Grace, who stars it; Ada keeps its people's list to editors.
+  const access = sqliteAccess(database);
+  await access.putGrant("default", { type: "drive.file", resource: "folder", subject: { kind: "user", id: "u-grace" }, role: "commenter", grantedBy: "u-ada", grantedAt: now });
+  await access.putSetting("default", { type: "drive.file", resource: "folder", key: "collaborators.view", value: "editor", changedBy: "u-ada", changedAt: now }, 0);
+  await files.putMark("default", "u-grace", "folder", { starred: true });
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
@@ -62,6 +69,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
+    { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -71,6 +79,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
+  assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
+  const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
+  assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
+  assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");

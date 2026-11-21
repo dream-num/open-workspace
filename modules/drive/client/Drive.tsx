@@ -4,7 +4,7 @@ import {
   FolderPlus, FolderUp, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
   Settings, Star, Trash2, X,
   StarFilled,
-  ArrowRight,
+  ArrowRight, Link, UserPlus, Users,
 } from "@open-workspace/client-core/ui/icons";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
@@ -16,23 +16,24 @@ import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } 
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
-import { ancestry, formatWhen, isContainer, isDocument, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
-import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, type Action, NewMark } from "@open-workspace/client-core/shell";
-import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, updateFile } from "@open-workspace/client-core/storage";
+import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
+import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import "./drive.css";
 
 /** The pages of Drive that list files. `folder` and `project` show what one container holds. */
 export const drivePages = {
-  "": "drive.page.home", files: "drive.page.files", projects: "drive.page.projects", recent: "drive.page.recent", starred: "drive.page.starred", trash: "drive.page.trash", storage: "drive.page.storage",
+  "": "drive.page.home", files: "drive.page.files", projects: "drive.page.projects", shared: "drive.page.shared", recent: "drive.page.recent", starred: "drive.page.starred",
+  trash: "drive.page.trash", storage: "drive.page.storage",
 } as const;
 
 const navigation = [
   [{ page: "", icon: House }, { page: "projects", icon: FolderKanban }],
   [{ page: "files", icon: HardDrive }],
-  [{ page: "recent", icon: Clock3 }, { page: "starred", icon: Star }],
+  [{ page: "shared", icon: Users }, { page: "recent", icon: Clock3 }, { page: "starred", icon: Star }],
   [{ page: "trash", icon: Trash2 }, { page: "storage", icon: Cloud }],
 ] as const;
 
@@ -200,12 +201,14 @@ export function Drive({ route, files }: AppPageProps) {
       if (searching) return file.name.toLowerCase().includes(needle);
       if (trash) return true;
       if (page === "projects") return file.kind === "project";
+      // Shared with me holds what others shared on its own, not what is in a folder of theirs one sees.
+      if (page === "shared") return Boolean(file.shared);
       if (page === "recent") return Boolean(file.openedAt) && !isContainer(file.kind);
       if (page === "starred") return Boolean(file.starred);
       if (page === "storage") return file.kind === "upload";
       if (page === "") return !isContainer(file.kind);
-      // Projects have their own page; My files lists everything else at the top level.
-      return file.parentId === parentId && (inside || file.kind !== "project");
+      // Projects have their own page, and what others shared has Shared with me; My files lists the rest at the top level.
+      return file.parentId === parentId && (inside || file.kind !== "project" && !file.shared);
     });
   const byName = (left: WorkspaceFile, right: WorkspaceFile) => left.name.localeCompare(right.name, locale, { numeric: true });
   const activity = (file: WorkspaceFile) => Math.max(file.openedAt ?? 0, file.modifiedAt);
@@ -224,6 +227,12 @@ export function Drive({ route, files }: AppPageProps) {
   const order = [...containers, ...plain];
   const picked = order.filter((file) => selection.includes(file.id));
   const sortable = !fixedOrder;
+  // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
+  const mayAdd = !here || can(here, "canCreateChild");
+  const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
+  const notAllowed = t("drive.askForAccess");
+  const [sharing, setSharing] = useState<string>();
+  const copyLink = (file: WorkspaceFile) => perform(async () => { await navigator.clipboard.writeText(`${window.location.origin}/d/${file.id}`); }, t("drive.linkCopied"));
 
   /* ---- operations ---- */
   function create(kind: Kind) {
@@ -333,8 +342,11 @@ export function Drive({ route, files }: AppPageProps) {
       event.preventDefault();
       event.stopPropagation();
       setDropOn(undefined);
-      // A project stays at the top level, and dropping something where it already is does nothing.
-      const moved = files.filter((file) => ids.includes(file.id) && file.id !== destination && file.kind !== "project" && file.parentId !== destination);
+      // A project stays at the top level, and dropping something where it already is does nothing. Moving needs a
+      // manager's access to what moves and an editor's to where it goes.
+      const target = destination ? files.find((file) => file.id === destination) : undefined;
+      if (target && !can(target, "canCreateChild")) { setError(notAllowed); return; }
+      const moved = files.filter((file) => ids.includes(file.id) && file.id !== destination && file.kind !== "project" && file.parentId !== destination && can(file, "canMove"));
       if (!moved.length) return;
       setSelection([]);
       const origins = new Map(moved.map((file) => [file.id, file.parentId]));
@@ -348,12 +360,14 @@ export function Drive({ route, files }: AppPageProps) {
   function fileEntries(targets: WorkspaceFile[]): Entry[] {
     const [file] = targets;
     const one = targets.length === 1;
+    const denied = (allowed: boolean) => allowed ? {} : { disabled: true, title: notAllowed };
     if (trash) return [
-      { id: "restore", label: t("drive.restore"), icon: <RotateCcw size={20}/>, run: () => restore(targets) },
-      { id: "purge", label: t("drive.deleteForever"), icon: <Trash2 size={20}/>, run: () => setAction({ type: "purge", files: targets }) },
+      { id: "restore", label: t("drive.restore"), icon: <RotateCcw size={20}/>, ...denied(all(targets, "canTrash")), run: () => restore(targets) },
+      { id: "purge", label: t("drive.deleteForever"), icon: <Trash2 size={20}/>, ...denied(all(targets, "canDelete")), run: () => setAction({ type: "purge", files: targets }) },
     ];
     const editors = one && file.kind === "upload" ? editorsFor(file) : [];
-    const movable = targets.filter((target) => target.kind !== "project");
+    const movable = targets.filter((target) => target.kind !== "project" && can(target, "canMove"));
+    const server = sharingHere();
     return [
       ...(one ? [isContainer(file.kind)
         ? { id: "open", label: t("drive.open"), icon: <Folder size={20}/>, run: () => open(file) }
@@ -365,14 +379,20 @@ export function Drive({ route, files }: AppPageProps) {
           "separator" as const,
           { id: "open.tab", label: t("drive.openInNewTab"), icon: <ExternalLink size={20}/>, run: () => { window.open(filePath(file), "_blank", "noopener"); } },
         ] satisfies Entry[] }, "separator" as const] : []),
-      ...(one && !isContainer(file.kind) ? [{ id: "download", label: t("drive.download"), icon: <Download size={20}/>, run: () => save(file) }] : []),
-      ...(one ? [{ id: "rename", label: t("drive.rename"), icon: <Pencil size={20}/>, run: () => setAction({ type: "name", file }) }] : []),
-      ...(one && !isContainer(file.kind) ? [{ id: "copy", label: t("drive.makeACopy"), icon: <Copy size={20}/>,
+      ...(one && !isContainer(file.kind) ? [{ id: "download", label: t("drive.download"), icon: <Download size={20}/>, ...denied(can(file, "canDownload")), run: () => save(file) }] : []),
+      ...(one ? [{ id: "rename", label: t("drive.rename"), icon: <Pencil size={20}/>, ...denied(can(file, "canEdit")), run: () => setAction({ type: "name", file }) }] : []),
+      ...(one && !isContainer(file.kind) ? [{ id: "copy", label: t("drive.makeACopy"), icon: <Copy size={20}/>, ...denied(can(file, "canDuplicate")),
         run: () => perform(() => duplicateFile(file.id, t("drive.copyOf", { name: file.name })), t("drive.fileCopied")) }] : []),
       "separator",
+      // Sharing is between the people of a workspace server; a browser's own files are one person's.
+      ...(one ? [{ id: "share", label: t("drive.share"), icon: <UserPlus size={20}/>, children: [
+        { id: "share.people", label: t("drive.share"), icon: <UserPlus size={20}/>, ...(server ? {} : { disabled: true, title: t("drive.sharingNeedsTheServer") }),
+          run: () => setSharing(file.id) },
+        { id: "share.link", label: t("drive.copyLink"), icon: <Link size={20}/>, run: () => copyLink(file) },
+      ] satisfies Entry[] }] : []),
       { id: "organize", label: t("drive.organize"), icon: <FolderInput size={20}/>, children: [
         { id: "move", label: t("drive.move"), icon: <FolderInput size={20}/>, disabled: !movable.length,
-          title: movable.length ? undefined : t("drive.aProjectStaysAtTheTop"), run: () => startMove(movable) },
+          title: movable.length ? undefined : targets.some((target) => target.kind !== "project") ? notAllowed : t("drive.aProjectStaysAtTheTop"), run: () => startMove(movable) },
         { id: "star", label: t(targets.every((target) => target.starred) ? "drive.removeFromStarred" : "drive.addToStarred"), icon: <Star size={20}/>,
           run: () => star(targets) },
       ] },
@@ -381,7 +401,7 @@ export function Drive({ route, files }: AppPageProps) {
       { id: "offline", label: t("drive.makeAvailableOffline"), icon: <CircleCheck size={20}/>, disabled: true,
         title: t(filesPlace().note) }] : []),
       "separator",
-      { id: "trash", label: t("drive.moveToTrash"), icon: <Trash2 size={20}/>, shortcut: "Delete", run: () => moveToTrash(targets) },
+      { id: "trash", label: t("drive.moveToTrash"), icon: <Trash2 size={20}/>, shortcut: "Delete", ...denied(all(targets, "canTrash")), run: () => moveToTrash(targets) },
     ];
   }
   const newEntries = (): Entry[] => [
@@ -440,7 +460,9 @@ export function Drive({ route, files }: AppPageProps) {
         search.current?.focus();
       } else if (typing || menu) return;
       else if (event.key === "Escape") setSelection([]);
-      else if ((event.key === "Delete" || event.key === "Backspace") && picked.length && !trash) void moveToTrash(picked);
+      else if ((event.key === "Delete" || event.key === "Backspace") && picked.length && !trash) {
+        if (all(picked, "canTrash")) void moveToTrash(picked); else setError(notAllowed);
+      }
       else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a" && order.length) { event.preventDefault(); setSelection(order.map((file) => file.id)); }
     }
     window.addEventListener("keydown", keys);
@@ -460,17 +482,18 @@ export function Drive({ route, files }: AppPageProps) {
     onContextMenu: (event: ReactMouseEvent) => contextMenu(event, file),
     onKeyDown: (event: ReactKeyboardEvent) => itemKeys(event, file),
     // Dragging an item carries the whole selection when the item is part of it.
-    draggable: !trash,
+    draggable: !trash && can(file, "canMove"),
     onDragStart: (event: ReactDragEvent) => {
       const dragged = selection.includes(file.id) ? picked : [file];
       event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dragged.map((entry) => entry.id)));
       event.dataTransfer.effectAllowed = "move";
     },
-    ...(isContainer(file.kind) && !trash ? dropTarget(file.id, file.id) : {}),
+    ...(isContainer(file.kind) && !trash && can(file, "canCreateChild") ? dropTarget(file.id, file.id) : {}),
     "data-drop": dropOn === file.id || undefined,
   });
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "drive.youOpened" : "drive.youModified")} • ${formatWhen(activity(file), locale)}`;
-  const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t("drive.myFiles");
+  const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t(file.shared ? "drive.page.shared" : "drive.myFiles");
+  const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
 
   const tile = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className="dr-item dr-tile" {...itemProps(file)}>
     <FileMark file={file} size={24}/><strong title={file.name}>{file.name}</strong>
@@ -492,13 +515,16 @@ export function Drive({ route, files }: AppPageProps) {
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
     <td><span className="dr-row-name"><FileMark file={file}/><strong>{file.name}</strong>
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
-    {home ? <><td>{reason(file)}</td><td>{t("drive.me")}</td><td>{location(file)}</td></>
+    {home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
-        : <><td>{t("drive.me")}</td>
+        : <><td>{owner(file)}</td>
           <td>{formatWhen((trash ? file.trashedAt : page === "recent" ? file.openedAt : undefined) ?? file.modifiedAt, locale)}</td>
           <td>{file.kind === "upload" ? formatSize(file.size ?? 0) : "—"}</td></>}
     <td className="dr-row-actions">
-      {!trash && <><button type="button" className="dr-quick" aria-label={t("drive.rename")} title={t("drive.rename")} onClick={() => setAction({ type: "name", file })}><Pencil size={18}/></button>
+      {!trash && <>{sharingHere() && <button type="button" className="dr-quick" aria-label={t("drive.share")} title={t("drive.share")}
+        onClick={() => setSharing(file.id)}><UserPlus size={18}/></button>}
+        <button type="button" className="dr-quick" aria-label={t("drive.rename")} title={can(file, "canEdit") ? t("drive.rename") : notAllowed}
+          disabled={!can(file, "canEdit")} onClick={() => setAction({ type: "name", file })}><Pencil size={18}/></button>
         <button type="button" className="dr-quick" aria-label={t(file.starred ? "drive.removeFromStarred" : "drive.addToStarred")}
           title={t(file.starred ? "drive.removeFromStarred" : "drive.addToStarred")} onClick={() => void star([file])}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button></>}
       {more(file)}</td>
@@ -549,10 +575,12 @@ export function Drive({ route, files }: AppPageProps) {
   const missing = inside && !here;
   const usage = estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
   const emptyText = searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
+    : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
       : t("drive.noFilesHereYet");
   const emptyHint = searching || type || modified ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
     : page === "projects" ? t("drive.aProjectKeepsTheFilesOf")
+      : page === "shared" ? t(sharingHere() ? "drive.filesOthersShareAppearHere" : "drive.sharingNeedsTheServer")
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("drive.addAStarToTheFiles")
         : t("drive.dropFilesHereOrUseThe");
 
@@ -576,7 +604,7 @@ export function Drive({ route, files }: AppPageProps) {
     </header>
 
     <aside className="dr-side">
-      <button type="button" className="dr-new" aria-haspopup="menu" aria-label={t("drive.new")} onClick={(event) => {
+      <button type="button" className="dr-new" aria-haspopup="menu" aria-label={t("drive.new")} disabled={!mayAdd} title={mayAdd ? undefined : notAllowed} onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         setMenu({ x: box.left, y: box.top - 1, entries: newEntries(), label: t("drive.new"), wide: true });
       }}><NewMark size={24}/><span>{t("drive.new")}</span></button>
@@ -610,9 +638,9 @@ export function Drive({ route, files }: AppPageProps) {
     {navOpen && <div className="dr-scrim" onClick={() => setNavOpen(false)}/>}
 
     <main className={`dr-panel ${dropping ? "dropping" : ""}`}
-      onDragOver={(event) => { if (!trash && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
+      onDragOver={(event) => { if (!trash && mayAdd && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropping(false); }}
-      onDrop={(event) => { if (trash) return; event.preventDefault(); setDropping(false); receive(event.dataTransfer.files); }}
+      onDrop={(event) => { if (trash || !mayAdd) return; event.preventDefault(); setDropping(false); receive(event.dataTransfer.files); }}
       onClick={(event) => { if (!(event.target as HTMLElement).closest(".dr-item, button, a, input, .dr-menu-layer")) setSelection([]); }}>
       <div className="dr-head">
         {here && !searching ? <nav className="dr-crumbs" aria-label={t("drive.folder")}>
@@ -634,10 +662,13 @@ export function Drive({ route, files }: AppPageProps) {
           <button type="button" aria-label={t("drive.restore")} title={t("drive.restore")} onClick={() => void restore(picked)}><RotateCcw size={20}/></button>
           <button type="button" aria-label={t("drive.deleteForever")} title={t("drive.deleteForever")} onClick={() => setAction({ type: "purge", files: picked })}><Trash2 size={20}/></button>
         </> : <>
-          {picked.length === 1 && !isContainer(picked[0].kind) && <button type="button" aria-label={t("drive.download")} title={t("drive.download")} onClick={() => void save(picked[0])}><Download size={20}/></button>}
-          {picked.some((file) => file.kind !== "project") && <button type="button" aria-label={t("drive.move")} title={t("drive.move")}
-            onClick={() => startMove(picked.filter((file) => file.kind !== "project"))}><FolderInput size={20}/></button>}
-          <button type="button" aria-label={t("drive.moveToTrash")} title={t("drive.moveToTrash")} onClick={() => void moveToTrash(picked)}><Trash2 size={20}/></button>
+          {picked.length === 1 && sharingHere() && <button type="button" aria-label={t("drive.share")} title={t("drive.share")} onClick={() => setSharing(picked[0].id)}><UserPlus size={20}/></button>}
+          {picked.length === 1 && !isContainer(picked[0].kind) && <button type="button" aria-label={t("drive.download")} title={can(picked[0], "canDownload") ? t("drive.download") : notAllowed}
+            disabled={!can(picked[0], "canDownload")} onClick={() => void save(picked[0])}><Download size={20}/></button>}
+          {picked.some((file) => file.kind !== "project") && <button type="button" aria-label={t("drive.move")} title={all(picked.filter((file) => file.kind !== "project"), "canMove") ? t("drive.move") : notAllowed}
+            disabled={!all(picked.filter((file) => file.kind !== "project"), "canMove")} onClick={() => startMove(picked.filter((file) => file.kind !== "project"))}><FolderInput size={20}/></button>}
+          <button type="button" aria-label={t("drive.moveToTrash")} title={all(picked, "canTrash") ? t("drive.moveToTrash") : notAllowed} disabled={!all(picked, "canTrash")}
+            onClick={() => void moveToTrash(picked)}><Trash2 size={20}/></button>
           <button type="button" aria-label={t("drive.moreActions")} title={t("drive.moreActions")} aria-haspopup="menu"
             onClick={(event) => below(event, fileEntries(picked), t("drive.actions"), true)}><EllipsisVertical size={20}/></button>
         </>}
@@ -665,7 +696,8 @@ export function Drive({ route, files }: AppPageProps) {
         {missing ? <div className="dr-empty"><Folder size={48} strokeWidth={1.2}/><strong>{t(page === "project" ? "drive.projectUnavailable" : "drive.folderUnavailable")}</strong>
           <a href={page === "project" ? "#/projects" : "#/files"}>{t(page === "project" ? "drive.backToProjects" : "drive.backToFiles")}</a></div>
           : order.length === 0 ? <div className="dr-empty">
-            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" ? <FolderKanban size={48} strokeWidth={1.2}/> : <Folder size={48} strokeWidth={1.2}/>}
+            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" ? <FolderKanban size={48} strokeWidth={1.2}/>
+              : page === "shared" ? <Users size={48} strokeWidth={1.2}/> : <Folder size={48} strokeWidth={1.2}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
             {page === "projects" && !searching && <button type="button" className="dr-filled" onClick={() => setAction({ type: "project" })}><FolderKanban size={18}/>{t("drive.createAProject")}</button>}
             {(searching || type || modified) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); }}>{t("drive.clearSearch")}</button>}
@@ -692,6 +724,7 @@ export function Drive({ route, files }: AppPageProps) {
       <button type="button" aria-label={t("drive.close")} onClick={() => setNotice(undefined)}><X size={18}/></button></div>}
     {action && <FileDialog action={action} files={files} onSubmit={submit} onClose={() => setAction(undefined)}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}/>}
+    {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}
   </div>;

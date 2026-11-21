@@ -1,5 +1,18 @@
 // The file model is shared with the workspace server, which keeps the same catalog by the same rules.
+import type { FileCapabilities } from "@open-workspace/core/access";
+import type { FileAccess, WorkspaceFile as Entry } from "@open-workspace/core/files";
 export * from "@open-workspace/core/files";
+
+/**
+ * A file as this page has it. From the workspace server it also says whose it is and what this person may do
+ * with it (W5); a workspace kept in the browser has one person, who may do everything.
+ */
+export type WorkspaceFile = Entry & Partial<FileAccess>;
+
+/** Whether the person may do something to a file, as the server worked it out. The page never works it out itself. */
+export const can = (file: WorkspaceFile, what: keyof FileCapabilities) => file.capabilities?.[what] ?? true;
+/** Whether the file is the person's own. */
+export const isMine = (file: WorkspaceFile) => file.owner?.me ?? true;
 
 export function formatDate(time: number) {
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(time);

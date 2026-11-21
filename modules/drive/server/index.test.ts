@@ -38,7 +38,8 @@ async function drive(context: TestContext, options: MemoryOptions = {}, records:
   registry.register(host.started.flatMap(({ running }) => running.capabilities ?? []));
   return Object.assign(registry, { app });
 }
-const as = (id: string, workspace = "default") => contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: workspace, name: workspace, role: "member" } }, "mcp");
+const as = (id: string, workspace = "default", channel: "mcp" | "http" = "mcp") =>
+  contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: workspace, name: workspace, role: "member" } }, channel);
 const refusal = async (promise: Promise<unknown>) => {
   try { await promise; } catch (error) { if (error instanceof WorkspaceError) return { code: error.code, message: error.message }; throw error; }
   assert.fail("it was not refused");
@@ -48,6 +49,7 @@ test("with another store bound, Drive keeps its contract", async (context) => {
   const registry = await drive(context);
   const made = await registry.execute("drive.folder.create", { name: "Plans" }, as("ada")) as { id: string };
   assert.deepEqual(await registry.execute("drive.file.update", { id: made.id, starred: true }, as("ada")), { ...made, starred: true });
+  assert.deepEqual((made as { owner?: unknown; role?: string }).owner, { id: "ada", me: true });
   assert.deepEqual((await registry.execute("drive.file.list", {}, as("ada")) as { id: string }[]).map((file) => file.id), [made.id]);
   assert.deepEqual(await registry.execute("drive.file.list", {}, as("grace")), []);
   assert.equal((await refusal(registry.execute("drive.file.read", { id: "nothing" }, as("ada")))).code, "not_found");

@@ -1,5 +1,5 @@
 import { sessionEnded } from "../account";
-import type { WorkspaceFile } from "../model";
+import { isMine, type WorkspaceFile } from "../model";
 import { CONTENT_KIND, CONTENT_REVISION, routes } from "../server";
 import type { FileStore } from "./store";
 
@@ -86,7 +86,8 @@ export interface NewIds { read(): Record<string, string>; write(ids: Record<stri
  * do in every browser. The server gives such a file a new id and says which; the content follows it there.
  */
 export async function moveIn(source: FileStore, resuming: boolean, newIds: NewIds) {
-  const there: WorkspaceFile[] = await remote.list();
+  // What others share with this person is theirs; the server takes a browser's files for someone who has none.
+  const there = (await remote.list()).filter(isMine);
   if (there.length && !resuming) return;
   const files = await source.list();
   if (!there.length && files.length) {

@@ -61,6 +61,7 @@ In order. Each package keeps `pnpm verify` green and the product usable.
 | W12 | Worktree stays off: a switch in configuration, and a check that no entry shows it | office | W6 | AT-10, AT-47 | planned |
 | W14 | Tasks and queues ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)): durable tasks with states a person sees (queued with its position, running, waiting for a service, retrying, done, failed, cancelled); queues per service with concurrency and rate limits that honor `Retry-After`, timeouts, retries with backoff, circuit breakers; fair shares and quotas per organization; a length limit that refuses new work clearly; interactive work before batch; cancellation; restarts without loss; idempotency by source and version; the Admin page of the queues | server-core, database, `apps/worker` | W2; with W7, which shares the worker | Scenarios of its own, and RAT-37 to RAT-39 once R6 uses it | done on feat/six-products, 2026-11-21 ([decision 0021](decisions/0021-tasks-events-and-audit.md)); the first tasks are event deliveries and flow runs, and conversion, covers and recordings move onto the queues with their packages |
 | W13 | Files in Admin ([design/permissions.md](design/permissions.md#5-who-manages)): an administrator finds any document, sees its settings in effect and where they come from, changes and locks them, removes access and hands a file over, without being able to open it | drive, admin | W5, W6 | A scenario of its own for ADM-03 and AUTH-01: an administrator changes and locks a setting of a file they cannot open | done on feat/six-products, 2026-11-21: `apps/api/src/files-admin.test.ts`, `tests/files-admin.spec.ts`, `modules/authorization/server/service.test.ts`. Taking over a file is not built: it is off until an organization turns it on, and nothing turns it on yet |
+| W15 | Team Drives (DRV-02, [design/permissions.md](design/permissions.md#5-who-manages)): a Drive the organization owns, with its managers and members; files in it belong to the Drive, their creators manage them unless the Drive says otherwise; moving files in and out; the company home kept in one | drive, authorization, admin | W5, W13 | A scenario of its own for DRV-02: a member who leaves takes nothing with them, and the Drive's files stay with its managers | planned |
 
 Still open from before and independent of the list above:
 
@@ -110,7 +111,7 @@ From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 
 | S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files; drafts from programs over MCP and the command line, proposals, publishing and restoring, publishing by programs only where allowed | W5, W6, W9 | SAT-06, SAT-12, SAT-14, SAT-18 | planned |
 | S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; the list and the form that adds one record; a context provider for sites | S1, W8 | SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17 | planned |
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
-| S4 | The company home: Admin › Sites, a Site owned by the organization in the workspace's own header and navigation, its audience and publishers, landing after sign-in | S1, W13 | SAT-13 | planned |
+| S4 | The company home: Admin › Sites, a Site owned by the organization in the workspace's own header and navigation, its audience and publishers, landing after sign-in | S1, W13, W15 | SAT-13 | planned |
 | M1 | Chat ([plan](../modules/chat/PLAN.md)): verify Matrix with Tuwunel, then build the provider. Release threads, unread, Drive cards and uploads into Drive with a return from a file to its thread, and the organization's guests, first. Search, retention and meeting cards follow | W4, W5, W7 after the verification | AT-20; CAT-01 to CAT-33 of [the Chat requirements](requirements-chat.md) | planned |
 
 [Optional Chat integration pilots](../modules/chat/PLAN.md#optional-integration-pilots-after-the-first-release) follow the first release (CAT-50 to CAT-66). They use app and user grants and the existing worker for GitHub notifications, subscriptions and agent tasks from a thread.
@@ -128,15 +129,15 @@ From [design/models.md](design/models.md) and [decision 0018](decisions/0018-mod
 
 ## Voice input
 
-From [the requirements on voice input](requirements-voice-input.md), a draft for the owner's review, [design/voice-input.md](design/voice-input.md) and [decision 0025](decisions/0025-voice-input.md) (proposed): one voice input in client-core for every composer, speech recognition as uses of the models module streamed through the server, speaking that ends in sending, engines on the device where an administrator allows them.
+From [the requirements on voice input](requirements-voice-input.md), [design/voice-input.md](design/voice-input.md) and [decision 0025](decisions/0025-voice-input.md): one voice input in client-core for every composer, speech recognition as uses of the models module streamed through the server, speaking that ends in sending, engines on the device where an administrator allows them.
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | V1 | The shared voice input: the protocol, the models module's voice endpoint (sessions, the WebSocket, whole recordings), `streamTranscribe`, the OpenAI realtime and OpenAI-compatible engines, the voice settings, usage in seconds, the audit; `VoiceInput` with Send, Stop, Cancel, live text, the silence rule, the states and the shortcut | `platform/core`, `platform/client-core`, `modules/models` | A1, W14 | VAT-03, VAT-05 to VAT-08, VAT-10, VAT-12 to VAT-14, VAT-16, VAT-18 | planned |
 | V2 | Copilot's voice input: the composer, spoken prompts marked, speaking during a run | `modules/copilot` | V1, C1 | VAT-01, VAT-02 | planned |
-| V3 | Chat's voice input: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only | `modules/chat` | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15 | planned |
+| V3 | Chat's voice input and voice messages: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only; recording, playing and transcripts | `modules/chat` | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15, VAT-17 | planned |
 | V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the protocol described for the native apps | `platform/client-core`, `modules/models` | V1 | VAT-11 with a device engine | planned |
-| V5 | P1: voice messages in Chat with transcripts, tidying transcripts, Copilot's answers read aloud | `modules/chat`, `modules/copilot`, `modules/models` | V3, A1; R6's queue | VAT-17 | planned |
+| V5 | P1: tidying transcripts, Copilot's answers read aloud | `modules/copilot`, `modules/models` | V1, A1 | Scenarios of its own | planned |
 
 ## Calls, Meet and meeting records
 
@@ -199,6 +200,7 @@ From [the requirements on every app for programs and agents](requirements-agent-
 | X3 | The published description and client: OpenAPI with every capability's errors and examples, published with each release; a TypeScript client generated from it on the public registry | `protocols/http`, a new client package | W2 | AGT-09 | planned |
 | X4 | The check and the annotations: `pnpm check` refuses a capability without a schema, a description or a reason for a channel it leaves out, and an event without a schema; MCP tools annotated from each capability's effect and idempotency | `scripts`, `protocols/mcp` | W2, W7 | AGT-01 | planned |
 | X5 | The developer page in Admin: the catalog of capabilities and events, the organization's apps with their grants, subscriptions with their deliveries | `modules/admin` | X1 | AGT-01, AGT-08 | planned |
+| X6 | Outside connections for flows: an administrator authorizes each outside service with its proof, operations, users, the data it may receive and whether first use needs approval; steps that call through a connection and wait for a signed callback; approvals by policy | `modules/automation`, admin | X1, F1 | AGT-10, AGT-11 | planned |
 
 ## Mail
 
@@ -209,7 +211,7 @@ From [the requirements on Mail](requirements-mail.md) and [decision 0027](decisi
 | E1 | The contract with its providers' abilities; Stalwart over JMAP and its management interface; settings and secrets; `open-workspace add mail --test` with Alice and Bob on macOS ARM64; Admin › Apps › Mail | `modules/mail`, the command-line package | W4, W5, W6, W14, N0 | MAT-01 | planned |
 | E2 | Web Mail; sending once; the menu of mailboxes; shared mailboxes on Stalwart | `modules/mail` | E1 | MAT-02, MAT-04's switching | planned |
 | E3 | Gmail, Microsoft 365 and IMAP with SMTP, with the organization's applications and sealed bindings | `modules/mail` | E2 | MAT-06 to MAT-08 | planned |
-| E4 | Delivery tracking per recipient; `.eml` and `.msg`; sheet cards with pictures within policy; cleaning HTML and remote content through the workspace | `modules/mail`, office | E2, W8 | MAT-03, MAT-04, MAT-09, MAT-10 | planned |
+| E4 | Delivery tracking per recipient; `.eml` and `.msg`; sheet cards with the latest thumbnail, opening in a new tab; cleaning HTML and remote content through the workspace | `modules/mail`, drive | E2 | MAT-03, MAT-04, MAT-09, MAT-10 | planned |
 | E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore | `modules/mail`, guides | E1 to E4 | MAT-05 | planned |
 | E6 | Handing a leaver's mailbox over; bulk management | `modules/mail` | E5 | MAT-20, MAT-21 | later |
 | E7 | End-to-end encrypted and password-protected mail, privacy aliases, encrypted file sharing | `modules/mail` | E5 | MAT-22 | later |
@@ -243,3 +245,4 @@ The rules in [AGENTS.md](../AGENTS.md#done-means), plus:
 - It names the requirement ids it implements, and the acceptance scenarios in its row pass as tests.
 - [architecture.md](architecture.md) is updated in the same package: the "Today" paragraph of each section it touches and the coverage table.
 - A choice that had real alternatives gets a record in [decisions/](decisions/).
+- Where its requirements state figures (latency, scale, throughput), a load test in `tests/perf` proves them and runs before each release.

@@ -28,6 +28,8 @@ export interface FilesRepository {
    * Another organization's entry is never replaced. Stars and openings are not the entry's: they are marks.
    */
   put(workspace: string, owner: string, file: WorkspaceFile): Promise<void>;
+  /** Hands a file of the organization to another owner (W13); answers whether the organization has the file. */
+  setOwner(workspace: string, id: string, owner: string): Promise<boolean>;
   /** Which of these ids already name a file, in any organization. An id names one file in the whole deployment. */
   taken(ids: string[]): Promise<string[]>;
   /** Removes an organization's entries, what is stored of their content and everyone's marks on them. */

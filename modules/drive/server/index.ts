@@ -14,12 +14,14 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, fileRef, filesAccess, FILE } from "./access.ts";
+import { adminFileCapabilities } from "./admin.ts";
 import { documentsOf, type Announce } from "./documents.ts";
 import { FILES_REPOSITORY, type OwnedFile } from "./repository.ts";
 
@@ -61,6 +63,8 @@ const fileEvents = [
   fileEvent("files.file.saved", "A file's content was saved, by an editor, an upload or a program. `revision` is the content's new revision.",
     { id: { type: "string" }, kind: { type: "string" }, revision: { type: "number" } }),
   fileEvent("files.file.deleted", "Files in Trash were deleted for good.", { ids: { type: "array", items: { type: "string" } } }),
+  fileEvent("files.file.transferred", "An administrator handed a file to another owner from Admin. `from` and `to` are the previous and the new owner.",
+    { id: { type: "string" }, kind: { type: "string" }, from: { type: "string" }, to: { type: "string" } }),
 ];
 
 const settings: ConfigDefinition[] = [{
@@ -71,7 +75,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION], provides: [DOCUMENTS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS], provides: [DOCUMENTS],
     configuration: settings, events: fileEvents,
   },
   async start({ app, config, allow, directory }, services) {
@@ -514,7 +518,13 @@ export const files: ServerModule = {
         return described((await access.view(caller, made.id))!);
       }),
     ];
-    if (authorization) capabilities.push(...accessCapabilities(authorization));
+    if (authorization) {
+      const memberships = services.find(MEMBERSHIPS);
+      capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
+        repository, authorization, announce,
+        isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
+      }));
+    }
     return { status: (): ModuleStatus["files"] => ({ ready: true }), capabilities };
   },
 };

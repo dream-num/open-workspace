@@ -42,6 +42,14 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const { owner: _owner, ownerName: _name, ...entry } = file as WorkspaceFile & { owner?: string; ownerName?: string };
       files.set(file.id, { workspace, owner: there?.owner ?? owner, file: structuredClone(unmarked(entry)) });
     },
+    async setOwner(workspace, id, owner) {
+      writing();
+      await pause();
+      const there = files.get(id);
+      if (!there || there.workspace !== workspace) return false;
+      there.owner = owner;
+      return true;
+    },
     async taken(ids) {
       await pause();
       return ids.filter((id) => files.has(id));

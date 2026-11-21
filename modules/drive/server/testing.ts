@@ -26,6 +26,16 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual((await store.list(two, "ada")), [], "the same person in another organization has none of them");
   });
 
+  test(`${name}: a file is handed to another owner within its organization alone`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("a1"));
+    assert.equal(await store.setOwner(one, "a1", "grace"), true);
+    assert.deepEqual([(await store.list(one, "ada")).length, (await store.list(one, "grace")).map((file) => file.id)], [0, ["a1"]]);
+    assert.equal(await store.setOwner(two, "a1", "mallory"), false);
+    assert.equal(await store.setOwner(one, "nothing", "grace"), false);
+    assert.deepEqual((await store.list(one, "grace")).map((file) => file.id), ["a1"]);
+  });
+
   test(`${name}: an entry is replaced by its id within its organization, and keeps its owner`, async () => {
     const store = await make();
     await store.put(one, "ada", entry("a1", { size: 5 }));

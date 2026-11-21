@@ -38,7 +38,7 @@ Each package below has everything it needs done. Rows in one lane touch the same
 | Interface | U1, tokens; MW1, Drive on a phone | the stylesheets, `interfaces/`, `modules/drive/client` | U2 to U4 |
 | Reports | M1.0, the verification for Chat; the Google screens still to capture | Nothing in the code | M1, and the measures of the interfaces |
 
-A first wave of six agents, each in its own lane: K2, A1, F1, W15, N1 and G2. They share only the shared files, changed in small commits of their own. N0, and Mail after it, wait for the npm scope ([preparation.md](preparation.md)).
+Four agents take the packages, each in a lane of its own, named by the `agent:` label on the package's issue: the lead, which works through sub-agents (K2 and A1 first, then the ways in for programs, Copilot, knowledge and the Workspace Agent); Agent 1 (W15 and N1 first, then Drive, Office, Sites and several machines); Agent 2 (T6, M1.0 and R1 first, then Chat, calls, Mail and notifications); Agent 3 (G2 and F1 first, then globalization, the interface, Flows and the calendar). They share only the shared files, changed in small commits of their own. N0, and Mail after it, wait for the npm scope ([preparation.md](preparation.md)).
 
 ## Phase P0: the platform under the default suite
 

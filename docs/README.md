@@ -61,7 +61,7 @@ Decisions so far:
 
 ## Rules
 
-1. **English.** Every document is in English, the requirements included ([decision 0014](decisions/0014-requirements-in-english.md)). Their wording is still the owner's: a translation changes no meaning, and a change of content is a new version from the owner.
+1. **English.** Every document is in English, the requirements included ([decision 0014](decisions/0014-requirements-in-english.md)). Their wording is still the owner's: a translation changes no meaning, and a change of content is a new version from the owner. No document is kept in a second language beside its English one, and examples in a document are English too; the rule for code and translations is in [AGENTS.md](../AGENTS.md#rules).
 2. **One fact, one place.** A fact is written in the document that owns it and linked from the others. The table above says who owns what. A guide does not restate the architecture; the architecture does not restate a guide's steps.
 3. **Target and today are told apart.** The architecture describes the target and marks what exists under "Today". A design says in its status line what of it is built. Guides describe only what runs. Nothing describes a plan as if it were built.
 4. **Requirements are quoted by id.** A section, a work package or a test that implements a requirement names it.

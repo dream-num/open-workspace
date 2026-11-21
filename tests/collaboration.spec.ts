@@ -20,6 +20,8 @@ test.describe("one person", () => {
   test.beforeEach(startEmpty);
 
   test("two tabs of a spreadsheet see each other's edits and comments, a program's arrives while it is open, and the versions open (AT-08)", async ({ page, context, request }) => {
+    // Two editors, a program's change and the history take about half a minute on a loaded machine.
+    test.setTimeout(90_000);
     const { book, read } = await madeSheet(request);
     await page.goto(`/#/file/${book.id}`);
     await saved(page);

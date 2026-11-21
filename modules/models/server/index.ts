@@ -28,9 +28,6 @@ export const models: ServerModule = {
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
-    return ready.then(() => ({
-      status: async () => ({ ready: true, connections: (await repository.connections()).length, uses: uses.size }),
-      capabilities: modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }),
-    }));
+    return ready.then(() => ({ capabilities: modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }) }));
   },
 };

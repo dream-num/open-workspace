@@ -40,6 +40,11 @@ export interface CapabilityDefinition {
    * clients unless an organization opens it to them, and then still checked call by call (ADM-06, AT-50).
    */
   administrative?: boolean;
+  /**
+   * Recorded in the audit log even when it only reads, as an administrator's looking up a file is: a file's name and
+   * who has it can say a lot (W13). Queries are otherwise not recorded.
+   */
+  audited?: boolean;
 }
 
 /**

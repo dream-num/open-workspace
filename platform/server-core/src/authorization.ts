@@ -48,6 +48,20 @@ export interface Authorization {
   revoke(context: ExecutionContext, resource: ResourceRef, subject: Subject): Promise<AccessList>;
   /** Changes a setting of the resource: `manage_access`, within the folders' ceilings and the organization's policy. */
   setSetting(context: ExecutionContext, resource: ResourceRef, key: AccessSetting, value: Role, expectedVersion: number): Promise<AccessList>;
+  /**
+   * For the organization's owners and administrators, from Admin (W13, ADM-03): who has access to any resource of
+   * theirs and its settings in effect, without a role on it. Managing is not reading: none of these opens it.
+   */
+  administer(context: ExecutionContext, resource: ResourceRef): Promise<AccessList>;
+  /**
+   * An administrator's value for a setting, within the folders' ceilings and the organization's policy, and a lock
+   * the resource's managers cannot lift: a reason locks it, `null` lifts the lock, `undefined` leaves it as it is.
+   */
+  administerSetting(context: ExecutionContext, resource: ResourceRef, key: AccessSetting, value: Role, expectedVersion: number, lock?: string | null): Promise<AccessList>;
+  /** An administrator gives a subject a role, as a manager would, with no role on the resource themselves: to add a manager, say. */
+  administerGrant(context: ExecutionContext, resource: ResourceRef, subject: Subject, role: Role): Promise<AccessList>;
+  /** An administrator removes a subject's direct role, as a manager would. */
+  administerRevoke(context: ExecutionContext, resource: ResourceRef, subject: Subject): Promise<AccessList>;
   /** The resources of a type granted to the caller directly, by name, by a group or as a member: what is shared with them. */
   sharedWith(context: ExecutionContext, type: string): Promise<string[]>;
   /** Forgets the grants and settings of resources that are gone. */

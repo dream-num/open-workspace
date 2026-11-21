@@ -85,6 +85,10 @@ export interface SettingInEffect {
   where?: string;
   /** The file's own value, when it has one. */
   own?: Role;
+  /** When the file's own value was put there by one of the organization's administrators, from Admin (W13). */
+  byAdministrator?: { id: string; at: number };
+  /** A lock an administrator put on the setting: the file's managers cannot change it until it is lifted (W13). */
+  locked?: { reason: string; by: string; at: number };
   version: number;
   choices: { value: Role; available: boolean; excludedBy?: "folder" | "policy" }[];
 }

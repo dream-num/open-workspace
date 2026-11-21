@@ -212,8 +212,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     async execute(id, input, context) {
       const record = async (outcome: ExecutionRecord["outcome"]) => {
         options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
-        // A query that answered is not recorded: the log says what was done, and what was refused.
-        if (!options.audit || (outcome === "done" && entries.get(id)?.capability.definition.kind !== "command")) return;
+        // A query that answered is not recorded, unless it says so: the log says what was done, and what was refused.
+        const definition = entries.get(id)?.capability.definition;
+        if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited)) return;
         await options.audit.add({
           id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
           requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),

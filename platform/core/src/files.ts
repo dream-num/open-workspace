@@ -25,6 +25,8 @@ export interface WorkspaceFile {
   name: string;
   kind: Kind;
   parentId: string | null;
+  /** The team Drive that owns this entry, when it is in one. A Drive's root carries its own id. */
+  driveId?: string;
   createdAt: number;
   modifiedAt: number;
   openedAt?: number;

@@ -651,6 +651,9 @@ importers:
       '@open-workspace/drive-client':
         specifier: workspace:*
         version: link:../../modules/drive/client
+      '@open-workspace/identity-client':
+        specifier: workspace:*
+        version: link:../../modules/identity/client
       '@open-workspace/mail-client':
         specifier: workspace:*
         version: link:../../modules/mail/client
@@ -795,6 +798,18 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
+
+  modules/identity/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
 
   modules/identity/server:
     dependencies:

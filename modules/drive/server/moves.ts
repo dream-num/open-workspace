@@ -52,8 +52,10 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   const previous = catalog.find((file) => file.id === id);
   if (!previous) throw new WorkspaceError("not_found", "There is no such file.");
   if ("parentId" in patch) {
-    await access.check(caller, id, "move");
-    if (patch.parentId) await access.check(caller, patch.parentId, "create_child");
+    // For a project root, the catalog either keeps it at the top level or rejects nesting it.
+    const projectRoot = previous.kind === "project" && previous.parentId === null;
+    await access.check(caller, id, projectRoot ? "edit" : "move");
+    if (patch.parentId && !projectRoot) await access.check(caller, patch.parentId, "create_child");
   }
   const entry = planChange(catalog, id, patch, Date.now());
   if (entry.parentId === previous.parentId) return;

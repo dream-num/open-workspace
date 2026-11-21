@@ -22,6 +22,15 @@ test("a team's members can only move, change, and take files according to their 
     assert.equal((await capability(teamDriveOperations.addMember.id, { id, userId, role }, ada)).status, 200);
   }
   const folder = (await call("POST", routes.files, { kind: "folder", name: "Working files", parentId: null }, ada)).body as FileView;
+  const nestedDrive = await call("PATCH", routes.file(id), { parentId: folder.id }, ada);
+  assert.equal(nestedDrive.status, 409);
+  assert.equal(nestedDrive.body.message, "A project stays at the top level.");
+  assert.equal((await call("PATCH", routes.file(id), { parentId: folder.id }, eve)).status, 403);
+  assert.equal((await call("PATCH", routes.file(id), { parentId: folder.id }, hedy)).status, 404);
+  const renamedDrive = await call("PATCH", routes.file(id), { parentId: null, name: "New research" }, ada);
+  assert.equal(renamedDrive.status, 200);
+  assert.deepEqual([renamedDrive.body.parentId, renamedDrive.body.name], [null, "New research"]);
+
   const sheet = (await call("POST", routes.files, { kind: "sheet", name: "Measurements", parentId: folder.id }, ada)).body as FileView;
   const moved = await call("PATCH", routes.file(folder.id), { parentId: id }, ada);
   assert.equal(moved.status, 200, JSON.stringify(moved.body));

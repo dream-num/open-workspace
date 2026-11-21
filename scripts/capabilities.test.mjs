@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { capabilityProblems, eventProblems } from "./capabilities.mjs";
+
+/* What programs and agents need of every capability and event (scripts/capabilities.mjs, AGF-011, AGT-01). */
+
+const script = fileURLToPath(new URL("./capabilities.mjs", import.meta.url));
+const describedEnough = "Adds a note to the caller's notebook and answers with the note's id, which notes.note.get takes.";
+const definition = (overrides = {}) => ({
+  id: "notes.note.add", version: 1, module: "notes", kind: "command", description: describedEnough,
+  input: { type: "object", required: ["text"], properties: { text: { type: "string" }, value: { description: "Anything the note keeps beside its text." } } },
+  output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+  channels: ["http", "mcp", "cli"], leftOut: { automation: "A flow does not write notes: notes are a person's own." },
+  requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false, openWorld: false,
+  ...overrides,
+});
+const event = (overrides = {}) => ({
+  type: "notes.note.added", version: 1, description: "A note was added to someone's notebook.", data: { type: "object", properties: { id: { type: "string" } } },
+  ...overrides,
+});
+
+test("a capability described for programs, with a reason for the channel it leaves out, passes", () => {
+  assert.deepEqual(capabilityProblems(definition()), []);
+  assert.deepEqual(capabilityProblems(definition({ kind: "query", effect: "none", idempotent: true, input: { type: "object", properties: {} } })), []);
+  assert.deepEqual(capabilityProblems(definition({ effect: "external", openWorld: true, output: { type: "array", items: { type: "string" } } })), []);
+});
+
+test("a capability without a schema of its input or output is refused", () => {
+  assert.deepEqual(capabilityProblems(definition({ input: { type: "object" } })),
+    ["notes.note.add: the input is a JSON Schema of an object that names its fields in properties"]);
+  assert.deepEqual(capabilityProblems(definition({ input: { type: "object", properties: { text: {} } } })),
+    ["notes.note.add: the input's field text says nothing about its value: give it a type or a description"]);
+  assert.deepEqual(capabilityProblems(definition({ output: {} })), ["notes.note.add: the output has no schema: say what it answers with"]);
+  assert.deepEqual(capabilityProblems(definition({ output: { type: "object" } })), ["notes.note.add: the output is an object: name its fields in properties"]);
+  assert.deepEqual(capabilityProblems(definition({ output: { type: "array" } })), ["notes.note.add: the output is a list: say what its items are"]);
+});
+
+test("a description that is little more than a name is refused", () => {
+  assert.match(capabilityProblems(definition({ description: "Adds a note." })).join("\n"), /notes\.note\.add: the description has 12 characters; it needs at least 80/);
+  assert.equal(capabilityProblems(definition({ description: undefined })).length, 1);
+});
+
+test("the effect, idempotency and reach are said, never taken for granted, and agree with the kind", () => {
+  const problems = (overrides) => capabilityProblems(definition(overrides)).map((problem) => problem.replace("notes.note.add: ", ""));
+  assert.deepEqual(problems({ effect: "change" }), ["the effect is one of none, write, external, destructive"]);
+  assert.deepEqual(problems({ effect: "none" }), ["a command changes something, so its effect is write, external or destructive"]);
+  assert.deepEqual(problems({ kind: "query", idempotent: true }), ["a query changes nothing, so its effect is none"]);
+  assert.deepEqual(problems({ kind: "query", effect: "none" }), ["a query changes nothing, so running it twice is running it once: idempotent is true"]);
+  assert.deepEqual(problems({ idempotent: undefined }), ["idempotent says whether running it twice with the same input does what running it once does"]);
+  assert.match(problems({ openWorld: undefined }).join(), /^openWorld says whether it reaches beyond the workspace/);
+  assert.deepEqual(problems({ effect: "external" }), ["an external effect reaches beyond the workspace, so openWorld is true"]);
+});
+
+test("a channel left out without a reason is refused, and so is a reason for a channel it is served on (AGF-001)", () => {
+  const problems = (overrides) => capabilityProblems(definition(overrides)).map((problem) => problem.replace("notes.note.add: ", ""));
+  assert.deepEqual(problems({ leftOut: undefined }), ["it leaves out flows without saying why: give the reason in leftOut.automation"]);
+  assert.deepEqual(problems({ channels: ["http"], leftOut: { mcp: "Not yet.", automation: "A flow does not write notes: notes are a person's own." } }), [
+    "the reason for leaving out MCP is a sentence of at least 30 characters (leftOut.mcp)",
+    "it leaves out the command line without saying why: give the reason in leftOut.cli",
+  ]);
+  assert.deepEqual(problems({ leftOut: { cli: "Typed by people, so it is not for scripts.", automation: "A flow does not write notes: notes are a person's own." } }),
+    ["it is served on the command line and gives a reason for leaving it out (leftOut.cli)"]);
+  assert.deepEqual(problems({ channels: ["http", "mcp", "cli", "fax"], leftOut: { automation: "A flow does not write notes: notes are a person's own.", pigeon: "Too slow for anyone." } }), [
+    "fax is not a channel: they are http, mcp, cli, automation",
+    "leftOut names pigeon, which is not a channel: they are http, mcp, cli, automation",
+  ]);
+  // The command line is made from the HTTP catalog.
+  assert.deepEqual(problems({ channels: ["mcp", "cli"], leftOut: { http: "Kept for agents, which reach it over MCP.", automation: "A flow does not write notes: notes are a person's own." } }),
+    ["the command line calls capabilities over HTTP, so one served on the command line is served on HTTP too"]);
+});
+
+test("an event without a schema of its data is refused", () => {
+  assert.deepEqual(eventProblems(event()), []);
+  assert.deepEqual(eventProblems(event({ data: undefined })), ["notes.note.added: the data is a JSON Schema of an object that names its fields in properties"]);
+  assert.deepEqual(eventProblems(event({ data: { type: "object" } })), ["notes.note.added: the data is a JSON Schema of an object that names its fields in properties"]);
+  assert.deepEqual(eventProblems(event({ data: { type: "object", properties: {} } })), ["notes.note.added: the data names no field: an event refers to what changed, at least by its id"]);
+  assert.deepEqual(eventProblems(event({ data: { type: "object", properties: { id: {} } } })), ["notes.note.added: the data's field id says nothing about its value: give it a type or a description"]);
+  assert.deepEqual(eventProblems(event({ version: 0, description: "Added." })), [
+    "notes.note.added: the version is a whole number from 1",
+    "notes.note.added: the description says what happened in at least 30 characters",
+  ]);
+});
+
+test("the check reads the server's own registry, and fails for a module whose capability is not described (AGT-01)", (context) => {
+  const folder = mkdtempSync(join(tmpdir(), "workspace-capabilities-test-"));
+  context.after(() => rmSync(folder, { recursive: true, force: true }));
+  const module = join(folder, "notes.mjs");
+  const platform = pathToFileURL(fileURLToPath(new URL("../platform/server-core/src/module.ts", import.meta.url))).href;
+  writeFileSync(module, `import { PLATFORM_API } from ${JSON.stringify(platform)};
+export const notes = {
+  manifest: { id: "notes", version: "0.1.0", platform: PLATFORM_API, events: [{ type: "notes.note.added", version: 1, description: "A note was added.", data: { type: "object" } }] },
+  start: () => ({ capabilities: [{
+    definition: { id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.", input: { type: "object" }, output: {},
+      channels: ["http", "mcp"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false },
+    run: () => ({}),
+  }] }),
+};
+`);
+  let output = "";
+  assert.throws(() => execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", script, module], { encoding: "utf8", stdio: "pipe" }), (error) => {
+    output = `${error.stdout}${error.stderr}`;
+    return error.status === 1;
+  });
+  for (const expected of [
+    "notes.note.add: the input is a JSON Schema of an object that names its fields in properties",
+    "notes.note.add: the output has no schema: say what it answers with",
+    "notes.note.add: the description has 12 characters",
+    "notes.note.add: openWorld says whether it reaches beyond the workspace",
+    "notes.note.add: it leaves out the command line without saying why",
+    "notes.note.add: it leaves out flows without saying why",
+    "notes.note.added: the data is a JSON Schema of an object that names its fields in properties",
+    "notes.note.added: the description says what happened in at least 30 characters",
+  ]) assert.ok(output.includes(expected), `${expected}\n\nin\n\n${output}`);
+});

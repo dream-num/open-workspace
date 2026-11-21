@@ -6,7 +6,7 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
-Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for one platform: 704 packages, 218 of them Univer's. The lockfile's packages for other platforms are the same packages' native builds under the same licenses.
+Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for one platform: 712 packages, 226 of them Univer's. The lockfile's packages for other platforms are the same packages' native builds under the same licenses.
 
 | License | Packages besides Univer's | Notes |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for o
 | CC-BY-4.0 | 1 | `caniuse-lite`, the browser tables of the build, attributed in the notices |
 | BSD-2-Clause, 0BSD | 2 | |
 
-Univer's 218 packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are under Univer's terms and left out of the check ([decision 0007](decisions/0007-development-license.md)): 118 name "Univer Office SDK Licensing", 79 Apache-2.0, 1 MIT, and 20 have no license field.
+Univer's 226 packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are under Univer's terms and left out of the check ([decision 0007](decisions/0007-development-license.md)): 118 name "Univer Office SDK Licensing", 83 Apache-2.0, 1 MIT, and 24 have no license field. Among them are the Server SDK's version history and comment services, with their endpoints and their SQLite and PostgreSQL stores, which the collaboration of the editors uses (W8).
 
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 

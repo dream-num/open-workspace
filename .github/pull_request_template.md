@@ -1,8 +1,8 @@
-<!-- Title: `<scope>: <summary>`, at most 72 characters, the scope a package id or fix, docs, test, ci, deps, refactor. -->
+<!-- Title: `<type>(<scope>): <summary>`, Conventional Commits, at most 72 characters: feat, fix, docs, test, refactor, perf, build, ci, chore or revert; the scope is the part changed. -->
 <!-- The description is the handover; state facts, in English. Labels: one type, every area touched, and ui, breaking or migration when they hold. -->
 <!-- The rules are in AGENTS.md, "Several agents at once" and "Pull requests, issues and labels". -->
 
-Part of #<issue>  <!-- or: Closes #<issue>, on the step that finishes the package -->
+<package id>. Part of #<issue>  <!-- or: Closes #<issue>, on the step that finishes the package -->
 
 **Done**
 <!-- The changes and their effect. -->

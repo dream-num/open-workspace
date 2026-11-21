@@ -173,7 +173,12 @@ The next person should know: <traps, temporary arrangements, the next step>
 
 ## Commits
 
-- Messages are in English: an imperative first line of at most 72 characters, then why the change was made and what it means for whoever uses the thing.
+- Messages are in English and follow [Conventional Commits](https://www.conventionalcommits.org/): a first line `<type>(<scope>): <summary>` of at most 72 characters, then a blank line and why the change was made and what it means for whoever uses the thing.
+  - The type is one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `revert`.
+  - The scope is the part changed, by its name in the map: `drive`, `office`, `automation`, `server-core`, `client-core`, `mcp`, `cli`, `web`; for documents, their subject: `docs(roadmap)`, `docs(flows)`. A change across many parts leaves the scope out.
+  - The summary is imperative and starts in lower case, with no full stop: `feat(automation): draw a flow as a flowchart from its definition`, `fix(office): keep a sheet's selection after a remote edit`.
+  - A change that breaks a published contract, the API, an event, a capability or a setting adds `!` before the colon and a `BREAKING CHANGE:` footer that says how to move.
+  - History before this rule keeps its plain imperative first lines.
 - One commit does one thing. Restructuring and a change of behavior are separate commits.
 - An agent pushes only its own branch. The main line changes only by merging a reviewed pull request, and the owner of the repository decides what is merged.
 - A commit is authored by the person responsible for the work, the one who runs the agent; it carries no trailers naming tools.
@@ -184,15 +189,15 @@ Everything here is written in English, like the code.
 
 **Branch names.** `wp/<id>-<short-name>` for a package (`wp/k2-live-channel`), `fix/<issue>-<short-name>` for a bug, `docs/<short-name>` for documents alone.
 
-**Pull request titles.** `<scope>: <summary>`, at most 72 characters in all.
+**Pull request titles.** The same form as a commit's first line, `<type>(<scope>): <summary>`, at most 72 characters: `feat(server-core): deliver events to the page over one WebSocket`, `fix(office): keep a sheet's selection after a remote edit`, `docs(flows): describe the Flows app`.
 
-- The scope is the package's id (`K2`, `F1`, `W15`), or for work outside any package one of `fix`, `docs`, `test`, `ci`, `deps`, `refactor`.
-- The summary is an imperative sentence that says what changes for whoever uses the thing, with a capital first letter and no full stop: `K2: Deliver events to the page over one WebSocket`, `fix: Keep a sheet's selection after a remote edit`, `docs: Describe the Flows app`.
+- It says what the whole pull request changes for whoever uses the thing; its commits keep their own messages, since nothing is squashed.
+- The package's id is not in the title: it is in the branch name and on the description's first line.
 - No issue numbers, no "WIP": an unfinished pull request is a draft.
 
 **Pull request descriptions.** The template is the handover; fill every part, and keep it true as the pull request changes, since the reviewer reads it first.
 
-- The first line links the issue: `Part of #<n>`, or `Closes #<n>` on the step that finishes the package or the bug.
+- The first line names the package and links the issue: `K2. Part of #<n>`, or `Closes #<n>` on the step that finishes the package or the bug.
 - Done says the effect first, for people and for programs, then how. Verified by gives the commands and what they showed, and names what could not be run and why.
 - The requirement ids it implements and the acceptance scenarios that now pass as tests.
 - A change people can see shows the screen before and after, beside the Google product it follows, and says where in `docs/ui/` the measures are recorded.

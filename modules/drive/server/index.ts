@@ -402,7 +402,7 @@ export const files: ServerModule = {
     // routes go by (core/files.ts), so a program can do what a person can do in Drive and nothing else. Deleting
     // for good is left to people.
     const id = { type: "string", description: "The id of the file or folder, as drive.file.list gives it." };
-    const base = { version: 1, module: "drive", channels: ["http", "mcp", "automation"], execution: "inline" } as const;
+    const base = { version: 1, module: "drive", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
     const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
     const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
     const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
@@ -416,7 +416,7 @@ export const files: ServerModule = {
       capability({
         ...query, id: "drive.file.list",
         description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, and their role on it: viewer, commenter, editor or manager. Files in Trash are left out.",
-        input: { type: "object" },
+        input: { type: "object", properties: {} },
         output: {
           type: "array",
           items: {

@@ -70,7 +70,7 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   // The catalog describes each capability once: its schemas, the channels it is served over, whether it can run.
   const catalog = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json();
   const create = catalog.find((entry: { id: string }) => entry.id === "drive.folder.create");
-  expect(create).toMatchObject({ module: "drive", kind: "command", effect: "write", channels: ["http", "mcp", "automation"], availability: { state: "ready" } });
+  expect(create).toMatchObject({ module: "drive", kind: "command", effect: "write", channels: ["http", "mcp", "cli", "automation"], availability: { state: "ready" } });
   // MCP's tool, the HTTP route and the description of the interface carry that one schema.
   const tools = (await mcp("tools/list")).result.tools;
   expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema).toEqual(create.input);

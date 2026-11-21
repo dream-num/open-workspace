@@ -6,7 +6,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W7 of `platform/server-core`.
 
-1. A starter from an event and one action step, both from the registry, run in the worker
+1. A starter from an event and one action step, both from the registry, run in the worker. Done: `server/engine.ts`, tested in `apps/api/src/server.test.ts` and `tests/work.spec.ts`
 
 Proves: AT-33, AT-34.
 

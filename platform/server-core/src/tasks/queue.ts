@@ -1,0 +1,381 @@
+import { AsyncResource } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
+import { token } from "../module.ts";
+import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
+
+/*
+ * Tasks and their queues (W14, decisions 0016 and 0021). A module defines the kinds of task it runs and the queue
+ * each waits in; anyone with the `TASKS` service enqueues one, and the worker runs it apart from the request:
+ *
+ * - A queue has a concurrency, a rate, a timeout for one attempt, a length past which new work is refused, a
+ *   share past which one organization's tasks wait while another's run, a quota of waiting tasks per
+ *   organization, and a circuit breaker that stops taking work while the service behind it is out of reach.
+ * - Interactive work goes before batch work. A failed attempt is tried again after a growing pause with jitter;
+ *   a refusal that trying again cannot change fails at once. A service that says when to come back
+ *   (`Retry-After`) is left alone until then, and the task says it is waiting for it.
+ * - A task runs as the one who asked for it, and only while they still belong to the organization: the worker
+ *   asks again before each attempt. It can be cancelled while it waits and asked to stop while it runs.
+ * - Leases make a restart lose nothing, and let several processes share the queues.
+ */
+
+export interface QueueDefinition {
+  name: string;
+  /** How many of its tasks one process runs at once. */
+  concurrency: number;
+  /** At most this many of its tasks start in a minute, in one process. */
+  perMinute?: number;
+  /** How long one attempt may take. */
+  timeoutMs: number;
+  /** The most tasks that may wait their turn. Past it, new work is refused rather than slowing everyone. */
+  maxWaiting: number;
+  /** The most tasks one organization may have waiting. */
+  maxWaitingPerOrganization: number;
+  /** The most tasks of one organization that run at once, so that one organization cannot take the whole queue. */
+  organizationShare: number;
+  /** After this many failures in a row that say the service is out of reach, the queue rests for `cooldownMs`. */
+  breaker?: { failures: number; cooldownMs: number };
+}
+
+export interface TaskRun {
+  task: TaskView;
+  /** The context it runs in: the one who asked, as they are now. */
+  context: ExecutionContext;
+  /** Aborted when the attempt times out or someone asks the task to stop. */
+  signal: AbortSignal;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export interface TaskKind<Input = any, Output = unknown> {
+  /** `<module>.<noun>.<verb>`, as a capability's id. */
+  kind: string;
+  queue: string;
+  description: string;
+  /** How many attempts it gets before it fails. Default 5. */
+  maxAttempts?: number;
+  run(input: Input, run: TaskRun): Promise<Output>;
+}
+
+/** Thrown by a task when the service it needs is out of reach or asked to be left alone: it waits, and goes on by itself. */
+export class RetryLater extends Error {
+  readonly afterMs: number;
+  /** The service is out of reach, as opposed to busy: counted by the queue's circuit breaker. */
+  readonly unavailable: boolean;
+  constructor(message: string, afterMs: number, options: { unavailable?: boolean } = {}) {
+    super(message);
+    this.name = "RetryLater";
+    this.afterMs = afterMs;
+    this.unavailable = options.unavailable ?? false;
+  }
+}
+
+/** Refusals that another attempt cannot change. */
+const final = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
+
+export interface EnqueueOptions {
+  priority?: TaskPriority;
+  /** Asking again with the same key answers the task asked for first. */
+  idempotencyKey?: string;
+  maxAttempts?: number;
+  /** Not before this time. */
+  runAfter?: number;
+}
+
+export interface QueueStats {
+  queue: QueueDefinition;
+  counts: Partial<Record<TaskState, number>>;
+  /** Running in this process now. */
+  runningHere: number;
+  /** While the circuit breaker rests the queue: until when. */
+  restingUntil?: number;
+}
+
+export interface Tasks {
+  defineQueue(queue: QueueDefinition): void;
+  define(kind: TaskKind): void;
+  /** Adds a task to its queue, as the context's actor. Refused when the queue or the organization's share of it is full. */
+  enqueue(kind: string, input: unknown, context: ExecutionContext, options?: EnqueueOptions): Promise<TaskView>;
+  get(id: string): Promise<TaskView | undefined>;
+  list(filter: TaskFilter): Promise<TaskView[]>;
+  /** Cancels a waiting task at once; a running one is asked to stop and ends cancelled when it does. */
+  cancel(id: string): Promise<TaskView | undefined>;
+  /** Puts a failed or cancelled task back in its queue. */
+  retry(id: string): Promise<TaskView | undefined>;
+  stats(): Promise<QueueStats[]>;
+  /** One pass of the worker: takes what the queues let it and starts it. */
+  tick(): Promise<void>;
+  /** Resolves once every task this process started has ended. */
+  idle(): Promise<void>;
+  /** Starts the worker's passes every `intervalMs`, and one at once after something is enqueued. */
+  start(intervalMs?: number): void;
+  stop(): Promise<void>;
+}
+
+export const TASKS = token<Tasks>("workspace.tasks", "tasks and their queues");
+
+export interface TaskOptions {
+  repository: TaskRepository;
+  /**
+   * The context a task runs in now, or `undefined` when its actor no longer belongs to the organization (or is
+   * suspended there). Default: the context the task was asked for in.
+   */
+  contextOf?(task: TaskRecord): Promise<ExecutionContext | undefined>;
+  now?(): number;
+  /** How long a lease lasts; it is renewed at a third of that while the task runs. */
+  leaseMs?: number;
+  /** Told when a task ends, for logs and tests. */
+  onEnded?(task: TaskView): void;
+}
+
+/** A pause that grows with each attempt, with jitter so that retries do not arrive together: 1 s, 2 s, 4 s … up to 5 min. */
+export const backoff = (attempt: number, random = Math.random) => Math.round(Math.min(300_000, 1000 * 2 ** Math.max(0, attempt - 1)) * (0.5 + random() / 2));
+
+export function viewOf(task: TaskRecord, position?: number): TaskView {
+  return {
+    id: task.id, kind: task.kind, queue: task.queue, workspace: task.workspace, state: task.state, priority: task.priority,
+    ...(position !== undefined ? { position } : {}), attempts: task.attempts, maxAttempts: task.maxAttempts, createdAt: task.createdAt,
+    ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}), ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
+    ...(task.state === "waiting" || task.state === "retrying" ? { runAfter: task.runAfter } : {}),
+    ...(task.waitingFor ? { waitingFor: task.waitingFor } : {}), ...(task.cancelRequested && task.state === "running" ? { cancelRequested: true } : {}),
+    actor: { id: task.actor.id, name: task.actor.name, kind: task.actor.kind },
+    ...(task.output !== undefined ? { output: task.output } : {}), ...(task.error ? { error: task.error } : {}),
+  };
+}
+
+export const handleOf = (task: TaskView): TaskHandle => ({ task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) });
+
+export function createTasks(options: TaskOptions): Tasks {
+  const { repository } = options;
+  const now = options.now ?? Date.now;
+  const leaseMs = options.leaseMs ?? 30_000;
+  const owner = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  const queues = new Map<string, QueueDefinition>();
+  const kinds = new Map<string, TaskKind>();
+  const runningHere = new Map<string, number>();
+  const started = new Map<string, number[]>();
+  const breakers = new Map<string, { failures: number; restingUntil?: number }>();
+  const inFlight = new Set<Promise<void>>();
+  let timer: NodeJS.Timeout | undefined;
+  let passing: Promise<void> | undefined;
+  let wanted = false;
+
+  const contextOf = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
+    workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
+  }));
+
+  async function view(task: TaskRecord) {
+    return viewOf(task, task.state === "queued" ? await repository.ahead(task) : undefined);
+  }
+
+  function breaker(queue: string) {
+    let state = breakers.get(queue);
+    if (!state) breakers.set(queue, state = { failures: 0 });
+    return state;
+  }
+
+  async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
+    if (await repository.finish(task.id, owner, { state, ...detail, at: now() })) {
+      const ended = await repository.get(task.id);
+      if (ended) options.onEnded?.(viewOf(ended));
+    }
+  }
+
+  async function attempt(task: TaskRecord) {
+    const queue = queues.get(task.queue)!;
+    const kind = kinds.get(task.kind);
+    if (task.cancelRequested) return end(task, "cancelled");
+    if (!kind) {
+      // Another process, with the module that does it, can take it; this one gives it back for a while.
+      await repository.reschedule(task.id, owner, { state: "waiting", runAfter: now() + 60_000, waitingFor: "a worker that has the module that does it" });
+      return;
+    }
+    const context = await contextOf(task).catch(() => undefined);
+    if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
+
+    const controller = new AbortController();
+    let why: "timeout" | "cancelled" | "lost" | undefined;
+    const stop = (reason: typeof why) => { if (!why) { why = reason; controller.abort(new Error(reason)); } };
+    const timeout = setTimeout(() => stop("timeout"), queue.timeoutMs);
+    const heartbeat = setInterval(() => {
+      void repository.renew(task.id, owner, now() + leaseMs).then(({ held, cancelRequested }) => {
+        if (!held) stop("lost");
+        else if (cancelRequested) stop("cancelled");
+      }, () => undefined);
+    }, Math.max(50, Math.floor(leaseMs / 3)));
+    const aborted = new Promise<never>((_resolve, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }));
+    aborted.catch(() => undefined);
+    try {
+      const output = await Promise.race([kind.run(task.input, { task: viewOf(task), context: { ...context, taskId: task.id }, signal: controller.signal }), aborted]);
+      breaker(task.queue).failures = 0;
+      await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
+    } catch (error) {
+      if (why === "lost") return;
+      if (why === "cancelled") return end(task, "cancelled");
+      await failed(task, queue, error, why === "timeout");
+    } finally {
+      clearTimeout(timeout);
+      clearInterval(heartbeat);
+    }
+  }
+
+  async function failed(task: TaskRecord, queue: QueueDefinition, error: unknown, timedOut: boolean) {
+    const message = timedOut ? `It took longer than ${queue.timeoutMs / 1000} seconds.` : error instanceof Error ? error.message : String(error);
+    const code: ErrorCode = timedOut ? "unavailable" : error instanceof RetryLater ? (error.unavailable ? "unavailable" : "rate_limited") : isWorkspaceError(error) ? error.code : "internal";
+    const unavailable = code === "unavailable";
+    if (unavailable && queue.breaker) {
+      const state = breaker(task.queue);
+      state.failures += 1;
+      if (state.failures >= queue.breaker.failures) state.restingUntil = now() + queue.breaker.cooldownMs;
+    }
+    if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: { code, message } });
+    if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
+      const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
+      await repository.reschedule(task.id, owner, { state: "waiting", runAfter: now() + pause, error: { code, message }, waitingFor: message });
+      return;
+    }
+    await repository.reschedule(task.id, owner, { state: "retrying", runAfter: now() + backoff(task.attempts), error: { code, message } });
+  }
+
+  async function pass() {
+    for (const queue of queues.values()) {
+      const state = breaker(queue.name);
+      if (state.restingUntil && state.restingUntil > now()) continue;
+      if (state.restingUntil) { state.restingUntil = undefined; state.failures = 0; }
+      let free = queue.concurrency - (runningHere.get(queue.name) ?? 0);
+      if (queue.perMinute) {
+        const recent = (started.get(queue.name) ?? []).filter((at) => at > now() - 60_000);
+        started.set(queue.name, recent);
+        free = Math.min(free, queue.perMinute - recent.length);
+      }
+      if (free <= 0) continue;
+      const taken = await repository.atomically(async (store) => {
+        const at = now();
+        const due = await store.due(queue.name, at, free * 4 + 8);
+        const running = await store.running(queue.name, at);
+        const chosen: TaskRecord[] = [];
+        for (const task of due) {
+          if (chosen.length >= free) break;
+          if ((running[task.workspace] ?? 0) >= queue.organizationShare) continue;
+          await store.take(task.id, owner, at, at + leaseMs);
+          running[task.workspace] = (running[task.workspace] ?? 0) + 1;
+          chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
+        }
+        return chosen;
+      });
+      for (const task of taken) {
+        runningHere.set(queue.name, (runningHere.get(queue.name) ?? 0) + 1);
+        started.get(queue.name)?.push(now()) ?? started.set(queue.name, [now()]);
+        const work: Promise<void> = attempt(task).catch(() => undefined).finally(() => {
+          runningHere.set(queue.name, (runningHere.get(queue.name) ?? 1) - 1);
+          inFlight.delete(work);
+          // A slot came free: what waits for it need not wait for the next pass.
+          if (timer) soon();
+        });
+        inFlight.add(work);
+      }
+    }
+  }
+
+  async function tick() {
+    if (passing) { wanted = true; return passing; }
+    passing = pass().finally(() => { passing = undefined; });
+    await passing;
+    if (wanted) { wanted = false; await tick(); }
+  }
+
+  // A wake-up asked for inside someone's transaction must not run in it: the work it starts is nobody's transaction.
+  // It runs where the service was made, outside every request and transaction.
+  const outside = AsyncResource.bind((work: () => void) => work());
+  function soon() { setImmediate(() => outside(() => void tick().catch(() => undefined))); }
+
+  return {
+    defineQueue(queue) {
+      if (queues.has(queue.name)) throw new Error(`The queue ${queue.name} is defined twice.`);
+      queues.set(queue.name, queue);
+    },
+    define(kind) {
+      if (kinds.has(kind.kind)) throw new Error(`The kind of task ${kind.kind} is defined twice.`);
+      if (!queues.has(kind.queue)) throw new Error(`The kind of task ${kind.kind} names the queue ${kind.queue}, which is not defined.`);
+      kinds.set(kind.kind, kind);
+    },
+    async enqueue(kindId, input, context, enqueueOptions = {}) {
+      const kind = kinds.get(kindId);
+      if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
+      const queue = queues.get(kind.queue)!;
+      const at = now();
+      const record: TaskRecord = {
+        id: randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
+        input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
+        runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
+        actor: context.actor, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
+        cancelRequested: false, createdAt: at,
+      };
+      const task = await repository.atomically(async (store) => {
+        const added = await store.add(record);
+        // Asked for before under the same key: that task is the answer.
+        if (added.id !== record.id) return added;
+        // It has to fit; when it does not, the transaction takes it back.
+        if (await store.waiting(queue.name) > queue.maxWaiting) {
+          throw new WorkspaceError("rate_limited", `The ${queue.name} queue is full. Try again in a little while.`);
+        }
+        if (await store.waiting(queue.name, context.workspace) > queue.maxWaitingPerOrganization) {
+          throw new WorkspaceError("rate_limited", `This organization has as many ${queue.name} tasks waiting as it may. Try again when some have run.`);
+        }
+        return added;
+      });
+      if (timer) soon();
+      return view(task);
+    },
+    async get(id) {
+      const task = await repository.get(id);
+      return task && view(task);
+    },
+    async list(filter) {
+      return Promise.all((await repository.list(filter)).map(view));
+    },
+    async cancel(id) {
+      const task = await repository.get(id);
+      if (!task) return undefined;
+      if (finished(task.state)) return view(task);
+      const after = await repository.cancel(id, now());
+      if (after?.state === "cancelled") options.onEnded?.(viewOf(after));
+      return after && view(after);
+    },
+    async retry(id) {
+      const after = await repository.retry(id, now());
+      if (after && timer) soon();
+      return after && view(after);
+    },
+    async stats() {
+      const counts = await repository.counts();
+      return [...queues.values()].map((queue) => {
+        const state = breakers.get(queue.name);
+        return {
+          queue, runningHere: runningHere.get(queue.name) ?? 0,
+          counts: Object.fromEntries(counts.filter((entry) => entry.queue === queue.name).map((entry) => [entry.state, entry.count])),
+          ...(state?.restingUntil && state.restingUntil > now() ? { restingUntil: state.restingUntil } : {}),
+        };
+      });
+    },
+    tick,
+    async idle() {
+      while (inFlight.size || passing) {
+        await Promise.all([...inFlight, passing]);
+      }
+    },
+    start(intervalMs = 1000) {
+      if (timer) return;
+      timer = setInterval(() => void tick().catch(() => undefined), intervalMs);
+      timer.unref?.();
+      soon();
+    },
+    async stop() {
+      if (timer) clearInterval(timer);
+      timer = undefined;
+      await Promise.all([...inFlight]);
+    },
+  };
+}

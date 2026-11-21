@@ -5,6 +5,7 @@
   "type": "module",
   "description": "What every server module is built on: settings, identity, the module contract, the capability registry and its pipeline, ports between modules",
   "exports": {
+    "./audit": "./src/audit.ts",
     "./capabilities": "./src/capabilities.ts",
     "./config": "./src/config.ts",
     "./config/loader": "./src/config/loader.ts",
@@ -17,11 +18,22 @@
     "./config/values": "./src/config/values.ts",
     "./cookies": "./src/cookies.ts",
     "./documents": "./src/documents.ts",
+    "./events": "./src/events/bus.ts",
+    "./events/repository": "./src/events/repository.ts",
+    "./events/testing": "./src/events/testing.ts",
     "./host": "./src/host.ts",
+    "./idempotency": "./src/idempotency.ts",
     "./identity": "./src/identity.ts",
     "./manifest": "./src/manifest.ts",
     "./memberships": "./src/memberships.ts",
-    "./module": "./src/module.ts"
+    "./module": "./src/module.ts",
+    "./tasks": "./src/tasks/queue.ts",
+    "./tasks/capabilities": "./src/tasks/capabilities.ts",
+    "./tasks/memory": "./src/tasks/memory.ts",
+    "./tasks/repository": "./src/tasks/repository.ts",
+    "./tasks/testing": "./src/tasks/testing.ts",
+    "./work/testing": "./src/work.testing.ts",
+    "./worker": "./src/worker.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

@@ -8,10 +8,13 @@ import { token } from "./module.ts";
  * its manifest and the host hands it over, so such a module neither reads the database nor knows the files module. Whatever it does goes by the catalog's
  * rules, as the page's routes do.
  */
-/** Whose files a call works on: a person, in one organization. */
-export interface Caller { workspace: string; user: string }
+/**
+ * Whose files a call works on: a person, in one organization. With the call's context, the events the change
+ * publishes name who made it and the chain of work it belongs to.
+ */
+export interface Caller { workspace: string; user: string; context?: ExecutionContext }
 /** The caller a capability's context names. */
-export const callerOf = (context: Pick<ExecutionContext, "workspace" | "actor">): Caller => ({ workspace: context.workspace, user: context.actor.id });
+export const callerOf = (context: ExecutionContext): Caller => ({ workspace: context.workspace, user: context.actor.id, context });
 
 export interface Documents {
   /** One person's file in their organization. A file in Trash, someone else's, or another organization's is not found. */

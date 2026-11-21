@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`@open-workspace/server-core`. Built so far: `module.ts` (the module contract, tokens, the manifest), `host.ts` (the start-up checks, the order, the services a module sees, closing), `capabilities.ts` (the registry and the pipeline), `config.ts`, `identity.ts`, `documents.ts`. To come: the registries of events, resource types, configuration and admin contributions, `config/` (definitions, loader, service, secrets), `events/` (outbox, delivery), `audit/`.
+`@open-workspace/server-core`. Built so far: `module.ts` (the module contract, tokens, the manifest), `host.ts` (the start-up checks, the order, the services a module sees, closing), `capabilities.ts` (the registry and the pipeline, with idempotency keys and the audit record), `config.ts` and `config/` (definitions, loader, service, secrets), `identity.ts`, `memberships.ts`, `documents.ts`, `tasks/` (the queues, the worker's passes, a person's task capabilities), `events/` (publishing, the outbox, delivery as tasks), `audit.ts`, `idempotency.ts`, `worker.ts`. To come: the registry of resource types, admin contributions in the manifest.
 
 ## Contracts
 
@@ -36,15 +36,17 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `module_state` (module, workspace, enabled, configured)
 - `config_values` (scope, scope id, key, value, version, changed by, changed at)
 - `secrets` (reference, sealed value, version)
-- `outbox` (id, workspace, type, payload, correlation, causation, created, delivered, attempts)
-- `audit` (id, workspace, actor, acted for, application, capability, resource, before, after, at)
-- `idempotency` (key, result, expires)
+- `tasks` (id, workspace, kind, queue, priority, state, input, output, error, attempts, the lease, the idempotency key, actor and scopes, request and correlation, times): built, migration 8
+- `outbox` (sequence, id, workspace, type, the envelope, created, handed on): built
+- `audit_log` (sequence, id, workspace, at, actor, channel, capability, outcome, request, correlation, task): built. Acted for, application and resource come with delegation (W9) and the page's routes on the pipeline (W5)
+- `idempotency_keys` (workspace, actor, key, capability, fingerprint, state, answer, expires): built
 
 ## How it works
 
 - Start: read manifests, refuse duplicate ids, missing requirements, wrong versions and cycles, then start modules in order of their requirements. Built: the host reports every problem in one message and closes what started when a later module fails.
-- A call: build the context, check that the module is installed, enabled, configured and ready, validate the input, resolve the resources, ask authorization, apply idempotency, run the handler, and write the audit record and the outbox row in the handler's transaction.
-- A capability that declares `execution: "task"` returns a `TaskHandle`; the worker runs it and checks permission again when it resumes.
+- A call: build the context, check that the module is installed, enabled, configured and ready, validate the input, resolve the resources, ask authorization, apply idempotency, run the handler, and write the audit record. The handler publishes its events in its own transaction, which the outbox joins.
+- A capability that declares `execution: "task"` enqueues a task and answers with its `TaskHandle`; the worker runs it as the one who asked, asking again before each attempt whether they still belong to the organization.
+- The worker (W7, W14): every pass hands published events to their subscribers as delivery tasks and takes what the queues allow, by priority, age and each organization's share, under a lease it renews. A failed attempt is tried again after a growing pause, a refusal that no attempt can change fails at once, a service that asks to wait is waited for, and a queue whose service keeps failing rests ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)).
 - Configuration (W6): definitions are declared in manifests; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock (`config/service.ts`).
 
 ## Open

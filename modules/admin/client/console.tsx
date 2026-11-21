@@ -36,7 +36,7 @@ const placeholders: Omit<Entry, "href" | "messages">[] = [
   { id: "identity.authentication", section: "security", name: "Authentication", order: 10, planned: "W9" },
   { id: "authorization.access", section: "security", name: "Access and data control", order: 20, planned: "W5" },
   { id: "console.audit", section: "reporting", name: "Audit and investigation", order: 10, planned: "W7" },
-  { id: "console.reports", section: "reporting", name: "Reports", order: 20, planned: "W7" },
+  { id: "console.reports", section: "reporting", name: "Reports", order: 20, planned: "" },
   { id: "console.billing", section: "billing", name: "Subscriptions", order: 10, planned: "" },
   { id: "console.roles", section: "account", name: "Admin roles", order: 20, planned: "W4" },
   { id: "localization.settings", section: "account", name: "Language and region", order: 30, planned: "G2" },

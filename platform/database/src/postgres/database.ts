@@ -59,8 +59,8 @@ export async function openPostgres(url: string, migrations: Migration[], options
 /** What a statement is run on: the pool for a call of its own, a transaction's own connection inside it. */
 export type Queryable = Pick<pg.Pool, "query">;
 
-/** The transaction the running code is inside of, with the database it belongs to. */
-const transacting = new AsyncLocalStorage<{ database: PostgresDatabase }>();
+/** The transaction the running code is inside of, with the database it belongs to and its connection. */
+const transacting = new AsyncLocalStorage<{ database: PostgresDatabase; open: boolean; client: Queryable }>();
 const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
 const ended = () => new Error("This repository belongs to a transaction that has ended.");
 
@@ -78,8 +78,10 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  *   save that names its revision relies on. A call outside every transaction does not wait for them.
  * - Inside a transaction, a repository of the same database used from outside it refuses, and so does the
  *   transaction's own repository once the transaction has ended. A transaction asked for inside one is part of it.
+ * - `joins`: the platform's own stores (tasks, the outbox, the audit log) take part in whatever transaction of this
+ *   database they are called in, on its connection, so a module's change and the event it publishes are kept together.
  */
-export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>): R {
+export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>, options: { joins?: boolean } = {}): R {
   const methods = (on: Queryable, check: () => void) => Object.fromEntries(
     Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
       .map(([name, statement]) => [name, async (...input: unknown[]) => { check(); return statement(on, ...input); }]));
@@ -88,7 +90,7 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
   async function transaction<T>(change: (store: R) => Promise<T>): Promise<T> {
     outside();
     const client = await database.pool.connect();
-    const state = { database, open: true };
+    const state = { database, open: true, client };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = { ...methods(client, during), atomically: async (inner: (store: R) => Promise<unknown>) => { during(); return inner(inside); } } as unknown as R;
     try {
@@ -104,6 +106,17 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
       state.open = false;
       client.release();
     }
+  }
+  if (options.joins) {
+    const current = () => { const state = transacting.getStore(); return state?.database === database && state.open ? state : undefined; };
+    const joining = Object.fromEntries(
+      Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
+        .map(([name, statement]) => [name, async (...input: unknown[]) => statement(current()?.client ?? database.pool, ...input)]));
+    const store: R = {
+      ...joining,
+      atomically: async (change: (store: R) => Promise<unknown>) => current() ? change(store) : transaction(change),
+    } as unknown as R;
+    return store;
   }
   return { ...methods(database.pool, outside), atomically: transaction } as unknown as R;
 }

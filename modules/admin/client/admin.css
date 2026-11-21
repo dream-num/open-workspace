@@ -63,3 +63,17 @@
 .ad-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
 .ad-hint { margin: 0; color: #5f6368; font-size: 12px; }
 .ad-error { display: flex; align-items: center; gap: 12px; color: #b3261e; font-size: 13px; }
+/* Reporting: the audit log and the tasks, as tables with filters above them. */
+.ad-filters { display: flex; gap: 8px; max-width: 1040px; }
+.ad-filters .ad-input { flex: 1; max-width: 320px; }
+.ad-code { font: 400 12px/16px "Roboto Mono", ui-monospace, monospace; color: #1f1f1f; }
+.ad-status.refused, .ad-status.task-failed { background: #fce8e6; color: #b3261e; }
+.ad-status.task-queued, .ad-status.task-waiting, .ad-status.task-retrying { background: #fef7e0; color: #b06000; }
+.ad-status.task-running { background: #e8f0fe; color: #0b57d0; }
+.ad-status.task-cancelled { background: #f1f3f4; color: #444746; }
+.ad-table td .ad-status + .ad-status, .ad-table td code + .ad-status { margin-left: 8px; }
+.ad-section { margin-bottom: 32px; }
+.ad-section h2 { margin: 0 0 8px; font: 400 18px/24px var(--ph-heading); }
+.ad-row-actions { text-align: right; white-space: nowrap; }
+.ad-more { margin-top: 16px; }
+.ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

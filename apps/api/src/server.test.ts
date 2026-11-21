@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { readConfig } from "@open-workspace/server-core/config";
 import { ModuleError } from "@open-workspace/server-core/host";
-import { SettingError } from "@open-workspace/server-core/module";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { compose, installed } from "./server.ts";
 
 /* The server put together the way a deployment asks for it (server.ts). */
@@ -31,10 +32,11 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
   assert.equal((await call("GET", "/workspace-api/session")).body.principal.user.id, "local-user");
   const catalog = await call("GET", "/workspace-api/capabilities");
   assert.deepEqual(catalog.body.map((entry: { id: string; availability: { state: string } }) => `${entry.id} ${entry.availability.state}`),
-    ["workspace.status.get ready", "workspace.module.list ready"]);
+    ["workspace.status.get ready", "workspace.module.list ready", "workspace.task.get ready", "workspace.task.list ready", "workspace.task.cancel ready"]);
   const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
   assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
-    ["exchange not_loaded", "covers not_loaded", "files not_loaded", "office not_loaded", "admin not_loaded", "organization not_loaded", ...planned.map((id) => `${id} planned`)]);
+    // In the order the server has them: the built ones this deployment left out, and the planned ones.
+    installed.map(({ manifest }) => `${manifest.id} ${planned.includes(manifest.id) ? "planned" : "not_loaded"}`));
   // What a module would have offered is not there at all.
   assert.equal((await call("POST", "/workspace-api/capabilities/drive.file.list", {})).status, 404);
   assert.equal((await call("GET", "/workspace-api/files")).status, 404);
@@ -56,7 +58,7 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
   });
   await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, organization, or none.");
+    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, organization, automation, or none.");
     return true;
   });
 });
@@ -217,4 +219,72 @@ test("a file's link leads to the page, and the files Apple and Android read name
   context.after(() => plain.close());
   assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).statusCode, 404);
   assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/assetlinks.json" })).statusCode, 404);
+});
+
+test("a flow runs another module's capability when an event happens, once, and does not set itself off again (AT-33, AT-34)", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,office,organization,automation,admin" }));
+  context.after(() => server.close());
+  const call = async (id: string, input: object) => {
+    const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
+    return { status: response.statusCode, body: response.json() };
+  };
+  // Its starter and its step come from the registry; something else is refused with the reason.
+  assert.deepEqual((await call("automation.flow.create", { name: "x", starter: { event: "files.file.invented" }, step: { capability: "office.document.create", input: {} } })).body.code, "invalid_input");
+  assert.match((await call("automation.flow.create", { name: "x", starter: { event: "files.file.created" }, step: { capability: "admin.setting.list", input: {} } })).body.message, /not offered to automation/);
+  const made = await call("automation.flow.create", {
+    name: "Notes for every new file", starter: { event: "files.file.created" },
+    step: { capability: "office.document.create", input: { kind: "doc", name: "Notes for {{event.data.name}}" } },
+  });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+
+  const created = await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "sheet", name: "Budget", parentId: null } });
+  assert.equal(created.statusCode, 201);
+  const names = async () => (await server.app.inject({ method: "GET", url: "/workspace-api/files" })).json().map((file: { name: string }) => file.name).sort();
+  const until = async (done: () => Promise<boolean>) => {
+    for (let tries = 0; tries < 200 && !await done(); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  await until(async () => (await call("automation.run.list", {})).body.some((run: { state: string }) => run.state === "suppressed"));
+  // The document the step made set the flow off again, in the run's own chain: that run was stopped, with the reason.
+  const runs = (await call("automation.run.list", {})).body;
+  assert.deepEqual(runs.map((run: { state: string; reason?: string }) => run.reason ?? run.state).sort(), ["done", "loop"]);
+  assert.deepEqual(await names(), ["Budget", "Notes for Budget"]);
+  // The step ran as the flow's owner, through the pipeline: the audit log has it, in the event's chain.
+  const records = await call("admin.audit.list", {});
+  const step = records.body.find((record: { capability: string; channel: string }) => record.capability === "office.document.create");
+  assert.deepEqual([step?.channel, step?.outcome, step?.actor.id], ["automation", "done", "local-user"]);
+
+  // Switched off, it is set off by nothing.
+  await call("automation.flow.update", { id: made.body.id, enabled: false });
+  await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "sheet", name: "Ledger", parentId: null } });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(await names(), ["Budget", "Ledger", "Notes for Budget"]);
+});
+
+test("a change is kept when handing on its event fails, and the event is handed on again until it is taken (AT-21)", async (context) => {
+  const seen: string[] = [];
+  let failures = 1;
+  const probe: ServerModule = {
+    manifest: { id: "probe", version: "0.0.0", platform: PLATFORM_API, requires: [EVENTS] },
+    start(_context, services) {
+      services.get(EVENTS).subscribe({
+        name: "probe.listener", types: ["files.*"],
+        async handle(event) {
+          if (failures-- > 0) throw new Error("The listener is down.");
+          seen.push(`${event.type} ${(event.data as { name?: string }).name}`);
+        },
+      });
+      return {};
+    },
+  };
+  const server = await compose(settings(context, { WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,admin,probe" }), [...installed, probe]);
+  context.after(() => server.close());
+  const created = await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "folder", name: "Plans", parentId: null } });
+  assert.equal(created.statusCode, 201);
+  // The folder is there at once, whatever becomes of its event.
+  assert.deepEqual((await server.app.inject({ method: "GET", url: "/workspace-api/files" })).json().map((file: { name: string }) => file.name), ["Plans"]);
+  for (let tries = 0; tries < 100 && !seen.length; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(seen, ["files.file.created Plans"]);
+  // The delivery failed once, waited and was tried again; it is a task like any other.
+  const tasks = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/admin.task.list", payload: { queue: "events" } })).json();
+  assert.deepEqual(tasks.map((task: { state: string; attempts: number }) => [task.state, task.attempts]), [["done", 2]]);
 });

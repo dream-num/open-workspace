@@ -65,6 +65,14 @@ export interface Config {
   variables: Readonly<Record<string, string>>;
   /** Adds what the end-to-end tests need, such as emptying the workspace between cases. Never set otherwise. */
   testing: boolean;
+  /**
+   * Whether this process runs the worker that delivers events and runs tasks (decision 0021): `embedded`, the
+   * default, beside the API; `off`, the API alone, for a deployment that runs the worker apart; `only`, the worker
+   * alone, without listening for requests. Several processes share the queues.
+   */
+  worker: "embedded" | "off" | "only";
+  /** How often the worker looks for work when nothing told it of any, in milliseconds. */
+  workerInterval: number;
 }
 
 function modulesOf(value: string | undefined) {
@@ -72,6 +80,12 @@ function modulesOf(value: string | undefined) {
   if (!listed) return undefined;
   if (listed === "none") return [];
   return listed.split(",").map((id) => id.trim()).filter(Boolean);
+}
+
+function workerOf(value: string | undefined): Config["worker"] {
+  const chosen = value?.trim() || "embedded";
+  if (chosen === "embedded" || chosen === "off" || chosen === "only") return chosen;
+  throw new Error(`WORKSPACE_WORKER=${chosen} is not one of embedded, off and only.`);
 }
 
 /** A deployment's own pair replaces the development pair as a whole: half a pair is a mistake, not a choice. */
@@ -107,6 +121,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     configFile: env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),
     testing: env.WORKSPACE_TESTING === "1",
+    worker: workerOf(env.WORKSPACE_WORKER),
+    workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
     serverLicense: serverLicense(env),
   };
 }

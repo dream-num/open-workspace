@@ -46,6 +46,7 @@ Decisions so far:
 | [0018](decisions/0018-models.md) | Models: one module calls every model, by use; connections, uses and policies in Admin; the Vercel AI SDK inside; three levels; private model servers and an optional local one; translation by language models and machine translation |
 | [0019](decisions/0019-licenses.md) | Licenses: nothing that forbids commercial use or is only source-available, Univer apart; no copyleft in the workspace's code or images; checked in `pnpm check`, notices in the build; Valkey, SeaweedFS and an LGPL FFmpeg as defaults |
 | [0020](decisions/0020-organizations.md) | Organizations: several per deployment, made by its administrators; the first keeps what the deployment had; joining by verified invitation, verified domain or an open policy; groups |
+| [0021](decisions/0021-tasks-events-and-audit.md) | Tasks, the outbox, the audit log and idempotency keys in the workspace database; stores that join the caller's transaction; leases; the worker as a role of the server process; delivery as tasks |
 
 ## Rules
 

@@ -1,0 +1,141 @@
+import type { EventEnvelope } from "@open-workspace/core/event";
+import type { TaskState } from "@open-workspace/core/task";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
+import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import {
+  auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+} from "../schema/work.ts";
+import { repositoryOf, type SqliteDatabase } from "./database.ts";
+
+/* The platform's own stores in SQLite (schema/work.ts). Each joins a transaction it is called in. */
+
+const WAITING = "'queued', 'waiting', 'retrying'";
+
+export function sqliteTasks(database: SqliteDatabase): TaskRepository {
+  const sql = (text: string) => database.prepare(text);
+  const add = sql(`INSERT INTO tasks (${taskColumns}) VALUES (${taskColumns.split(",").map(() => "?").join(", ")}) ON CONFLICT DO NOTHING`);
+  const byKey = sql("SELECT * FROM tasks WHERE workspace_id = ? AND kind = ? AND idempotency_key = ?");
+  const get = sql("SELECT * FROM tasks WHERE id = ?");
+  const waiting = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
+  const waitingOf = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING}) AND workspace_id = ?`);
+  const ahead = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'queued' AND run_after <= ?
+    AND (priority < ? OR (priority = ? AND (created_at < ? OR (created_at = ? AND id < ?))))`);
+  const due = sql(`SELECT * FROM tasks WHERE queue = ? AND ((state IN (${WAITING}) AND run_after <= ?) OR (state = 'running' AND lease_until < ?))
+    ORDER BY priority, created_at, id LIMIT ?`);
+  const running = sql("SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'running' AND lease_until >= ? GROUP BY workspace_id");
+  const take = sql("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = ?, lease_until = ?, started_at = COALESCE(started_at, ?), waiting_for = NULL WHERE id = ?");
+  const renew = sql("UPDATE tasks SET lease_until = ? WHERE id = ? AND state = 'running' AND lease_owner = ?");
+  const finish = sql(`UPDATE tasks SET state = ?, output = ?, error = ?, ended_at = ?, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
+    WHERE id = ? AND state = 'running' AND lease_owner = ?`);
+  const reschedule = sql(`UPDATE tasks SET state = ?, run_after = ?, error = ?, waiting_for = ?, lease_owner = NULL, lease_until = NULL
+    WHERE id = ? AND state = 'running' AND lease_owner = ?`);
+  const cancelWaiting = sql(`UPDATE tasks SET state = 'cancelled', ended_at = ?, waiting_for = NULL WHERE id = ? AND state IN (${WAITING})`);
+  const cancelRunning = sql("UPDATE tasks SET cancel_requested = 1 WHERE id = ? AND state = 'running'");
+  const retry = sql("UPDATE tasks SET state = 'queued', attempts = 0, run_after = ?, error = NULL, ended_at = NULL, cancel_requested = 0 WHERE id = ? AND state IN ('failed', 'cancelled')");
+  const counts = sql("SELECT queue, state, COUNT(*) AS count FROM tasks GROUP BY queue, state ORDER BY queue, state");
+  const one = (row: unknown) => row ? taskRow(row as TaskRow) : undefined;
+
+  return repositoryOf<TaskRepository>(database, {
+    add: (task) => {
+      add.run(...taskValues(task));
+      return one(task.idempotencyKey === undefined ? get.get(task.id) : byKey.get(task.workspace, task.kind, task.idempotencyKey))!;
+    },
+    get: (id) => one(get.get(id)),
+    list: ({ workspace, actor, queue, states, before, limit }) => {
+      const where: string[] = [];
+      const values: unknown[] = [];
+      if (workspace) { where.push("workspace_id = ?"); values.push(workspace); }
+      if (actor) { where.push("json_extract(actor, '$.id') = ?"); values.push(actor); }
+      if (queue) { where.push("queue = ?"); values.push(queue); }
+      if (states?.length) { where.push(`state IN (${states.map(() => "?").join(", ")})`); values.push(...states); }
+      if (before !== undefined) { where.push("created_at < ?"); values.push(before); }
+      return (sql(`SELECT * FROM tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as TaskRow[]).map(taskRow);
+    },
+    waiting: (queue, workspace) => ((workspace === undefined ? waiting.get(queue) : waitingOf.get(queue, workspace)) as { n: number }).n,
+    ahead: (task) => {
+      const priority = task.priority === "interactive" ? 0 : 1;
+      return (ahead.get(task.queue, task.runAfter, priority, priority, task.createdAt, task.createdAt, task.id) as { n: number }).n;
+    },
+    due: (queue, now, limit) => (due.all(queue, now, now, limit) as TaskRow[]).map(taskRow),
+    running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
+    take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),
+    renew: (id, owner, leaseUntil) => {
+      const held = renew.run(leaseUntil, id, owner).changes > 0;
+      return { held, cancelRequested: Boolean((get.get(id) as TaskRow | undefined)?.cancel_requested) };
+    },
+    finish: (id, owner, end) => finish.run(end.state, json(end.output), json(end.error), end.at, id, owner).changes > 0,
+    reschedule: (id, owner, next) => reschedule.run(next.state, next.runAfter, json(next.error), next.waitingFor ?? null, id, owner).changes > 0,
+    cancel: (id, at) => {
+      if (!cancelWaiting.run(at, id).changes) cancelRunning.run(id);
+      return one(get.get(id));
+    },
+    retry: (id, at) => { retry.run(at, id); return one(get.get(id)); },
+    purge: (before) => void sql("DELETE FROM tasks WHERE ended_at IS NOT NULL AND ended_at < ?").run(before),
+    counts: () => counts.all() as { queue: string; state: TaskState; count: number }[],
+  }, { joins: true });
+}
+
+export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
+  const sql = (text: string) => database.prepare(text);
+  const add = sql("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES (?, ?, ?, ?, ?)");
+  const undispatched = sql("SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT ?");
+  const dispatched = sql("UPDATE outbox SET dispatched_at = ? WHERE id = ?");
+  const get = sql("SELECT envelope FROM outbox WHERE id = ?");
+  return repositoryOf<OutboxRepository>(database, {
+    add: (event: EventEnvelope, at) => void add.run(event.id, event.workspace, event.type, JSON.stringify(event), at),
+    undispatched: (limit) => (undispatched.all(limit) as { envelope: string }[]).map(envelopeOf),
+    dispatched: (ids, at) => { for (const id of ids) dispatched.run(at, id); },
+    get: (id) => { const row = get.get(id) as { envelope: string } | undefined; return row && envelopeOf(row); },
+    purge: (before) => void sql("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < ?").run(before),
+    list: ({ workspace, type, before, limit }) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (type) { where.push("type = ?"); values.push(type); }
+      if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM outbox WHERE id = ?), 0)"); values.push(before); }
+      return (sql(`SELECT envelope FROM outbox WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as { envelope: string }[]).map(envelopeOf);
+    },
+  }, { joins: true });
+}
+
+export function sqliteAudit(database: SqliteDatabase): AuditRepository {
+  const add = database.prepare("INSERT INTO audit_log (id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  return repositoryOf<AuditRepository>(database, {
+    add: (record) => void add.run(...auditValues(record)),
+    list: ({ workspace, actor, capability, outcome, before, limit }) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (actor) { where.push("actor_id = ?"); values.push(actor); }
+      if (capability) { where.push("capability = ?"); values.push(capability); }
+      if (outcome) { where.push("outcome = ?"); values.push(outcome); }
+      if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM audit_log WHERE id = ?), 0)"); values.push(before); }
+      return (database.prepare(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as AuditRow[]).map(auditRow);
+    },
+  }, { joins: true });
+}
+
+export function sqliteIdempotency(database: SqliteDatabase): IdempotencyRepository {
+  const sql = (text: string) => database.prepare(text);
+  const get = sql("SELECT * FROM idempotency_keys WHERE workspace_id = ? AND actor_id = ? AND key = ?");
+  // A key is taken by one statement, so two processes asking at once cannot both have it.
+  const put = sql(`INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?, ?) ON CONFLICT DO NOTHING`);
+  const renew = sql(`UPDATE idempotency_keys SET capability = ?, fingerprint = ?, state = 'pending', output = NULL, created_at = ?, expires_at = ?
+    WHERE workspace_id = ? AND actor_id = ? AND key = ? AND expires_at <= ?`);
+  const complete = sql("UPDATE idempotency_keys SET state = 'done', output = ? WHERE workspace_id = ? AND actor_id = ? AND key = ?");
+  const release = sql("DELETE FROM idempotency_keys WHERE workspace_id = ? AND actor_id = ? AND key = ?");
+  const sweep = sql("DELETE FROM idempotency_keys WHERE expires_at <= ?");
+  return repositoryOf<IdempotencyRepository>(database, {
+    claim: (entry) => {
+      if (put.run(entry.workspace, entry.actor, entry.key, entry.capability, entry.fingerprint, entry.createdAt, entry.expiresAt).changes) return undefined;
+      // An expired key is taken again.
+      if (renew.run(entry.capability, entry.fingerprint, entry.createdAt, entry.expiresAt, entry.workspace, entry.actor, entry.key, entry.createdAt).changes) return undefined;
+      const there = get.get(entry.workspace, entry.actor, entry.key) as IdempotencyRow | undefined;
+      return there && idempotencyRow(there);
+    },
+    complete: (workspace, actor, key, output) => void complete.run(json(output) ?? "null", workspace, actor, key),
+    release: (workspace, actor, key) => void release.run(workspace, actor, key),
+    sweep: (now) => void sweep.run(now),
+  }, { joins: true });
+}

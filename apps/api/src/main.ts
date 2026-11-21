@@ -26,7 +26,10 @@ const server = await compose(config).catch((error: unknown) => {
   throw error;
 });
 
-try {
+// A process that is the worker alone listens for nothing: it delivers events and runs tasks (WORKSPACE_WORKER).
+if (config.worker === "only") {
+  console.info(`Workspace worker is running; data in ${config.data}`);
+} else try {
   await server.app.listen({ port: config.port, host: config.host });
 } catch (error) {
   // Without this a busy port ends in a stack trace. The usual cause is a second start while one is running.
@@ -34,7 +37,7 @@ try {
     ? `${config.host}:${config.port} is in use. If a workspace server is already running (pnpm dev starts one), nothing more is needed; otherwise free the port or set PORT.`
     : error);
 }
-console.info(`Workspace server is running at http://${config.host}:${config.port}; data in ${config.data}`);
+if (config.worker !== "only") console.info(`Workspace server is running at http://${config.host}:${config.port}; data in ${config.data}`);
 // `pnpm dev` waits for this before it starts the page.
 process.send?.("ready");
 for (const note of await server.notes()) console.info(note);

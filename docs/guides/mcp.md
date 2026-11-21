@@ -1,6 +1,6 @@
 # What programs can do: capabilities over MCP and HTTP
 
-How an AI assistant, an MCP client or any other program uses the workspace today. Each thing a program can do is a capability, described once and served over MCP and over HTTP from the same definition and the same implementation. Authorization for programs, the CLI and automation come later; the target is in sections 7 and 15 of [architecture.md](../architecture.md).
+How an AI assistant, an MCP client or any other program uses the workspace today. Each thing a program can do is a capability, described once and served over MCP and over HTTP from the same definition and the same implementation. Authorization for programs and the CLI come later; the target is in sections 7 and 15 of [architecture.md](../architecture.md).
 
 ## The endpoint
 
@@ -17,6 +17,8 @@ In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`.
 
 `GET /workspace-api/capabilities` answers with the catalog the caller may use: each capability's definition, its schemas, the channels it is served over and whether it can run now, with the reason when it cannot. `POST /workspace-api/capabilities/<id>` runs one; the body is its input and the answer its output as JSON, or a picture. A refusal comes with a status and `{ "code", "message" }`: 400 `invalid_input`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 409 `conflict`, 503 `not_configured` or `unavailable`. The routes are in the OpenAPI document at `/workspace-api/openapi.json`, served by [protocols/http/src/http.ts](../../protocols/http/src/http.ts).
 
+A program that may send a command twice, on a connection that drops, names it with an `Idempotency-Key` header of up to 200 letters, digits and `- _ . : /`. The first call runs; the same key with the same input answers the first answer again for a day without running, and the same key with another input is refused with `conflict` ([decision 0021](../decisions/0021-tasks-events-and-audit.md)). Every command and every refusal is recorded in the organization's audit log, which its administrators read in Admin.
+
 ## The capabilities
 
 Modules contribute them when they start ([platform/server-core/src/capabilities.ts](../../platform/server-core/src/capabilities.ts)), and the server keeps one catalog. Ids come from `drive.file.list`; the others take them.
@@ -24,7 +26,9 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | Capability | MCP tool | Does |
 | --- | --- | --- |
 | `workspace.status.get` | `workspace_status_get` | Says which modules run and what each can do right now |
-| `workspace.module.list` | `workspace_module_list` | Lists the modules the server has, whether this deployment loaded each, and the services each needs and provides |
+| `workspace.module.list` | `workspace_module_list` | Lists the modules the server has, whether this deployment loaded each, the services each needs and provides, and the events it publishes |
+| `workspace.task.get`, `workspace.task.list` | `workspace_task_get`, `workspace_task_list` | Where the caller's tasks stand: queued with their position, running, waiting for a service, retrying, done with the output, failed with the reason, cancelled |
+| `workspace.task.cancel` | `workspace_task_cancel` | Stops a task: at once while it waits, as soon as it can while it runs |
 | `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where covers can be drawn |
 | `drive.file.list` | `drive_file_list` | Lists files and folders, without Trash |
 | `drive.file.read` | `drive_file_read` | Reads one file: an editor's file as its Univer snapshot, an uploaded text file as text |
@@ -42,6 +46,9 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `organization.member.list` | `organization_member_list` | The organization's members with their roles and states. Not for guests |
 | `organization.group.list` | `organization_group_list` | The organization's groups. Not for guests |
 | `organization.group.members` | `organization_group_members` | The direct members of a group: people and groups |
+| `automation.flow.create` | `automation_flow_create` | Makes a flow that runs as the caller: when an event of its starter's type happens (`files.file.created`, say, optionally only where its data has given values), it calls its step's capability with its input, `{{event.data.name}}` and the like filled from the event |
+| `automation.flow.list`, `automation.flow.update`, `automation.flow.delete` | `automation_flow_list`, `automation_flow_update`, `automation_flow_delete` | The organization's flows; switching one on or off; deleting one |
+| `automation.run.list` | `automation_run_list` | The times flows were set off: each with its event and how it went, or why it was stopped (it set itself off, or it ran as often as it may this minute) |
 
 A program works in the organization its caller works in, and sees and changes only that organization's files ([decision 0020](../decisions/0020-organizations.md)). Administering an organization (its members, invitations, domains, groups and settings) is offered over HTTP to Admin and not to MCP clients (ADM-06).
 
@@ -61,4 +68,6 @@ A capability's save names the revision it read, like an editor's. If an editor s
 
 - Changing what is in presentations, smart tables and whiteboards; they can be made and organized.
 - Formatting, charts and filters in sheets. An export capability.
-- Authorization for programs, delegation, long-running tasks, paging of the tool list and notifications when it changes, a CLI. These are requirements MCP-03 to MCP-06 and AG-02 to AG-04, work package W9 in the [roadmap](../roadmap.md).
+- Flows of several steps, with conditions and AI steps, kept as files (F1).
+- An idempotency key over MCP; it is HTTP's header today.
+- Authorization for programs, delegation, paging of the tool list and notifications when it changes, a CLI. These are requirements MCP-03 to MCP-06 and AG-02 to AG-04, work package W9 in the [roadmap](../roadmap.md).

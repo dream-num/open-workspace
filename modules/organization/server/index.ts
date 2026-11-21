@@ -9,6 +9,7 @@ import {
   type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -99,8 +100,15 @@ function rules(repository: OrganizationRepository) {
   };
 }
 
+/** Publishes what changed in a membership, inside the change's transaction. */
+export type MemberNews = (context: ExecutionContext, type: "organization.member.joined" | "organization.member.changed", data: Record<string, unknown>) => Promise<void>;
+
+/** The context of what a person does for themselves outside any request a capability served: joining, answering. */
+const own = (user: User, workspace: string): ExecutionContext =>
+  ({ workspace, actor: { id: user.id, name: user.name, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() });
+
 /** Who belongs where, as the accounts module and the server entry ask it (platform/server-core/src/memberships.ts). */
-export function membershipsOf(repository: OrganizationRepository): Memberships {
+export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
@@ -112,6 +120,7 @@ export function membershipsOf(repository: OrganizationRepository): Memberships {
       const join = async (workspace: string, as: WorkspaceRole, source: string) => {
         if (await store.member(workspace, user.id)) return false;
         await store.putMember(workspace, user.id, as, "active", source, now);
+        await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
         return true;
       };
       // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
@@ -140,7 +149,10 @@ export function membershipsOf(repository: OrganizationRepository): Memberships {
       if (!invitation) throw new WorkspaceError("not_found", "That invitation is not for your verified address, or it has expired.");
       await store.removeInvitation(id);
       if (!accept) return undefined;
-      if (!await store.member(invitation.workspace, user.id)) await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now);
+      if (!await store.member(invitation.workspace, user.id)) {
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now);
+        await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
+      }
       const joined = await store.member(invitation.workspace, user.id);
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
@@ -152,7 +164,8 @@ export function membershipsOf(repository: OrganizationRepository): Memberships {
 }
 
 /** The organization's capabilities: its profile, members, invitations, domains and groups. */
-export function organizationCapabilities(repository: OrganizationRepository, options: { verifyDomain?: (domain: string) => Promise<string[][]> } = {}): Capability[] {
+export function organizationCapabilities(repository: OrganizationRepository, options: { verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews } = {}): Capability[] {
+  const news = options.news ?? (async () => undefined);
   const check = rules(repository);
   const lookup = options.verifyDomain ?? ((domain: string) => resolveTxt(domain));
   const named = (value: unknown, what = "A name") => {
@@ -213,6 +226,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       await repository.atomically(async (store) => {
         await store.putOrganization({ ...organization, createdBy: context.actor.id });
         await store.putMember(organization.id, context.actor.id, "owner", "active", "created", now);
+        await news({ ...context, workspace: organization.id }, "organization.member.joined", { userId: context.actor.id, role: "owner", source: "created" });
         if (owner) await store.putInvitation({ id: randomUUID(), workspace: organization.id, email: owner.trim().toLowerCase(), role: "owner", invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE });
       });
       return { ...organization, members: 1 };
@@ -236,6 +250,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       return repository.atomically(async (store) => {
         const current = await check.change(store, context, target, { role: nextRole, state });
         await store.putMember(context.workspace, target, nextRole ?? current.role, state ?? current.state, current.source, current.joinedAt);
+        await news(context, "organization.member.changed", { userId: target, role: nextRole ?? current.role, state: state ?? current.state });
         return store.member(context.workspace, target);
       });
     }),
@@ -249,6 +264,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       await repository.atomically(async (store) => {
         await check.change(store, context, target, { remove: true });
         await store.removeMember(context.workspace, target);
+        await news(context, "organization.member.changed", { userId: target, removed: true });
       });
       return { removed: target };
     }),
@@ -422,14 +438,25 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
+    optional: [EVENTS],
     events: [
-      { type: "organization.member.joined", version: 1, description: "Someone became a member of the organization.", data: { type: "object" } },
-      { type: "organization.member.changed", version: 1, description: "A member's role or state changed, or they were removed.", data: { type: "object" } },
+      {
+        type: "organization.member.joined", version: 1, resource: "organization.member",
+        description: "Someone became a member of the organization: invited, by a verified domain, as the organization's maker, or because it lets everyone in.",
+        data: { type: "object", required: ["userId", "role", "source"], properties: { userId: { type: "string" }, role: { enum: [...workspaceRoles] }, source: { type: "string" } } },
+      },
+      {
+        type: "organization.member.changed", version: 1, resource: "organization.member",
+        description: "A member's role or state changed, or they were removed (`removed`).",
+        data: { type: "object", required: ["userId"], properties: { userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" } } },
+      },
     ],
   },
   start(_context, services) {
     const repository = services.get(ORGANIZATION_REPOSITORY);
-    services.provide(MEMBERSHIPS, membershipsOf(repository));
-    return { capabilities: organizationCapabilities(repository) };
+    const events = services.find(EVENTS);
+    const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
+    services.provide(MEMBERSHIPS, membershipsOf(repository, news));
+    return { capabilities: organizationCapabilities(repository, { news }) };
   },
 };

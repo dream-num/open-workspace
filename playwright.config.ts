@@ -24,7 +24,7 @@ export default defineConfig({
     {
       // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
-      env: { WORKSPACE_TESTING: "1" },
+      env: { WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200" },
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },
@@ -40,7 +40,7 @@ export default defineConfig({
       // Hedy administers this deployment (tests/organizations.spec.ts). Naming her is refused once she is, which is fine.
       command: "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
       env: {
-        PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
+        PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
         ...accountsDatabase,
         WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",

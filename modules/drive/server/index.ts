@@ -11,13 +11,14 @@ import {
 } from "@open-workspace/core/files";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
+import { EVENTS } from "@open-workspace/server-core/events";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import type { FastifyRequest } from "fastify";
-import { documentsOf } from "./documents.ts";
+import { documentsOf, type Announce } from "./documents.ts";
 import { FILES_REPOSITORY } from "./repository.ts";
 
 /*
@@ -40,6 +41,22 @@ const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
 const READABLE_SIZE = 1024 * 1024;
 
 /** The settings of the files (architecture, section 12): the deployment sets the largest upload, an organization may lower it. */
+const fileEvent = (type: string, description: string, properties: Record<string, unknown>) =>
+  ({ type, version: 1, description, resource: "drive.file", data: { type: "object" as const, required: Object.keys(properties), properties } });
+/**
+ * What the files tell the rest of the workspace (W7). An event names the file and what changed, not what is in it:
+ * whoever needs the content reads it with their own permission.
+ */
+const fileEvents = [
+  fileEvent("files.file.created", "A file, folder or project was made: new, copied, uploaded or opened with an editor.",
+    { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
+  fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
+    { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
+  fileEvent("files.file.saved", "A file's content was saved, by an editor, an upload or a program. `revision` is the content's new revision.",
+    { id: { type: "string" }, kind: { type: "string" }, revision: { type: "number" } }),
+  fileEvent("files.file.deleted", "Files in Trash were deleted for good.", { ids: { type: "array", items: { type: "string" } } }),
+];
+
 const settings: ConfigDefinition[] = [{
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
@@ -47,10 +64,18 @@ const settings: ConfigDefinition[] = [{
 }];
 
 export const files: ServerModule = {
-  manifest: { id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY, CONFIGURATION], provides: [DOCUMENTS], configuration: settings },
+  manifest: {
+    id: "files", version: "0.1.0", platform: 1, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS], provides: [DOCUMENTS],
+    configuration: settings, events: fileEvents,
+  },
   async start({ app, config, allow, directory }, services) {
     const repository = services.get(FILES_REPOSITORY);
     const configuration = services.get(CONFIGURATION);
+    const events = services.find(EVENTS);
+    // Called inside the change's transaction, so the event is kept exactly when the change is.
+    const announce: Announce = async (caller, type, data, subject) => {
+      if (events && caller.context) await events.publish(caller.context, type, data, { subject });
+    };
     /**
      * Passes bytes on until there are more than `limit`, and then lets the rest go by unwritten, so that the request
      * still ends and can be answered with the reason. Breaking it off would leave the browser with a closed connection.
@@ -66,17 +91,23 @@ export const files: ServerModule = {
       return Object.assign(stream, { over: () => seen > limit });
     };
     // Other modules work on the files through this port, not through the database or this module.
-    services.provide(DOCUMENTS, documentsOf(repository));
+    services.provide(DOCUMENTS, documentsOf(repository, announce));
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
     const mine = async ({ workspace, user }: Caller, id: string) => (await repository.list(workspace, user)).find((file) => file.id === id);
     /** The person a page's request is from, in the organization it works in. */
-    const me = (request: FastifyRequest): Caller => ({ workspace: request.principal!.workspace!.id, user: request.principal!.user.id });
+    const me = (request: FastifyRequest): Caller => ({
+      workspace: request.principal!.workspace!.id, user: request.principal!.user.id, context: contextFor(request.principal!, "page", request.id),
+    });
 
     /** Changes one entry by the catalog's rules and stores the outcome. */
-    const change = ({ workspace, user }: Caller, id: string, patch: FilePatch) => repository.atomically(async (store) => {
+    const change = (caller: Caller, id: string, patch: FilePatch) => repository.atomically(async (store) => {
+      const { workspace, user } = caller;
       const entry = planUpdate(await store.list(workspace, user), id, patch, Date.now());
       await store.put(workspace, user, entry);
+      // Opening a file says when it was last opened, which changes nothing anyone else would act on.
+      const fields = Object.keys(patch).filter((field) => field !== "openedAt");
+      if (fields.length) await announce(caller, "files.file.changed", { id, kind: entry.kind, fields }, id);
       return entry;
     });
     // What a program is told of an entry: what it needs to find it again, without the text of its first page.
@@ -99,6 +130,7 @@ export const files: ServerModule = {
           const entry = plan(await store.list(workspace, user), id);
           await store.put(workspace, user, entry);
           if (stored) await store.putContent(workspace, id, stored);
+          await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
           return entry;
         });
       } catch (error) {
@@ -134,10 +166,12 @@ export const files: ServerModule = {
           },
         },
       }, async (request, reply) => {
-        const { workspace, user } = me(request);
+        const caller = me(request);
+        const { workspace, user } = caller;
         const file = await repository.atomically(async (store) => {
           const entry = planCreate(await store.list(workspace, user), { ...request.body, id: randomUUID() }, Date.now());
           await store.put(workspace, user, entry);
+          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
           return entry;
         });
         return reply.code(201).send(file);
@@ -170,6 +204,7 @@ export const files: ServerModule = {
           await repository.atomically(async (store) => {
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: file.mediaType });
+            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
           });
           return reply.send(entry);
         } finally {
@@ -200,10 +235,12 @@ export const files: ServerModule = {
       scope.delete<WithId>(routes.file(":id"), {
         preHandler: allow("write"), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
       }, async (request, reply) => {
-        const { workspace, user } = me(request);
+        const caller = me(request);
+        const { workspace, user } = caller;
         const removed = await repository.atomically(async (store) => {
           const ids = planRemoval(await store.list(workspace, user), request.params.id);
           await store.remove(workspace, user, ids);
+          await announce(caller, "files.file.deleted", { ids }, request.params.id);
           return ids;
         });
         await Promise.all(removed.map((id) => rm(blob(id), { force: true })));
@@ -233,12 +270,14 @@ export const files: ServerModule = {
           body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
         },
       }, async (request, reply) => {
-        const { workspace, user } = me(request);
+        const caller = me(request);
+        const { workspace, user } = caller;
         const { id } = request.params;
         const file = await repository.atomically(async (store) => {
           const entry = planSave(await store.list(workspace, user), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
           await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
+          await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
           return entry;
         });
         // An Office file that waited here to be converted has become the snapshot just saved.
@@ -356,11 +395,13 @@ export const files: ServerModule = {
         },
         output: fileEntrySchema,
       }, async ({ name, folder, project }, context) => {
-        const { workspace, user } = callerOf(context);
+        const caller = callerOf(context);
+        const { workspace, user } = caller;
         return described(await repository.atomically(async (store) => {
           const entry = planCreate(await store.list(workspace, user),
             { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null }, Date.now());
           await store.put(workspace, user, entry);
+          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
           return entry;
         }));
       }),

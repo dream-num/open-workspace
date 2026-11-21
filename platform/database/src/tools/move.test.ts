@@ -60,6 +60,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
+    { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
+    { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

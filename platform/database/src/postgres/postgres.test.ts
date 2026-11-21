@@ -4,6 +4,9 @@ import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract } from "@open-workspace/identity-server/testing";
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
+import { outboxContract } from "@open-workspace/server-core/events/testing";
+import { taskRepositoryContract } from "@open-workspace/server-core/tasks/testing";
+import { auditContract, idempotencyContract } from "@open-workspace/server-core/work/testing";
 import { openWorkspaceDatabase } from "../open.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -14,6 +17,9 @@ import { postgresConfig } from "./config.ts";
 import { openPostgres, type PostgresDatabase } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 import { postgresOrganization } from "./organization.ts";
+import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./work.ts";
+import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
+import { postgresAutomation } from "./automation.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -49,7 +55,32 @@ accountsRepositoryContract("postgres", async () => postgresAccounts(await fresh(
 configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
 transactionRules("postgres", async () => {
   const database = await fresh();
-  return { files: postgresFiles(database), accounts: postgresAccounts(database) };
+  return { files: postgresFiles(database), accounts: postgresAccounts(database), outbox: postgresOutbox(database) };
+});
+taskRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresTasks(database);
+});
+outboxContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresOutbox(database);
+});
+automationRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresAutomation(database);
+});
+auditContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresAudit(database);
+});
+idempotencyContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresIdempotency(database);
 });
 
 test("postgres: the steps run once, also when two servers start on one database at the same moment", async () => {

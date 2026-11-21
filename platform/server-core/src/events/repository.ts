@@ -1,0 +1,42 @@
+import type { EventEnvelope } from "@open-workspace/core/event";
+
+/*
+ * The outbox (W7, decision 0021): events are written in the transaction of the change they report, so an event is
+ * there exactly when its change is, and handed to their subscribers afterwards. The repository joins a transaction
+ * it is called in, whichever repository began it.
+ */
+export interface OutboxRepository {
+  add(event: EventEnvelope, at: number): Promise<void>;
+  /** Events not handed on yet, in the order they were published. */
+  undispatched(limit: number): Promise<EventEnvelope[]>;
+  /** Marks events as handed on. */
+  dispatched(ids: string[], at: number): Promise<void>;
+  get(id: string): Promise<EventEnvelope | undefined>;
+  /** Forgets events handed on before a time. */
+  purge(dispatchedBefore: number): Promise<void>;
+  /** An organization's events, newest first. */
+  list(filter: { workspace: string; type?: string; before?: string; limit: number }): Promise<EventEnvelope[]>;
+  atomically<T>(change: (store: OutboxRepository) => Promise<T>): Promise<T>;
+}
+
+/** The outbox in memory, for tests and for the server without a database. */
+export function memoryOutbox(): OutboxRepository {
+  let rows: { event: EventEnvelope; at: number; dispatchedAt?: number }[] = [];
+  const store: OutboxRepository = {
+    async add(event, at) { rows.push({ event: structuredClone(event), at }); },
+    async undispatched(limit) { return rows.filter((row) => row.dispatchedAt === undefined).slice(0, limit).map((row) => structuredClone(row.event)); },
+    async dispatched(ids, at) { for (const row of rows) if (ids.includes(row.event.id)) row.dispatchedAt = at; },
+    async get(id) { const row = rows.find((entry) => entry.event.id === id); return row && structuredClone(row.event); },
+    async purge(before) { rows = rows.filter((row) => row.dispatchedAt === undefined || row.dispatchedAt >= before); },
+    async list({ workspace, type, before, limit }) {
+      const mine = rows.filter((row) => row.event.workspace === workspace && (!type || row.event.type === type));
+      const end = before === undefined ? mine.length : mine.findIndex((row) => row.event.id === before);
+      return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((row) => structuredClone(row.event));
+    },
+    async atomically(change) {
+      const before = structuredClone(rows);
+      try { return await change(store); } catch (error) { rows = before; throw error; }
+    },
+  };
+  return store;
+}

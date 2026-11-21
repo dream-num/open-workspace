@@ -1,21 +1,30 @@
+import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
 import type { OrganizationRepository } from "@open-workspace/organization-server/repository";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { ConfigRepository } from "@open-workspace/server-core/config/repository";
+import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
+import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import { postgresAccounts } from "./postgres/accounts.ts";
+import { postgresAutomation } from "./postgres/automation.ts";
 import { postgresCollaboration } from "./postgres/collaboration.ts";
 import { postgresConfig } from "./postgres/config.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresFiles } from "./postgres/files.ts";
 import { postgresOrganization } from "./postgres/organization.ts";
+import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./postgres/work.ts";
 import { workspaceMigrations } from "./schema/index.ts";
 import { sqliteAccounts } from "./sqlite/accounts.ts";
+import { sqliteAutomation } from "./sqlite/automation.ts";
 import { sqliteCollaboration } from "./sqlite/collaboration.ts";
 import { sqliteConfig } from "./sqlite/config.ts";
 import { openDatabase } from "./sqlite/database.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
 import { sqliteOrganization } from "./sqlite/organization.ts";
+import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./sqlite/work.ts";
 
 /*
  * The database a deployment chose (decision 0004), with the answer to every module's repository interface and the
@@ -31,7 +40,10 @@ export interface WorkspaceDatabase {
   files: FilesRepository;
   accounts: AccountsRepository;
   organization: OrganizationRepository;
+  automation: AutomationRepository;
   config: ConfigRepository;
+  /** The platform's own stores: tasks, the outbox of events, the audit log, idempotency keys (decision 0021). */
+  work: { tasks: TaskRepository; outbox: OutboxRepository; audit: AuditRepository; idempotency: IdempotencyRepository };
   /** Opened when first asked for, so that a server without the modules that use it makes nothing for it. */
   collaboration(): Promise<CollaborationStorage>;
   /** Answers once the database does, and fails when it does not within a few seconds: what readiness asks. */
@@ -57,7 +69,8 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, files: postgresFiles(database), accounts: postgresAccounts(database), organization: postgresOrganization(database), config: postgresConfig(database),
+      kind, files: postgresFiles(database), accounts: postgresAccounts(database), organization: postgresOrganization(database), automation: postgresAutomation(database), config: postgresConfig(database),
+      work: { tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database) },
       collaboration: () => collaboration ??= postgresCollaboration(database),
       async ping() {
         await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
@@ -71,7 +84,8 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, files: sqliteFiles(database), accounts: sqliteAccounts(database), organization: sqliteOrganization(database), config: sqliteConfig(database),
+    kind, files: sqliteFiles(database), accounts: sqliteAccounts(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), config: sqliteConfig(database),
+    work: { tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database) },
     collaboration: () => collaboration ??= sqliteCollaboration(options.directory),
     // The file is opened in this process and answers at once, or throws once it is closed.
     async ping() {

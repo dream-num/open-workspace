@@ -3,9 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Automation on the server",
+  "description": "Flows across modules on the server: starters from events, steps from capabilities, runs as tasks",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

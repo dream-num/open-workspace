@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06, GLB-008, GLB-010, GLB-018 |
 | Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
 | Depends on | `platform/core`, `platform/database` |
-| Today | `platform/server-core/src/`: the process's settings (`config.ts`) and the configuration service with its loader, definitions, store contract and sealed secrets (`config/`), the identity seam, the module contract with manifests and tokens, the checks of every manifest (`manifest.ts`), the host that checks and starts modules, the capability registry and its pipeline, ports between modules. |
+| Today | `platform/server-core/src/`: the process's settings (`config.ts`) and the configuration service with its loader, definitions, store contract and sealed secrets (`config/`), the identity seam, the module contract with manifests and tokens, the checks of every manifest (`manifest.ts`), the host that checks and starts modules, the capability registry and its pipeline with idempotency keys and the audit record, ports between modules; tasks and their queues (`tasks/`), events with the outbox and delivery (`events/`), the audit log (`audit.ts`) and the worker (`worker.ts`), with their stores' contracts ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). |
 
 ## Owns
 
@@ -28,9 +28,10 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W2 | Registry and pipeline; the tools become capabilities (AT-27, AT-37). The page's routes follow in W5 | done |
-| W3 | Manifests, tokens, scopes, start-up checks; a host that starts without Office and Drive (AT-25, AT-31, AT-32) | done. Audit joins with W7, per-organization enablement with W6 |
+| W3 | Manifests, tokens, scopes, start-up checks; a host that starts without Office and Drive (AT-25, AT-31, AT-32) | done. Per-organization enablement with W6 |
 | W6 | Configuration definitions, loader, store, secrets (AT-39 to AT-46, AT-48, AT-49); with `modules/admin` | done in `src/config/` ([decision 0012](../../docs/decisions/0012-settings-and-secrets.md)). AT-48 waits for a module that changes a setting's meaning |
-| W7 | Outbox, envelope, delivery, loop control (AT-21, AT-33, AT-34); with `modules/automation` | planned |
+| W7 | Outbox, envelope, delivery, loop control (AT-21, AT-33, AT-34); with `modules/automation` | done ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)) |
+| W14 | Tasks and queues: states, leases, limits, shares, quotas, retries, `Retry-After`, circuit breakers, cancelling; the worker beside the API or apart | done ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)) |
 | G2 | The localization context resolved from the session and carried in the `ExecutionContext` of requests and tasks; the `WORKSPACE_I18N_…` and `WORKSPACE_TIME_DEFAULT_ZONE` definitions (GAT-05) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

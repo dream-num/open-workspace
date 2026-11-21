@@ -27,13 +27,12 @@ type Step = { id: string; call: string; input: Record<string, Expression | unkno
 
 In the workspace database, in both of its forms, every row with its workspace.
 
-- `flow_runs` (id, flow, version, runner, state, started, ended)
-- `flow_steps` (run, step, state, input ref, output ref, error, attempt)
-- The definition itself is the content of a file of type `automation.flow`
+- Built with W7 (migration 9): `automation_flows` (id, workspace, name, owner, starter, steps, enabled, created) and `automation_runs` (id, flow, workspace, event, chain, task, why it was suppressed, at). A run's state is its task's.
+- To come with F1: the definition as the content of a file of type `automation.flow`, versions of it, and `flow_steps` (run, step, state, input ref, output ref, error, attempt)
 
 ## How it works
 
-- A run executes as the person who turned the flow on; each step is a capability call through the pipeline with the run and the step as its idempotency key.
+- A run executes as the person who turned the flow on; each step is a capability call through the pipeline with the flow, the event and the step as its idempotency key. Built for one step (`server/engine.ts`): `{{event.…}}` in a step's input is filled from the event, the only expression there is until F1.
 - An expression is JavaScript's expression syntax limited to reading earlier outputs, comparing and arithmetic, evaluated by the engine's own evaluator.
 
 ## Interface

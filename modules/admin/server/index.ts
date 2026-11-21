@@ -5,7 +5,11 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { workCapabilities } from "./work.ts";
 
 /*
  * Admin (ADM-01 to ADM-06): the settings of every module, as the configuration service resolves them, for the
@@ -137,8 +141,9 @@ export function adminCapabilities(configuration: ConfigurationService): Capabili
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, requires: [CONFIGURATION] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS] },
   start(_context, services) {
-    return { capabilities: adminCapabilities(services.get(CONFIGURATION)) };
+    const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
+    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION)), ...work] };
   },
 };

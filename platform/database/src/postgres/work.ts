@@ -1,0 +1,158 @@
+import type { EventEnvelope } from "@open-workspace/core/event";
+import type { TaskState } from "@open-workspace/core/task";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
+import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import {
+  auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+} from "../schema/work.ts";
+import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+
+/* The platform's own stores in PostgreSQL (schema/work.ts), with SQLite's rules. Each joins a transaction it is called in. */
+
+const WAITING = "'queued', 'waiting', 'retrying'";
+const placeholders = (count: number, from = 1) => Array.from({ length: count }, (_, index) => `$${index + from}`).join(", ");
+
+export function postgresTasks(database: PostgresDatabase): TaskRepository {
+  const rows = async (on: Queryable, text: string, values: unknown[]) => (await on.query<TaskRow>(text, values)).rows.map(taskRow);
+  const one = async (on: Queryable, id: string) => (await rows(on, "SELECT * FROM tasks WHERE id = $1", [id]))[0];
+  const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
+  return repositoryOf<TaskRepository>(database, {
+    async add(on, task) {
+      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(24)}) ON CONFLICT DO NOTHING`, taskValues(task));
+      return task.idempotencyKey === undefined ? (await one(on, task.id))!
+        : (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [task.workspace, task.kind, task.idempotencyKey]))[0];
+    },
+    get: (on, id) => one(on, id),
+    async list(on, { workspace, actor, queue, states, before, limit }) {
+      const where: string[] = [];
+      const values: unknown[] = [];
+      const add = (clause: (at: string) => string, value: unknown) => { values.push(value); where.push(clause(`$${values.length}`)); };
+      if (workspace) add((at) => `workspace_id = ${at}`, workspace);
+      if (actor) add((at) => `(actor::jsonb ->> 'id') = ${at}`, actor);
+      if (queue) add((at) => `queue = ${at}`, queue);
+      if (states?.length) add((at) => `state = ANY(${at})`, states);
+      if (before !== undefined) add((at) => `created_at < ${at}`, before);
+      values.push(limit);
+      return rows(on, `SELECT * FROM tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
+    },
+    waiting: (on, queue, workspace) => workspace === undefined
+      ? count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue])
+      : count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING}) AND workspace_id = $2`, [queue, workspace]),
+    ahead(on, task) {
+      const priority = task.priority === "interactive" ? 0 : 1;
+      return count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'queued' AND run_after <= $2
+        AND (priority < $3 OR (priority = $3 AND (created_at < $4 OR (created_at = $4 AND id < $5))))`, [task.queue, task.runAfter, priority, task.createdAt, task.id]);
+    },
+    due: (on, queue, now, limit) => rows(on, `SELECT * FROM tasks WHERE queue = $1 AND ((state IN (${WAITING}) AND run_after <= $2) OR (state = 'running' AND lease_until < $2))
+      ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit]),
+    async running(on, queue, now) {
+      const found = await on.query<{ workspace_id: string; n: number }>(
+        "SELECT workspace_id, COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until >= $2 GROUP BY workspace_id", [queue, now]);
+      return Object.fromEntries(found.rows.map((row) => [row.workspace_id, row.n]));
+    },
+    async take(on, id, owner, now, leaseUntil) {
+      await on.query("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = $1, lease_until = $2, started_at = COALESCE(started_at, $3), waiting_for = NULL WHERE id = $4",
+        [owner, leaseUntil, now, id]);
+    },
+    async renew(on, id, owner, leaseUntil) {
+      const held = ((await on.query("UPDATE tasks SET lease_until = $1 WHERE id = $2 AND state = 'running' AND lease_owner = $3", [leaseUntil, id, owner])).rowCount ?? 0) > 0;
+      const row = (await on.query<{ cancel_requested: number }>("SELECT cancel_requested FROM tasks WHERE id = $1", [id])).rows[0];
+      return { held, cancelRequested: Boolean(row?.cancel_requested) };
+    },
+    async finish(on, id, owner, end) {
+      const changed = await on.query(`UPDATE tasks SET state = $1, output = $2, error = $3, ended_at = $4, lease_owner = NULL, lease_until = NULL, waiting_for = NULL
+        WHERE id = $5 AND state = 'running' AND lease_owner = $6`, [end.state, json(end.output), json(end.error), end.at, id, owner]);
+      return (changed.rowCount ?? 0) > 0;
+    },
+    async reschedule(on, id, owner, next) {
+      const changed = await on.query(`UPDATE tasks SET state = $1, run_after = $2, error = $3, waiting_for = $4, lease_owner = NULL, lease_until = NULL
+        WHERE id = $5 AND state = 'running' AND lease_owner = $6`, [next.state, next.runAfter, json(next.error), next.waitingFor ?? null, id, owner]);
+      return (changed.rowCount ?? 0) > 0;
+    },
+    async cancel(on, id, at) {
+      const ended = await on.query(`UPDATE tasks SET state = 'cancelled', ended_at = $1, waiting_for = NULL WHERE id = $2 AND state IN (${WAITING})`, [at, id]);
+      if (!ended.rowCount) await on.query("UPDATE tasks SET cancel_requested = 1 WHERE id = $1 AND state = 'running'", [id]);
+      return one(on, id);
+    },
+    async retry(on, id, at) {
+      await on.query("UPDATE tasks SET state = 'queued', attempts = 0, run_after = $1, error = NULL, ended_at = NULL, cancel_requested = 0 WHERE id = $2 AND state IN ('failed', 'cancelled')", [at, id]);
+      return one(on, id);
+    },
+    async purge(on, before) { await on.query("DELETE FROM tasks WHERE ended_at IS NOT NULL AND ended_at < $1", [before]); },
+    async counts(on) {
+      return (await on.query<{ queue: string; state: TaskState; count: number }>("SELECT queue, state, COUNT(*)::integer AS count FROM tasks GROUP BY queue, state ORDER BY queue, state")).rows;
+    },
+  }, { joins: true });
+}
+
+export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
+  const envelopes = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ envelope: string }>(text, values)).rows.map(envelopeOf);
+  return repositoryOf<OutboxRepository>(database, {
+    async add(on, event: EventEnvelope, at) {
+      await on.query("INSERT INTO outbox (id, workspace_id, type, envelope, created_at) VALUES ($1, $2, $3, $4, $5)", [event.id, event.workspace, event.type, JSON.stringify(event), at]);
+    },
+    undispatched: (on, limit) => envelopes(on, "SELECT envelope FROM outbox WHERE dispatched_at IS NULL ORDER BY seq LIMIT $1", [limit]),
+    async dispatched(on, ids, at) {
+      if (ids.length) await on.query("UPDATE outbox SET dispatched_at = $1 WHERE id = ANY($2)", [at, ids]);
+    },
+    get: async (on, id) => (await envelopes(on, "SELECT envelope FROM outbox WHERE id = $1", [id]))[0],
+    async purge(on, before) { await on.query("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", [before]); },
+    list(on, { workspace, type, before, limit }) {
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      if (type) { values.push(type); where.push(`type = $${values.length}`); }
+      if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM outbox WHERE id = $${values.length}), 0)`); }
+      values.push(limit);
+      return envelopes(on, `SELECT envelope FROM outbox WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values);
+    },
+  }, { joins: true });
+}
+
+export function postgresAudit(database: PostgresDatabase): AuditRepository {
+  return repositoryOf<AuditRepository>(database, {
+    async add(on, record) {
+      await on.query(`INSERT INTO audit_log (id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id)
+        VALUES (${placeholders(11)})`, auditValues(record));
+    },
+    async list(on, { workspace, actor, capability, outcome, before, limit }) {
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      const add = (column: string, value: unknown) => { values.push(value); where.push(`${column} = $${values.length}`); };
+      if (actor) add("actor_id", actor);
+      if (capability) add("capability", capability);
+      if (outcome) add("outcome", outcome);
+      if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM audit_log WHERE id = $${values.length}), 0)`); }
+      values.push(limit);
+      return (await on.query<AuditRow>(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values)).rows.map(auditRow);
+    },
+  }, { joins: true });
+}
+
+export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepository {
+  return repositoryOf<IdempotencyRepository>(database, {
+    async claim(on, entry) {
+      // A key is taken by one statement, so two processes asking at once cannot both have it.
+      const put = await on.query(`INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, 'pending', NULL, $6, $7) ON CONFLICT DO NOTHING`,
+      [entry.workspace, entry.actor, entry.key, entry.capability, entry.fingerprint, entry.createdAt, entry.expiresAt]);
+      if (put.rowCount) return undefined;
+      const renewed = await on.query(`UPDATE idempotency_keys SET capability = $1, fingerprint = $2, state = 'pending', output = NULL, created_at = $3, expires_at = $4
+        WHERE workspace_id = $5 AND actor_id = $6 AND key = $7 AND expires_at <= $3`,
+      [entry.capability, entry.fingerprint, entry.createdAt, entry.expiresAt, entry.workspace, entry.actor, entry.key]);
+      if (renewed.rowCount) return undefined;
+      const there = (await on.query<IdempotencyRow>("SELECT * FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3", [entry.workspace, entry.actor, entry.key])).rows[0];
+      return there && idempotencyRow(there);
+    },
+    async complete(on, workspace, actor, key, output) {
+      await on.query("UPDATE idempotency_keys SET state = 'done', output = $1 WHERE workspace_id = $2 AND actor_id = $3 AND key = $4", [json(output) ?? "null", workspace, actor, key]);
+    },
+    async release(on, workspace, actor, key) {
+      await on.query("DELETE FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3", [workspace, actor, key]);
+    },
+    async sweep(on, now) {
+      await on.query("DELETE FROM idempotency_keys WHERE expires_at <= $1", [now]);
+    },
+  }, { joins: true });
+}

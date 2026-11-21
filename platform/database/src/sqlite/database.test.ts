@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { openWorkspaceDatabase } from "../open.ts";
 import { workspaceMigrations } from "../schema/index.ts";
+import { sqliteOutbox } from "./work.ts";
 import { transactionRules } from "../testing/transactions.ts";
 import { sqliteAccounts } from "./accounts.ts";
 import { openDatabase } from "./database.ts";
@@ -24,7 +25,7 @@ async function repositories(context: TestContext) {
     database.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  return { files: sqliteFiles(database), accounts: sqliteAccounts(database) };
+  return { files: sqliteFiles(database), accounts: sqliteAccounts(database), outbox: sqliteOutbox(database) };
 }
 
 transactionRules("sqlite", repositories);

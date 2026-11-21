@@ -6,6 +6,9 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import type { AuditRepository } from "./audit.ts";
+import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
+import { token } from "./module.ts";
 
 /*
  * The capability registry and the pipeline every call goes through, whichever way it came in (architecture.md,
@@ -19,10 +22,12 @@ import type { ResourceRef } from "@open-workspace/core/resource";
  *   4. availability: missing, switched off, not set up or out of reach, each with its reason;
  *   5. the input, against the capability's schema;
  *   6. the resources the input points at, handed to authorization (today the scopes; per resource with W5);
- *   7. the implementation;
- *   8. in testing, the output against its schema, so that no schema says one thing while the code does another.
+ *   7. for a command that names an idempotency key, the answer kept under it, when there is one;
+ *   8. the implementation;
+ *   9. in testing, the output against its schema, so that no schema says one thing while the code does another;
+ *  10. the audit record of a command, or of any call refused (audit.ts).
  *
- * Audit records and events for what a command changed come with W7.
+ * The events a command's change causes are published by the module, in the change's transaction (events/bus.ts).
  */
 
 /** A capability as a module contributes it: its definition and its implementation. */
@@ -59,6 +64,9 @@ export interface CapabilityRegistry {
   execute(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
 }
 
+/** The catalog and its pipeline, for a module that runs other modules' capabilities, as automation does. */
+export const CAPABILITIES = token<CapabilityRegistry>("workspace.capabilities", "the catalog of capabilities and its pipeline");
+
 export interface RegistryOptions {
   /** Checks every output against its schema. On in the tests; a mismatch is then an error. */
   checkOutputs?: boolean;
@@ -69,7 +77,15 @@ export interface RegistryOptions {
   onExecuted?(record: ExecutionRecord): void;
   /** Decides whether the context may act on the resources a call points at. Today nothing beyond scopes does. */
   authorize?(context: ExecutionContext, definition: CapabilityDefinition, resources: ResourceRef[]): void | Promise<void>;
+  /** Where commands, and calls refused, are recorded. */
+  audit?: AuditRepository;
+  /** Where the answers to calls with an idempotency key are kept. */
+  idempotency?: IdempotencyRepository;
+  now?(): number;
 }
+
+/** How long an idempotency key keeps its answer. */
+export const IDEMPOTENCY_TTL = 24 * 60 * 60 * 1000;
 
 /** One call, as the audit log will keep it. */
 export interface ExecutionRecord {
@@ -124,6 +140,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     return found;
   }
 
+  const now = options.now ?? Date.now;
+
   async function availabilityOf(capability: Capability): Promise<Availability> {
     try {
       return (await capability.availability?.()) ?? { state: "ready" };
@@ -161,15 +179,22 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     },
 
     async execute(id, input, context) {
-      const record = (outcome: ExecutionRecord["outcome"]) => options.onExecuted?.({
-        requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome,
-      });
+      const record = async (outcome: ExecutionRecord["outcome"]) => {
+        options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
+        // A query that answered is not recorded: the log says what was done, and what was refused.
+        if (!options.audit || (outcome === "done" && entries.get(id)?.capability.definition.kind !== "command")) return;
+        await options.audit.add({
+          id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
+          requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+        // The call has happened either way; a record that could not be written does not undo it.
+        }).catch(() => undefined);
+      };
       try {
         const output = await run(id, input, context);
-        record("done");
+        await record("done");
         return output;
       } catch (error) {
-        record(error instanceof WorkspaceError ? error.code : "internal");
+        await record(error instanceof WorkspaceError ? error.code : "internal");
         throw error;
       }
     },
@@ -190,15 +215,27 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
+    const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" ? options.idempotency : undefined;
+    if (keyed) {
+      const at = now();
+      const fingerprint = fingerprintOf(id, given);
+      const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: context.idempotencyKey!, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
+      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
+      if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+      if (kept) return kept.output;
+    }
     let output: unknown;
     try {
       output = await capability.run(given as Record<string, unknown>, context);
     } catch (error) {
+      await keyed?.release(context.workspace, context.actor.id, context.idempotencyKey!);
       if (error instanceof WorkspaceError) throw error;
       // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
     }
+    // A picture is drawn again when asked; its bytes are not kept.
+    if (keyed && !(output instanceof Picture)) await keyed.complete(context.workspace, context.actor.id, context.idempotencyKey!, output === undefined ? null : JSON.parse(JSON.stringify(output)));
     // What a caller receives is the output as JSON, so that is what is checked: a field left undefined is absent.
     if (options.checkOutputs && !(output instanceof Picture) && !validOutput(output === undefined ? output : JSON.parse(JSON.stringify(output)))) {
       throw new WorkspaceError("internal", `${id} answered with something its output schema does not allow: ${described(validOutput.errors)}`);

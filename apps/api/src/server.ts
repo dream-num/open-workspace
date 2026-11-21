@@ -6,6 +6,7 @@ import fastify from "fastify";
 import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
+import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
@@ -13,7 +14,12 @@ import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/rep
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
-import { createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
+import { createEvents, EVENTS } from "@open-workspace/server-core/events";
+import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
+import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
+import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
 import { platformSettings } from "@open-workspace/server-core/config/platform";
@@ -24,7 +30,7 @@ import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 
@@ -44,6 +50,8 @@ import { installed } from "./modules.ts";
  * modules.ts). Accounts are loaded by WORKSPACE_AUTH, not by this list.
  */
 export { installed };
+
+const DAY = 24 * 60 * 60 * 1000;
 
 /** The ids a request may bring in `x-request-id`: short, and nothing a log or a header could be confused by. */
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -98,10 +106,35 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await database.close();
     throw new SettingError(error instanceof DeploymentError || error instanceof Error ? error.message : String(error));
   }
+  // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
+  // still belong to its organization: their membership is looked up again before each attempt.
+  const tasks = createTasks({
+    repository: database.work.tasks,
+    async contextOf(task): Promise<ExecutionContext | undefined> {
+      const context: ExecutionContext = {
+        workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
+        correlationId: task.correlationId, causationId: task.requestId,
+      };
+      const memberships = started?.find(MEMBERSHIPS);
+      if (task.actor.kind === "system" || !memberships) return context;
+      const there = (await memberships.of(task.actor.id)).find((workspace) => workspace.id === task.workspace);
+      return there && { ...context, role: there.role };
+    },
+  });
+  const events = createEvents({ outbox: database.work.outbox, tasks });
+  // The kinds of event every loaded module declares, before any of them publishes one.
+  for (const module of [...loaded, ...(config.auth === "local" ? [] : [accounts])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  // The catalog of capabilities. In the tests every output is checked against its schema as well.
+  const registry = createRegistry({ checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency });
   const bindings = new Bindings()
+    .bind(TASKS, tasks)
+    .bind(EVENTS, events)
+    .bind(AUDIT_LOG, database.work.audit)
+    .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
+    .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
@@ -133,8 +166,6 @@ export async function compose(config: Config, available: ServerModule[] = instal
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
   let identity: Identity | undefined;
   const context = createContext(config, app, () => identity!);
-  // The catalog of capabilities. In the tests every output is checked against its schema as well.
-  const registry = createRegistry({ checkOutputs: config.testing });
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
     await database.close();
@@ -188,7 +219,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     })),
   }];
   try {
-    registry.register(own);
+    registry.register([...own, ...taskCapabilities(tasks)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -255,6 +286,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
   serveTools(context, registry);
+  // The worker, beside the API unless the deployment runs it apart.
+  const worker: Worker | undefined = config.worker === "off" ? undefined
+    : startWorker({
+      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, onError: (error) => app.log.error(error),
+      async purge(now) {
+        await database.work.tasks.purge(now - 7 * DAY);
+        await database.work.outbox.purge(now - 30 * DAY);
+      },
+    });
 
   return {
     app,
@@ -263,6 +303,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;
       await app.close();
+      // What the worker started ends before the modules it runs for close.
+      await worker?.stop();
       await host.close();
       await database.close();
     },

@@ -17,9 +17,15 @@ export const DEFAULT_WORKSPACE = "default";
 export interface Actor {
   id: string;
   name: string;
-  /** A person signs in; an agent is a program acting with an account of its own. */
-  kind: "person" | "agent";
+  /**
+   * A person signs in; an agent is a program acting with an account of its own; `system` is the workspace doing
+   * its own work, such as delivering an event, for nobody in particular.
+   */
+  kind: "person" | "agent" | "system";
 }
+
+/** The workspace itself, as the actor of work nobody asked for in person. */
+export const SYSTEM_ACTOR: Actor = { id: "system", name: "Open Workspace", kind: "system" };
 
 export interface ExecutionContext {
   /** The organization the work is done in. */
@@ -33,6 +39,18 @@ export interface ExecutionContext {
   channel: Channel | "page";
   /** Ties together what one request caused: its log lines, its audit record, the events it sent. */
   requestId: string;
+  /**
+   * The chain of work this belongs to: the run of an automation and everything it caused, or else the first
+   * request. Absent: the chain starts here, with `requestId`. Events carry it, and a starter ignores its own (EVT-06).
+   */
+  correlationId?: string;
+  /** The event or request that caused this directly. */
+  causationId?: string;
+  /**
+   * The caller's key for this command (`Idempotency-Key` over HTTP; an automation's rule and event). The same key
+   * with the same input answers what the first call answered, without doing it again.
+   */
+  idempotencyKey?: string;
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
   /**

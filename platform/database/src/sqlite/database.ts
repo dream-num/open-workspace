@@ -72,8 +72,12 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
 /**
  * Makes a module's repository from its statements. A call takes a turn of its own. `atomically` takes one turn
  * for a whole transaction and hands `change` the repository that works inside it.
+ *
+ * `joins`: the platform's own stores (tasks, the outbox, the audit log) take part in whatever transaction of this
+ * database they are called in, whichever repository began it, so a module's change and the event it publishes are
+ * kept together. Outside every transaction they work as any repository does.
  */
-export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>): R {
+export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>, options: { joins?: boolean } = {}): R {
   const methods = (run: (work: () => unknown) => Promise<unknown>) => Object.fromEntries(
     Object.entries(statements as Record<string, (...input: unknown[]) => unknown>)
       .map(([name, statement]) => [name, (...input: unknown[]) => run(() => statement(...input))]));
@@ -84,5 +88,12 @@ export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, stat
     return work();
   };
   const inside: R = { ...methods(during), atomically: (change: (store: R) => unknown) => change(inside) } as unknown as R;
+  if (options.joins) {
+    const joined = () => transacting.getStore() === database;
+    return {
+      ...methods((work) => joined() ? Promise.resolve().then(work) : inTurn(database, work)),
+      atomically: (change: (store: R) => Promise<unknown>) => joined() ? change(inside) : transaction(database, () => change(inside)),
+    } as unknown as R;
+  }
   return { ...methods((work) => inTurn(database, work)), atomically: (change: (store: R) => Promise<unknown>) => transaction(database, () => change(inside)) } as unknown as R;
 }

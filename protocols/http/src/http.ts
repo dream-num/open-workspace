@@ -22,6 +22,9 @@ export const statusOf: Record<ErrorCode, number> = {
 
 const refusal = (code: ErrorCode, message: string): ErrorBody => ({ code, message });
 
+/** What an Idempotency-Key may be. */
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
+
 export function serveCapabilities({ app, identify }: ServerContext, registry: CapabilityRegistry) {
   app.get(routes.capabilities, {
     schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
@@ -46,7 +49,11 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
       const principal = await identify(request.raw);
       if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
       try {
-        const output = await registry.execute(definition.id, request.body ?? {}, contextFor(principal, "http", request.id));
+        // A program that may send a command twice names it with a key; the second answer is the first's (decision 0021).
+        const key = request.headers["idempotency-key"];
+        const keyed = typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? { idempotencyKey: key } : {};
+        if (key !== undefined && !keyed.idempotencyKey) return reply.code(400).send(refusal("invalid_input", "An Idempotency-Key is 1 to 200 letters, digits and the marks - _ . : /."));
+        const output = await registry.execute(definition.id, request.body ?? {}, { ...contextFor(principal, "http", request.id), ...keyed });
         if (output instanceof Picture) return reply.type(output.mimeType).send(Buffer.from(output.bytes));
         return reply.type("application/json").send(JSON.stringify(output ?? null));
       } catch (error) {

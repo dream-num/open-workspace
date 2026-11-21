@@ -926,6 +926,9 @@ importers:
 
   platform/database:
     dependencies:
+      '@open-workspace/automation-server':
+        specifier: workspace:*
+        version: link:../../modules/automation/server
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../core

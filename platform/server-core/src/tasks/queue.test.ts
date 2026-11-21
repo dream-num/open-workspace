@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { TaskView } from "@open-workspace/core/task";
+import { memoryTasks } from "./memory.ts";
+import { backoff, createTasks, RetryLater, type QueueDefinition, type TaskKind } from "./queue.ts";
+
+/* The queues' rules (W14): order, shares, limits, retries, waiting for a service, cancelling, restarts. */
+
+const ada: ExecutionContext = { workspace: "acme", role: "member", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r1" };
+const grace: ExecutionContext = { ...ada, workspace: "globex", actor: { id: "grace", name: "Grace", kind: "person" }, requestId: "r2" };
+const queue = (change: Partial<QueueDefinition> = {}): QueueDefinition => ({
+  name: "work", concurrency: 2, timeoutMs: 1000, maxWaiting: 100, maxWaitingPerOrganization: 100, organizationShare: 10, ...change,
+});
+
+function setup(change: Partial<QueueDefinition> = {}, contextOf?: (task: { actor: { id: string } }) => Promise<ExecutionContext | undefined>) {
+  let clock = 1_000;
+  const repository = memoryTasks();
+  const ended: TaskView[] = [];
+  const tasks = createTasks({ repository, now: () => clock, leaseMs: 300, onEnded: (task) => ended.push(task), ...(contextOf ? { contextOf } : {}) });
+  tasks.defineQueue(queue(change));
+  return { tasks, repository, ended, advance: (ms: number) => { clock += ms; }, at: () => clock };
+}
+const kind = (run: TaskKind["run"], change: Partial<TaskKind> = {}): TaskKind => ({ kind: "test.thing.do", queue: "work", description: "Does a thing.", run, ...change });
+
+test("a task runs as the one who asked, in its turn, and answers with its output", async () => {
+  const { tasks } = setup();
+  const seen: ExecutionContext[] = [];
+  tasks.define(kind(async (input: { n: number }, { context }) => { seen.push(context); return { doubled: input.n * 2 }; }));
+  const first = await tasks.enqueue("test.thing.do", { n: 2 }, ada);
+  const second = await tasks.enqueue("test.thing.do", { n: 3 }, ada, { priority: "interactive" });
+  assert.deepEqual([first.state, first.position, second.position], ["queued", 0, 0]);
+  assert.equal((await tasks.get(first.id))?.position, 1, "interactive work goes before batch work");
+  await tasks.tick();
+  await tasks.idle();
+  const done = (await tasks.get(first.id))!;
+  assert.deepEqual([done.state, done.output, done.attempts], ["done", { doubled: 4 }, 1]);
+  assert.deepEqual([seen[0].actor.id, seen[0].workspace, seen[0].taskId], ["ada", "acme", second.id]);
+});
+
+test("one organization's tasks wait while another's run, past its share", async () => {
+  const { tasks } = setup({ concurrency: 3, organizationShare: 1 });
+  const running: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  tasks.define(kind(async (_input, { context }) => { running.push(context.workspace); await gate; }));
+  for (let index = 0; index < 3; index++) await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.enqueue("test.thing.do", {}, grace);
+  await tasks.tick();
+  assert.deepEqual(running.sort(), ["acme", "globex"]);
+  release();
+  await tasks.idle();
+});
+
+test("a full queue, or an organization's full share of it, refuses new work clearly", async () => {
+  const { tasks } = setup({ maxWaiting: 2, maxWaitingPerOrganization: 1 });
+  tasks.define(kind(async () => undefined));
+  await tasks.enqueue("test.thing.do", {}, ada);
+  await assert.rejects(tasks.enqueue("test.thing.do", {}, ada), (error: WorkspaceError) => error.code === "rate_limited" && /as many work tasks waiting/.test(error.message));
+  await tasks.enqueue("test.thing.do", {}, grace);
+  await assert.rejects(tasks.enqueue("test.thing.do", {}, { ...grace, workspace: "initech" }), /The work queue is full/);
+  // The same key answers the task asked for first, full or not.
+  const keyed = await tasks.list({ limit: 10 });
+  assert.equal(keyed.length, 2);
+});
+
+test("asking twice with one key gives one task", async () => {
+  const { tasks } = setup();
+  let runs = 0;
+  tasks.define(kind(async () => { runs++; }));
+  const first = await tasks.enqueue("test.thing.do", {}, ada, { idempotencyKey: "rule-1:event-1" });
+  const again = await tasks.enqueue("test.thing.do", {}, ada, { idempotencyKey: "rule-1:event-1" });
+  assert.equal(again.id, first.id);
+  await tasks.tick();
+  await tasks.idle();
+  await tasks.enqueue("test.thing.do", {}, ada, { idempotencyKey: "rule-1:event-1" });
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal(runs, 1);
+});
+
+test("a failed attempt is tried again after a growing pause; a refusal no attempt can change fails at once", async () => {
+  const { tasks, advance } = setup();
+  let calls = 0;
+  tasks.define(kind(async () => { calls++; if (calls < 3) throw new Error("flaky"); return "ok"; }, { maxAttempts: 3 }));
+  tasks.define(kind(async () => { throw new WorkspaceError("not_found", "The file is gone."); }, { kind: "test.thing.fail" }));
+  const flaky = await tasks.enqueue("test.thing.do", {}, ada);
+  const doomed = await tasks.enqueue("test.thing.fail", {}, ada);
+  await tasks.tick();
+  await tasks.idle();
+  const retrying = (await tasks.get(flaky.id))!;
+  assert.deepEqual([retrying.state, retrying.error?.message], ["retrying", "flaky"]);
+  assert.ok(retrying.runAfter! > 1000 && retrying.runAfter! <= 2000);
+  assert.deepEqual([(await tasks.get(doomed.id))!.state, (await tasks.get(doomed.id))!.error], ["failed", { code: "not_found", message: "The file is gone." }]);
+  advance(1_000); await tasks.tick(); await tasks.idle();
+  advance(2_000); await tasks.tick(); await tasks.idle();
+  assert.deepEqual([(await tasks.get(flaky.id))!.state, calls], ["done", 3]);
+  assert.ok(backoff(1, () => 1) === 1000 && backoff(4, () => 1) === 8000 && backoff(20, () => 1) === 300_000 && backoff(2, () => 0) === 1000);
+});
+
+test("a service that asks to be left alone is left alone, and one out of reach rests the queue", async () => {
+  const { tasks, advance } = setup({ concurrency: 1, breaker: { failures: 2, cooldownMs: 10_000 } });
+  let answer: "busy" | "down" | "up" = "busy";
+  tasks.define(kind(async () => {
+    if (answer === "busy") throw new RetryLater("The service asked to come back in 30 seconds.", 30_000);
+    if (answer === "down") throw new RetryLater("The service does not answer.", 1_000, { unavailable: true });
+    return "ok";
+  }, { maxAttempts: 10 }));
+  const task = await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick(); await tasks.idle();
+  let now = (await tasks.get(task.id))!;
+  assert.deepEqual([now.state, now.waitingFor, now.runAfter], ["waiting", "The service asked to come back in 30 seconds.", 31_000]);
+  answer = "down";
+  advance(30_000); await tasks.tick(); await tasks.idle();
+  advance(1_000); await tasks.tick(); await tasks.idle();
+  assert.ok((await tasks.stats())[0].restingUntil, "two failures in a row rest the queue");
+  answer = "up";
+  advance(1_000); await tasks.tick(); await tasks.idle();
+  assert.equal((await tasks.get(task.id))!.state, "waiting", "a resting queue takes nothing");
+  advance(10_000); await tasks.tick(); await tasks.idle();
+  now = (await tasks.get(task.id))!;
+  assert.deepEqual([now.state, now.output], ["done", "ok"]);
+});
+
+test("an attempt that takes too long is stopped and tried again", async () => {
+  const { tasks } = setup({ timeoutMs: 30 });
+  tasks.define(kind(async (_input, { signal }) => new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined)))));
+  const task = await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick(); await tasks.idle();
+  const after = (await tasks.get(task.id))!;
+  assert.equal(after.state, "waiting");
+  assert.match(after.error!.message, /took longer than 0.03 seconds/);
+});
+
+test("a waiting task is cancelled at once, a running one when it stops, and a failed one can be tried again", async () => {
+  const { tasks, ended } = setup();
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  tasks.define(kind(async (_input, { signal }) => { started(); await new Promise((resolve) => signal.addEventListener("abort", resolve)); throw new Error("stopped"); }));
+  const busy = await tasks.enqueue("test.thing.do", {}, ada);
+  await tasks.tick();
+  await running;
+  const waiting = await tasks.enqueue("test.thing.do", {}, ada, { runAfter: 99_999 });
+  assert.equal((await tasks.cancel(waiting.id))?.state, "cancelled");
+  assert.equal((await tasks.cancel(busy.id))?.cancelRequested, true);
+  await tasks.idle();
+  assert.equal((await tasks.get(busy.id))?.state, "cancelled");
+  assert.deepEqual(ended.map((task) => task.state), ["cancelled", "cancelled"]);
+  assert.equal((await tasks.retry(busy.id))?.state, "queued");
+});
+
+test("a task whose actor left the organization does not run, and one a stopped process held is taken again", async () => {
+  const left = setup({}, async (task) => task.actor.id === "ada" ? undefined : grace);
+  left.tasks.define(kind(async () => "ran"));
+  const task = await left.tasks.enqueue("test.thing.do", {}, ada);
+  await left.tasks.tick(); await left.tasks.idle();
+  assert.deepEqual((await left.tasks.get(task.id))!.error, { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." });
+
+  // A process took a task and stopped: its lease runs out and another takes it.
+  const { tasks, repository, advance } = setup();
+  tasks.define(kind(async () => "ran"));
+  const held = await tasks.enqueue("test.thing.do", {}, ada);
+  await repository.take(held.id, "a process that stopped", 1_000, 1_300);
+  await tasks.tick(); await tasks.idle();
+  assert.equal((await tasks.get(held.id))!.state, "running");
+  advance(500);
+  await tasks.tick(); await tasks.idle();
+  assert.deepEqual([(await tasks.get(held.id))!.state, (await tasks.get(held.id))!.attempts], ["done", 2]);
+});
+
+test("a task asked for inside a transaction does not run inside it", async () => {
+  const { tasks } = setup();
+  const transaction = new AsyncLocalStorage<string>();
+  let seen: string | undefined = "not run";
+  tasks.define(kind(async () => { seen = transaction.getStore(); }));
+  tasks.start(60_000);
+  // The first pass, which start makes at once, has looked and found nothing.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await transaction.run("a transaction", () => tasks.enqueue("test.thing.do", {}, ada));
+  for (let tries = 0; tries < 50 && seen === "not run"; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+  await tasks.stop();
+  assert.equal(seen, undefined);
+});

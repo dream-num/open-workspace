@@ -1,0 +1,56 @@
+import type { Events } from "./events/bus.ts";
+import type { IdempotencyRepository } from "./idempotency.ts";
+import type { Tasks } from "./tasks/queue.ts";
+
+/*
+ * The worker (decision 0021): hands published events to their subscribers and runs tasks, in the API's process
+ * by default or in one of its own (WORKSPACE_WORKER). It looks for work every `intervalMs`, and at once when
+ * something it can see was enqueued. Once an hour it forgets expired idempotency keys, tasks that ended a week ago and
+ * events handed on a month ago; the audit log is kept.
+ */
+export interface Worker {
+  /** One round, as a pass of the loop does it: events handed on, tasks started. */
+  round(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export function startWorker(options: {
+  tasks: Tasks; events: Events; idempotency?: IdempotencyRepository;
+  /** Forgets what is old, once an hour: tasks that ended, events handed on. */
+  purge?(now: number): Promise<void>;
+  intervalMs: number; now?: () => number; onError?(error: unknown): void;
+}): Worker {
+  const { tasks, events } = options;
+  const now = options.now ?? Date.now;
+  let stopped = false;
+  let swept = 0;
+  async function round() {
+    // Handing on can hand on more than one batch: what is left goes in the next round.
+    await events.dispatch();
+    await tasks.tick();
+  }
+  let running: Promise<void> = Promise.resolve();
+  // The tasks keep their own passes (tasks.start); the loop hands events on, which become tasks.
+  const timer = setInterval(() => {
+    running = running.then(async () => {
+      if (stopped) return;
+      if (await events.dispatch()) await tasks.tick();
+      if (now() - swept > 3_600_000) {
+        swept = now();
+        await options.idempotency?.sweep(now());
+        await options.purge?.(now());
+      }
+    }).catch((error: unknown) => options.onError?.(error));
+  }, options.intervalMs);
+  timer.unref?.();
+  tasks.start(options.intervalMs);
+  return {
+    round: () => (running = running.then(round)),
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      await running.catch(() => undefined);
+      await tasks.stop();
+    },
+  };
+}

@@ -4,7 +4,9 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
+import { memoryAudit } from "./audit.ts";
 import { contextFor, createRegistry, type Capability } from "./capabilities.ts";
+import { memoryIdempotency } from "./idempotency.ts";
 
 /* The rules of the catalog and the stages of the pipeline (capabilities.ts). */
 
@@ -122,4 +124,40 @@ test("every call is recorded with who it was for and how it ended", async () => 
     { requestId: "r1", capability: "notes.note.add", workspace: "default", actor: { id: "u1", name: "Ada", kind: "person" }, channel: "mcp", outcome: "done" },
     { requestId: "r1", capability: "notes.note.add", workspace: "default", actor: { id: "u1", name: "Ada", kind: "person" }, channel: "mcp", outcome: "invalid_input" },
   ]);
+});
+
+test("a command, and every call refused, is recorded in the audit log; a query that answered is not", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit, now: () => 500 });
+  registry.register([note(), note({ definition: definition({ id: "notes.note.list", kind: "query", effect: "none", requires: { scopes: ["read"] }, input: { type: "object" } }), run: () => ({ id: "n" }) })]);
+  await registry.execute("notes.note.add", { text: "hello" }, { ...person(), correlationId: "chain-1" });
+  await registry.execute("notes.note.list", {}, person());
+  await refusal(registry.execute("notes.note.add", { text: "hello" }, person(["read"])));
+  const records = await audit.list({ workspace: "default", limit: 10 });
+  assert.deepEqual(records.map(({ capability, outcome, at, correlationId, actor }) => ({ capability, outcome, at, correlationId, actor: actor.id })), [
+    { capability: "notes.note.add", outcome: "forbidden", at: 500, correlationId: undefined, actor: "u1" },
+    { capability: "notes.note.add", outcome: "done", at: 500, correlationId: "chain-1", actor: "u1" },
+  ]);
+});
+
+test("a command with an idempotency key runs once, answers the same again, and refuses the key for another input", async () => {
+  const registry = createRegistry({ idempotency: memoryIdempotency() });
+  let runs = 0;
+  let fail = true;
+  registry.register([note({ run: (input) => {
+    runs++;
+    if (fail) { fail = false; throw new Error("The disk is full."); }
+    return { id: `n${runs}:${input.text}` };
+  } })]);
+  const keyed = { ...person(), idempotencyKey: "key-1" };
+  // A call that failed leaves its key free for the next try.
+  await refusal(registry.execute("notes.note.add", { text: "hi" }, keyed));
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "hi" }, keyed), { id: "n2:hi" });
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "hi" }, keyed), { id: "n2:hi" });
+  assert.equal(runs, 2);
+  assert.deepEqual(await refusal(registry.execute("notes.note.add", { text: "something else" }, keyed)),
+    { code: "conflict", message: "That idempotency key was used for another call. Use a new key for a new call." });
+  // Without a key, every call runs.
+  await registry.execute("notes.note.add", { text: "hi" }, person());
+  assert.equal(runs, 3);
 });

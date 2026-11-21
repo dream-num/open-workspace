@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import type { OutboxRepository } from "./repository.ts";
+
+/* What every outbox does, run against each (memory here, both databases in platform/database). */
+
+const event = (id: string, change: Partial<EventEnvelope> = {}): EventEnvelope => ({
+  specversion: "1.0", id, source: "/workspaces/default/modules/drive", type: "drive.file.created", subject: `f-${id}`,
+  time: "2026-11-21T10:00:00.000Z", datacontenttype: "application/json", data: { id: `f-${id}`, name: "Notes" }, typeversion: 1,
+  workspace: "default", module: "drive", resourcetype: "drive.file", actorid: "ada", actorkind: "person", requestid: "r1", correlationid: "r1", causationid: "r1",
+  ...change,
+});
+
+export function outboxContract(name: string, make: () => OutboxRepository | Promise<OutboxRepository>) {
+  test(`${name}: events are kept as published, handed on once, in order, and listed by organization`, async () => {
+    const store = await make();
+    await store.add(event("e1"), 1);
+    await store.add(event("e2", { type: "drive.file.changed" }), 2);
+    await store.add(event("e3", { workspace: "other" }), 3);
+    assert.deepEqual(await store.get("e1"), event("e1"));
+    assert.deepEqual((await store.undispatched(2)).map((entry) => entry.id), ["e1", "e2"]);
+    await store.dispatched(["e1", "e2"], 10);
+    assert.deepEqual((await store.undispatched(10)).map((entry) => entry.id), ["e3"]);
+    assert.deepEqual((await store.list({ workspace: "default", limit: 10 })).map((entry) => entry.id), ["e2", "e1"]);
+    assert.deepEqual((await store.list({ workspace: "default", type: "drive.file.created", limit: 10 })).map((entry) => entry.id), ["e1"]);
+    assert.deepEqual((await store.list({ workspace: "default", before: "e2", limit: 10 })).map((entry) => entry.id), ["e1"]);
+    await store.purge(11);
+    assert.deepEqual([await store.get("e1"), (await store.get("e3"))?.id], [undefined, "e3"], "an event handed on is forgotten once it is old; one waiting is kept");
+  });
+
+  test(`${name}: an event published in a transaction that fails is not there`, async () => {
+    const store = await make();
+    await assert.rejects(store.atomically(async (inside) => { await inside.add(event("gone"), 1); throw new Error("no"); }), /no/);
+    assert.equal(await store.get("gone"), undefined);
+    assert.deepEqual(await store.undispatched(10), []);
+  });
+}

@@ -8,6 +8,7 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import type { Config } from "./config.ts";
 import type { Identity } from "./identity.ts";
 import type { Capability } from "./capabilities.ts";
+import type { ModelUseDeclaration } from "./models.ts";
 
 /*
  * The server is put together from modules: document conversion is one, file covers another, and a meeting
@@ -128,6 +129,12 @@ export interface ModuleManifest {
    * starts and listed with the module; publishing them is W7's (platform/core/src/event.ts).
    */
   events?: EventDefinition[];
+  /**
+   * Where it calls a model, each use under an id that starts with its id. Checked when the server starts; the models
+   * module lists them in Admin › Apps › AI models, where an administrator chooses the model of each, and resolves the
+   * module's calls by them (models.ts).
+   */
+  models?: ModelUseDeclaration[];
   /**
    * `planned`: the module's place is made and its plan written (its README), and it does nothing yet. The server
    * lists it and never starts it, and a deployment cannot load it.

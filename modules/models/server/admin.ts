@@ -267,6 +267,12 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
             if (!sealed && preset?.key === "required") throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
             if (sealed) next.keyRef = sealed; else delete next.keyRef;
           }
+          // A kept key goes only to the address it was given for: whoever moves a connection elsewhere gives the key
+          // again, or removes it, so the key cannot be sent to a server of their choosing without being known.
+          const where = (connection: ModelConnection) => connection.address ?? preset?.address;
+          if (where(next) !== where(current) && current.keyRef && fields.key === undefined) {
+            throw new WorkspaceError("invalid_input", "A connection that moves to another address needs its key again: a kept key is sent only where it was given.");
+          }
           if (fields.region !== undefined) { if (fields.region?.trim()) next.region = fields.region.trim(); else delete next.region; }
           if (fields.private !== undefined) next.private = fields.private;
           if (fields.limits !== undefined) next.limits = checkedLimits(fields.limits, current.limits);

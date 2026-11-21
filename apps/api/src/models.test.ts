@@ -111,6 +111,9 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
   const current = ((await capability("models.connection.list")).body as { version: number }[])[0];
   assert.equal((await capability("models.connection.update", { id: connection.id, expectedVersion: current.version, key: "not-the-key" })).status, 200);
   assert.equal((await capability("models.connection.update", { id: connection.id, expectedVersion: current.version, name: "Stale" })).status, 409);
+  // The kept key is not sent to another address: moving the connection asks for the key again.
+  const moved = await capability("models.connection.update", { id: connection.id, expectedVersion: current.version + 1, address: "http://elsewhere.example/v1" });
+  assert.deepEqual([moved.status, moved.body.code], [400, "invalid_input"]);
   const refused = (await capability("models.connection.test", { id: connection.id })).body;
   assert.deepEqual([refused.ok, refused.message, refused.connection.health.ok], [false, "The provider refused the key (401).", false]);
 

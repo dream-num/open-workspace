@@ -38,7 +38,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/localization`](modules/localization/README.md) | Which language, format region and time zone apply and why; language packs, their overrides and publishing | G2, G3 |
 | [`modules/region`](modules/region/README.md) | Where an organization's data lives and may go: regions, residency, the checks, moving an organization | G9 |
 | [`modules/admin`](modules/admin/README.md) | Administration as an API, with an interface on top that can be replaced | W6, W13, G2, G9 |
-| [`modules/automation`](modules/automation/README.md) | Flows across modules, and later Workspace Script | W7, F1 to F4, G4, WA4 |
+| [`modules/automation`](modules/automation/README.md) | Flows across modules and the Flows app, and later Workspace Script | W7, F1 to F4, G4, WA4 |
 | [`modules/drive`](modules/drive/README.md) | The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found | W4, W5, W8, W11, W13, G5 |
 | [`modules/office`](modules/office/README.md) | The editors built on Univer, the headless Univer on the server, collaboration, and import and export | T1, W5, W8, W12, G6 |
 | [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client and each person's Workspace Agent: context from applications, an agent runtime behind a provider, tasks done as the person's agent, proactive work | C1, G8, WA1 to WA4 |
@@ -51,7 +51,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/calendar`](modules/calendar/README.md) | Calendars, events, free and busy, invitations, and the switch to their to-dos | L1, L2, G4, G7 |
 | [`modules/media`](modules/media/README.md) | An image editor and a video editor, as ordinary apps that make files | P1 |
 | [`protocols/http`](protocols/http/README.md) | Capabilities as routes, described by OpenAPI | W2 |
-| [`protocols/mcp`](protocols/mcp/README.md) | Capabilities as tools for assistants and programs, at one endpoint | W2, W9 |
+| [`protocols/mcp`](protocols/mcp/README.md) | Capabilities as tools for assistants and programs, at one endpoint | W2, W9, X7 |
 | [`protocols/ag-ui`](protocols/ag-ui/README.md) | Copilot's run, tool, state and feedback events mapped to AG-UI | C1 |
 | [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | N1, W11 |
 | [`connectors/nextcloud`](connectors/nextcloud/README.md) | Nextcloud as a source of files and as a host that opens the editor | W11 |
@@ -59,7 +59,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3, N2, N5 |
 | [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8, N4 |
 | [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7, W14, N5 |
-| [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9 |
+| [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9, X2, X7 |
 | [`engines`](engines/README.md) | What costs performance, in Rust | The first Rust engine's package |
 | [`interfaces`](interfaces/README.md) | Tokens, skin, arrangement and frames as packs that can be exchanged; `google` is the default | U1 to U4 |
 

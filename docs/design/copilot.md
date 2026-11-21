@@ -14,7 +14,7 @@ This places the Copilot of the [supplement](../requirements-copilot-sites.md) on
 
 All three choose from the capability registry and go through the execution pipeline. None has a tool list of its own (COP-09). Copilot is therefore not the way agents get in; it is one client of the same capabilities, and Sites or any other module can be driven by an outside agent without it (SUP-02, SAT-01).
 
-**Chat is something else.** Workspace Chat is people writing to people. It does not store its messages as agent sessions and does not depend on Copilot or on AG-UI (SUP-01). A bot in a chat, if there is ever one, is an integration of its own.
+**Chat is something else.** Workspace Chat is people writing to people. It does not store its messages as agent sessions and does not depend on Copilot or on AG-UI (SUP-01). The planned [Chat bot integration](../../modules/chat/DESIGN.md#apps-events-and-agent-tasks) starts an authorized task from a thread through an optional adapter.
 
 ## 2. Parts
 

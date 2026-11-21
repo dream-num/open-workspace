@@ -15,7 +15,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Owns
 
 - Conversations as resources of the workspace, and their mapping to Matrix rooms
-- The Chat client, which follows Google Chat
+- The Chat client, with Google Chat as a layout reference and Slack as a reference for threads and unread activity
 - The Matrix provider: accounts, sessions, members and roles carried over to the homeserver
 - The file card and the meeting card in a message; notifications and unread counts from chat
 - Calls from a conversation: starting one, ringing, missed calls, the call card, on the shared calls of `modules/rtc`
@@ -23,7 +23,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Offers to others
 
 - The chat contract, with the Matrix provider as the default
-- `chat.room.*`, `chat.message.send` for the API, MCP and flows; events when a message is posted
+- `chat.room.*`, `chat.message.send` for the API, MCP and flows; versioned conversation events and scoped app grants in the [integration plan](PLAN.md#optional-integration-pilots-after-the-first-release)
 
 ## Plan
 
@@ -31,9 +31,10 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | M1.0 | The verification of `matrix-js-sdk` with Tuwunel against the criteria in the plan, written down, with a yes or a no | planned |
 | M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
-| M1.2 | The client: direct and group conversations, spaces, threads, mentions, reactions, read and unread, editing and removing | planned |
-| M1.3 | File cards from Drive, the meeting card, notifications in the launcher | planned |
-| M1.4 | Search, history, retention, the Admin page | planned |
+| M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message | planned |
+| M1.3 | First release: permission-checked Drive cards, opening a workbook and returning to the original thread | planned |
+| M1.4 | Search, retention, the Admin page and meeting cards | planned |
+| After the first release | Optional app grants and event subscriptions, GitHub notifications, and an agent task started by a mention | planned |
 | R2 | Calls from a conversation: direct and group, ringing, the call card as a projection of the call's state (`chat.call.start`, `chat.call.invite`) | planned |
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |
 | G7 | Messages ordered by server instants, each reader's own times and day groups; notifications per recipient (GAT-27) | planned |

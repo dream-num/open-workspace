@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05, NFR-02, GLB-054 to GLB-057; RTC-043 and RTC-046 through it |
 | Read first | [Models](../../docs/design/models.md), [decision 0018](../../docs/decisions/0018-models.md), [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md); for voice input [its design](../../docs/design/voice-input.md) and [decision 0025](../../docs/decisions/0025-voice-input.md) |
 | Depends on | `platform/*`, `modules/admin`; `modules/organization`, `modules/authorization` and `modules/region` for A2 |
-| Today | Its place (`pnpm new:module`): `server/`, which starts and does nothing yet, and `client/`, which adds no Admin page yet. Nothing in the workspace calls a model. |
+| Today | A1 is built. `server/` provides `ModelService` (`MODELS`, platform/server-core/src/models.ts): a use a module declares in its manifest is resolved for the caller's organization to its model, or its kind's default, and its fallbacks, called through the Vercel AI SDK (`server/providers/`, the only importer of `ai` and `@ai-sdk/*`) as a task of its connection's W14 queue, with `Retry-After` honored and every attempt recorded as usage. Connections come from seven presets, with keys sealed among the workspace's secrets; a test fetches their models, whose capabilities come from the module's catalog (`server/catalog.ts`) and an administrator's corrections. `client/` is Admin › Apps › AI models: Connections, Models, Uses (with the defaults by kind), Policies greyed for A2, Usage. Everything is a capability (`models.*`, administrative), and changes are the events `models.connection.changed` and `models.use.changed`. `server/fixture.ts` is a module the server has only under `WORKSPACE_TESTING`, which declares two uses for the tests. No other module calls a model yet; `transcribe`, `streamTranscribe` and `translate` answer `unsupported` until V1 and A3. |
 
 ## Owns
 
@@ -22,16 +22,17 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 - `ModelService`: `generate`, `embed`, `transcribe`, `streamTranscribe`, `translate`, `available`
 - The voice endpoint: `POST /workspace-api/models/voice/sessions`, the WebSocket `/workspace-api/models/voice` and `POST /workspace-api/models/voice/transcriptions`, on the protocol in `platform/core`
-- The manifest's `modelUses`, read at start like settings and events
-- `models.connection.test`, `models.usage.list`, administrative and not offered over MCP
+- The manifest's `models`, the uses a module declares, checked at start like settings and events
+- Capabilities, all administrative, so offered over MCP only where an organization opened administration: `models.preset.list`, `models.connection.list`, `.create`, `.update`, `.remove`, `.test`, `models.model.list`, `.update`, `models.default.set`, `models.use.list`, `.update`, `models.usage.list`
+- Events: `models.connection.changed`, `models.use.changed`
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| A1.1 | Contracts; `modelUses` in the manifest, checked at start | planned |
-| A1.2 | Connections from presets, sealed keys, test, model lists and capabilities; defaults by kind | planned |
-| A1.3 | Calls through the SDK on W14's queues, fallbacks, usage records; the Admin pages (AI-01 to AI-03) | planned |
+| A1.1 | Contracts; `models` in the manifest, checked at start | done |
+| A1.2 | Connections from presets, sealed keys, test, model lists and capabilities; defaults by kind | done |
+| A1.3 | Calls through the SDK on W14's queues, fallbacks, usage records; the Admin pages (AI-01 to AI-03) | done: `apps/api/src/models.test.ts`, `tests/models.spec.ts` |
 | A2 | Policies by organization and person, where data may go, budgets and quotas (AI-04 to AI-06) | planned |
 | A4 | The preset for the company's own model servers; `services/llm` and its catalog (AI-08) | planned |
 | V1 | The voice endpoint, `streamTranscribe`, the OpenAI realtime and OpenAI-compatible engines, the voice settings, usage in seconds and the audit (with `VoiceInput` in client-core) | planned |

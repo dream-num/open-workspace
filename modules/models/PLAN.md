@@ -6,26 +6,26 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W6.
 
-1. `ModelService`, `ModelUse`, `ModelConnection`, `ModelInfo` and their schemas in `contracts/`
-2. `modelUses` in the module manifest, checked at start like `configuration` and `events`: ids start with the module, kinds and needs are known
+1. `ModelService` and the use's declaration. Done in `platform/server-core/src/models.ts`, since modules do not import each other and there are no contracts packages yet; the module's own records are in `server/repository.ts`
+2. `models` in the module manifest, checked at start like `configuration` and `events`: ids start with the module, kinds and needs are known. Done (`manifest.ts`)
 
 ## A1.2: Connections and models
 
 Needs: A1.1.
 
-1. Connections from presets, their keys as secret settings, the test of a connection as an action of its own
-2. Model lists fetched where a connection publishes one, capabilities from the module's catalog, corrections by an administrator
-3. Defaults by kind
+1. Connections from presets, their keys sealed among the workspace's secrets (`SECRETS`), the test of a connection as an action of its own. Done
+2. Model lists fetched where a connection publishes one, capabilities from the module's catalog, corrections by an administrator. Done
+3. Defaults by kind. Done
 
 ## A1.3: Calls
 
 Needs: A1.2, W14.
 
-1. The resolution of a use, the call through the SDK, streaming, structured output checked against its schema
-2. The connection's queue: concurrency, rate limits, `Retry-After`, timeouts, interactive before batch
-3. Fallbacks, usage records, Admin › Apps › AI models
+1. The resolution of a use, the call through the SDK, streaming, structured output checked against its schema. Done
+2. The connection's queue: concurrency, rate limits, `Retry-After`, timeouts, interactive before batch. Done
+3. Fallbacks, usage records, Admin › Apps › AI models. Done
 
-Proves: AI-01 to AI-03.
+Proves: AI-01 to AI-03, in `apps/api/src/models.test.ts` (HTTP and MCP) and `tests/models.spec.ts` (the page).
 
 ## A2: Policies and budgets
 

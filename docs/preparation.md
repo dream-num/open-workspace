@@ -31,7 +31,7 @@ Nothing in this table is committed to the repository except the development lice
 | PostgreSQL with a standby and automatic failover, managed or Patroni | Every cluster (N6) | Before the first cluster in production | Operations | `WORKSPACE_DATABASE_URL` |
 | A load balancer with a TLS certificate for the workspace's address | Every cluster (N7) | Before the first cluster | Operations | Its own configuration; examples come with N7 |
 | A Univer license for several nodes, for development and CI | N4, and every test of collaboration on more than one node | Before N4 | The owner, with `pnpm license:sync` | The generated `license.ts` files, as today |
-| The npm scope to publish the server and the optional services under (`@open-workspace` is free of packages today) | Installing with npm on machines of one's own (N2) | Before the first published release | The owner | The packages' names |
+| The npm scope to publish the server and the optional services under (`@open-workspace` is free of packages today) | Installing with npm on machines of one's own (N0) | Before the first published release | The owner | The packages' names |
 | A Nextcloud to test against, with an account | W11 | When W11 starts | The owner | Settings W11 declares |
 | A key for a model provider | C1 (Copilot), AI steps in flows (P1) | When C1 starts | The owner | A setting of type `secret`, sealed in the database |
 | A TURN server, and a host with open UDP and TCP ports for the media service | R4 (calls across networks), every deployment with calls beyond one network | Before calls are tried across networks | Operations | `WORKSPACE_RTC_*` ([requirements](requirements-rtc-meet.md#92-environment-variables)) |

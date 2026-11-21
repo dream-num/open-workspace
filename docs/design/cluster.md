@@ -15,7 +15,23 @@ The workspace runs on one machine or on many, from the same code and the same np
 
 SQLite and the data directory serve one machine only. A cluster needs PostgreSQL, the object store and Redis, and refuses to start a second machine without them.
 
-## 2. Roles
+## 2. One machine, one command
+
+Today a machine runs the workspace from a copy of the repository: `pnpm install`, `pnpm build`, then `pnpm serve` with `WORKSPACE_WEB_ROOT`, or the container image built from the repository ([installation](../guides/installation.md)). Package N0 makes it one command, with Node 22 as the only thing to have installed:
+
+```text
+npx @open-workspace/server
+#   or: npm install -g @open-workspace/server && open-workspace start
+```
+
+- It starts every core role in one process on port 3010, with SQLite and a data directory of its own, makes the secret key, and prints the address and a link, usable once, that makes the first administrator (ENV-05). The published package carries the built page, so nothing is built on the machine.
+- `open-workspace service install` starts it at boot: systemd on Linux, launchd on macOS.
+- `open-workspace add media` (or `recorder`, `speech`, `chat`) installs that optional service's package and runs it beside the workspace, joined to it by the same mechanism as a second machine, with a token the command makes and spends itself.
+- `open-workspace upgrade` installs the newer version and restarts; `open-workspace license set` adds a deployment's Univer license, without which the free tier's limits apply.
+- The container image is published too, for machines without Node: `docker run -p 3010:3010 -v workspace:/data <image>`, and `docker compose --profile media up` with the optional services.
+- When one machine is no longer enough, `open-workspace cluster enable --database postgres://… --redis redis://… --objects s3://…` moves SQLite to PostgreSQL (the move exists: `pnpm db:move`) and the bytes to the object store, and makes this machine the cluster's first; tokens bring the next ones.
+
+## 3. Roles
 
 One server package, `@open-workspace/server`, runs any of the workspace's roles; a machine runs the roles it was given, one process each. The optional services of decision 0016 are roles too, each from its own package.
 
@@ -28,10 +44,11 @@ One server package, `@open-workspace/server`, runs any of the workspace's roles;
 | `recorder` (optional) | Recording tracks of calls | Recordings in progress, written in segments | Recordings | No |
 | `speech` (optional) | Local speech recognition | None | Requests | Its own, inside the cluster |
 | `chat` (optional) | The Matrix homeserver of Chat | Its own store | One per organization | Yes, by organization |
+| `gateway` | The way in: TLS, and every request sent to a machine that runs its role, from the roster (section 9) | None | Two or more, behind a virtual address or DNS | It is the load balancer, unless the company brings its own |
 
 At first `api` and `collab` run together, as today; they are separated when a deployment needs it, with no change to anything else. Each role's process has its own dependency injection container (DI-04).
 
-## 3. What the machines share
+## 4. What the machines share
 
 | Store | Holds | Required in a cluster | Note |
 | --- | --- | --- | --- |
@@ -41,7 +58,7 @@ At first `api` and `collab` run together, as today; they are separated when a de
 | A load balancer with TLS | The way in | Yes | nginx, Caddy, HAProxy or a cloud's; examples come with N7 |
 | TURN | Media through networks that block it | With calls | As the requirements on calls say |
 
-## 4. Consistency
+## 5. Consistency
 
 The rules every role follows, taken from how the Univer Server SDK keeps collaboration correct on several nodes:
 
@@ -53,7 +70,7 @@ The rules every role follows, taken from how the Univer Server SDK keeps collabo
 6. **The database's clock.** Leases, expiries and ordering use the database's time, not each machine's.
 7. **Messages on the bus are hints.** Broadcasts may be lost or repeated. A client that missed something asks for what changed since its last revision, as the Univer SDK's clients do.
 
-## 5. Collaboration on several machines
+## 6. Collaboration on several machines
 
 The Univer Server SDK supports it directly; the README of `@univerjs-pro/collaboration-endpoint` 1.5.2, under "Multiple nodes", says how:
 
@@ -63,13 +80,13 @@ The Univer Server SDK supports it directly; the README of `@univerjs-pro/collabo
 - A submission made by a background task on a `worker` machine commits correctly; the clients see it through the missing changesets, and through the bus once the worker publishes it.
 - Several machines need a Univer license for several nodes: with a single-node license, the endpoint refuses the pub/sub. The owner provides one for development and CI.
 
-## 6. Calls, queues and events on several machines
+## 7. Calls, queues and events on several machines
 
 - **Calls.** The control plane in `api` places each call on a `media` machine by its load, through the room binding with its lease and epoch ([requirements on calls](../requirements-rtc-meet.md), RTC-019, RTC-032). Clients reach that machine at its announced address, never through the load balancer. A lost media machine means a new epoch and media negotiated again.
 - **Queues.** Tasks live in PostgreSQL; a worker claims one with `FOR UPDATE SKIP LOCKED` and a lease it renews while it works. A worker that dies lets its lease lapse and another takes the task again; the task's idempotency keeps its artifact from being made twice (W14).
 - **Events and the live channel.** The outbox is delivered by workers; the live channel's connections are on `api` machines, and a change reaches the right ones through Redis.
 
-## 7. Installing and joining
+## 8. Installing and joining
 
 Everything installs with npm; nothing but the shared stores needs another installer.
 
@@ -113,7 +130,21 @@ The configuration a machine receives is kept in a file only its user can read. S
 
 **One version, one set of features.** The cluster keeps its version and its features in the database. `workspace.features.json` serves one machine; in a cluster the features are the cluster's, chosen in Admin, and a machine that does not match is refused with the reason.
 
-## 8. Load balancing and scale
+## 9. How the machines find each other
+
+Choosing a role is all a machine is told; everything else it finds through the cluster.
+
+**The roster.** The cluster keeps a table of its nodes in PostgreSQL: each machine's id, roles, internal address, version, certificate, load and last heartbeat. A machine writes its row when it starts and a heartbeat every ten seconds; a machine silent for thirty is shown as unreachable and is given no new work. A machine that has no database credentials, `media`, `recorder`, `speech`, keeps its row through its control connection (below). Admin › Cluster is a view of the roster.
+
+**Three kinds of link.**
+
+1. **Shared stores.** `api`, `collab` and `worker` connect to the same PostgreSQL, Redis and object store, given to them at joining. That alone links them: a file saved through one `api` is read through another; a task an `api` writes is claimed by a `worker`, which Redis wakes; a change a `worker` makes reaches the right `api`'s live channel through Redis.
+2. **Control connections.** The optional services do not touch the stores. Each opens a connection to the cluster's address with its certificate, says which roles it runs, and keeps it open; the cluster records it in the roster. When an `api` needs one, a media machine for a call or a recorder, it picks one from the roster by load and calls it at its internal address, over TLS with certificates on both sides.
+3. **The way in.** The `gateway` role reads the roster and sends requests to the machines that can answer: the page and the API round robin among `api` machines, collaboration by consistent hashing on the unit id among `collab` machines, WebSocket upgrades kept where they land. It reloads the roster every few seconds and when Redis says it changed, and stops sending to a machine that drains or goes silent, so adding a machine needs no configuration. Two gateways behind a virtual address or a DNS name leave no single point of failure. A company that has its own load balancer runs `open-workspace lb nginx` (or `haproxy`, `caddy`) to print a configuration from the roster, again when machines change, or in a mode that keeps it current.
+
+**One call, from end to end.** A person opens a meeting: the gateway sends the request to an `api`; the `api` reads the roster, places the call on the `media` machine with the most room, tells it to make the room over the control connection, and gives the browser that machine's address; the browser sends its media straight there. The meeting is recorded: the `api` asks a `recorder` from the roster; when the recording is ready, a task is written to PostgreSQL; a `worker` claims it and calls the speech service; the transcript is written back, and Redis tells the person's `api` to show it.
+
+## 10. Load balancing and scale
 
 | Role | Load balancing | Signals to add a machine |
 | --- | --- | --- |
@@ -125,13 +156,13 @@ The configuration a machine receives is kept in a file only its user can read. S
 
 A machine stops gracefully: readiness turns false, the load balancer stops sending, work in hand finishes or its lease is released, and the process exits. Kubernetes' autoscaling can use the same signals once the chart exists (N8).
 
-## 9. Upgrades without downtime
+## 11. Upgrades without downtime
 
 - Machines are upgraded one at a time; for a while version N and N+1 run side by side, and the protocols between them, the database included, are compatible across one version.
 - A schema change is made in two releases: first add what is new while the old still works, later remove the old once no N-1 machine is left. The migrations run once, on one machine, under the lock that exists today.
 - `open-workspace upgrade` upgrades a machine: drain, install the new version, run its checks, start, rejoin.
 
-## 10. The database for a company
+## 12. The database for a company
 
 - **High availability.** A primary with a synchronous or asynchronous standby and automatic failover, managed or by Patroni. During a failover writes wait and resume; the leases' epochs keep a machine that kept writing to the old primary from doing harm.
 - **Read replicas** take only reads that may be a little late: search, reports, listings a person did not just change. A person always reads their own writes from the primary.
@@ -140,11 +171,11 @@ A machine stops gracefully: readiness turns false, the load balancer stops sendi
 - **Backups.** Point-in-time recovery of PostgreSQL and versioning of the object store, restored together and rehearsed (NFR-04). Redis needs no backup.
 - **No distributed database.** Beyond one primary, the workspace grows by cells, not by a distributed SQL engine: the Univer SDK's tables are not divided by organization, and every cell stays an ordinary PostgreSQL.
 
-## 11. Cells, later
+## 13. Cells, later
 
 A cell is a whole cluster serving a set of organizations. A small global directory knows which cell holds each organization and sends its requests and its links there; moving an organization between cells is the region move of G9. A cell is also where a region's data stays (GLB-055 to GLB-058). It is built when one cluster is not enough, or when a deployment serves several regions.
 
-## 12. When something fails
+## 14. When something fails
 
 | Fails | What happens | Recovers by |
 | --- | --- | --- |
@@ -156,7 +187,7 @@ A cell is a whole cluster serving a set of organizations. A small global directo
 | The PostgreSQL primary | Writes wait during the failover | The standby takes over |
 | The object store | Uploads, downloads and conversions fail with `unavailable`; editing goes on | The store back; queued work resumes |
 
-## 13. What ties today's code to one machine
+## 15. What ties today's code to one machine
 
 | Today | Package that changes it |
 | --- | --- |
@@ -169,7 +200,7 @@ A cell is a whole cluster serving a set of organizations. A small global directo
 | Caches of settings that only their own process clears | N3 |
 | One process for every role | N5 |
 
-## 14. Packages and acceptance
+## 16. Packages and acceptance
 
 The packages are N1 to N9 in the [roadmap](../roadmap.md#several-machines). A package passes the scenarios below that name it.
 
@@ -185,9 +216,13 @@ The packages are N1 to N9 in the [roadmap](../roadmap.md#several-machines). A pa
 | CL-08 | A machine of another version, or with other features, tries to join | Refused with the reason | N2 |
 | CL-09 | `api` machines go from two to four under load | Throughput rises; signed-in people stay signed in | N5, N7 |
 | CL-10 | A worker is killed while it runs a conversion and a transcription | Both are done once by another worker | N5, W14 |
+| CL-11 | On a machine with only Node 22, `npx @open-workspace/server`, then the printed link | The workspace opens in the browser; the link makes the first administrator once; `service install` brings it back after a restart | N0 |
+| CL-12 | An `api` machine joins while people work, then another is removed | The gateway sends to the new one within ten seconds and stops sending to the removed one, with no configuration and no failed request a retry does not fix | N2, N5 |
+| CL-13 | One machine with SQLite becomes a cluster's first with `cluster enable`, and a second joins | Every file, setting and account is there; editing works across both | N0, N1, N2 |
 
 ## Open
 
 - Whether `api` and `collab` stay one role by default in a cluster, or are split from the start. Proposal: one, until a deployment's measurements ask.
-- Which load balancers get example configurations first. Proposal: nginx and Caddy, and HAProxy for consistent hashing.
+- Which load balancers get printed configurations first. Proposal: nginx and HAProxy, which both hash consistently, then Caddy.
+- Whether the gateway is the default way in of a cluster, or a company's own load balancer is. Proposal: the gateway, so that a cluster needs no configuration; the printed configurations for those who have their own.
 - The npm scope to publish under: `@open-workspace` is free of packages today; the owner claims it, or names another.

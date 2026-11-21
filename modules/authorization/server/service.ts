@@ -51,6 +51,8 @@ const verbs: Partial<Record<Action, string>> = {
   export: "Exporting it", read_history: "Seeing its versions", restore_version: "Restoring a version",
 };
 const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
+// Keep removals of default grants apart from the grants that confer a role.
+const removedDefaults = (type: string) => `${type}/removed-default-grants`;
 
 export function createAuthorization(options: AuthorizationOptions): Authorization {
   const { repository } = options;
@@ -74,30 +76,47 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   /** What is needed to decide about some resources: their grants and settings, and those of every folder above them. */
   async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>) {
     const ids = [...new Set([...placements.keys(), ...[...placements.values()].flatMap((placement) => placement.parents)])];
-    const [grants, settings, subjects, policy] = await Promise.all([
+    const defaultIds = [...new Set([...placements.values()].flatMap(({ boundary }) =>
+      boundary?.creatorsManage ? boundary.creators?.map(({ resource }) => resource) ?? [] : []))];
+    const [grants, settings, subjects, policy, removed] = await Promise.all([
       repository.grants(context.workspace, type, ids), repository.settings(context.workspace, type, ids), subjectsOf(context), options.policy(context.workspace),
+      defaultIds.length ? repository.grants(context.workspace, removedDefaults(type), defaultIds) : [],
     ]);
     const byResource = <T extends { resource: string }>(rows: T[]) => {
       const map = new Map<string, T[]>();
       for (const row of rows) map.set(row.resource, [...map.get(row.resource) ?? [], row]);
       return map;
     };
-    return { grants: byResource(grants), settings: byResource(settings), subjects, policy };
+    return { grants: byResource(grants), settings: byResource(settings), subjects, policy, removed: byResource(removed), type };
   }
   type Loaded = Awaited<ReturnType<typeof loaded>>;
 
+  function grantsAt(id: string, placement: Placement, data: Loaded): GrantRow[] {
+    const explicit = data.grants.get(id) ?? [];
+    const creator = placement.boundary?.creatorsManage && placement.boundary.creators?.find((entry) => entry.resource === id);
+    if (!creator) return explicit;
+    const subject: Subject = { kind: "user", id: creator.user };
+    if (explicit.some((grant) => sameSubject(subject, grant.subject)) ||
+        data.removed.get(id)?.some((grant) => sameSubject(subject, grant.subject))) return explicit;
+    return [...explicit, { type: data.type, resource: id, subject, role: "manager", grantedBy: creator.user, grantedAt: creator.createdAt }];
+  }
+
   function roleOf(context: ExecutionContext, id: string, placement: Placement, data: Loaded) {
     const sources: AccessExplanation["sources"] = [];
-    if (placement.owner === context.actor.id) sources.push({ via: "owner", on: id, role: "manager" });
+    const { boundary } = placement;
+    if (boundary?.hidden) return { role: undefined, owner: false, sources };
+    const owner = !boundary && placement.owner === context.actor.id;
+    if (owner) sources.push({ via: "owner", on: id, role: "manager" });
+    if (boundary?.role) sources.push({ via: "drive", on: boundary.id, role: boundary.role });
     for (const on of [id, ...placement.parents]) {
-      for (const grant of data.grants.get(on) ?? []) {
+      for (const grant of grantsAt(on, placement, data)) {
         if (!data.subjects.some((subject) => sameSubject(subject, grant.subject))) continue;
         const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === "group" ? "group" : "members";
         sources.push({ via, on, role: grant.role, subject: grant.subject });
       }
     }
     const role = sources.reduce<Role | undefined>((best, source) => higher(best, source.role), undefined);
-    return { role, owner: placement.owner === context.actor.id, sources };
+    return { role, owner, sources };
   }
 
   /** Where the line of a setting is drawn on a resource, and what draws it. */
@@ -114,15 +133,18 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (set && rank(set.value) > rank(ceiling)) { ceiling = set.value; ceilingAt = parent; }
     }
     if (rank(ceiling) > rank(value)) { value = ceiling; from = "folder"; where = ceilingAt; }
+    const driveFloor = placement.boundary?.floors?.[key];
+    if (driveFloor && rank(driveFloor) > rank(value)) { value = driveFloor; from = "drive"; where = placement.boundary!.id; }
     const floor = data.policy.floors[key];
     if (floor && rank(floor) > rank(value)) { value = floor; from = "policy"; where = undefined; }
     return {
       key, value, from, ...(where ? { where } : {}), ...(own ? { own: own.value } : {}), version: own?.version ?? 0,
       ...(own?.byAdministrator ? { byAdministrator: { id: own.changedBy, at: own.changedAt } } : {}), ...(own?.lock ? { locked: own.lock } : {}),
       choices: definition.choices.map((choice) => {
-        const byFolder = rank(choice) < rank(ceiling);
-        const byPolicy = Boolean(floor && rank(choice) < rank(floor));
-        return { value: choice, available: !byFolder && !byPolicy, ...(byPolicy ? { excludedBy: "policy" as const } : byFolder ? { excludedBy: "folder" as const } : {}) };
+        const excludedBy = rank(choice) < rank(floor) ? "policy"
+          : rank(choice) < rank(driveFloor) ? "drive"
+          : rank(choice) < rank(ceiling) ? "folder" : undefined;
+        return { value: choice, available: !excludedBy, ...(excludedBy ? { excludedBy } : {}) };
       }),
     };
   }
@@ -132,6 +154,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const answers = {} as AccessExplanation["actions"];
     for (const action of actions) {
       if (!role) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "viewer" } }; continue; }
+      const boundary = placement.boundary;
+      const override = boundary?.actions?.[action];
+      if (override !== undefined) {
+        answers[action] = override ? { allowed: true } : { allowed: false, limitedBy: { kind: "drive", where: boundary!.id } };
+        continue;
+      }
       if (action === "delete" && !owner) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "manager" } }; continue; }
       const fixed = fixedRole[action];
       if (fixed) { answers[action] = atLeast(role, fixed) ? { allowed: true } : { allowed: false, limitedBy: { kind: "role", needs: fixed } }; continue; }
@@ -139,7 +167,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       // Managers do what any setting allows; a setting moves the line among the others.
       const line = settingInEffect(key, id, placement, data);
       if (atLeast(role, line.value) || role === "manager") { answers[action] = { allowed: true }; continue; }
-      answers[action] = { allowed: false, limitedBy: { kind: line.from === "policy" ? "policy" : "setting", setting: key, ...(line.where ? { where: line.where } : {}), needs: line.value } };
+      answers[action] = { allowed: false, limitedBy: { kind: line.from === "policy" || line.from === "drive" ? line.from : "setting", setting: key, ...(line.where ? { where: line.where } : {}), needs: line.value } };
     }
     return { role, owner, sources, answers };
   }
@@ -151,7 +179,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const line = settingInEffect(key, id, placement, data);
     const choice = line.choices.find((entry) => entry.value === value);
     if (!choice) throw new WorkspaceError("invalid_input", `${key} is one of ${definition.choices.join(", ")}.`);
-    if (!choice.available) throw new WorkspaceError("forbidden", choice.excludedBy === "policy" ? "Your organization's policy does not allow that here." : "The folder this is in does not allow that.");
+    if (!choice.available) {
+      if (choice.excludedBy === "policy") throw new WorkspaceError("forbidden", "Your organization's policy does not allow that here.");
+      if (choice.excludedBy === "drive") throw new WorkspaceError("forbidden", "The team Drive this is in does not allow that.");
+      throw new WorkspaceError("forbidden", "The folder this is in does not allow that.");
+    }
     return line;
   }
 
@@ -172,7 +204,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   async function one(context: ExecutionContext, resource: ResourceRef) {
     if (resource.workspace !== context.workspace) throw unknown();
-    const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id])).get(resource.id);
+    const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id], context)).get(resource.id);
     if (!placement) throw unknown();
     const placements = new Map([[resource.id, placement]]);
     const data = await loaded(context, resource.type, placements);
@@ -182,12 +214,14 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   function refusal(action: Action, limited: NonNullable<AccessExplanation["actions"][Action]["limitedBy"]>) {
     const verb = verbs[action] ?? "That";
     if (limited.kind === "role") return new WorkspaceError("forbidden", action === "delete" ? `${verb} is for its owner.` : `${verb} needs ${article(limited.needs ?? "manager")}'s access.`);
-    const by = limited.kind === "policy" ? "your organization's policy" : limited.where ? "the folder it is in" : "its settings";
+    if (limited.kind === "drive" && !limited.needs) return new WorkspaceError("forbidden", `${verb} is restricted by its team Drive.`);
+    const by = limited.kind === "policy" ? "your organization's policy" : limited.kind === "drive" ? "its team Drive"
+      : limited.where ? "the folder it is in" : "its settings";
     return new WorkspaceError("forbidden", `${verb} is limited to ${limited.needs}s and above by ${by}.`);
   }
 
   async function accessList(context: ExecutionContext, resource: ResourceRef, placement: Placement, data: Loaded): Promise<AccessList> {
-    const grants = [resource.id, ...placement.parents].flatMap((on) => (data.grants.get(on) ?? []).map((grant: GrantRow) => ({
+    const grants = [resource.id, ...placement.parents].flatMap((on) => grantsAt(on, placement, data).map((grant: GrantRow) => ({
       resource: { workspace: context.workspace, type: resource.type, id: on }, subject: grant.subject, role: grant.role, grantedBy: grant.grantedBy, grantedAt: grant.grantedAt,
       ...(on !== resource.id ? { inherited: on } : {}),
     })));
@@ -203,7 +237,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   async function administered(context: ExecutionContext, resource: ResourceRef) {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its files from Admin.");
     if (resource.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such file in this organization.");
-    const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id])).get(resource.id);
+    const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id], context)).get(resource.id);
     if (!placement) throw new WorkspaceError("not_found", "There is no such file in this organization.");
     const data = await loaded(context, resource.type, new Map([[resource.id, placement]]));
     return { placement, data, list: () => accessList(context, resource, placement, data) };
@@ -211,9 +245,19 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   /** Checks a grant as the rules have it, whoever gives it. */
   async function grantable(context: ExecutionContext, placement: Placement, subject: Subject) {
-    if (subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
+    if (!placement.boundary && subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
     if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
     if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
+    if (placement.boundary?.permitsGrant && !await placement.boundary.permitsGrant(subject)) throw new WorkspaceError("forbidden", "The team Drive does not allow that sharing.");
+  }
+
+  async function removeGrant(store: AccessRepository, context: ExecutionContext, resource: ResourceRef, subject: Subject, placement: Placement) {
+    await store.removeGrant(context.workspace, resource.type, resource.id, subject);
+    if (subject.kind !== "user") return;
+    if (!placement.boundary?.creators?.some((entry) => entry.resource === resource.id && entry.user === subject.id)) return;
+    await store.putGrant(context.workspace, {
+      type: removedDefaults(resource.type), resource: resource.id, subject, role: "manager", grantedBy: context.actor.id, grantedAt: now(),
+    });
   }
 
   return {
@@ -254,7 +298,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!decision.answers.share.allowed) throw refusal("share", decision.answers.share.limitedBy!);
       if (rank(role) > rank(decision.role)) throw new WorkspaceError("forbidden", `You can give at most the access you have yourself: ${decision.role}.`);
       await grantable(context, placement, subject);
-      const there = (data.grants.get(resource.id) ?? []).find((grant) => sameSubject(grant.subject, subject));
+      const there = grantsAt(resource.id, placement, data).find((grant) => sameSubject(grant.subject, subject));
       // Adding people is sharing; changing someone who is there already is managing.
       if (there && there.role !== role && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
       await repository.atomically(async (store) => {
@@ -264,12 +308,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return reload(context, resource);
     },
     async revoke(context, resource, subject) {
-      const { decision } = await one(context, resource);
+      const { placement, decision } = await one(context, resource);
       if (!decision.role) throw unknown();
       const leaving = subject.kind === "user" && subject.id === context.actor.id;
       if (!leaving && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
       await repository.atomically(async (store) => {
-        await store.removeGrant(context.workspace, resource.type, resource.id, subject);
+        await removeGrant(store, context, resource, subject, placement);
         await options.changed?.(context, resource, { subject, removed: true });
       });
       // Someone who left may see nothing of it any more.
@@ -306,18 +350,25 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       return (await administered(context, resource)).list();
     },
     async administerRevoke(context, resource, subject) {
-      await administered(context, resource);
+      const { placement } = await administered(context, resource);
       await repository.atomically(async (store) => {
-        await store.removeGrant(context.workspace, resource.type, resource.id, subject);
+        await removeGrant(store, context, resource, subject, placement);
         await options.changed?.(context, resource, { subject, removed: true, byAdministrator: true });
       });
       return (await administered(context, resource)).list();
     },
     async sharedWith(context, type) {
       const subjects = await subjectsOf(context);
-      return subjects.length ? repository.granted(context.workspace, type, subjects) : [];
+      if (!subjects.length) return [];
+      const ids = await repository.granted(context.workspace, type, subjects);
+      if (!ids.length) return [];
+      const placements = await resolver(type).resolve(context.workspace, ids, context);
+      return ids.filter((id) => placements.has(id) && !placements.get(id)!.boundary?.hidden);
     },
-    forget: (workspace, type, ids) => repository.forget(workspace, type, ids),
+    forget: (workspace, type, ids) => repository.atomically(async (store) => {
+      await store.forget(workspace, type, ids);
+      await store.forget(workspace, removedDefaults(type), ids);
+    }),
   };
 }
 

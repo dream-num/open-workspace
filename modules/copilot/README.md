@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | C1, G8, V2, WA1 to WA3, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | C1, G8, V2, WA1 to WA4, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023; [WSA-001 to WSA-053](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
@@ -36,6 +36,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | WA1 | The agent's account, name, persona, picture and memory; the autonomy levels with the organization's override (WAT-01, WAT-05, WAT-09) | planned |
 | WA2 | Proactive runs: wakes by schedule and event, proposals, the activity list and undo, the budget, the stop (WAT-02, WAT-10 to WAT-13) | planned |
 | WA3 | The routines: reminders, the calendar, preparing, after meetings, reports, following up (WAT-03, WAT-04, WAT-06 to WAT-08) | planned |
+| WA4 | With flows: deciding when a flow runs, a flow's step, proposing flows, answering approvals by rule (WAT-14 to WAT-16), with `modules/automation` | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

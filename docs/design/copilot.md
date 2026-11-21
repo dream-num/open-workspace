@@ -80,3 +80,21 @@ The owner's measure for the agent runtime and for AG-UI is the experience: what 
 | A simple question gets a quick answer | No agent loop where one answer does |
 
 Candidates for the first runtime, Codex among them, are compared against this table when package C1 starts. AG-UI is adopted if it shortens the way to this experience and left out if it does not. Both sit behind `AgentProvider` and the interaction adapter, so either choice can change later.
+
+## 8. Many agents at once
+
+Every member has an agent and proactive mode is on by default, so the design has to hold when all of them work (WSA-054 to WSA-057). The load of an agent is not a process or memory: it is model calls, and those go out to a provider or a company's model server through the models module's queues. What keeps it in hand:
+
+| Measure | What it does |
+| --- | --- |
+| Woken, never running | An agent is a row with a cursor, its memory and its rules. A wake is a short task on W14's queues; nothing stays up between wakes, so a thousand idle agents cost a thousand rows |
+| Nothing new, no call | A wake reads the events since its cursor. Rules decide first (a to-do due tomorrow needs a reminder, not a model); the fast use `copilot.fast` sorts what is left; `copilot.autonomous` is called only to write or decide something that matters |
+| Done once, read by many | Minutes, a thread's summary, a source's passages and entities are made once for the organization by their modules and read by every agent; an agent adds only its person's part |
+| Bursts taken together | Events on one source within a short time are taken in one wake; daily work is spread over its window with jitter |
+| People before background | Conversations run at interactive priority, wakes at batch priority, on the same queues; under load the background waits and says so (WSA-055) |
+| Budgets and shares | Each agent has a daily budget and each organization a share of each connection (A2, W14); a spent budget leaves rules only until the next day |
+| Stable prompts | The persona, the profile and the tool list form an unchanging prefix, so providers that cache prompts charge less for it |
+| Scale out | Wakes are I/O-bound and run on the worker role, which runs on as many machines as needed (N5); the limit is the provider's rate, which the connection's queue respects |
+
+A small organization runs all of it in the one process of a single machine; a larger one adds worker machines. The same measures apply from the first package, so growing is a matter of configuration, not of a new design. A load test with a simulated model proves WSA-054 before each release, and an organization can turn proactive mode on for a group first.
+

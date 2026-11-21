@@ -1,0 +1,126 @@
+// A stand-in for a model provider with an OpenAI-compatible API, for the tests of the models module (A1). It is never
+// a real provider and its key is no real key: the tests point a connection at it and tell it how to answer.
+//
+//   GET  /v1/models              the models it offers
+//   POST /v1/chat/completions    an answer, streamed when asked; a call of the first tool offered; JSON for a schema
+//   POST /v1/embeddings          a vector for each value
+//   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 }] }: what the next
+//                                calls of a model answer instead, in order
+//   GET  /stub/requests          what it was asked, in order: the path, the model, when, and whether the key was right
+//   POST /stub/reset             forgets the scripts and the requests
+//
+// `node tests/support/model-stub.mjs` starts one on a free port and prints {"port":…} on its first line; the end-to-end
+// tests import `startModelStub`.
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+
+export const STUB_KEY = "stub-key-for-tests";
+/** Named like real models, so that the module's catalog knows what each can do. */
+export const STUB_MODELS = ["gpt-4.1", "gpt-4.1-mini", "text-embedding-3-small", "whisper-1", "tts-1"];
+
+const json = (response, status, body, headers = {}) => {
+  response.writeHead(status, { "Content-Type": "application/json", ...headers });
+  response.end(JSON.stringify(body));
+};
+const read = (request) => new Promise((resolve, reject) => {
+  const chunks = [];
+  request.on("data", (chunk) => chunks.push(chunk));
+  request.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch (error) { reject(error); } });
+  request.on("error", reject);
+});
+const textOf = (content) => typeof content === "string" ? content : (content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
+const tokens = (text) => Math.max(1, Math.ceil(text.length / 4));
+/** A value of a JSON Schema, as small as it can be. */
+function sample(schema) {
+  if (!schema || typeof schema !== "object") return null;
+  const type = Array.isArray(schema.type) ? schema.type.find((each) => each !== "null") : schema.type;
+  if (schema.enum) return schema.enum[0];
+  if (type === "object") return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([name, value]) => [name, sample(value)]));
+  if (type === "array") return [];
+  if (type === "number" || type === "integer") return 1;
+  if (type === "boolean") return true;
+  return "stub";
+}
+
+export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
+  const scripts = new Map();
+  const requests = [];
+  const server = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url ?? "/", "http://stub");
+      const keyed = request.headers.authorization === `Bearer ${key}`;
+      if (url.pathname === "/stub/reset" && request.method === "POST") { scripts.clear(); requests.length = 0; return json(response, 200, {}); }
+      if (url.pathname === "/stub/requests") return json(response, 200, requests);
+      if (url.pathname === "/stub/script" && request.method === "POST") {
+        const { model, responses } = await read(request);
+        scripts.set(model, [...(scripts.get(model) ?? []), ...responses]);
+        return json(response, 200, {});
+      }
+      if (url.pathname === "/v1/models" && request.method === "GET") {
+        requests.push({ path: url.pathname, at: Date.now(), keyed });
+        if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
+        return json(response, 200, { object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: "stub" })) });
+      }
+      if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
+      const body = await read(request);
+      requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream) });
+      if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
+      const scripted = scripts.get(body.model)?.shift();
+      if (scripted?.status === 429) {
+        return json(response, 429, { error: { message: "Rate limit reached for the stub.", type: "rate_limit_exceeded" } },
+          scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
+      }
+      if (scripted?.status) return json(response, scripted.status, { error: { message: "The stub failed on purpose.", type: "server_error" } });
+      if (!STUB_MODELS.includes(body.model)) return json(response, 404, { error: { message: `The model ${body.model} does not exist.`, type: "invalid_request_error" } });
+
+      if (url.pathname === "/v1/embeddings") {
+        const values = Array.isArray(body.input) ? body.input : [body.input];
+        return json(response, 200, {
+          object: "list", model: body.model,
+          data: values.map((text, index) => ({ object: "embedding", index, embedding: [text.length, (text.match(/[aeiou]/g) ?? []).length, 1] })),
+          usage: { prompt_tokens: values.reduce((sum, text) => sum + tokens(text), 0), total_tokens: values.reduce((sum, text) => sum + tokens(text), 0) },
+        });
+      }
+
+      const asked = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
+      const prompt = textOf(asked?.content);
+      const schema = body.response_format?.json_schema?.schema;
+      const tool = body.tools?.[0]?.function;
+      const answered = (body.messages ?? []).some((message) => message.role === "tool");
+      const content = schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`;
+      const calls = tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
+      const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
+      usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+      const finish = calls ? "tool_calls" : "stop";
+      if (!body.stream) {
+        return json(response, 200, {
+          id: "chatcmpl-stub", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,
+          choices: [{ index: 0, message: { role: "assistant", content: calls ? null : content, ...(calls ? { tool_calls: calls } : {}) }, finish_reason: finish }], usage,
+        });
+      }
+      response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+      const chunk = (delta, finishReason = null, extra = {}) =>
+        response.write(`data: ${JSON.stringify({ id: "chatcmpl-stub", object: "chat.completion.chunk", created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }], ...extra })}\n\n`);
+      chunk({ role: "assistant", content: "" });
+      if (calls) chunk({ tool_calls: calls.map((call, index) => ({ index, ...call })) });
+      else for (const piece of content.match(/.{1,12}/gs) ?? []) chunk({ content: piece });
+      chunk({}, finish, body.stream_options?.include_usage ? { usage } : {});
+      response.end("data: [DONE]\n\n");
+    } catch (error) {
+      json(response, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
+    }
+  });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const actual = server.address().port;
+  return {
+    port: actual,
+    url: `http://127.0.0.1:${actual}/v1`,
+    key,
+    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); }),
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const stub = await startModelStub({ port: Number(process.env.PORT ?? 0) });
+  console.log(JSON.stringify({ port: stub.port }));
+}

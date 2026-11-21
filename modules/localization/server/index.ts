@@ -1,15 +1,88 @@
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  localizationPreferencesCapabilities as definitions, localizationPreferencesChanged as changed, localizationSettingKeys as keys,
+  type LocalizationPreferencesChanged, type LocalizationPreferencesInput, type LocalizationPreferencesReset, type LocalizationPreferencesUpdate,
+} from "@open-workspace/core/localization-settings";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { LOCALIZATION, subjectOf } from "@open-workspace/server-core/localization";
+import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { createPreferences, defaultLanguage, offeredLanguages, places } from "./preferences.ts";
+import { fallbackKey, settings, timeZone } from "./settings.ts";
 
-/*
- * Which language, format region and time zone apply, for whom, and why: the setting definitions and their resolution layer by layer, the localization context of every request and task, and the language packs of every module with their overrides, validation and publishing.
- *
- * Planned: the plan is in ../README.md, and the server lists the module without starting it until its first work
- * package gives it something to do. That package removes `state`, names in the manifest what the module needs and
- * provides, declares its settings and capabilities, and writes `start`.
- */
+function person(context: ExecutionContext, input: LocalizationPreferencesInput) {
+  const subject = subjectOf(context);
+  if (!subject.user) throw new WorkspaceError("forbidden", "Personal preferences belong to the person using the workspace.");
+  if (input.expectedWorkspace !== undefined && input.expectedWorkspace !== subject.workspace) {
+    throw new WorkspaceError("conflict", "The active organization changed. Reload the page before saving preferences.");
+  }
+  return subject;
+}
 export const localization: ServerModule = {
-  manifest: { id: "localization", version: "0.0.0", platform: PLATFORM_API, state: "planned" },
-  start() {
-    throw new Error("localization is planned and not built yet.");
+  manifest: {
+    id: "localization", version: "0.1.0", platform: PLATFORM_API, essential: true,
+    requires: [CONFIGURATION, EVENTS], provides: [LOCALIZATION], configuration: settings, events: [changed],
+  },
+  async start(_context, services) {
+    const configuration = services.get(CONFIGURATION);
+    const events = services.get(EVENTS);
+    const deployment = await configuration.resolve(keys.allowedUiLocales);
+    const configuredLanguage = await configuration.resolve(keys.uiLocale);
+    const allowedUiLocales = offeredLanguages(deployment);
+    const fallback = (await configuration.resolve(fallbackKey)).value as string;
+    if (configuredLanguage.source !== "default" && !allowedUiLocales.includes(String(configuredLanguage.value))) {
+      throw new SettingError("WORKSPACE_I18N_DEFAULT_UI_LOCALE needs a language offered by WORKSPACE_I18N_SUPPORTED_UI_LOCALES.");
+    }
+
+    const read = createPreferences(configuration);
+    services.provide(LOCALIZATION, {
+      resolve: async (subject) => (await read(subject)).context,
+      defaultLanguage: (organization) => defaultLanguage(configuration, organization),
+    });
+    configuration.onChange("localization", async (scope, at, changes, reader, context) => {
+      if (!context || (scope !== "user" && scope !== "organization")) throw new WorkspaceError("forbidden", "A localization change needs a caller in the organization.");
+      const language = changes.find(({ key }) => key === keys.uiLocale)?.state.value;
+      if (language !== undefined && !offeredLanguages(await reader.resolve(keys.allowedUiLocales, at)).includes(String(language))) {
+        throw new WorkspaceError("forbidden", `${language} is not one of the organization's allowed interface languages.`);
+      }
+      const versions = Object.fromEntries(changes.map(({ key, state }) => [key.slice("localization.".length), state.version]));
+      await events.publish<LocalizationPreferencesChanged>(context, changed.type, { scope, versions });
+    });
+
+    async function view(input: LocalizationPreferencesInput, context: ExecutionContext) {
+      const { preferences, allowedUiLocales, workspace, context: resolved } = await read(person(context, input), input.deviceTimeZone);
+      return { preferences, allowedUiLocales, workspace, context: resolved };
+    }
+    const capabilities: Capability[] = [{
+      definition: definitions.get, run: (input, context) => view(input as LocalizationPreferencesInput, context),
+    }, {
+      definition: definitions.update,
+      async run(input, context) {
+        const request = input as unknown as LocalizationPreferencesUpdate;
+        if (request.deviceTimeZone !== undefined) timeZone(request.deviceTimeZone);
+        const updates = Object.entries(request.changes).map(([field, change]) => ({ key: keys[field as keyof typeof request.changes], ...change, actor: context.actor.id }));
+        await configuration.changeMany("user", places(person(context, request)), updates, context);
+        return view(request, context);
+      },
+    }, {
+      definition: definitions.reset,
+      async run(input, context) {
+        const request = input as unknown as LocalizationPreferencesReset;
+        if (request.deviceTimeZone !== undefined) timeZone(request.deviceTimeZone);
+        const updates = Object.entries(request.expectedVersions).map(([field, expectedVersion]) => ({ key: keys[field as keyof typeof request.expectedVersions], expectedVersion, actor: context.actor.id }));
+        await configuration.changeMany("user", places(person(context, request)), updates, context);
+        return view(request, context);
+      },
+    }, {
+      definition: definitions.explain,
+      async run(input, context) {
+        const request = input as LocalizationPreferencesInput;
+        const { context: resolved, trace } = await read(person(context, request), request.deviceTimeZone);
+        return { context: resolved, trace };
+      },
+    }];
+    return { capabilities, status: () => ({ allowedUiLocales, fallback }) };
   },
 };

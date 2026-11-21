@@ -20,6 +20,7 @@
     "./cookies": "./src/cookies.ts",
     "./documents": "./src/documents.ts",
     "./events": "./src/events/bus.ts",
+    "./events/live": "./src/events/live.ts",
     "./events/repository": "./src/events/repository.ts",
     "./events/testing": "./src/events/testing.ts",
     "./host": "./src/host.ts",

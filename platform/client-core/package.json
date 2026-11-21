@@ -22,6 +22,7 @@
     "./home/preferences": "./src/home/preferences.ts",
     "./i18n": "./src/i18n/index.ts",
     "./live": "./src/live.ts",
+    "./live/channel": "./src/live/channel.ts",
     "./model": "./src/model.ts",
     "./server": "./src/server.ts",
     "./shell": "./src/shell.tsx",

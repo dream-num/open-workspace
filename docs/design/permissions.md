@@ -156,6 +156,8 @@ Rules:
 - **Every act is a capability** that needs its organization action, runs through the same pipeline and leaves an audit record with who acted, on what, the value before and after, and for a lock or a takeover the reason. None is offered to MCP (ADM-06).
 - **Taking over is off until the organization turns it on.** Its policy says how long one may last and whether a second administrator must approve.
 
+**Built (W13).** Admin › Apps › Files with `drive.admin.file.search`, `.get`, `drive.admin.setting.change`, `drive.admin.access.grant`, `.revoke` and `drive.admin.file.transfer` (modules/drive/server/admin.ts), over the authorization service's `administer*` (modules/authorization). An administrator's value is the file's own value, marked as theirs with who and when, and a lock is kept with it; a manager's later change clears the mark, and a locked setting refuses the manager with the reason. Handing a file over makes the previous owner an editor while they belong to the organization, as Google's transfer does, and publishes `files.file.transferred` so that a flow can tell them. The organization roles for files are the organization's owner and administrator; the Drive administrator and the auditor, and taking over, are not built.
+
 **What a manager sees for each setting** follows from the ladder, in the form Admin uses for configuration (ADM-04):
 
 ```ts

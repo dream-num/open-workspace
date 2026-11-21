@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | W6.1 | The Admin API over the configuration service; effective values with source and lock (AT-41, AT-42, AT-45, AT-46) | done |
 | W6.2 | Generated forms; a module's contribution appears without editing a central router (AT-39, AT-40) | done: settings as forms, and pages a module registers (`AdminPage`, platform/client-core/src/admin.ts) in Google's sections. Actions a module contributes come with the first module that needs one. AT-40 holds for the deployment's administrators until W4 |
-| W13 | The files page that `modules/drive` contributes | planned |
+| W13 | The files page that `modules/drive` contributes (Apps › Files) | done |
 | G2 | The pages of `modules/localization`: the organization's interface language, format region and time zone with their locks, the languages members may choose, translation overrides; the deployment's supported languages, fallback and font provider | planned |
 | G9 | The pages of `modules/region`: the deployment's regions, an organization's region and its residency policies | planned |
 

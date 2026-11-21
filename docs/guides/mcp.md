@@ -41,6 +41,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `drive.file.trash`, `drive.file.restore` | `drive_file_trash`, `drive_file_restore` | Moves to Trash with everything inside; brings back |
 | `drive.file.copy` | `drive_file_copy` | Copies a file with its content |
 | `drive.access.get` | `drive_access_get` | Who has access to a file or folder: its owner, each grant with its role and the folder it comes from, the settings in effect with what limits them. Needs the right to see who has access |
+| `drive.admin.file.search`, `.get`, `drive.admin.setting.change`, `drive.admin.access.grant`, `.revoke`, `drive.admin.file.transfer` | Where administration is opened | An organization's administrators find any file, see and change its access and settings and lock them, and hand it over, without opening it (W13). Looking is in the audit log too |
 | `drive.access.explain` | `drive_access_explain` | Why the caller may or may not do each thing to a file: their role, where it comes from, and for each action what draws the line |
 | `office.document.create` | `office_document_create` | Makes a spreadsheet, document, smart doc, presentation, smart table or whiteboard. A sheet can start with rows, a smart doc with Markdown, a document with paragraphs |
 | `office.sheet.read` | `office_sheet_read` | Reads cells: a range, or everything a sheet holds. Returns values with formulas worked out, and the formulas by cell |

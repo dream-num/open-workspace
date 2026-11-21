@@ -8,7 +8,7 @@ import { createUniver } from "@univerjs/presets";
 import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
-import { googleTheme } from "./theme";
+import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
@@ -41,7 +41,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
   const { univer, univerAPI } = createUniver({
-    theme: googleTheme,
+    ...editorTheme(),
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),

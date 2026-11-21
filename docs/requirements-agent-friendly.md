@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: every app for people, programs and agents
 
-Version: 1.0
+Version: 1.1
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: every module, the platform, the protocols, the command line, automation, testing
 
-Written in English from the owner's statement of 2026-11-21: every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md).
+Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -34,7 +34,7 @@ Each capability has a description, an input and an output schema, examples, and 
 Every change to a resource that a person or a program would want to follow is an event the module declares (EVT-05): created, changed, shared, moved, removed, a message sent or received, a task's state. An event has a versioned schema, refers to data rather than carrying it, and names who caused it and through which app (AG-03).
 
 **AGF-004 P0 Outside programs subscribe to events**
-An app with a grant (K1), or an organization's administrator, subscribes an address to event types, narrowed by a resource, a folder, a conversation or a mailbox. Deliveries are HTTP requests in the CloudEvents envelope, signed by the Standard Webhooks scheme (an id, a time and an HMAC-SHA256 signature over both and the body, with a secret per subscription that can be rotated). Delivery is at least once with the same id on every attempt, retries with backoff, a failed state, a test delivery, and a log of attempts the subscriber can read. Before each attempt the subscriber's access to the event's resource and the grant are checked again; a grant taken back stops what is pending. A subscriber can ask for what it missed from a cursor, within the organization's retention of events. The event carries references; the subscriber reads content through the API within its grant.
+An app with a grant (K1), or an organization's administrator, subscribes an address to event types, narrowed by a resource, a folder, a conversation or a mailbox. Deliveries are HTTP requests in the CloudEvents envelope, signed by the Standard Webhooks scheme (an id, a time and an HMAC-SHA256 signature over both and the body, with a secret per subscription that can be rotated). Delivery is at least once with the same id on every attempt, retries with backoff, a failed state, a test delivery, and a log of attempts the subscriber can read. Before each attempt the subscriber's access to the event's resource and the grant are checked again; a grant taken back stops what is pending. A subscriber can ask for what it missed from a cursor, for as long as the organization's administrators set: 7 days by default, at most 15. The event carries references; the subscriber reads content through the API within its grant.
 
 **AGF-005 P0 Callbacks for long work**
 A capability that runs as a task (execution "task") answers with the task at once. A caller follows it by asking (`workspace.task.get`), by waiting from the command line, or by a callback: an address given with the call, or a subscription to the task's events, delivered as AGF-004 says. A task can be cancelled through every channel.
@@ -46,7 +46,7 @@ Every capability served on the command line is a command generated from the cata
 The OpenAPI description is published by each server and with each release. A typed TypeScript client generated from it is published on the public registry ([decision 0005](decisions/0005-public-releases-only.md)). Every command accepts an idempotency key; lists page with a cursor; limits answer with `Retry-After`; a capability's version changes only by addition, and a removal is announced a release ahead (CAP-05).
 
 **AGF-008 P0 Automation on events and capabilities**
-Every declared event can start a flow and every capability served to flows can be a step (AG-06). A flow can call an outside address that the organization allows and, later, wait for its callback (P1). Flows run as their owner or as the organization's service principal, with loops stopped (AG-08, EVT-06).
+Every declared event can start a flow and every capability served to flows can be a step (AG-06). A flow reaches an outside service only through a connection an administrator authorized beforehand (AGF-013), and can wait for its callback (AGF-014). Flows run as their owner or as the organization's service principal, with loops stopped (AG-08, EVT-06).
 
 **AGF-009 P0 The same rules on every way in**
 Every way in builds the same execution context, asks the same authorization, writes the same audit record naming the person, the app and the grant, and gives the same standard errors (AG-02, AG-03). A service turned off for an organization leaves every way in at once: its tools, commands, routes and steps refuse with the reason, and its subscriptions stop.
@@ -56,6 +56,15 @@ The catalog of capabilities and events, with their schemas, is readable over HTT
 
 **AGF-011 P0 Not done without it**
 A feature is finished only when its capabilities, events and commands exist and are tested through HTTP and MCP. `pnpm check` refuses a capability without a schema, a description or a channel it leaves out without a reason, and an event without a schema.
+
+**AGF-013 P1 Outside services are authorized before a flow uses them**
+An organization's administrator registers each outside service a flow may call, as a connection: its addresses, how the workspace proves itself to it (a key, OAuth client credentials, signed requests or mutual TLS) with the secret sealed, the operations allowed, which people or groups may use it in their flows, what may be sent to it (the kinds of data, and whether it may leave the company or the region, by the same policy as models), its limits, and whether a flow's first use of it needs an administrator's approval. A flow names a connection and an operation, never a raw address; a connection turned off, or a policy that no longer allows the data, stops the step with the reason. Each call is audited with the flow, its owner, the connection and the outcome, never the data.
+
+**AGF-014 P1 Waiting for a callback**
+A step that waits gives the outside service an address valid once, signed, and expiring after a time the step sets within the administrators' limit (24 hours by default). The flow resumes when that address is called with a body that matches the step's schema and, where the connection says so, the connection's proof; a second call, a late call or a body that does not match is refused and recorded. When the time runs out the flow takes its timeout branch. A waiting flow is shown as waiting, can be cancelled, and survives restarts (EVT-04).
+
+**AGF-015 P1 Approvals before calling out**
+The organization's policy can require an administrator's approval of a flow before it may use a connection, or of each run that would send data of a kind the policy names. A flow waiting for approval says so to its owner, and an approval is audited with who gave it.
 
 **AGF-012 P1 Context for agents**
 Modules may offer MCP resources and prompts (MCP-07): a document's content, a conversation's recent messages, a mailbox's thread, each read under the caller's access.
@@ -93,6 +102,8 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | AGT-07 | The command line for a script | JSON output, an exit code per standard error, paging followed, `events tail` showing new events as they happen |
 | AGT-08 | An organization turns Mail off | Mail's tools leave MCP, its commands refuse with the reason, its routes and steps refuse, its subscriptions stop |
 | AGT-09 | The generated TypeScript client sends the same command twice with one idempotency key | One effect, the same answer twice |
+| AGT-10 | A flow calls an outside service through a connection an administrator authorized, and waits for its callback | The call carries the connection's proof; the callback resumes the flow once; a second, late or malformed callback is refused; without the connection, or with it turned off, the step stops with the reason |
+| AGT-11 | The policy requires approval before a flow first uses a connection | The flow waits for approval and says so; once approved it runs; the approval is audited |
 
 ## 5. Relation to the main requirements
 
@@ -103,12 +114,10 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | AGF-005 | AG-04; [decision 0021](decisions/0021-tasks-events-and-audit.md) |
 | AGF-006 | ARC-04, MCP-05; the command line of W9 |
 | AGF-007 | CAP-05, STD (OpenAPI) |
-| AGF-008 | AG-06 to AG-08; [design/automation.md](design/automation.md) |
+| AGF-008, AGF-013 to AGF-015 | AG-06 to AG-08, EVT-04; [design/automation.md](design/automation.md); the models' policy on where data may go |
 | AGF-009 | AG-02, AG-03, MCP-02 to MCP-04, EXT-11 |
 | AGF-012 | MCP-07 |
 
-## 6. Open
+## 6. Settled
 
-- **Who may subscribe.** Proposed: apps with a grant for the events' resources, and administrators for the organization's own integrations; a person through an app, never with a secret of their own.
-- **How long events can be read back.** Proposed: 7 days, set by the organization.
-- **Callbacks from flows to outside addresses and back** (P1): the allowed addresses and how a callback finds its run.
+By the owner on 2026-11-21: apps with a grant and administrators subscribe, people through apps; events can be read back for as long as administrators set, 7 days by default and 15 at most; flows reach outside services only through connections authorized beforehand (AGF-013 to AGF-015).

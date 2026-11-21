@@ -15,12 +15,14 @@ Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for o
 | Apache-2.0 | 17 | Material Symbols, Playwright, puppeteer-core, RxJS, TypeScript and gRPC among them |
 | BSD-3-Clause | 17 | |
 | BlueOak-1.0.0 | 7 | Permissive: `glob`, `minimatch`, `lru-cache` and their kin |
-| OFL-1.1 | 2 | The fonts DM Sans and Manrope |
+| OFL-1.1 | 3 | DM Sans, [Google Sans](https://fontsource.org/fonts/google-sans/about) and [Roboto](https://fontsource.org/fonts/roboto/about) |
 | MPL-2.0 | 2 | `lightningcss`, a build tool, used as published |
 | CC-BY-4.0 | 1 | `caniuse-lite`, the browser tables of the build, attributed in the notices |
 | BSD-2-Clause, 0BSD | 2 | |
 
 Univer's 226 packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are under Univer's terms and left out of the check ([decision 0007](decisions/0007-development-license.md)): 118 name "Univer Office SDK Licensing", 83 Apache-2.0, 1 MIT, and 24 have no license field. Among them are the Server SDK's version history and comment services, with their endpoints and their SQLite and PostgreSQL stores, which the collaboration of the editors uses (W8).
+
+U1 bundles `@fontsource-variable/google-sans@5.3.2` and `@fontsource-variable/roboto@5.3.0` so the shell and product home pages have the same fonts on machines with different system fonts. Their packages unpack to 13.9 MB and 2.1 MB. The page builds the normal weight-axis WOFF2 faces (965,404 and 231,060 bytes across all subsets). Browsers fetch matching subsets by Unicode range, with 35,968 bytes for the Latin Google Sans face and 43,136 bytes for Latin Roboto. DM Sans and system fonts handle fallback. The render page reads the same color tokens without loading these UI font faces.
 
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
@@ -44,7 +46,6 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Planned |
 | `@aws-sdk/*` | S3, through the Univer SDK's storage adapters (N1) | Apache-2.0 | Ours | Planned |
 | A Temporal polyfill (`temporal-polyfill` or `@js-temporal/polyfill`) | Time (G4) | MIT, ISC | Ours | Planned |
-| Google Sans, Roboto from `@fontsource` | The page's type, as Google's (U1) | OFL-1.1 | Ours | Proposed |
 | Valkey 7.2 or later | The cluster's bus | BSD-3-Clause | Theirs; the default named and tested | Planned |
 | SeaweedFS | Object storage on one's own machines | Apache-2.0 | Theirs; the default named and tested | Planned |
 | Ceph's object gateway | Object storage at scale | LGPL-2.1 | Theirs | Possible |

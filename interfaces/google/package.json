@@ -1,0 +1,10 @@
+{
+  "name": "@open-workspace/interface-google",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The default workspace design tokens",
+  "exports": {
+    "./tokens.css": "./tokens.css"
+  }
+}

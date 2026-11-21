@@ -30,7 +30,9 @@ export function memoryAccess(): AccessRepository {
     async putSetting(workspace, setting, expectedVersion) {
       const there = state.settings.find((entry) => entry.workspace === workspace && entry.type === setting.type && entry.resource === setting.resource && entry.key === setting.key);
       if ((there?.version ?? 0) !== expectedVersion) return false;
-      if (there) Object.assign(there, { ...setting, version: there.version + 1 });
+      // What an administrator put there, and a lock, are the new row's alone: a change that names neither clears them.
+      const { byAdministrator: _by, lock: _lock, ...plain } = there ?? {} as Partial<typeof there & object>;
+      if (there) state.settings[state.settings.indexOf(there)] = { ...plain, ...copy(setting), workspace, version: there.version + 1 } as typeof there;
       else state.settings.push({ ...copy(setting), workspace, version: 1 });
       return true;
     },

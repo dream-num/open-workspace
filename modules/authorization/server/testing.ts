@@ -37,5 +37,11 @@ export function accessRepositoryContract(name: string, make: () => AccessReposit
     assert.equal(await store.putSetting("default", { ...setting, value: "manager", changedAt: 200 }, 1), true);
     assert.deepEqual(await store.settings("default", "drive.file", ["f1", "f9"]), [{ ...setting, value: "manager", changedAt: 200, version: 2 }]);
     assert.deepEqual(await store.settings("other", "drive.file", ["f1"]), []);
+    // An administrator's value and lock are kept with the row, and go when a later change names neither (W13).
+    const lock = { reason: "Holds customer data", by: "hedy", at: 300 };
+    assert.equal(await store.putSetting("default", { ...setting, changedBy: "hedy", changedAt: 300, byAdministrator: true, lock }, 2), true);
+    assert.deepEqual(await store.settings("default", "drive.file", ["f1"]), [{ ...setting, changedBy: "hedy", changedAt: 300, version: 3, byAdministrator: true, lock }]);
+    assert.equal(await store.putSetting("default", { ...setting, changedAt: 400 }, 3), true);
+    assert.deepEqual(await store.settings("default", "drive.file", ["f1"]), [{ ...setting, changedAt: 400, version: 4 }]);
   });
 }

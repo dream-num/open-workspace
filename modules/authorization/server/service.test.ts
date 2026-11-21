@@ -124,3 +124,43 @@ test("what is shared with someone is found by them, their groups and their membe
   await authorization.forget("acme", "drive.file", ["notes"]);
   assert.deepEqual(await authorization.sharedWith(as("grace"), "drive.file"), []);
 });
+
+test("an administrator manages a file they have no role on, and locks a setting its managers then cannot change (W13, ADM-03, AUTH-01)", async () => {
+  const authorization = setup({ floors: { copy: "editor" } });
+  const hedy = as("hedy", "admin");
+  await authorization.grant(as("ada"), file("budget"), { kind: "user", id: "grace" }, "editor");
+  // Hedy has no role on Ada's file: she cannot open it, and Admin shows her who has access all the same.
+  assert.equal((await refused(authorization.check(hedy, file("budget"), "read"))).code, "not_found");
+  const seen = await authorization.administer(hedy, file("budget"));
+  assert.deepEqual([seen.owner, seen.grants.map((grant) => `${grant.subject.kind === "user" ? grant.subject.id : grant.subject.kind} ${grant.role}`)], ["ada", ["grace editor"]]);
+  // A member is refused Admin's view, and so is anyone outside the organization's administration.
+  assert.equal((await refused(authorization.administer(as("grace"), file("budget")))).code, "forbidden");
+  assert.equal((await refused(authorization.administer(hedy, file("nothing-here")))).code, "not_found");
+
+  // She tightens taking copies out and locks it, with a reason; the policy and the folders still bind her.
+  assert.equal((await refused(authorization.administerSetting(hedy, file("budget"), "copy", "viewer", 0))).code, "forbidden");
+  assert.equal((await refused(authorization.administerSetting(hedy, file("budget"), "take_out", "manager", 0, "  "))).code, "invalid_input");
+  const locked = await authorization.administerSetting(hedy, file("budget"), "take_out", "manager", 0, "Customer data stays inside");
+  const takeOut = locked.settings.find((setting) => setting.key === "take_out")!;
+  assert.deepEqual([takeOut.value, takeOut.from, takeOut.byAdministrator, takeOut.locked], ["manager", "document", { id: "hedy", at: 1000 }, { reason: "Customer data stays inside", by: "hedy", at: 1000 }]);
+  // Ada, who manages the file, sees it and cannot change it; Grace, an editor, can no longer download.
+  const forAda = (await authorization.access(as("ada"), file("budget"))).settings.find((setting) => setting.key === "take_out")!;
+  assert.equal(forAda.locked?.reason, "Customer data stays inside");
+  assert.deepEqual(await refused(authorization.setSetting(as("ada"), file("budget"), "take_out", "viewer", takeOut.version)),
+    { code: "forbidden", message: "An administrator locked this setting: Customer data stays inside" });
+  assert.equal((await refused(authorization.check(as("grace"), file("budget"), "download"))).code, "forbidden");
+  // Lifted, Ada changes it again, and the change is hers.
+  const lifted = await authorization.administerSetting(hedy, file("budget"), "take_out", "manager", takeOut.version, null);
+  const open = lifted.settings.find((setting) => setting.key === "take_out")!;
+  assert.equal(open.locked, undefined);
+  const back = (await authorization.setSetting(as("ada"), file("budget"), "take_out", "viewer", open.version)).settings.find((setting) => setting.key === "take_out")!;
+  assert.deepEqual([back.value, back.byAdministrator], ["viewer", undefined]);
+
+  // She adds a manager and removes someone's access, as a manager would, and still cannot open the file.
+  await authorization.administerGrant(hedy, file("budget"), { kind: "user", id: "bob" }, "manager");
+  const after = await authorization.administerRevoke(hedy, file("budget"), { kind: "user", id: "grace" });
+  assert.deepEqual(after.grants.map((grant) => `${grant.subject.kind === "user" ? grant.subject.id : grant.subject.kind} ${grant.role}`), ["bob manager"]);
+  assert.equal((await refused(authorization.check(as("grace"), file("budget"), "read"))).code, "not_found");
+  assert.equal((await refused(authorization.administerGrant(hedy, file("budget"), { kind: "user", id: "stranger" }, "viewer"))).code, "invalid_input");
+  assert.equal((await refused(authorization.check(hedy, file("budget"), "read"))).code, "not_found");
+});

@@ -20,6 +20,10 @@ export interface SettingRow {
   changedBy: string;
   changedAt: number;
   version: number;
+  /** Put there by one of the organization's administrators (W13). */
+  byAdministrator?: boolean;
+  /** Locked by an administrator: the resource's managers cannot change it. */
+  lock?: { reason: string; by: string; at: number };
 }
 
 export interface AccessRepository {

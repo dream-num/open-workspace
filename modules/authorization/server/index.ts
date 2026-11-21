@@ -40,7 +40,10 @@ export const authorization: ServerModule = {
     provides: [AUTHORIZATION], configuration: settings,
     events: [{
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
-      data: { type: "object", required: ["type", "resource"], properties: { type: { type: "string" }, resource: { type: "string" }, subject: { type: "object" }, role: { type: "string" }, removed: { type: "boolean" }, setting: { type: "string" }, value: { type: "string" } } },
+      data: { type: "object", required: ["type", "resource"], properties: {
+        type: { type: "string" }, resource: { type: "string" }, subject: { type: "object" }, role: { type: "string" }, removed: { type: "boolean" }, setting: { type: "string" }, value: { type: "string" },
+        byAdministrator: { type: "boolean", description: "Done from Admin by one of the organization's administrators." }, locked: { type: "boolean" },
+      } },
     }],
   },
   start(_context, services) {

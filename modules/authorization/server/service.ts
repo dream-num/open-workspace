@@ -4,6 +4,7 @@ import {
 } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AccessList, Authorization, Placement, Reach, ResourceResolver } from "@open-workspace/server-core/authorization";
 import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } from "./repository.ts";
@@ -20,6 +21,10 @@ import { sameSubject, type AccessRepository, type GrantRow, type SettingRow } fr
  *
  * Deleting for good is the owner's. Giving access never goes above the giver's own role, and changing or removing
  * someone else's is managing (AUTH-05).
+ *
+ * The organization's owners and administrators manage any resource of theirs from Admin without a role on it (W13,
+ * docs/design/permissions.md, section 5): they see who has access and the settings, change and lock a setting within
+ * the folders' ceilings and the policy, and give or take roles. None of it lets them open the resource.
  */
 
 /** The organization's policy: the lowest role each setting may be put to, and whether files may be shared with every member. */
@@ -113,6 +118,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (floor && rank(floor) > rank(value)) { value = floor; from = "policy"; where = undefined; }
     return {
       key, value, from, ...(where ? { where } : {}), ...(own ? { own: own.value } : {}), version: own?.version ?? 0,
+      ...(own?.byAdministrator ? { byAdministrator: { id: own.changedBy, at: own.changedAt } } : {}), ...(own?.lock ? { locked: own.lock } : {}),
       choices: definition.choices.map((choice) => {
         const byFolder = rank(choice) < rank(ceiling);
         const byPolicy = Boolean(floor && rank(choice) < rank(floor));
@@ -136,6 +142,29 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       answers[action] = { allowed: false, limitedBy: { kind: line.from === "policy" ? "policy" : "setting", setting: key, ...(line.where ? { where: line.where } : {}), needs: line.value } };
     }
     return { role, owner, sources, answers };
+  }
+
+  /** The setting in effect, once the value asked for was found to be one it may take there. */
+  function chosen(key: AccessSetting, value: Role, id: string, placement: Placement, data: Loaded) {
+    const definition = accessSettings[key];
+    if (!definition) throw new WorkspaceError("invalid_input", `${key} is not a setting of a file.`);
+    const line = settingInEffect(key, id, placement, data);
+    const choice = line.choices.find((entry) => entry.value === value);
+    if (!choice) throw new WorkspaceError("invalid_input", `${key} is one of ${definition.choices.join(", ")}.`);
+    if (!choice.available) throw new WorkspaceError("forbidden", choice.excludedBy === "policy" ? "Your organization's policy does not allow that here." : "The folder this is in does not allow that.");
+    return line;
+  }
+
+  /** Stores a setting against the version it was read at, and says so. */
+  async function stored(context: ExecutionContext, resource: ResourceRef, setting: { key: AccessSetting; value: Role; expectedVersion: number; byAdministrator?: boolean; lock?: SettingRow["lock"] },
+    change: Record<string, unknown>) {
+    const { expectedVersion, ...row } = setting;
+    const done = await repository.atomically(async (store) => {
+      const put = await store.putSetting(context.workspace, { type: resource.type, resource: resource.id, ...row, changedBy: context.actor.id, changedAt: now() }, expectedVersion);
+      if (put) await options.changed?.(context, resource, change);
+      return put;
+    });
+    if (!done) throw new WorkspaceError("conflict", "Someone changed this setting after you opened it. Reload to see their change.");
   }
 
   const capabilitiesOf = (answers: AccessExplanation["actions"]) =>
@@ -168,6 +197,23 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   async function reload(context: ExecutionContext, resource: ResourceRef) {
     const { placement, data } = await one(context, resource);
     return accessList(context, resource, placement, data);
+  }
+
+  /** For Admin: the resource as it is, whoever the administrator is to it. */
+  async function administered(context: ExecutionContext, resource: ResourceRef) {
+    if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its files from Admin.");
+    if (resource.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such file in this organization.");
+    const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id])).get(resource.id);
+    if (!placement) throw new WorkspaceError("not_found", "There is no such file in this organization.");
+    const data = await loaded(context, resource.type, new Map([[resource.id, placement]]));
+    return { placement, data, list: () => accessList(context, resource, placement, data) };
+  }
+
+  /** Checks a grant as the rules have it, whoever gives it. */
+  async function grantable(context: ExecutionContext, placement: Placement, subject: Subject) {
+    if (subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
+    if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
+    if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
   }
 
   return {
@@ -207,9 +253,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!decision.role) throw unknown();
       if (!decision.answers.share.allowed) throw refusal("share", decision.answers.share.limitedBy!);
       if (rank(role) > rank(decision.role)) throw new WorkspaceError("forbidden", `You can give at most the access you have yourself: ${decision.role}.`);
-      if (subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
-      if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
-      if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
+      await grantable(context, placement, subject);
       const there = (data.grants.get(resource.id) ?? []).find((grant) => sameSubject(grant.subject, subject));
       // Adding people is sharing; changing someone who is there already is managing.
       if (there && there.role !== role && !decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
@@ -235,18 +279,39 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       const { placement, data, decision } = await one(context, resource);
       if (!decision.role) throw unknown();
       if (!decision.answers.manage_access.allowed) throw refusal("manage_access", decision.answers.manage_access.limitedBy!);
-      const definition = accessSettings[key];
-      if (!definition) throw new WorkspaceError("invalid_input", `${key} is not a setting of a file.`);
-      const choice = settingInEffect(key, resource.id, placement, data).choices.find((entry) => entry.value === value);
-      if (!choice) throw new WorkspaceError("invalid_input", `${key} is one of ${definition.choices.join(", ")}.`);
-      if (!choice.available) throw new WorkspaceError("forbidden", choice.excludedBy === "policy" ? "Your organization's policy does not allow that here." : "The folder this is in does not allow that.");
-      const stored = await repository.atomically(async (store) => {
-        const done = await store.putSetting(context.workspace, { type: resource.type, resource: resource.id, key, value, changedBy: context.actor.id, changedAt: now() }, expectedVersion);
-        if (done) await options.changed?.(context, resource, { setting: key, value });
-        return done;
-      });
-      if (!stored) throw new WorkspaceError("conflict", "Someone changed this setting after you opened it. Reload to see their change.");
+      const line = chosen(key, value, resource.id, placement, data);
+      if (line.locked) throw new WorkspaceError("forbidden", `An administrator locked this setting: ${line.locked.reason}`);
+      await stored(context, resource, { key, value, expectedVersion }, { setting: key, value });
       return reload(context, resource);
+    },
+    async administer(context, resource) {
+      return (await administered(context, resource)).list();
+    },
+    async administerSetting(context, resource, key, value, expectedVersion, lock) {
+      const { placement, data } = await administered(context, resource);
+      const line = chosen(key, value, resource.id, placement, data);
+      if (typeof lock === "string" && !lock.trim()) throw new WorkspaceError("invalid_input", "A lock says why, for the file's managers to read.");
+      const kept = lock === undefined ? line.locked : lock === null ? undefined : { reason: lock.trim(), by: context.actor.id, at: now() };
+      await stored(context, resource, { key, value, expectedVersion, byAdministrator: true, ...(kept ? { lock: kept } : {}) },
+        { setting: key, value, byAdministrator: true, locked: Boolean(kept) });
+      return (await administered(context, resource)).list();
+    },
+    async administerGrant(context, resource, subject, role) {
+      const { placement } = await administered(context, resource);
+      await grantable(context, placement, subject);
+      await repository.atomically(async (store) => {
+        await store.putGrant(context.workspace, { type: resource.type, resource: resource.id, subject, role, grantedBy: context.actor.id, grantedAt: now() });
+        await options.changed?.(context, resource, { subject, role, byAdministrator: true });
+      });
+      return (await administered(context, resource)).list();
+    },
+    async administerRevoke(context, resource, subject) {
+      await administered(context, resource);
+      await repository.atomically(async (store) => {
+        await store.removeGrant(context.workspace, resource.type, resource.id, subject);
+        await options.changed?.(context, resource, { subject, removed: true, byAdministrator: true });
+      });
+      return (await administered(context, resource)).list();
     },
     async sharedWith(context, type) {
       const subjects = await subjectsOf(context);

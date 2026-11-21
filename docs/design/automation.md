@@ -146,7 +146,7 @@ A flow is data that runs the same way every time; an agent judges. They meet whe
 
 **Where.** An app in the launcher, and a panel beside Copilot's in every app's header, as Workspace Studio sits beside Gemini. Discover lists templates by goal, My flows the person's flows and those shared with them, Activity the runs.
 
-**The definition is a tree.** A flow is a starter and a sequence; a sequence holds steps, and a branch, a condition or a loop holds sequences of its own. A step names its capability and version, and fills each input from a literal, a variable chip or an expression over earlier outputs. Nothing in the definition is a position on a screen.
+**The definition is an Open Workflow document, and a tree** ([decision 0036](../decisions/0036-flows-in-open-workflow.md)). Its `schedule` is the starter and its `do` the sequence; a `switch`, a `for` or a `fork` holds sequences of its own. A step is a `call` of a function in the catalog the registry publishes, one per capability and version, with its inputs filled from literals, variable chips or the DSL's runtime expressions over earlier outputs; waits, approvals and callbacks are `wait` and `listen`, failure paths `try`. Nothing in the document is a position on a screen.
 
 **The flowchart is drawn from the tree.** Sequences go top to bottom; a branch puts its sequences side by side and joins them below; a loop draws its body inside a frame. The layout is computed by the module, so it is the same for everyone and changes only when the definition does. Editing is by insertion at the + points between cards, moving by dragging to another +, and removing a card with what it holds; a step that nothing reaches or a wire that goes nowhere cannot be made.
 

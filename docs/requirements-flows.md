@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: Flows
 
-Version: 1.0
+Version: 1.1
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, the automation module and its interface, every module that offers starters and steps, the Workspace Agent, Admin, testing
 
-Written in English from the owner's statement of 2026-11-21, which was in Chinese: the workspace's automation needs a place in the menu and a design of its own; it follows Google, is shown as a flowchart, and is a verified process underneath; where Google gives no reference, the most widely used workflow engines do. Google's reference is Workspace Studio, formerly Workspace Flows: flows made of a starter and steps, built by describing them to Gemini, from a template or by hand, with AI steps such as Ask Gemini and Decide and a Check if condition, reached from an icon beside Gemini in every app and at its own address, with Discover, My agents and Activity. The choices are in [decision 0034](decisions/0034-flows.md); [design/automation.md](design/automation.md) is the design.
+Written in English from the owner's statement of 2026-11-21, which was in Chinese: the workspace's automation needs a place in the menu and a design of its own; it follows Google, is shown as a flowchart, and is a verified process underneath; where Google gives no reference, the most widely used workflow engines do. Google's reference is Workspace Studio, formerly Workspace Flows: flows made of a starter and steps, built by describing them to Gemini, from a template or by hand, with AI steps such as Ask Gemini and Decide and a Check if condition, reached from an icon beside Gemini in every app and at its own address, with Discover, My agents and Activity. Version 1.1, of the same day, aligns a flow's format with the open standard for workflows, as the owner asked (FLW-015). The choices are in [decision 0034](decisions/0034-flows.md) and [decision 0036](decisions/0036-flows-in-open-workflow.md); [design/automation.md](design/automation.md) is the design.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -51,6 +51,9 @@ Steps are added at the + between two cards or at the end of a branch, moved by d
 
 **FLW-014 P0 Starters**
 An event of any module, filtered (a file added to a folder, a message in a space, a mail from someone, a form answered, a meeting ended, a to-do done); a schedule in the owner's time zone, with the policy for daylight saving time (G4); run by a person (FLW-002) or by a program (`automation.flow.run`); and, later, the agent's judgment (WSA-027) and a signed call from outside (AGF-014).
+
+**FLW-015 P0 The format is the open standard**
+A flow is an Open Workflow DSL 1.0 document (the CNCF's specification, formerly Serverless Workflow): its starter is the document's `schedule`, its steps the DSL's tasks, the workspace's capabilities functions of a catalog the workspace publishes. A flow is exported as that document and a document is imported when every call in it is one the workspace can make; what cannot be imported is named.
 
 ### 2.3 Verified before it runs
 
@@ -117,6 +120,7 @@ Flows are capabilities like any other (AGF-001): `automation.flow.create`, `get`
 | --- | --- |
 | FLW-001, FLW-041 | EXT-11, ADM-01 to ADM-03; decision 0024 |
 | FLW-010 to FLW-014 | AG-06, AG-07, CAP-03; decision 0002; KNO-030; WSA-027, WSA-028 |
+| FLW-015 | The Open Workflow DSL 1.0; STD (CloudEvents) |
 | FLW-020 to FLW-022 | AG-07, AUTH-06, CAP-06; DRV for versions |
 | FLW-030 to FLW-032 | AG-04, AG-08, EVT-04 to EVT-06; the queues of W14 |
 | FLW-042 | AGF-001 to AGF-006 |
@@ -125,4 +129,4 @@ Flows are capabilities like any other (AGF-001): `automation.flow.create`, `get`
 
 - **Google's interface, measured.** Workspace Studio is measured in the owner's account when F1 starts, changing nothing there, and recorded in `docs/ui/`.
 - **Free-form canvas.** Proposed never for editing; a zoomable overview of large flows only.
-- **The exchange format.** Proposed: export and import in the CNCF Serverless Workflow DSL where its tasks match ours, checked when F1 starts.
+- **The expression library.** jq, as the DSL defines, by a library the license rule allows; chosen when F1 starts.

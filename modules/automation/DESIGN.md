@@ -33,7 +33,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 ## How it works
 
 - A run executes as the person who turned the flow on; each step is a capability call through the pipeline with the flow, the event and the step as its idempotency key. Built for one step (`server/engine.ts`): `{{event.…}}` in a step's input is filled from the event, the only expression there is until F1.
-- An expression is JavaScript's expression syntax limited to reading earlier outputs, comparing and arithmetic, evaluated by the engine's own evaluator.
+- A flow is an Open Workflow DSL 1.0 document ([decision 0036](../../docs/decisions/0036-flows-in-open-workflow.md)); expressions are the DSL's runtime expressions, jq by default, and W7's `{{event.…}}` placeholders are carried over to them.
 
 ## Interface
 
@@ -43,5 +43,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- The expression evaluator
+- The jq library for the DSL's expressions, under the license rule
 - The drawing library: React Flow (MIT) for panning and zooming, or the workspace's own SVG; the layout is the module's own either way

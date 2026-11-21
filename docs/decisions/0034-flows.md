@@ -1,6 +1,6 @@
 # 0034 Flows: an app after Workspace Studio, a flowchart drawn from a verified definition, a durable engine of the workspace's own with Temporal's semantics
 
-Date: 2026-11-21. Status: accepted for the direction, by the owner's statement of that day; libraries and formats are proposed and checked when F1 starts.
+Date: 2026-11-21. Status: accepted for the direction, by the owner's statement of that day; libraries are proposed and checked when F1 starts. The exchange format of item 5 is replaced by [decision 0036](0036-flows-in-open-workflow.md): a flow is an Open Workflow document.
 
 ## Context
 

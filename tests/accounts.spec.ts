@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { api, closeAccounts, PAGE, prepareAccounts } from "./support/accounts";
 
 /*
  * A workspace with accounts. playwright.config.ts starts a second workspace server for these cases, set up to
@@ -6,10 +7,13 @@ import { expect, test, type Page } from "@playwright/test";
  * and the page in front of that server. The provider knows Ada and Grace, whom the workspace admits, and
  * Mallory, whose address is outside the domains it admits.
  */
-const PAGE = "http://127.0.0.1:4383";
 const SERVER = "http://127.0.0.1:3012";
-const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 const account = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^Account: ${name}`) });
+
+test.beforeAll(async ({ browser }) => {
+  // Ada and Grace first sign in in the case that exercises the sign-in flow.
+  await closeAccounts(await prepareAccounts(browser));
+});
 
 /** Goes to the provider from the sign-in page and says there who is signing in. */
 async function signInAs(page: Page, person: string) {

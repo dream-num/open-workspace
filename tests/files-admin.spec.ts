@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, make, openTheOrganization, signInAs, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { menuItem } from "./support/workspace";
 
 /*
@@ -18,15 +18,14 @@ async function shareSettings(page: Page, name: string) {
   return page.getByRole("dialog");
 }
 
-test("Hedy locks a setting of Ada's file from Admin, removes Grace's access and hands it over, without opening it (W13)", async ({ browser }) => {
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("Hedy locks a setting of Ada's file from Admin, removes Grace's access and hands it over, without opening it (W13)", async () => {
   test.setTimeout(120_000);
   const name = `Salaries ${Date.now()}`;
-  const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
-  await openTheOrganization(hedy);
-  await signInAs(ada, "Ada Lovelace");
-  await workIn(ada);
-  await signInAs(grace, "Grace Hopper");
-  await workIn(grace);
+  const [hedy, ada, grace] = accounts;
   const file = await make(ada, "sheet", name);
   const people = await call<{ userId: string; name: string }[]>(ada, "organization.member.list");
   const graceId = people.find((person) => person.name === "Grace Hopper")!.userId;
@@ -77,6 +76,5 @@ test("Hedy locks a setting of Ada's file from Admin, removes Grace's access and 
   await expect(hedy.getByRole("heading", { name: "File unavailable" })).toBeVisible();
 
   // Grace, its owner now, deletes it, so the next run finds the workspace as it was.
-  expect((await grace.request.patch(api(`files/${file}`), { data: { trashedAt: Date.now() } })).ok()).toBe(true);
-  expect((await grace.request.delete(api(`files/${file}`))).ok()).toBe(true);
+  await remove(grace, file);
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, make, openTheOrganization, remove, signInAs, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { menuItem, row, side } from "./support/workspace";
 
 /*
@@ -19,16 +19,14 @@ async function shareDialog(page: Page, name: string) {
   return page.getByRole("dialog");
 }
 
-test("Ada shares a file and a folder with Grace, who may do what her role says and sees nothing beside them (AT-05, AT-06, AT-07, AT-19)", async ({ browser }) => {
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("Ada shares a file and a folder with Grace, who may do what her role says and sees nothing beside them (AT-05, AT-06, AT-07, AT-19)", async () => {
   test.setTimeout(180_000);
   const stamp = Date.now();
-  const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
-
-  // Everyone with an address of the deployment's domain joins its first organization.
-  await openTheOrganization(hedy);
-  await signInAs(ada, "Ada Lovelace");
-  await signInAs(grace, "Grace Hopper");
-  await Promise.all([ada, grace].map(workIn));
+  const [hedy, ada, grace] = accounts;
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
 
   // Ada's folder, with two documents in it.

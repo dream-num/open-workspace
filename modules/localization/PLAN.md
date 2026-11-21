@@ -4,12 +4,12 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## G2: Settings and their resolution
 
-Needs: G1, W4, W6.
+Needs: G1, W4, W6 and W7.
 
-1. The definitions on the configuration service, with their scopes, locks and the deployment's variables
-2. The resolver and its trace; the context in the `ExecutionContext` of requests and in queued tasks
-3. Settings › Language and region; the Admin pages for the organization and the deployment
-4. The events when settings change, and caches keyed by organization and version
+1. Register and validate the settings through the configuration service and deployment loader.
+2. Resolve each field and record the skipped layers. Store the result with queued tasks using their existing actor metadata.
+3. Open Settings through the account menu and administer organization and deployment settings under Admin › Account.
+4. Publish changes through the outbox. On reload or refocus the page refreshes the caller's resolved settings.
 
 Proves: GAT-01, GAT-05 to GAT-08.
 

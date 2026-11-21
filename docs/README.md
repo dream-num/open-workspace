@@ -58,6 +58,7 @@ Decisions so far:
 | [0030](decisions/0030-people-and-mentions.md) | People and mentions shared by every app: the organization module's directory, the client core's @ picker and person card, `MentionRef` in the core, told once through notifications; a mention grants nothing |
 | [0031](decisions/0031-knowledge.md) | Knowledge: a module `knowledge` with one content index, a graph with provenance and a core ontology modules extend, in the workspace's database (FTS5 and sqlite-vec, `tsvector` and pgvector), words cut by `Intl.Segmenter`, access decided at query time |
 | [0032](decisions/0032-workspace-agent.md) | The Workspace Agent in the Copilot module: one per person, named and with a face, an account of the kind `agent` bound to its person, proactive by default, three autonomy levels the organization can override, cheap when idle |
+| [0033](decisions/0033-flows-and-the-agent.md) | Flows and the agent: flows stay data; the agent can be a flow's starter and a step, proposes flows and answers approvals by rule; load kept down by woken runs, rules first, work done once per organization, conversations first |
 
 ## Rules
 

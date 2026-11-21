@@ -23,7 +23,7 @@ interface ResourceKind {                       // contributed by a module for it
 In the workspace database, in both of its forms, every row with its workspace.
 
 - `files`, `file_content`: exist
-- `team_drives` and `team_drive_members` (W15). Both are keyed by organization and the existing project id. The project catalog entry keeps its name, kind, path and dates. The migration appoints its creator as the first manager. Policy and locks are versioned together. A removed Drive member keeps a row without a role so a direct or inherited file grant cannot silently restore their access.
+- `team_drives` and `team_drive_members` (W15). Both are keyed by organization and the existing project id. The project catalog entry keeps its name, kind, path and dates. The migration appoints its recorded owner as the first manager. This is the creator unless an administrator transferred the project before the migration. Policy and locks are versioned together. A removed Drive member keeps a row without a role so a direct or inherited file grant cannot silently restore their access.
 - `file_versions` (file, revision, snapshot ref, by, at): W8
 - Bytes in `BlobStorage`
 

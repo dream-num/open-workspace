@@ -3,6 +3,7 @@ import type { StoredTeamDrive } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // A project keeps its catalog row and id. Membership and policy belong to the organization's Drive.
+// The stored owner is the creator unless an administrator handed the project over before this migration.
 const teamDrives = `
   CREATE TABLE team_drives (
     workspace_id TEXT NOT NULL,

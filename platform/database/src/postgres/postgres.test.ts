@@ -110,15 +110,21 @@ test("postgres: W15 registers legacy projects without changing files or content"
     await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });
     await legacy.put("default", "grace", { id: "sheet", name: "Budget", kind: "sheet", parentId: "team", createdAt: 1, modifiedAt: 2 });
     await legacy.putContent("default", "sheet", { kind: "snapshot", body: "{}" });
+    await legacy.put("default", "ada", { id: "transferred", name: "Transferred", kind: "project", parentId: null, createdAt: 3, modifiedAt: 3 });
+    await legacy.setOwner("default", "transferred", "grace");
   } finally {
     await original.close();
   }
   const migrated = await openPostgres(url, workspaceMigrations);
   try {
     const files = postgresFiles(migrated);
-    assert.deepEqual((await files.teamDrives("default", "ada")).map(({ id, role }) => ({ id, role })), [{ id: "team", role: "manager" }]);
+    const ada = await files.teamDrives("default", "ada");
+    const grace = await files.teamDrives("default", "grace");
+    assert.equal(ada.find(({ id }) => id === "team")?.role, "manager");
+    assert.equal(ada.find(({ id }) => id === "transferred")?.role, undefined);
+    assert.equal(grace.find(({ id }) => id === "transferred")?.role, "manager");
     assert.deepEqual((await files.catalog("default")).map(({ id, parentId }) => ({ id, parentId })), [
-      { id: "sheet", parentId: "team" }, { id: "team", parentId: null },
+      { id: "sheet", parentId: "team" }, { id: "team", parentId: null }, { id: "transferred", parentId: null },
     ]);
     assert.equal((await files.content("default", "sheet"))?.body, "{}");
   } finally {

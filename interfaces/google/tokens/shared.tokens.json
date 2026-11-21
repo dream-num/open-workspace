@@ -1,0 +1,124 @@
+{
+  "$description": "The ramps and metrics used by the workspace and its editor.",
+  "palette": {
+    "primary": {
+      "50": {"$value": {"colorSpace": "srgb", "components": [0.9098039, 0.9411765, 0.9960784], "hex": "#e8f0fe"}},
+      "100": {"$value": {"colorSpace": "srgb", "components": [0.827451, 0.8901961, 0.9921569], "hex": "#d3e3fd"}},
+      "200": {"$value": {"colorSpace": "srgb", "components": [0.6588235, 0.7803922, 0.9803922], "hex": "#a8c7fa"}},
+      "300": {"$value": {"colorSpace": "srgb", "components": [0.4862745, 0.6745098, 0.972549], "hex": "#7cacf8"}},
+      "400": {"$value": {"colorSpace": "srgb", "components": [0.2588235, 0.5215686, 0.9568627], "hex": "#4285f4"}},
+      "500": {"$value": {"colorSpace": "srgb", "components": [0.1019608, 0.4509804, 0.9098039], "hex": "#1a73e8"}},
+      "600": {"$value": {"colorSpace": "srgb", "components": [0.0431373, 0.3411765, 0.8156863], "hex": "#0b57d0"}},
+      "700": {"$value": {"colorSpace": "srgb", "components": [0.0313725, 0.2588235, 0.627451], "hex": "#0842a0"}},
+      "800": {"$value": {"colorSpace": "srgb", "components": [0.0235294, 0.1803922, 0.4352941], "hex": "#062e6f"}},
+      "900": {"$value": {"colorSpace": "srgb", "components": [0.0156863, 0.1176471, 0.2862745], "hex": "#041e49"}},
+      "$type": "color"
+    },
+    "neutral": {
+      "0": {"$value": {"colorSpace": "srgb", "components": [1, 1, 1], "hex": "#ffffff"}},
+      "50": {"$value": {"colorSpace": "srgb", "components": [0.972549, 0.9803922, 0.9921569], "hex": "#f8fafd"}},
+      "100": {"$value": {"colorSpace": "srgb", "components": [0.9411765, 0.9568627, 0.9764706], "hex": "#f0f4f9"}},
+      "200": {"$value": {"colorSpace": "srgb", "components": [0.8901961, 0.8901961, 0.8901961], "hex": "#e3e3e3"}},
+      "300": {"$value": {"colorSpace": "srgb", "components": [0.7686275, 0.7803922, 0.772549], "hex": "#c4c7c5"}},
+      "400": {"$value": {"colorSpace": "srgb", "components": [0.454902, 0.4666667, 0.4588235], "hex": "#747775"}},
+      "500": {"$value": {"colorSpace": "srgb", "components": [0.372549, 0.3882353, 0.4078431], "hex": "#5f6368"}},
+      "600": {"$value": {"colorSpace": "srgb", "components": [0.2666667, 0.2784314, 0.2745098], "hex": "#444746"}},
+      "700": {"$value": {"colorSpace": "srgb", "components": [0.1882353, 0.1882353, 0.1882353], "hex": "#303030"}},
+      "800": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f"}},
+      "900": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f"}},
+      "1000": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000"}},
+      "$type": "color"
+    },
+    "overlay": {
+      "$type": "color",
+      "shadow": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.3}},
+      "shadow-soft": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.15}}
+    }
+  },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "display": {"$value": ["Google Sans Variable", "Roboto Variable", "DM Sans Variable", "system-ui", "sans-serif"]},
+      "body": {"$value": ["Roboto Variable", "DM Sans Variable", "system-ui", "sans-serif"]},
+      "mono": {"$value": ["ui-monospace", "SF Mono", "Menlo", "Consolas", "monospace"]},
+      "sample": {"$value": ["Arial", "Helvetica", "sans-serif"]}
+    },
+    "size": {
+      "11": {"$value": {"value": 11, "unit": "px"}},
+      "12": {"$value": {"value": 12, "unit": "px"}},
+      "13": {"$value": {"value": 13, "unit": "px"}},
+      "14": {"$value": {"value": 14, "unit": "px"}},
+      "15": {"$value": {"value": 15, "unit": "px"}},
+      "16": {"$value": {"value": 16, "unit": "px"}},
+      "18": {"$value": {"value": 18, "unit": "px"}},
+      "20": {"$value": {"value": 20, "unit": "px"}},
+      "22": {"$value": {"value": 22, "unit": "px"}},
+      "23": {"$value": {"value": 23, "unit": "px"}},
+      "24": {"$value": {"value": 24, "unit": "px"}},
+      "28": {"$value": {"value": 28, "unit": "px"}},
+      "30": {"$value": {"value": 30, "unit": "px"}},
+      "36": {"$value": {"value": 36, "unit": "px"}},
+      "$type": "dimension"
+    },
+    "line": {
+      "16": {"$value": {"value": 16, "unit": "px"}},
+      "18": {"$value": {"value": 18, "unit": "px"}},
+      "19": {"$value": {"value": 19, "unit": "px"}},
+      "20": {"$value": {"value": 20, "unit": "px"}},
+      "22": {"$value": {"value": 22, "unit": "px"}},
+      "24": {"$value": {"value": 24, "unit": "px"}},
+      "28": {"$value": {"value": 28, "unit": "px"}},
+      "32": {"$value": {"value": 32, "unit": "px"}},
+      "36": {"$value": {"value": 36, "unit": "px"}},
+      "44": {"$value": {"value": 44, "unit": "px"}},
+      "48": {"$value": {"value": 48, "unit": "px"}},
+      "64": {"$value": {"value": 64, "unit": "px"}},
+      "$type": "dimension"
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "regular": {"$value": 400},
+      "medium": {"$value": 500},
+      "bold": {"$value": 700}
+    }
+  },
+  "radius": {
+    "0": {"$value": {"value": 0, "unit": "px"}},
+    "3": {"$value": {"value": 3, "unit": "px"}},
+    "4": {"$value": {"value": 4, "unit": "px"}},
+    "6": {"$value": {"value": 6, "unit": "px"}},
+    "7": {"$value": {"value": 7, "unit": "px"}},
+    "8": {"$value": {"value": 8, "unit": "px"}},
+    "12": {"$value": {"value": 12, "unit": "px"}},
+    "14": {"$value": {"value": 14, "unit": "px"}},
+    "16": {"$value": {"value": 16, "unit": "px"}},
+    "18": {"$value": {"value": 18, "unit": "px"}},
+    "20": {"$value": {"value": 20, "unit": "px"}},
+    "22": {"$value": {"value": 22, "unit": "px"}},
+    "24": {"$value": {"value": 24, "unit": "px"}},
+    "28": {"$value": {"value": 28, "unit": "px"}},
+    "$type": "dimension",
+    "pill": {"$value": {"value": 9999, "unit": "px"}},
+    "circle": {"$type": "number", "$value": 50}
+  },
+  "control-height": {
+    "18": {"$value": {"value": 18, "unit": "px"}},
+    "20": {"$value": {"value": 20, "unit": "px"}},
+    "24": {"$value": {"value": 24, "unit": "px"}},
+    "26": {"$value": {"value": 26, "unit": "px"}},
+    "28": {"$value": {"value": 28, "unit": "px"}},
+    "30": {"$value": {"value": 30, "unit": "px"}},
+    "32": {"$value": {"value": 32, "unit": "px"}},
+    "36": {"$value": {"value": 36, "unit": "px"}},
+    "40": {"$value": {"value": 40, "unit": "px"}},
+    "42": {"$value": {"value": 42, "unit": "px"}},
+    "44": {"$value": {"value": 44, "unit": "px"}},
+    "46": {"$value": {"value": 46, "unit": "px"}},
+    "47": {"$value": {"value": 47, "unit": "px"}},
+    "48": {"$value": {"value": 48, "unit": "px"}},
+    "56": {"$value": {"value": 56, "unit": "px"}},
+    "60": {"$value": {"value": 60, "unit": "px"}},
+    "64": {"$value": {"value": 64, "unit": "px"}},
+    "$type": "dimension"
+  }
+}

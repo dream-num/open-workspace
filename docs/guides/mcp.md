@@ -1,6 +1,6 @@
 # What programs can do: capabilities over MCP and HTTP
 
-How an AI assistant, an MCP client or any other program uses the workspace today. Each thing a program can do is a capability, described once and served over MCP and over HTTP from the same definition and the same implementation. Authorization for programs and the CLI come later; the target is in sections 7 and 15 of [architecture.md](../architecture.md).
+How an AI assistant, an MCP client, the command line or any other program uses the workspace today. Each thing a program can do is a capability, described once and served over MCP and over HTTP from the same definition and the same implementation. How programs sign in is in [accounts.md](accounts.md#apps-and-programs); the target is in sections 7 and 15 of [architecture.md](../architecture.md).
 
 ## The endpoint
 
@@ -9,6 +9,9 @@ How an AI assistant, an MCP client or any other program uses the workspace today
 - Streamable HTTP without sessions: each POST carries one request and is answered with JSON. It works the same behind a proxy or with several servers.
 - It accepts only requests addressed to this machine, or with accounts to the address people open the workspace at (it checks `Host`), so a page elsewhere cannot reach it through the browser.
 - A caller sees the tools its scopes allow and that can run now, and no others. A tool that cannot do what was asked answers with the reason as its result; the request itself does not fail.
+- `tools/list` answers in pages of 50, in the order of the tools' names, with `nextCursor` while there are more (MCP-06). The cursor names the last tool of the page, so a page asked for after the list changed starts where the last one ended. A cursor the server did not hand out is refused with `-32602`.
+- The list is made again for each request, from what the caller's organization has turned on and what the token allows now. Without sessions there is no stream on which to say the list changed, so the server does not offer `listChanged`; a client that kept an old list and calls a tool that went is answered with the reason, such as "Your organization has turned automation off" (MCP-04, AT-29).
+- Administration (organizations' settings, members, groups, which apps may be used, turning services on and off) is not offered over MCP. An organization's administrators open it to apps with the setting "Administration over MCP" (`workspace.mcpAdministration`); each call is then still checked as the person and the grant, so a member's app sees the tools and is refused them (ADM-06, AT-50).
 - With accounts turned on, a client presents a token the workspace gave it for a person (K1). Without one the endpoint answers 401 with `WWW-Authenticate` naming its resource metadata (RFC 9728), and a client that follows the MCP authorization specification registers itself, opens the consent page in the person's browser and comes back with a token by itself ([accounts.md](accounts.md#apps-and-programs)). The tools are then the person's, narrowed by what they allowed.
 
 In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`, or with accounts `<WORKSPACE_URL>/workspace-api/mcp`.
@@ -27,6 +30,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | --- | --- | --- |
 | `workspace.status.get` | `workspace_status_get` | Says which modules run and what each can do right now |
 | `workspace.module.list` | `workspace_module_list` | Lists the modules the server has, whether this deployment loaded each, the services each needs and provides, and the events it publishes |
+| `workspace.module.turn` | `workspace_module_turn`, where administration is opened | Turns a service on or off for the caller's organization, as Admin › Apps › Overview does; administrators only |
 | `workspace.task.get`, `workspace.task.list` | `workspace_task_get`, `workspace_task_list` | Where the caller's tasks stand: queued with their position, running, waiting for a service, retrying, done with the output, failed with the reason, cancelled |
 | `workspace.task.cancel` | `workspace_task_cancel` | Stops a task: at once while it waits, as soon as it can while it runs |
 | `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where covers can be drawn |
@@ -58,6 +62,21 @@ The tools had shorter names before W2 (`files_list`, `sheet_write`); a client co
 
 Capabilities that change something need the `write` scope. Drive's capabilities go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Renaming needs an editor's role, moving and trashing a manager's, adding to a folder an editor's role on it, copying what the file's settings allow; a star is the caller's own. Deleting for good is not a tool; that stays with people.
 
+## From a terminal
+
+The command line ([apps/cli](../../apps/cli/README.md)) is a program like any other: it signs in with a device code and calls the capabilities over HTTP with the person's token, under the same checks. In a copy of the repository:
+
+```sh
+WORKSPACE_SERVER=https://workspace.example.com pnpm cli login      # shows a code to confirm at <address>/#/device
+pnpm cli files
+pnpm cli call drive.folder.create '{"name":"Plans"}' --key plans-1  # --key is the Idempotency-Key
+pnpm cli capabilities                                               # what may be called here, and whether it can run
+pnpm cli task <id> --wait
+pnpm cli logout                                                     # takes the access back on the server
+```
+
+`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: its HTTP API answers the local person.
+
 ## How documents are changed
 
 The office module ([modules/office/server/tools](../../modules/office/server/tools/index.ts)) makes a change in a Univer that runs without a page ([headless.ts](../../modules/office/server/tools/headless.ts)). It is the SDK's standard composition for Node, with the models and the Facade the editors use and the same formula engine, so the page opens the result as it is. Markdown becomes native headings, lists and tables through the SDK's own compiler. The module reaches the files through the `Documents` port in [platform/server-core/src/documents.ts](../../platform/server-core/src/documents.ts) and knows neither the database nor the files module.
@@ -72,4 +91,5 @@ A capability that reads or changes a spreadsheet or a document works on the file
 - Formatting, charts and filters in sheets. An export capability.
 - Flows of several steps, with conditions and AI steps, kept as files (F1).
 - An idempotency key over MCP; it is HTTP's header today.
-- Authorization for programs, delegation, paging of the tool list and notifications when it changes, a CLI. These are requirements MCP-03 to MCP-06 and AG-02 to AG-04, work package W9 in the [roadmap](../roadmap.md).
+- Notifications that the tool list changed: they need sessions, which the endpoint does not keep.
+- Approval policies for administration over MCP beyond the person's own rights (ADM-06's approvals).

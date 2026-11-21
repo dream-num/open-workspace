@@ -89,7 +89,15 @@ With accounts, the workspace is an OAuth 2.1 authorization server for the apps a
 - **Calls.** A request with `Authorization: Bearer …` is the person, through the app: reading and writing as the grant says, administration only when it says `administer`. Every call asks again whether the grant stands, whether the person is still a member, and whether the organization allows the app.
 - **Taking access back.** The person removes an app from the account menu's "Apps with access to your account"; an organization's administrators trust or block apps in Admin › Security › App access control, and the setting "Apps people may use" (`identity.appAccess`) lets them allow only trusted apps. Either way the app's next call is refused.
 
-There are no personal access tokens: scripts sign in with a device code, as the command line does.
+There are no personal access tokens: scripts sign in with a device code, as the command line does ([mcp.md](mcp.md#from-a-terminal)).
+
+Work an app asks for that runs later, in a task, keeps the grant it came through. Before each attempt the worker asks again whether the grant stands, the person still belongs and the organization still allows the app, and runs with what the grant allows now; taken back, the task ends as refused and does nothing more (AG-04, AT-13). The audit log names the app a call came through.
+
+## What each organization has
+
+The deployment decides which modules the server loads (`WORKSPACE_MODULES`). Within that, each organization's administrators turn services on and off for their people in Admin › Apps › Overview, or with `workspace.module.turn` (EXT-11). The choice is the organization's setting "Services turned off" (`workspace.servicesOff`), changed with the version it was read at like any other.
+
+A service that is off is off everywhere for that organization: its apps leave the launcher and their pages say so, its capabilities are in the catalog as `not_enabled` and refused over HTTP and MCP, its own routes and its collaboration answer 403, its tasks stop at their next attempt, and its subscribers are not handed the organization's events. What it already did stays done. Accounts, Organizations, Permissions, Admin and Drive cannot be turned off; their modules say so in their manifests (`essential`).
 
 ## What is not there
 

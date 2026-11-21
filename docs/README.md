@@ -49,6 +49,7 @@ Decisions so far:
 | [0021](decisions/0021-tasks-events-and-audit.md) | Tasks, the outbox, the audit log and idempotency keys in the workspace database; stores that join the caller's transaction; leases; the worker as a role of the server process; delivery as tasks |
 | [0022](decisions/0022-editors-on-collaboration.md) | The editors and tools on the Univer Server SDK's collaboration service; Drive's content following the unit; templates as a unit's first content; rights checked again while a document is open; conversions as queued tasks |
 | [0023](decisions/0023-apps-sign-in-with-oauth.md) | Apps and programs sign in with OAuth 2.1 only: PKCE and device codes, self-registration for public clients, organizations that trust or block apps, opaque tokens checked on every call, administration as a scope of its own |
+| [0024](decisions/0024-services-per-organization.md) | Each organization turns services on and off as a setting the platform asks everywhere, modules say they are essential, the tool list is paged by name without list-change notifications, administration reaches MCP only where opened, and a task keeps the grant it came through |
 
 ## Rules
 

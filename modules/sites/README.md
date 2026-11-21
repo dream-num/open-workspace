@@ -6,29 +6,32 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | S1, S2, S3, G8, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | SITE-01 to SITE-11, GLB-053 |
+| Work packages | S1, S2, S3, S4, G8, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | SITE-01 to SITE-14, GLB-053; scenarios SAT-06 to SAT-18 ([the supplement](../../docs/requirements-copilot-sites.md)) |
 | Read first | [Sites](../../docs/design/sites.md), [Decision 0005](../../docs/decisions/0005-public-releases-only.md), [Google Sites, measured](../../docs/ui/sites.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/drive`; `modules/office` only for bound sites |
 | Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
 
 ## Owns
 
-- `SiteProject`, `SiteRelease`, `DataBinding`
+- `SiteProject`, `SiteRelease`, `DataBinding`, the company home
 - The separate origin, the restricted frame and the bridge
 - The binding contract; Univer's sheets are its first provider, which lives in `modules/office`
 
 ## Offers to others
 
-- `sites.project.*`, `sites.preview.create`, `sites.release.publish`, `sites.binding.*`
+- `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`, `sites.binding.*`
+- `sites.home.designate` and `update`, administrative
+- Admin › Sites; the command line's `sites push` and `publish`
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| S1 | Projects, drafts, previews, releases, static files, the bridge (SAT-06, SAT-12) | planned |
-| S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor (SAT-08, SAT-10, SAT-11) | planned |
+| S1 | Projects, drafts, previews, releases, static files, the bridge; drafts from programs, proposals, publishing and restoring (SAT-06, SAT-12, SAT-14, SAT-18) | planned |
+| S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor; the list and the form (SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17) | planned |
 | S3 | Binding in the browser, joined to collaboration (SAT-07) | planned |
+| S4 | The company home: Admin › Sites, owned by the organization, the entry in the workspace's frame, landing after sign-in (SAT-13) | planned |
 | Later | Grants on a binding (SAT-09), anonymous sites, snapshots, builds | planned |
 | G8 | A site's languages, routing and direction; visitors negotiated within them; bindings in typed values (GAT-29) | planned |
 

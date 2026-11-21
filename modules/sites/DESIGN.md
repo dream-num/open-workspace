@@ -12,12 +12,21 @@ A sketch of the shape, not a published interface. Names are settled when the ste
 
 ```ts
 interface SiteProject { ref: ResourceRef; draft: { files: SiteFile[]; version: string }; bindings: DataBinding[] }
-interface SiteRelease { id: string; project: ResourceRef; version: string; address: string; mode: "live" | "snapshot" }
+interface SiteRelease { id: string; project: ResourceRef; version: string; address: string; mode: "live" | "snapshot"; restoredFrom?: string }
+
+interface CompanyHome {
+  site: ResourceRef; name: string; logo?: BlobRef; theme: { primary: string; surface?: string };
+  navigation: { label: string; target: { page: string } | { resource: ResourceRef } | { url: string } }[];
+  landing: boolean;                                                             // audience and publishers are grants on the site
+}
 
 interface DataBinding {
   id: string; source: ResourceRef; sheet: string;
   target: { name: string } | { table: string; column?: string } | { range: string };   // a range alone is the last resort
   direction: "read" | "readwrite"; allow: { download: boolean };
+  fields: { header: string; type: "text" | "number" | "date" | "boolean" | "choice"; visible: boolean; writable: boolean; required: boolean;
+            filledBy?: "submitter" | "time" }[];
+  operations: ("list" | "append")[];                                            // the first release
 }
 ```
 
@@ -28,6 +37,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `site_projects`, `site_files` (project, path, blob, version)
 - `site_releases`
 - `site_bindings`
+- `site_proposals` (project, kind, content, who proposed, through which app, state)
+- `site_home` (organization, site, name, logo, theme, navigation, landing)
 
 ## How it works
 
@@ -43,3 +54,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Whether a page's declarations use the same names as the reference's Pages; the domains for previews and releases
+- The company home's address, and Drive accepting the organization as an owner until team Drives exist ([design](../../docs/design/sites.md#8-order-of-work))

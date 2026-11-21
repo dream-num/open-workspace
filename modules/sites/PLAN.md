@@ -8,17 +8,22 @@ Needs: W5, W6.
 
 1. Projects, files, drafts; the separate origin and the frame; preview and release
 2. The bridge with its checks
+3. Drafts from programs: `sites.project.updateFiles` based on a version, with conflicts, previews and proposals; the command line's `sites push` and `publish`
+4. The draft's editors, publishers and viewers in the Share dialog; publishing and restoring; `sites.programsPublish`
 
-Proves: SAT-06, SAT-12.
+Needs also: W9 for the command line.
+
+Proves: SAT-06, SAT-12, SAT-14 (its Copilot step once C1 is there), SAT-18 steps 1 and 2.
 
 ## S2: Binding on the server
 
 Needs: S1.
 
 1. `DataBinding` with stable targets; query, mutate and export as the visitor
-2. The validator
+2. The list and the form: fields by header with types, the fields the server fills, appending through collaboration as the visitor, submissions once
+3. The validator, and publishing that names bindings to repair
 
-Proves: SAT-08, SAT-10, SAT-11.
+Proves: SAT-08, SAT-10, SAT-11, SAT-15, SAT-16, SAT-17, SAT-18 step 3.
 
 ## S3: Binding in the browser
 
@@ -26,7 +31,18 @@ Needs: S2, W8.
 
 1. An engine joined to collaboration; live values; trying values unsaved
 
-Proves: SAT-07.
+Proves: SAT-07, and SAT-15 step 2 with the page open.
+
+## S4: The company home
+
+Needs: S1, W13.
+
+1. Admin › Sites: designate a Site, its name, logo, theme, navigation, audience and publishers (`sites.home.designate`, `update`)
+2. Ownership moved to the organization, managed in Admin › Files
+3. The entry: the shell's header and navigation around the release's frame, the theme passed through the bridge, items hidden from those who cannot open them
+4. Landing after sign-in, on by default, and its switch
+
+Proves: SAT-13.
 
 ## Every step
 

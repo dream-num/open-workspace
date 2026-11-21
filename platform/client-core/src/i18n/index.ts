@@ -102,8 +102,8 @@ export function setLocale(locale: Locale) {
   });
 }
 
-/** Chinese sets a space between its characters and a Latin word or a number next to them: "新建 PDF". */
-const spaced = (text: string) => text.replace(/([一-鿿])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([一-鿿])/g, "$1 $2");
+/** Chinese sets a space between its characters and a Latin word or a number next to them, as in "New PDF" written in Chinese. */
+const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, "$1 $2");
 
 function lookup(id: string, locale: Locale) {
   for (const tag of chainOf(locale)) {

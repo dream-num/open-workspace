@@ -107,6 +107,8 @@ export interface ResolutionTrace {
   source: string;
   locked: boolean;
   fallbackReason?: string;
+  /** Layers the resolver passed over, such as a personal language the organization disallowed. */
+  skipped?: { source: string; reason: string }[];
 }
 
 /** A message to show, by id, with typed parameters; never a sentence put together from pieces (GLB-019). */
@@ -167,14 +169,12 @@ export const zonedScheduleSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["start", "timeZone", "dst"],
   properties: { start: localDateTimeSchema, timeZone: timeZoneSchema, recurrence: { type: "string", maxLength: 1024 }, dst: dstPolicySchema },
 };
-export const localizationPreferencesSchema: JsonSchema = {
-  type: "object", additionalProperties: false,
-  properties: {
-    uiLocale: localeTagSchema, formatLocale: localeTagSchema, timeZone: timeZoneSchema,
-    calendar: { type: "string", maxLength: 32 }, numberingSystem: { type: "string", maxLength: 32 },
-    hourCycle, firstDayOfWeek: weekDay, minimalDaysInFirstWeek: { type: "integer", minimum: 1, maximum: 7 },
-  },
-};
+const preferenceProperties = {
+  uiLocale: localeTagSchema, formatLocale: localeTagSchema, timeZone: timeZoneSchema,
+  calendar: { type: "string", maxLength: 32 }, numberingSystem: { type: "string", maxLength: 32 },
+  hourCycle, firstDayOfWeek: weekDay, minimalDaysInFirstWeek: { type: "integer", minimum: 1, maximum: 7 },
+} satisfies Record<keyof LocalizationPreferences, JsonSchema>;
+export const localizationPreferencesSchema: JsonSchema = { type: "object", additionalProperties: false, properties: preferenceProperties };
 export const localizationContextSchema: JsonSchema = {
   type: "object", additionalProperties: false,
   required: ["schemaVersion", "uiLocale", "formatLocale", "timeZone", "calendar", "numberingSystem", "hourCycle", "firstDayOfWeek", "minimalDaysInFirstWeek", "direction", "configRevision", "catalogRevision"],
@@ -183,5 +183,21 @@ export const localizationContextSchema: JsonSchema = {
     calendar: { type: "string" }, numberingSystem: { type: "string" }, hourCycle, firstDayOfWeek: weekDay,
     minimalDaysInFirstWeek: { type: "integer", minimum: 1, maximum: 7 }, direction: { type: "string", enum: ["ltr", "rtl"] },
     configRevision: { type: "string" }, catalogRevision: { type: "string" },
+  },
+};
+
+export const resolutionTraceSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["field", "effectiveValue", "source", "locked"],
+  properties: {
+    field: { enum: [...Object.keys(preferenceProperties), "direction"] },
+    requestedValue: {}, effectiveValue: {}, source: { type: "string" }, locked: { type: "boolean" },
+    fallbackReason: { type: "string" },
+    skipped: {
+      type: "array", items: {
+        type: "object", additionalProperties: false, required: ["source", "reason"],
+        properties: { source: { type: "string" }, reason: { type: "string" } },
+      },
+    },
   },
 };

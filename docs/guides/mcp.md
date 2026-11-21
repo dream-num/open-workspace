@@ -69,14 +69,20 @@ The command line ([apps/cli](../../apps/cli/README.md)) is a program like any ot
 
 ```sh
 WORKSPACE_SERVER=https://workspace.example.com pnpm cli login      # shows a code to confirm at <address>/#/device
-pnpm cli files
-pnpm cli call drive.folder.create '{"name":"Plans"}' --key plans-1  # --key is the Idempotency-Key
+pnpm cli drive file list --table                                    # every capability is a command of its own
+pnpm cli drive folder create Plans --key plans-1                    # values fill required fields; --key is the Idempotency-Key
+pnpm cli drive file update <id> --name "Budget 2027" --starred      # flags are read by the capability's input schema
+pnpm cli drive folder create --help                                 # what it does and what it takes
+pnpm cli files upload ./report.csv --folder <id>
+pnpm cli files download <id> --to ./report.csv
+pnpm cli call drive.folder.create '{"name":"Plans"}'                # the same, by id with JSON
 pnpm cli capabilities                                               # what may be called here, and whether it can run
 pnpm cli task <id> --wait
+pnpm cli events tail                                                # the organization's events as they happen (administrators)
 pnpm cli logout                                                     # takes the access back on the server
 ```
 
-`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: its HTTP API answers the local person.
+`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: without one, the commands call its HTTP API as the local person. Output is JSON unless `--table` is given, and the exit code says the kind of refusal (`pnpm cli help` lists them), so a script can tell "not allowed" from "not found".
 
 ## How documents are changed
 

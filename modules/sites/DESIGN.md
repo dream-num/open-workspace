@@ -54,4 +54,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 ## Open
 
 - Whether a page's declarations use the same names as the reference's Pages; the domains for previews and releases
-- The company home's address, and Drive accepting the organization as an owner until team Drives exist ([design](../../docs/design/sites.md#8-order-of-work))
+- Media kept in Drive and served as part of a release ([design](../../docs/design/sites.md#8-order-of-work))

@@ -35,10 +35,10 @@ Proves: SAT-07, and SAT-15 step 2 with the page open.
 
 ## S4: The company home
 
-Needs: S1, W13.
+Needs: S1, W13, W15.
 
 1. Admin › Sites: designate a Site, its name, logo, theme, navigation, audience and publishers (`sites.home.designate`, `update`)
-2. Ownership moved to the organization, managed in Admin › Files
+2. The Site moved into a team Drive of the organization (W15), managed there and in Admin › Files
 3. The entry: the shell's header and navigation around the release's frame, the theme passed through the bridge, items hidden from those who cannot open them
 4. Landing after sign-in, on by default, and its switch
 

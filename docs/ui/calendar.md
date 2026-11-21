@@ -30,4 +30,4 @@ Read from Google Calendar on 2026-11-20, week view, in a window 2560×1313 CSS p
 
 ## Not measured
 
-The month, day, year and schedule views, the full event page behind "More options", and a narrow window.
+The month, day, year and schedule views, the full event page behind "More options", and a narrow window. The Tasks view behind the switch, a task's chip in the grid and its panel, and dragging a task onto the grid, which [the to-dos' requirements](../requirements-calendar-todos.md) need (L2): to be measured, without saving anything in the account, when that package starts.

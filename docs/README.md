@@ -8,7 +8,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | --- | --- | --- |
 | What must the system do, and how is that checked | [requirements.md](requirements.md), its supplement on Copilot and Sites, [requirements-copilot-sites.md](requirements-copilot-sites.md), the one on languages, formats, time zones and regions, [requirements-globalization.md](requirements-globalization.md), and the one on calls, Meet and meeting records, [requirements-rtc-meet.md](requirements-rtc-meet.md) | The requirements, the owner's. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
 | How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
-| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md), [clients: phones and native apps](design/clients.md), [several machines](design/cluster.md) |
+| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md), [clients: phones and native apps](design/clients.md), [several machines](design/cluster.md), [models](design/models.md) |
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
 | What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
@@ -42,6 +42,7 @@ Decisions so far:
 | [0015](decisions/0015-calls-meetings-and-minutes.md) | Calls shared by Chat and Meet; mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; packages R1 to R10 |
 | [0016](decisions/0016-heavy-work-optional-and-queued.md) | Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL; the project's own under `services/`; durable queues with visible waiting |
 | [0017](decisions/0017-several-machines.md) | Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; joining by token over npm and systemd; one company's cluster first |
+| [0018](decisions/0018-models.md) | Models: one module calls every model, by use; connections, uses and policies in Admin; the Vercel AI SDK inside; three levels; private model servers and an optional local one; translation by language models and machine translation |
 
 ## Rules
 

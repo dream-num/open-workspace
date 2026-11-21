@@ -42,6 +42,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/drive`](modules/drive/README.md) | The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found | W4, W5, W8, W11, W13, G5 |
 | [`modules/office`](modules/office/README.md) | The editors built on Univer, the headless Univer on the server, collaboration, and import and export | T1, W5, W8, W12, G6 |
 | [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client: context from applications, an agent runtime behind a provider, tasks done as the person | C1, G8 |
+| [`modules/models`](modules/models/README.md) | The only place that calls a model: connections, models, the uses modules declare, policies, budgets and usage, Admin › Apps › AI models | A1, A2, A4 |
 | [`modules/sites`](modules/sites/README.md) | Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets | S1, S2, S3, G8 |
 | [`modules/chat`](modules/chat/README.md) | People writing to people: rooms, direct conversations, messages, notifications | M1, G7 |
 | [`modules/meet`](modules/meet/README.md) | Meetings with audio, video and screen sharing, on the shared calls of `rtc` | R2, G7 |

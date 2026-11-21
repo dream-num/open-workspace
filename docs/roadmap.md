@@ -106,15 +106,26 @@ From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
-| C1 | Copilot ([design/copilot.md](design/copilot.md)): the module and its contracts, one agent provider, the context protocol with a provider for sheets, profiles (`agent.md`) for the organization and the person, the AG-UI adapter | W5, W6, W9 | SAT-01 to SAT-05 | planned |
+| C1 | Copilot ([design/copilot.md](design/copilot.md)): the module and its contracts, one agent provider, the context protocol with a provider for sheets, profiles (`agent.md`) for the organization and the person, the AG-UI adapter; its models through A1 | W5, W6, W9, A1 | SAT-01 to SAT-05 | planned |
 | S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files | W5, W6 | SAT-06, SAT-12 | planned |
 | S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; a context provider for sites | S1 | SAT-08, SAT-10, SAT-11 | planned |
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
 | M1 | Chat, built here on Matrix ([design](../modules/chat/DESIGN.md)): first the verification of `matrix-js-sdk` with Tuwunel, which needs nothing and can start at once; then the provider, the client that follows Google Chat, file and meeting cards, notifications, search | W4, W5, W7 after the verification | AT-20, and scenarios of its own | planned |
 
+## Models
+
+From [design/models.md](design/models.md) and [decision 0018](decisions/0018-models.md): one `models` module calls every model, by use; an administrator connects providers, relays and the company's own model servers in Admin › Apps › AI models and assigns models per use, with fallbacks, policies and budgets; translation and an optional local model service build on it.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| A1 | The models module: `ModelService`, connections from presets with their sealed keys, test and model lists, capabilities, uses declared in manifests, defaults by kind, fallbacks, the Vercel AI SDK inside, the connections' queues, usage records, Admin › Apps › AI models | `modules/models` (its place is made), admin | W6, W14 | AI-01 to AI-03 | planned |
+| A2 | Policies and budgets: models allowed per organization, people choosing their own, where data may go by region and by private or outside, budgets and quotas, prompts kept for diagnosis | `modules/models`, region | A1, W4, W5, G9 | AI-04 to AI-06 | planned |
+| A3 | Translation: the `translation` module and its uses, documents through Univer's content, chat messages, glossaries, the machine translation services | `modules/translation` (its place is made), office | A1, T1 | AI-07 | planned |
+| A4 | Private models: the preset for model servers of the company's own, and the optional service `services/llm` on node-llama-cpp with its catalog | `modules/models`, `services/llm` | A1, N0 | AI-08 | planned |
+
 ## Calls, Meet and meeting records
 
-From [the requirements on calls, Meet and meeting records](requirements-rtc-meet.md) and [decision 0015](decisions/0015-calls-meetings-and-minutes.md), which replace package M2. By [decision 0016](decisions/0016-heavy-work-optional-and-queued.md), what is heavy is a service reached by URL: the media service (mediasoup) and the recorder (FFmpeg) are optional services under `services/`, speech recognition and minutes connect to outside OpenAI-compatible services first, sherpa-onnx is the optional local speech service, and all heavy work waits in W14's queues. The native apps call on the published protocol. R1 makes the places of the four modules it adds: `rtc`, `recording`, `transcription` and `minutes`.
+From [the requirements on calls, Meet and meeting records](requirements-rtc-meet.md) and [decision 0015](decisions/0015-calls-meetings-and-minutes.md), which replace package M2. By [decision 0016](decisions/0016-heavy-work-optional-and-queued.md), what is heavy is a service reached by URL: the media service (mediasoup) and the recorder (FFmpeg) are optional services under `services/`, speech recognition and minutes are uses of the models module (A1), outside services first, sherpa-onnx is the optional local speech service, and all heavy work waits in W14's queues. The native apps call on the published protocol. R1 makes the places of the four modules it adds: `rtc`, `recording`, `transcription` and `minutes`.
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
@@ -123,8 +134,8 @@ From [the requirements on calls, Meet and meeting records](requirements-rtc-meet
 | R3 | Media and signaling: the optional media service `services/media`, the client, the internal RPC, negotiation, the ownership of media objects, the epoch | R1, with R2 | RAT-09, RAT-10, RAT-13, RAT-14 | planned |
 | R4 | Network and recovery: TURN, the checks of a deployment, devices, disconnects and ICE restarts | R3 | RAT-06, RAT-11, RAT-16, RAT-17 | planned |
 | R5 | Recording and playback: the optional recorder service `services/recorder`, separate tracks, the timeline, private storage and export, the recording queue | R3, R4, W7, W11, W14 | RAT-18 to RAT-22 | planned |
-| R6 | Transcription and speakers: the OpenAI-compatible provider and the transcription queue first, the optional local speech service `services/speech` on sherpa-onnx, revisions and time anchors, diarization | R5, W14 | RAT-23, RAT-24, RAT-37 to RAT-39 | planned |
-| R7 | Minutes and documents: structured summaries through an outside model, evidence, Docs and Markdown, a person's edits protected, the minutes queue | R6, W14, the `ModelProvider` of C1, T1 | RAT-25 to RAT-27 | planned |
+| R6 | Transcription and speakers: the use `transcription.speech` of the models module and the transcription queue first, the optional local speech service `services/speech` on sherpa-onnx as a private connection, revisions and time anchors, diarization | R5, W14, A1 | RAT-23, RAT-24, RAT-37 to RAT-39 | planned |
+| R7 | Minutes and documents: structured summaries through the use `minutes.summary` of the models module, evidence, Docs and Markdown, a person's edits protected, the minutes queue | R6, W14, A1, T1 | RAT-25 to RAT-27 | planned |
 | R8 | Platform integration: Admin and the environment, the API, MCP and events, automation, regions | R1, W7, G9 | RAT-01, RAT-02, RAT-28 | planned |
 | R9 | Quality and production: the matrices of browsers, phones, networks and capacity, failures and recovery, the license inventory, the operations guide | R2 to R8, R10 | RAT-15, RAT-29, RAT-30, RAT-35 | planned |
 | R10 | Calls in the native apps: the protocol published with its conformance kit, incoming calls through push on iOS and Android | R3, K1, K3 | RAT-31, RAT-32 | planned |

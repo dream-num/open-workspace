@@ -35,7 +35,7 @@ A flow is a **starter** and a list of **steps**.
 | Action step | Something a module does: make a document, write rows, move a file, post a message | A capability of kind `command` |
 | Lookup step | Something a module answers: list files, read a range, find a contact | A capability of kind `query` |
 | Condition | Continue, stop or branch on a value from an earlier step | The engine |
-| AI step | Summarize, extract fields, classify, draft. Its output has a declared shape, so later steps can use it | `ModelProvider` |
+| AI step | Summarize, extract fields, classify, draft. Its output has a declared shape, so later steps can use it | The models module's `ModelService`, use `automation.step` ([design/models.md](models.md)) |
 | Approval | Wait for a person's yes or no | The engine, on durable runs |
 | Variables | Each step's output, typed by the capability's output schema, usable by the steps after it | The registry |
 

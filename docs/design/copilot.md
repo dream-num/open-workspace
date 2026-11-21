@@ -57,7 +57,7 @@ An `AgentProfile` is a Markdown body, the instructions a person can read and edi
 
 ## 6. Today, and what it needs
 
-Nothing of Copilot exists. An outside assistant can already use sixteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: an execution context that also names the application and the person acted for (W2 built the context without them), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and a `ModelProvider`.
+Nothing of Copilot exists. An outside assistant can already use sixteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: an execution context that also names the application and the person acted for (W2 built the context without them), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and the models module, which calls every model by use (A1, [design/models.md](models.md)): Copilot's uses are `copilot.chat`, `copilot.fast` and `copilot.vision`.
 
 | Step | Delivers | Passes |
 | --- | --- | --- |

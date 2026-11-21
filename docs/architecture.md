@@ -87,6 +87,7 @@ The server is a modular monolith. Module boundaries and process boundaries are s
 | Worker | The queues: import and export, covers, calls to speech and model services, event delivery, long tasks | Queue consumers |
 | Media, optional | The media of calls: mediasoup workers, Routers, transports, behind an internal RPC; a service of its own under `services/media` ([section 25](#25-calls-meetings-and-their-records)) | Rooms placed on nodes and workers |
 | Recorder, optional | Recording tracks of calls through a controlled RTP exit, with FFmpeg; `services/recorder` | Recording tasks |
+| Speech and models, optional | Speech recognition on sherpa-onnx (`services/speech`) and language models on node-llama-cpp (`services/llm`), each behind an OpenAI-compatible API, private connections of the models module ([section 27](#27-models)) | Requests from the connection's queue |
 
 High-frequency editing operations travel over the collaboration protocol and are not turned into HTTP requests. They obey the same content rules and the same authorization (ARC-04).
 
@@ -326,13 +327,13 @@ First extension points: navigation, file menu, resource type, opener, business c
 | `DriveProvider` | An outside tree, its files, versions and effective capabilities | A local copy that can be granted freely |
 | `EditorHost` | Opens and saves from inside another system | A place that trusts user or permission parameters |
 | `PolicyExtension` | A company's extra limits | A way to widen what the source grants |
-| `ModelProvider` | Chooses and calls models | Giving an agent access to files |
+| `ModelService` | Calls a model for a use, chosen and limited by the organization's policy; inside the `models` module, one `ModelProvider` per kind of connection ([section 27](#27-models)) | Giving an agent access to files, or a module a key |
 | `WorkflowBackend` | Durable steps, approvals, recovery | One fixed execution guarantee |
 | `AgentProvider` | Runs an agent and says what it supports: streaming, tool calls, state, cancelling, resuming (COP-08) | A model, or permission to use a tool |
 | `BindingProvider` | Connects elements of a page to data in a document, Univer's sheets first (SITE-04) | A way to read as the page's author |
 | `RtcProvider` | Rooms and media for calls, mediasoup first (RTC-005) | Deciding who may join or publish |
 | `TranscriptionProvider` | Timed segments from authorized audio, through an OpenAI-compatible speech service, outside first (RTC-043) | Knowing who a speaker is |
-| `SummaryProvider` | Structured minutes with evidence, through the `ModelProvider` (RTC-046) | Confirming owners, dates or decisions |
+| `SummaryProvider` | Structured minutes with evidence, through the `ModelService` (RTC-046) | Confirming owners, dates or decisions |
 
 A connector states what it supports: reading, writing back, conditional write, locks, versions, share management, event subscription, atomic move. What it lacks is switched off or offered plainly as copy or import. A service account that can read a share does not mean every user can (NAS-03). A module's contract and a provider's actual abilities are versioned separately, and replacing a provider runs the contract tests (COM-08).
 
@@ -410,12 +411,12 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | EXT extensibility | Partly | Build-time app manifests; server modules with manifests checked at start | Organization enablement, SDK examples |
 | ADM, CFG, ENV | Partly | Definitions in manifests, the loader with stated conversions and unknown variables reported, resolution with sources, locks, narrowing limits, expected versions and pending restarts, sealed secrets, Admin for the deployment's administrators, the first-start command | Installations, a person's settings page, organization administrators, change events, migration of a module's old values (CFG-08) |
 | CON, NAS, NC | Partly | Application-owned directory | Provider interfaces, S3, Nextcloud prototype |
-| AG, MCP | Partly | Global endpoint, 16 tools | Authorization for programs, delegation, tasks, paging, CLI |
+| AG, MCP | Partly | Global endpoint, 16 tools | Authorization for programs, delegation, tasks, paging, CLI; models that can be added and replaced (AG-05), in the models module |
 | COM modules | Partly | The file suite works with no mail, chat or meetings | Module contracts; Chat and Meet, which are built here |
 | STD standards | Partly | OpenID Connect, OpenAPI, MCP; the event envelope on CloudEvents 1.0, as a contract | OAuth for applications; events published |
 | EVT events | No | Event definitions declared in manifests and checked at start; the envelope as a contract | Outbox, publishing, delivery |
 | NFR | Partly | Session and secret handling, page size budget; SQLite and PostgreSQL, held together by contract tests, and the move between them | Tenancy, audit, backup tooling, task limits |
-| SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration and delegation |
+| SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration, delegation and the models module ([section 27](#27-models)) |
 | SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
 | RTC calls, Meet, meeting records | No | The requirements and the decision ([section 25](#25-calls-meetings-and-their-records)) | Everything in section 25, in packages R1 to R10 |
 | GLB globalization | No | The contracts and the Intl runtime (G1); the page's texts as messages with ids, English and Chinese complete (G3.1); two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
@@ -465,6 +466,7 @@ Decided:
 | Calls: mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; the modules `rtc`, `recording`, `transcription`, `minutes`; packages R1 to R10 | [0015](decisions/0015-calls-meetings-and-minutes.md) |
 | Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL, the project's own under `services/`; durable queues with visible waiting | [0016](decisions/0016-heavy-work-optional-and-queued.md) |
 | Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; machines join by token over npm and systemd; one company's cluster first, cells later | [0017](decisions/0017-several-machines.md) |
+| Models: one `models` module calls every model, by use; connections, models, uses and policies in Admin › Apps › AI models; the Vercel AI SDK inside; deployment, organization and person each narrowing; private model servers and an optional `services/llm`; translation by language models and machine translation services | [0018](decisions/0018-models.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
@@ -549,3 +551,14 @@ Detail: [design/cluster.md](design/cluster.md), [decision 0017](decisions/0017-s
 
 **Today.** One process on one machine, installed from a copy of the repository or the image built from it. What ties it there is listed in [design/cluster.md, section 15](design/cluster.md#15-what-ties-todays-code-to-one-machine): bytes in the data directory, collaboration without pub/sub, one advisory lock for every write on PostgreSQL, the secret key in the data directory, conversion and covers in the API process, features chosen per machine. The health endpoints and request ids a load balancer and a cluster need are built.
 
+## 27. Models
+
+*Answers AG-05, COP-07, COP-08, CFG-04, CFG-05 and NFR-02, and GLB-054 to GLB-057 for models; RTC-043 and RTC-046 through it.*
+
+One module, `models`, calls every model. Copilot, translation, transcription, minutes, writing help in the editors, search, flows and Sites declare their uses in their manifests (`copilot.chat`, `minutes.summary`, `search.embedding`) and ask the module's `ModelService` by use; none holds a key, names a provider or imports an SDK. An administrator connects providers, relays such as OpenRouter and the company's own model servers in Admin › Apps › AI models, from presets, with keys sealed as secret settings; sets a default model for each kind of use, so that one connection is enough to begin; and assigns models, fallbacks and limits per use. The deployment, the organization and the person each narrow what the level above allows (CFG-04).
+
+A call is resolved to a model, checked against the policy (the model allowed, where the data may go, the budget), queued on its connection (W14), made through the Vercel AI SDK inside the module, retried on a fallback that satisfies the same policy, and recorded as usage. Machine translation services have adapters of the module's own beside the SDK. A company that keeps its data on its machines connects its own model servers, marked private, or runs the optional `services/llm` on node-llama-cpp behind the same OpenAI-compatible API ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)).
+
+Detail: [design/models.md](design/models.md), [decision 0018](decisions/0018-models.md); packages A1 to A4 in the [roadmap](roadmap.md#models).
+
+**Today.** Nothing of it is built, and nothing in the workspace calls a model. Outside assistants bring their own over MCP.

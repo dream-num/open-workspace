@@ -1,0 +1,142 @@
+# Models: connections, uses, policies and private models
+
+Status: design, accepted as the target on 2026-11-21 ([decision 0018](../decisions/0018-models.md)). Nothing of it is built. Answers AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05 and NFR-02 of the [requirements](../requirements.md), GLB-054 to GLB-057 of the [globalization requirements](../requirements-globalization.md), and RTC-043 and RTC-046 of the [requirements on calls](../requirements-rtc-meet.md).
+
+Every part of the workspace that asks a model for something, Copilot, translation, transcription, minutes, writing help in the editors, search, flows, Sites, asks one module, `models`. An administrator connects the services the company uses, a cloud provider, a relay such as OpenRouter, or its own model servers, and chooses in Admin which model serves which use, with fallbacks, limits and budgets. Nothing that uses a model holds a key or knows which provider answers.
+
+## 1. Four things an administrator manages
+
+| Thing | Is | Holds |
+| --- | --- | --- |
+| Connection | One account with a provider, one relay, or one model server of the company's own | Its kind, address, key (a secret setting, sealed, never read back), region, whether data leaves the company through it, the provider's declared retention, concurrency, rate limits and timeouts |
+| Model | A model that a connection offers | Its id there, a name to show, what it can do (chat, tools, images in, structured output, reasoning, embeddings, transcription, speech, reranking, translation), its context length, its price, whether it runs on the company's own machines |
+| Use | One place in one module that needs a model, declared in that module's manifest | What it needs, a model and its fallbacks, whether it is on, its own limits |
+| Policy | What the organization allows | The models allowed, where data may go, budgets and quotas, whether people choose their own model |
+
+**Kinds of connection.** Presets fill in the address and the model list: OpenAI, Anthropic, Google Gemini, Azure OpenAI, Amazon Bedrock, OpenRouter, DeepSeek, Alibaba Qwen (Bailian), ByteDance Doubao (Volcengine Ark), Zhipu GLM, Moonshot Kimi, MiniMax; a model server of the company's own (vLLM, SGLang, Ollama, Xinference, or this project's optional `services/llm`); any other service with an OpenAI-compatible API; and, for translation, the machine translation services DeepL, Google Cloud Translation, Microsoft Translator, Baidu Translate and Volcengine Translate. A model list is fetched from the connection where it publishes one (`/v1/models`), and the capabilities come from a catalog the module keeps, which an administrator may correct.
+
+## 2. Uses are declared by the modules
+
+A module says in its manifest where it uses a model, as it declares its settings and events, so that Admin lists them without a central list (ADM-02). A use's id starts with its module.
+
+| Module | Uses |
+| --- | --- |
+| `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision` |
+| `translation` | `translation.document`, `translation.message`, `translation.caption` (later) |
+| `transcription` | `transcription.speech`, `transcription.speakers` |
+| `minutes` | `minutes.summary` (structured output) |
+| `office` | `office.writing` (Docs and Slides), `office.formula` (explaining and writing formulas), `office.data` (analysis in Sheets and smart tables) |
+| `drive` and search | `search.embedding`, `search.rerank`, `search.answer` |
+| `automation` | `automation.step` (AI steps in flows) |
+| `sites` | `sites.generate` |
+
+Each use needs some capabilities (`minutes.summary` needs structured output; `search.embedding` needs embeddings), and Admin offers only the models that have them.
+
+**Defaults by kind.** An administrator sets a default model for each kind: a capable chat model, a fast one, an embedding model, a speech model, a translation service. A use that is not assigned takes its kind's default, so that one connection and five defaults make every use work, and assigning one by one is only for exceptions.
+
+**Fallbacks.** A use has a model and an ordered list of fallbacks. A request goes to the next when the current one is unavailable, fails, times out, or is rate-limited past the use's waiting budget. A fallback must satisfy the same policy: a request that may not leave the company never falls back to an outside service.
+
+## 3. Three levels
+
+| Level | Who | Sets |
+| --- | --- | --- |
+| Deployment | The deployment's administrators | Connections and their keys, which models exist, defaults by kind, the most any organization may use |
+| Organization | The organization's administrators, once W4 brings organizations | Within the deployment's: the models allowed, the model of each use, which uses are on, budgets, whether people choose their own model |
+| Person | Each person, where the organization allows it | Their own model for Copilot and writing help, among those allowed (COP-07) |
+
+Each level only narrows the one above it (CFG-04). Until W4, the organization is the workspace, as for every setting today.
+
+## 4. One call
+
+```ts
+// What a module sees: no provider, no key, no SDK type.
+interface ModelService {
+  generate(input: GenerateInput, ctx: ExecutionContext): Promise<GenerateResult>;  // or a stream
+  embed(input: { use: string; values: string[] }, ctx: ExecutionContext): Promise<Embeddings>;
+  transcribe(input: { use: string; audio: ResourceRef; language?: string }, ctx: ExecutionContext): Promise<TranscriptResult>;
+  translate(input: { use: string; texts: string[]; from?: string; to: string; glossary?: string }, ctx: ExecutionContext): Promise<string[]>;
+  available(use: string, ctx: ExecutionContext): Availability;    // not configured, not enabled, over budget, ...
+}
+interface GenerateInput {
+  use: string;                          // "minutes.summary"
+  messages: Message[];
+  tools?: ToolDefinition[];
+  output?: JsonSchema;                  // structured output, checked
+  priority?: "interactive" | "batch";
+}
+```
+
+1. The use is resolved for the caller: the person's choice where allowed, else the organization's assignment, else the default of its kind.
+2. The policy is checked: the model is allowed, the data may go to that connection's region and owner (GLB-056, GLB-057), the budget holds. A refusal says why, with the standard errors.
+3. The request waits in the queue of its connection (W14): its concurrency and rate limits, `Retry-After` honored, interactive before batch, a person waiting shown as waiting.
+4. The Vercel AI SDK calls the provider, streaming where asked; on a failure the next fallback is tried under the same policy.
+5. Usage is recorded: organization, person, module, use, model, connection, tokens in and out, the estimated cost, time, outcome and request id. Prompts and answers are not kept unless an organization turns that on for a limited time, for diagnosis.
+
+Keys never leave the server and never reach the browser (NFR-02). What reaches a model has been filtered by the caller's permissions first (AUTH-09, AG-05); a model's answer grants nothing.
+
+## 5. The SDK
+
+The `models` module's server uses the Vercel AI SDK (`ai`, version 7 when this was written, Apache-2.0) behind the `ModelService` above, which is the workspace's own contract: no AI SDK type leaves the module, so the SDK can be replaced in one place. It gives one interface for text with tools and structured output, embeddings, transcription and speech, and providers for OpenAI, Anthropic, Google, Azure, Bedrock and others; `@openrouter/ai-sdk-provider` for OpenRouter; `@ai-sdk/openai-compatible` for DeepSeek, Qwen, Doubao, Zhipu, Kimi, MiniMax and every model server with an OpenAI-compatible API. The machine translation services have small adapters of the module's own. Provider packages are installed with the module, all from the public registry ([decision 0005](../decisions/0005-public-releases-only.md)), and pinned together.
+
+## 6. Admin › Apps › AI models
+
+Following where Google's Admin console keeps its generative AI settings, under Apps:
+
+| Page | Shows and does |
+| --- | --- |
+| Connections | Each connection with its kind, region, whether data leaves the company, health and errors. Adding one: pick a preset, enter the key or the address, test the connection (an action of its own, ADM-05), and the models are fetched |
+| Models | The models of every connection, turned on or off, with their names, capabilities, prices and whether they are private |
+| Uses | Every module that declared uses, each use with its model, fallbacks, switch and limits; the defaults by kind at the top |
+| Policies | The models allowed, where data may go, budgets and quotas by organization, person and use, whether people choose their own model, and how long prompts may be kept for diagnosis |
+| Usage | Calls, tokens, cost, failures and waiting, by module, use, person and model, over time |
+
+The connection's key is shown only as set or not set. Changing a use or a policy names the version it was read at, like every setting.
+
+## 7. Private models
+
+A company that keeps its data on its own machines has two ways, and they can be mixed with outside services by use:
+
+1. **Its own model servers**, the usual way for a company: vLLM or SGLang on GPU machines, Ollama, Xinference. A connection of the kind "a model server of the company's own" takes the address, fetches the models, and is marked private, so a policy can say that some data goes only to private connections.
+2. **The optional local model service**, `services/llm`, for a small deployment without a GPU server or one that is offline. It runs node-llama-cpp (npm, MIT, prebuilt for CPUs, Apple silicon, CUDA and Vulkan) behind the same OpenAI-compatible API, for chat and embeddings; `open-workspace add llm` installs it, fetches the chosen models with a command that records their source, version and license, and adds it as a private connection. Its catalog offers only models whose license allows commercial use, Apache-2.0 or MIT first; a model under terms that forbid it is never offered. It follows [decision 0016](../decisions/0016-heavy-work-optional-and-queued.md) like the local speech service, `services/speech`, which is a private connection for transcription.
+
+## 8. Translation
+
+Translating is always something a person or a flow asks for; nothing is translated by itself (GLB-006). The `translation` module offers it, and each of its uses chooses a language model or a machine translation service:
+
+- **Documents.** A document, sheet or presentation is translated through Univer's content, so formatting, formulas and layout stay; the result is a new file or a new version, never a silent change.
+- **Messages and captions.** A chat message is translated for the reader who asks, and the original stays.
+- **Glossaries.** An organization's terms, shared with the glossary of the interface's own translations (GLB-023), go to both kinds of service where they accept one.
+
+Machine translation is cheaper and faster for volume; a language model is better at tone and terms. Both are connections, and a use may have one as its fallback for the other.
+
+## 9. Where it runs, and what it costs
+
+Calls that a person waits for, Copilot or writing help, go out from `api` machines as interactive tasks; long work, transcription, minutes, translating a document, indexing for search, from `worker` machines as batch tasks. Both pass through the same queues and limits ([design/cluster.md](cluster.md)). Budgets are checked before a call with an estimate and settled after it with the provider's count; an organization may set a soft limit that warns and a hard one that refuses.
+
+## 10. Packages
+
+| Id | Package | Needs |
+| --- | --- | --- |
+| A1 | The `models` module: its contracts, connections with their presets, model lists and capabilities, uses declared in manifests, defaults by kind, fallbacks, the Vercel AI SDK inside, usage records, the queue, Admin › Apps › AI models | W6, W14 |
+| A2 | Policies and budgets: models allowed by organization, people choosing their own, where data may go by region and owner, budgets and quotas, prompts kept for diagnosis | A1, W4, W5, G9 |
+| A3 | Translation: the module and its uses, documents through Univer's content, messages, glossaries; the machine translation services | A1, T1 |
+| A4 | Private models: the preset for model servers of the company's own, and `services/llm` on node-llama-cpp | A1, N0 |
+
+Copilot (C1), transcription and minutes (R6, R7), flows' AI steps and search build on A1.
+
+| Id | Scenario | What must be observed | Package |
+| --- | --- | --- | --- |
+| AI-01 | One connection is added, tested, and five defaults are chosen | Every module's uses work without assigning them one by one; the key is never shown again | A1 |
+| AI-02 | The model of a use fails, then rate-limits | The fallback answers; `Retry-After` is honored; usage records both | A1 |
+| AI-03 | A use is turned off | The module shows its feature disabled with the reason; its capability is not offered | A1 |
+| AI-04 | A policy keeps documents on private connections, and the private server is down | Requests wait or fail with the reason; none goes to an outside fallback | A1, A2 |
+| AI-05 | An organization's hard budget is reached | New batch work is refused with the reason, interactive work warns first, both as configured | A2 |
+| AI-06 | A person picks their own Copilot model, then the organization removes it from the allowed list | The person's choice falls back to the organization's, and says so | A2 |
+| AI-07 | A document is translated by a language model, then by DeepL | Formatting and formulas stay; the result is a new file or version; the glossary's terms are used | A3 |
+| AI-08 | `open-workspace add llm` on a machine without a GPU | A private connection appears with its models; `copilot.fast` works through it offline | A4 |
+
+## Open
+
+- How a deployment file declares connections, and where it takes their keys from, for deployments configured without Admin. Proposal: connections in the file, each key from a variable it names, declared so the loader does not report it as unknown.
+- Which providers' presets come in A1 and which later. Proposal: OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, and the OpenAI-compatible model server; the others as presets of the same kind soon after.
+- Whether search's embeddings live in PostgreSQL (pgvector) or in a service of their own. To settle with the search package, which does not exist yet.

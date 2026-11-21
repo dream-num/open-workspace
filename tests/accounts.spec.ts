@@ -11,7 +11,7 @@ const SERVER = "http://127.0.0.1:3012";
 const account = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^Account: ${name}`) });
 
 test.beforeAll(async ({ browser }) => {
-  // Ada and Grace first sign in in the case that exercises the sign-in flow.
+  // The case exercises Ada's and Grace's sign-in flow in its own browser.
   await closeAccounts(await prepareAccounts(browser));
 });
 

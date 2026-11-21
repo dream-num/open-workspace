@@ -255,3 +255,38 @@ test("lets a program make documents and change what is in them, and the page sho
   expect([again[0][0].v, again[0][6].v]).toEqual(["Typed in the page", "Written while it was open"]);
   await expect(page.getByRole("status")).toContainText("Saved to Drive");
 });
+
+test("lists every capability on every way in, or says why it leaves one out (AGT-01)", async ({ request }) => {
+  type Entry = { id: string; effect: string; idempotent: boolean; openWorld: boolean; channels: string[]; leftOut?: Record<string, string>; availability: { state: string } };
+  type Tool = { name: string; annotations: Record<string, boolean> };
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
+  })).json();
+
+  // Over HTTP, each capability is on HTTP, MCP, the command line and flows, or says why it is not.
+  const catalog: Entry[] = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json();
+  const unexplained = catalog.flatMap((entry) => ["http", "mcp", "cli", "automation"]
+    .filter((channel) => !entry.channels.includes(channel) && !(entry.leftOut?.[channel]?.length ?? 0)).map((channel) => `${entry.id} ${channel}`));
+  expect(unexplained).toEqual([]);
+  const grant = catalog.find((entry) => entry.id === "drive.access.grant")!;
+  expect(grant).toMatchObject({ channels: ["http", "cli"], leftOut: { mcp: expect.stringContaining("must not share it"), automation: expect.stringContaining("must not share it") } });
+
+  // Over MCP, each tool tells a client what it does before it is called, from its capability.
+  const tools: Tool[] = [];
+  let cursor: string | undefined;
+  do {
+    const { result } = await mcp("tools/list", cursor ? { cursor } : {});
+    tools.push(...result.tools);
+    cursor = result.nextCursor;
+  } while (cursor);
+  expect(tools.map((tool) => tool.name)).toEqual(catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready").map((entry) => entry.id.replaceAll(".", "_")).sort());
+  for (const tool of tools) {
+    const entry = catalog.find((each) => each.id.replaceAll(".", "_") === tool.name)!;
+    expect(tool.annotations, tool.name).toEqual({ readOnlyHint: entry.effect === "none", destructiveHint: entry.effect === "destructive", idempotentHint: entry.idempotent, openWorldHint: entry.openWorld });
+  }
+  expect(tools.find((tool) => tool.name === "drive_file_list")!.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  expect(tools.find((tool) => tool.name === "automation_flow_delete")!.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+  // A tool left out of MCP, called all the same, answers with the reason.
+  const refused = (await mcp("tools/call", { name: "drive_access_grant", arguments: {} })).result;
+  expect(refused).toMatchObject({ isError: true, content: [{ type: "text", text: `drive_access_grant is not offered to MCP clients here. ${grant.leftOut!.mcp}` }] });
+});

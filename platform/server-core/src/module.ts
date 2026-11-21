@@ -141,6 +141,11 @@ export interface ModuleManifest {
    */
   state?: "planned";
   /**
+   * Made for the end-to-end tests, as a fixture that declares what no module declares yet: the server has it only
+   * when it runs for the tests (WORKSPACE_TESTING), and otherwise does not list it, check it or start it.
+   */
+  testing?: boolean;
+  /**
    * An organization cannot turn it off (EXT-11): signing in, belonging, permissions, administering and keeping files
    * are what every other service stands on.
    */

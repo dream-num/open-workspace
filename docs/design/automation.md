@@ -37,6 +37,8 @@ A flow is a **starter** and a list of **steps**.
 | Condition | Continue, stop or branch on a value from an earlier step | The engine |
 | AI step | Summarize, extract fields, classify, draft. Its output has a declared shape, so later steps can use it | The models module's `ModelService`, use `automation.step` ([design/models.md](models.md)) |
 | Approval | Wait for a person's yes or no | The engine, on durable runs |
+| Agent starter | The owner's Workspace Agent decides when: a condition in words, the sources it watches and a window ([section 9](#9-flows-and-the-workspace-agent)) | The Copilot module |
+| Agent step | A task in words handed to the owner's agent, with the tools it may use and the shape of its answer | The Copilot module |
 | Variables | Each step's output, typed by the capability's output schema, usable by the steps after it | The registry |
 
 Steps are the same capability definitions that MCP offers as tools and the HTTP API as routes ([architecture.md, section 7](../architecture.md#7-capabilities-and-the-execution-pipeline)). A module that follows the rules appears in the step list without anyone editing a list (AG-06, CAP-03).
@@ -126,4 +128,15 @@ A2A and MCP do different jobs: MCP gives an agent tools, A2A lets agents give ea
 | F2 | Describing a flow in words; AI steps; templates | |
 | F3 | Durable runs, approvals, schedules; organization flows with service principals | |
 | F4 | Starters and steps contributed by smart tables; connections to outside services; calls from outside; publishing and calling agents over A2A | |
+| WA4, after F3 and WA2 | The agent starter and the agent step; flows proposed by the agent; approvals answered by the agent by rule ([section 9](#9-flows-and-the-workspace-agent)) | WAT-14 to WAT-16 |
 | Later | Workspace Script: the isolated runtime, scripts as files, script steps in flows, running a script as a tool for assistants | |
+
+## 9. Flows and the Workspace Agent
+
+A flow is data that runs the same way every time; an agent judges. They meet where a flow needs judgment, and nowhere else ([decision 0033](../decisions/0033-flows-and-the-agent.md), WSA-027 to WSA-029).
+
+- **The agent starter.** The starter names a condition in words, the resources and event types to watch, and a window. The automation engine registers the watch like any event starter; when a watched event arrives, it hands the flow's owner's agent one question, does the condition hold now, with the events since it last asked. The agent answers yes with its reasons and sources, no, or "at" a time inside the window, and the engine starts the run, waits, or does nothing. No event, no question: an agent starter costs nothing while nothing it watches changes. Its runs are the owner's, with the agent named as what decided, and its decisions are in the agent's activity list.
+- **The agent step.** The step's input is the task, the tools (capabilities) it may use and the output's JSON Schema. The engine hands it to the agent as a run narrowed to those tools, with a budget and a time limit, and checks the answer against the schema before the next step. Its effects follow the agent's autonomy: what reaches others waits for the person unless their rules allow it.
+- **Flows the agent proposes** are definitions like any other, checked against the registry and read by the person before they are turned on. The agent never turns a flow on.
+- **Approvals.** An approval addressed to a person whose rules let the agent answer it is answered by the agent, recorded as the agent's for that person; anything else waits for the person.
+

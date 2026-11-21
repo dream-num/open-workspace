@@ -72,6 +72,8 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
+  // A module made for the tests is not there at all unless the server runs for them.
+  available = available.filter((module) => !module.manifest.testing || config.testing);
   if (!databaseKinds.includes(config.database as DatabaseKind)) {
     throw new SettingError(`WORKSPACE_DATABASE=${config.database} is not a database this server has. Choose "sqlite", the default, or "postgres".`);
   }

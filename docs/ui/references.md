@@ -1,6 +1,6 @@
 # Which Google product each part follows
 
-The default client is a replica of Google Workspace, screen by screen. This page names, for every part with an interface, the Google product it follows, and says how a screen is replicated. It is the rule behind item 3 of "Done means" in the [repository guide](../../AGENTS.md#done-means).
+The default client is a replica of Google Workspace, screen by screen. This page names, for every part with an interface, the Google product it follows, and says how a screen is replicated. It is the rule behind item 4 of "Done means" in the [repository guide](../../AGENTS.md#done-means).
 
 ## How a screen is replicated
 

@@ -49,6 +49,7 @@ A model's capabilities, as the Models page lists them, add `streaming transcript
 | --- | --- | --- | --- |
 | `copilot.voiceInput`, `chat.voiceInput` | Organization | On or off | On where a speech model is configured |
 | `chat.voiceMessages` | Organization | On or off | On where a speech model is configured |
+| `chat.voiceRecordingDays` | Organization | How long a voice message's recording is kept; its transcript stays with the message | As long as the message |
 | `models.voice.engines` | Deployment, then organization | Which of `server`, `device`, `vendor` may be offered | `server`, `device` |
 | `models.voice.ending` | Organization, then person | `send` or `review` | `send` |
 | `models.voice.silence` | Organization, then person | Off, or 1 to 10 seconds | Off |
@@ -187,7 +188,7 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 
 - **Voice input** (V3) sends `m.room.message` with `msgtype: m.text`, exactly as typed text is sent (VOI-030). A person who wants others to know may add a mark, a field of the workspace's own namespace that other Matrix clients ignore.
 - **Encrypted rooms.** Where the room has `m.room.encryption`, the composer asks the start with `encrypted: true`, and the server offers only the device engine or refuses with the reason (VOI-032, VAT-11). The server never receives that audio.
-- **Voice messages** (V3, with voice input) follow what other Matrix clients send and play: an `m.audio` event with the voice flag and waveform of MSC3245 and MSC1767, recorded with `MediaRecorder` in Opus where the browser has it. In a room that is not encrypted, the Chat module transcribes it in the background through `chat.voiceMessage` on the batch queue and attaches the transcript as a related event, which the client shows under "View transcript", search indexes, and retention keeps with the attachment (VOI-033). In an encrypted room, the transcript is made by the sender's device engine and travels inside the encrypted event, or there is none. The exact event shapes, the container other clients play (Ogg or WebM), and whether a converter is needed are verified in M1's first step with `matrix-js-sdk` and Tuwunel. Whether the recording is kept in the provider's media store or, like every other file in Chat, in the sender's Drive is open ([decision 0026](../decisions/0026-chat-files-and-guests.md)).
+- **Voice messages** (V3, with voice input) follow what other Matrix clients send and play: an `m.audio` event with the voice flag and waveform of MSC3245 and MSC1767, recorded with `MediaRecorder` in Opus where the browser has it. In a room that is not encrypted, the Chat module transcribes it in the background through `chat.voiceMessage` on the batch queue and attaches the transcript as a related event, which the client shows under "View transcript", search indexes, and retention keeps with the attachment (VOI-033). In an encrypted room, the transcript is made by the sender's device engine and travels inside the encrypted event, or there is none. The exact event shapes, the container other clients play (Ogg or WebM), and whether a converter is needed are verified in M1's first step with `matrix-js-sdk` and Tuwunel. The recording is kept in the provider's media store, with its message, not in Drive: a recording means little on its own, and what matters is its transcript, which is the message's searchable text, read by search, by agents and by programs through Chat's capabilities under the caller's access ([decision 0026](../decisions/0026-chat-files-and-guests.md)). Where the organization keeps recordings for less time than messages, the recording is removed and the transcript stays.
 - Chat stays independent of Copilot (SUP-01): it depends on client-core and on the models module's endpoint, as Copilot does.
 
 ## 9. Security, privacy and audit
@@ -219,8 +220,8 @@ The owner's answers of 2026-11-21:
 - **Tidying** is off by default.
 - **Engines.** OpenAI's realtime and OpenAI-compatible engines, Deepgram, AssemblyAI and ElevenLabs come as presets in V1; Google, Azure, Gladia, Speechmatics, Cartesia and the providers for China follow; any other is a model connection.
 - **Audio always goes through the workspace's server**; a page never connects to a provider.
+- **A voice message's recording** is kept in the message provider's media store with its message, not in Drive; its transcript is the message's text, which search, agents and programs read by conversation.
 
 ## Open
 
-- **Where a voice message's recording is kept**: the message provider's media store, as Matrix clients and Google Chat keep them, or the sender's Drive, as every other file in Chat ([decision 0026](../decisions/0026-chat-files-and-guests.md)). Proposed: the provider's media store, since a voice message is a message, is deleted and kept with it, and is encrypted with it in an encrypted conversation. For the owner.
 - **Opus on the wire.** Proposed later, if PCM's 32 KB a second proves too much on phones' networks.

@@ -183,8 +183,8 @@ Whether the message provider runs, its version and how much it stores; the conve
 **CHAT-073 P1 Meeting cards**
 A meeting card starts or joins a meeting when Meet provides that; calls from a conversation are in the RTC supplement.
 
-**CHAT-074 P1 Voice**
-Voice input in the composer and voice messages, by [requirements-voice-input.md](requirements-voice-input.md) (VOI-030 to VOI-034).
+**CHAT-074 P0 Voice**
+Voice input in the composer and voice messages, by [requirements-voice-input.md](requirements-voice-input.md) (VOI-030 to VOI-034), built in package V3 on top of the first release. A voice message's recording is kept with the message in the provider's media store; its transcript is the message's text, which search finds and agents and programs read through Chat's capabilities by conversation, under the caller's access.
 
 ### 3.8 Apps, events and authorization
 
@@ -340,9 +340,8 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 
 ## 7. Settled and open
 
-Settled by the owner on 2026-11-21: a file can be granted to a conversation from the first release, so that access follows its membership (CHAT-041, [decision 0026](decisions/0026-chat-files-and-guests.md)); history for new members as CHAT-004 says; the figures of section 4, with load tests and limits administrators set.
+Settled by the owner on 2026-11-21: a file can be granted to a conversation from the first release, so that access follows its membership (CHAT-041, [decision 0026](decisions/0026-chat-files-and-guests.md)); history for new members as CHAT-004 says; the figures of section 4, with load tests and limits administrators set; a voice message's recording kept in the provider's media store, its transcript being what search and agents read (CHAT-074).
 
 Open, each with the proposal the documents follow until answered:
 
-- **Where a voice message's recording is kept.** The message provider's media store, as Matrix clients and Google Chat keep them, or the sender's Drive like any upload. Proposed: the provider's media store ([design/voice-input.md](design/voice-input.md#open)).
 - **Guests signing in.** A guest needs an account the deployment admits. Proposed: the identity module's invitations, with a sign-in provider that admits outside addresses; checked with W4 before the first release.

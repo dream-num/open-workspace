@@ -21,7 +21,8 @@ A module says in its manifest where it uses a model, as it declares its settings
 
 | Module | Uses |
 | --- | --- |
-| `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision` |
+| `copilot` | `copilot.chat` (tools, images in), `copilot.fast` (short completions), `copilot.vision`, `copilot.voice` (speech to text, streaming preferred), `copilot.speech` (reading answers aloud, later) |
+| `chat` | `chat.voice` (speech to text, streaming preferred), `chat.voiceMessage` (transcripts of voice messages, later) |
 | `translation` | `translation.document`, `translation.message`, `translation.caption` (later) |
 | `transcription` | `transcription.speech`, `transcription.speakers` |
 | `minutes` | `minutes.summary` (structured output) |
@@ -29,6 +30,7 @@ A module says in its manifest where it uses a model, as it declares its settings
 | `drive` and search | `search.embedding`, `search.rerank`, `search.answer` |
 | `automation` | `automation.step` (AI steps in flows) |
 | `sites` | `sites.generate` |
+| `models` | `models.voiceTidy` (tidying a spoken text, later) |
 
 Each use needs some capabilities (`minutes.summary` needs structured output; `search.embedding` needs embeddings), and Admin offers only the models that have them.
 
@@ -53,7 +55,8 @@ Each level only narrows the one above it (CFG-04). Until W4, the organization is
 interface ModelService {
   generate(input: GenerateInput, ctx: ExecutionContext): Promise<GenerateResult>;  // or a stream
   embed(input: { use: string; values: string[] }, ctx: ExecutionContext): Promise<Embeddings>;
-  transcribe(input: { use: string; audio: ResourceRef; language?: string }, ctx: ExecutionContext): Promise<TranscriptResult>;
+  transcribe(input: { use: string; audio: ResourceRef | AudioBytes; language?: string; hints?: string[] }, ctx: ExecutionContext): Promise<TranscriptResult>;
+  streamTranscribe(input: { use: string; format: AudioFormat; language?: string; hints?: string[]; signal: AbortSignal }, ctx: ExecutionContext): Promise<TranscriptStream>;
   translate(input: { use: string; texts: string[]; from?: string; to: string; glossary?: string }, ctx: ExecutionContext): Promise<string[]>;
   available(use: string, ctx: ExecutionContext): Availability;    // not configured, not enabled, over budget, ...
 }
@@ -71,6 +74,8 @@ interface GenerateInput {
 3. The request waits in the queue of its connection (W14): its concurrency and rate limits, `Retry-After` honored, interactive before batch, a person waiting shown as waiting.
 4. The Vercel AI SDK calls the provider, streaming where asked; on a failure the next fallback is tried under the same policy.
 5. Usage is recorded: organization, person, module, use, model, connection, tokens in and out, the estimated cost, time, outcome and request id. Prompts and answers are not kept unless an organization turns that on for a limited time, for diagnosis.
+
+Voice input calls `streamTranscribe` for as long as a person speaks, holding a slot on its connection's queue, and is served to the page and the apps over a WebSocket of the module's own: [design/voice-input.md](voice-input.md).
 
 Keys never leave the server and never reach the browser (NFR-02). What reaches a model has been filtered by the caller's permissions first (AUTH-09, AG-05); a model's answer grants nothing.
 
@@ -122,7 +127,7 @@ Calls that a person waits for, Copilot or writing help, go out from `api` machin
 | A3 | Translation: the module and its uses, documents through Univer's content, messages, glossaries; the machine translation services | A1, T1 |
 | A4 | Private models: the preset for model servers of the company's own, and `services/llm` on node-llama-cpp | A1, N0 |
 
-Copilot (C1), transcription and minutes (R6, R7), flows' AI steps and search build on A1.
+Copilot (C1), transcription and minutes (R6, R7), voice input (V1 to V5, [design/voice-input.md](voice-input.md#10-packages)), flows' AI steps and search build on A1.
 
 | Id | Scenario | What must be observed | Package |
 | --- | --- | --- | --- |

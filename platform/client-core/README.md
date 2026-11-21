@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, U2, W10, G3, G5, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W1, U2, W10, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03, GLB-019, GLB-026, GLB-044 to GLB-046 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |

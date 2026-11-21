@@ -6,9 +6,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | A1, A2, A4, in the [roadmap](../../docs/roadmap.md#models); A3 makes the `translation` module beside it |
+| Work packages | A1, A2, A4, in the [roadmap](../../docs/roadmap.md#models); A3 makes the `translation` module beside it; V1 and V4 add voice input ([roadmap](../../docs/roadmap.md#voice-input)) |
 | Requirements | AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05, NFR-02, GLB-054 to GLB-057; RTC-043 and RTC-046 through it |
-| Read first | [Models](../../docs/design/models.md), [decision 0018](../../docs/decisions/0018-models.md), [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md) |
+| Read first | [Models](../../docs/design/models.md), [decision 0018](../../docs/decisions/0018-models.md), [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md); for voice input [its design](../../docs/design/voice-input.md) and [decision 0025](../../docs/decisions/0025-voice-input.md) |
 | Depends on | `platform/*`, `modules/admin`; `modules/organization`, `modules/authorization` and `modules/region` for A2 |
 | Today | Nothing. Its place is made with `pnpm new:module models` when A1 starts. Nothing in the workspace calls a model. |
 
@@ -20,7 +20,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `ModelService`: `generate`, `embed`, `transcribe`, `translate`, `available`
+- `ModelService`: `generate`, `embed`, `transcribe`, `streamTranscribe`, `translate`, `available`
+- The voice endpoint: `POST /workspace-api/models/voice/sessions`, the WebSocket `/workspace-api/models/voice` and `POST /workspace-api/models/voice/transcriptions`, on the protocol in `platform/core`
 - The manifest's `modelUses`, read at start like settings and events
 - `models.connection.test`, `models.usage.list`, administrative and not offered over MCP
 
@@ -33,6 +34,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | A1.3 | Calls through the SDK on W14's queues, fallbacks, usage records; the Admin pages (AI-01 to AI-03) | planned |
 | A2 | Policies by organization and person, where data may go, budgets and quotas (AI-04 to AI-06) | planned |
 | A4 | The preset for the company's own model servers; `services/llm` and its catalog (AI-08) | planned |
+| V1 | The voice endpoint, `streamTranscribe`, the OpenAI realtime and OpenAI-compatible engines, the voice settings, usage in seconds and the audit (with `VoiceInput` in client-core) | planned |
+| V4 | The device as an engine: its sessions started, limited and audited here | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -6,9 +6,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | C1, G8, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052 |
-| Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md) |
+| Work packages | C1, G8, V2, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023 |
+| Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
 | Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Outside assistants use the MCP endpoint. |
 
@@ -30,6 +30,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | C1.2 | The context protocol with a provider for sheets; acting as the person (SAT-02, SAT-04) | planned |
 | C1.3 | One agent provider, chosen by the experience table of the design; the interaction adapter (SAT-01, SAT-05) | planned |
 | G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |
+| V2 | Voice input in the composer through the use `copilot.voice`: spoken prompts marked, speaking during a run (VAT-01, VAT-02) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

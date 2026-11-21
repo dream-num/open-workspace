@@ -5,7 +5,10 @@
   "type": "module",
   "description": "The only place that calls a model: connections, models, uses, the calls and their usage",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

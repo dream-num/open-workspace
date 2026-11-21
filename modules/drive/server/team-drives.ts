@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import {
-  teamDriveEvents, teamDriveOperations, teamDriveSchema, teamDriveSettingKeys, type TeamDrive,
+  teamDriveEvents, teamDriveOperations, teamDriveRoles, teamDriveSchema, teamDriveSettingKeys, type TeamDrive,
   type TeamDriveMember, type TeamDriveMemberChange, type TeamDrivePatch, type TeamDriveRole, type TeamDriveSetting,
 } from "@open-workspace/core/team-drives";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -35,7 +35,21 @@ const query = { ...base, kind: "query", effect: "none", idempotent: true, requir
 const command = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
 const admin = { channels: ["http"], administrative: true, audited: true } as const;
 const adminDriveSchema = {
-  ...teamDriveSchema, properties: { ...teamDriveSchema.properties, trashedAt: { type: "number" } },
+  ...teamDriveSchema,
+  properties: {
+    ...teamDriveSchema.properties,
+    trashedAt: { type: "number" },
+    members: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["userId", "role"],
+        properties: {
+          userId: { type: "string", minLength: 1 }, role: { enum: [...teamDriveRoles] },
+          name: { type: "string" }, inactive: { const: true },
+        },
+      },
+    },
+  },
 };
 const settingInput = {
   type: "object", additionalProperties: false, required: ["id", "key", "value", "expectedVersion"],
@@ -84,7 +98,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     return (await memberships?.of(userId))?.find((organization) => organization.id === workspace)?.role;
   }
 
-  /** List effective members, looking up each account once even when it belongs to several of the listed Drives. */
+  /** Administrators can revoke dormant memberships without restoring the person's access first. */
   async function withMembers(context: ExecutionContext, drives: StoredTeamDrive[], fromAdmin = false) {
     const members = await Promise.all(drives.map(({ id }) => repository.teamDriveMembers(context.workspace, id)));
     const users = new Set(members.flatMap((list) => list.map(({ userId }) => userId)));
@@ -94,7 +108,13 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       const role = roles.get(member.userId);
       return role !== undefined && (role !== "guest" || drive.settings.allowGuests);
     };
-    return drives.map((drive, index) => ({ ...summary(context, drive, fromAdmin), members: members[index].filter((member) => active(member, drive)) }));
+    return drives.map((drive, index) => ({
+      ...summary(context, drive, fromAdmin),
+      members: members[index].flatMap((member) => {
+        if (active(member, drive)) return [member];
+        return fromAdmin ? [{ ...member, inactive: true as const }] : [];
+      }),
+    }));
   }
 
   async function list(context: ExecutionContext, fromAdmin = false) {
@@ -253,7 +273,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
 
     capability({
       ...query, ...admin, ...teamDriveOperations.list, id: "drive.admin.drive.list", output: { type: "array", items: adminDriveSchema },
-      description: "Lists the organization's team Drives and their effective members for Admin. This does not open any files.",
+      description: "Lists the organization's team Drives and their active and dormant memberships for Admin. This does not open any files.",
     }, (_input, context) => list(context, true)),
     capability<{ id: string }>({
       ...query, ...admin, ...teamDriveOperations.get, id: "drive.admin.drive.get", output: adminDriveSchema,

@@ -76,7 +76,7 @@ test("an admin recovers a team Drive after its last manager leaves without joini
   ]);
 });
 
-test("a guest can be invited only while the team Drive allows guests", async () => {
+test("an administrator can remove a guest from a team Drive that no longer allows guests", async () => {
   const { execute, as, repository } = setup();
   await execute(operations.create.id, { name: "Plans" }, as("ada"));
   const invite = { id: "team", userId: "gus", role: "viewer" };
@@ -87,8 +87,22 @@ test("a guest can be invited only while the team Drive allows guests", async () 
   assert.equal((await execute(operations.get.id, { id: "team" }, as("gus")) as TeamDrive).role, "viewer");
   await execute(operations.update.id, { id: "team", settings: { allowGuests: false }, expectedVersion: 1 }, as("ada"));
   assert.deepEqual(await execute(operations.list.id, {}, as("gus")), []);
-  assert.equal((await execute("drive.admin.drive.get", { id: "team" }, as("mel")) as TeamDrive).members?.length, 1);
-  assert.equal((await repository.teamDriveMembers(workspace.id, "team")).length, 2);
+  assert.deepEqual((await execute(operations.get.id, { id: "team" }, as("ada")) as TeamDrive).members, [
+    { userId: "ada", role: "manager" },
+  ]);
+  const detail = await execute("drive.admin.drive.get", { id: "team" }, as("mel"));
+  const list = await execute("drive.admin.drive.list", {}, as("mel"));
+  const expected = [
+    { userId: "ada", role: "manager" },
+    { userId: "gus", role: "viewer", inactive: true },
+  ];
+  assert.deepEqual((detail as TeamDrive).members, expected);
+  assert.deepEqual((list as TeamDrive[])[0].members, expected);
+  await assert.rejects(execute("drive.admin.drive.member.update", { ...invite, role: "contributor" }, as("mel")), isError("forbidden"));
+  await execute("drive.admin.drive.member.remove", { id: "team", userId: "gus" }, as("mel"));
+  await execute(operations.update.id, { id: "team", settings: { allowGuests: true }, expectedVersion: 2 }, as("ada"));
+  assert.deepEqual(await execute(operations.list.id, {}, as("gus")), []);
+  assert.equal((await repository.teamDriveMembers(workspace.id, "team")).length, 1);
 });
 
 test("Admin can recover an archived team Drive without returning it to the active list", async () => {

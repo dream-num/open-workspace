@@ -21,8 +21,8 @@ interface CompanyHome {
 }
 
 interface DataBinding {
-  id: string; source: ResourceRef; sheet: string;
-  target: { name: string } | { table: string; column?: string } | { range: string };   // a range alone is the last resort
+  id: string; source: ResourceRef; sheet: { id: string };   // by id: renaming the worksheet changes nothing
+  target: { name: { id: string } } | { table: { id: string } };   // a range picked as A5:C20 is kept as a named range, never as an address
   direction: "read" | "readwrite"; allow: { download: boolean };
   fields: { header: string; type: "text" | "number" | "date" | "boolean" | "choice"; visible: boolean; writable: boolean; required: boolean;
             filledBy?: "submitter" | "time" }[];

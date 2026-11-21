@@ -90,6 +90,8 @@ The server path comes first: it enforces the range, it uses only packages that a
 
 Writes carry an operation id, concurrent writes have a stated outcome, and a change that came from the page is not sent back to it (SAT-07). Not saved, saved and synced are different states. Univer is the first binding provider behind a general binding contract; the sheet engine is not imported into the core.
 
+**Picking by addresses, keeping by name.** A person, or an agent's proposal, may pick a range as `A5:C20`. The binding does not keep that address: inserting a row above it would move the data to `A6:C21` and leave the address pointing at the wrong rows. It makes a named range of the workbook for it, through the collaboration path as the person's change, and binds to the name; the worksheet, the named range and a table are kept by their ids, so renaming them changes nothing. That Univer's named ranges and tables follow inserted and deleted rows and columns is what SITE-04's verification checks first; a binding needs repair only when its named range, table or worksheet is deleted.
+
 **The first components: a list and a form** (SITE-14, SAT-15, SAT-16). A binding names the workbook, the sheet and a table or a named range, and lists fields: each a column named by its header, so that inserting or moving columns keeps it, with a type (text, number, date, yes or no, a choice), whether it is visible, whether it is writable and whether it is required. Its operations are `list` and `append` in the first release.
 
 - **The list** asks `sites.binding.query` with the visible fields, a page, a sort and filters on visible fields; the server reads the target as the visitor and answers only those fields. A field outside the binding is refused, not dropped.

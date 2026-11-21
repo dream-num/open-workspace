@@ -33,6 +33,7 @@
     "./tasks/memory": "./src/tasks/memory.ts",
     "./tasks/repository": "./src/tasks/repository.ts",
     "./tasks/testing": "./src/tasks/testing.ts",
+    "./websocket": "./src/websocket.ts",
     "./work/testing": "./src/work.testing.ts",
     "./worker": "./src/worker.ts"
   },

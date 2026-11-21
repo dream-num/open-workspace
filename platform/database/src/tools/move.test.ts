@@ -80,7 +80,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 },
     { table: "oauth_clients", rows: 1 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 1 }, { table: "oauth_codes", rows: 1 },
-    { table: "oauth_tokens", rows: 1 },
+    { table: "oauth_tokens", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

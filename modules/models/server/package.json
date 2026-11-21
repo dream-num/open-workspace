@@ -6,6 +6,7 @@
   "description": "The only place that calls a model: connections, models, uses, the calls and their usage",
   "exports": {
     ".": "./index.ts",
+    "./fixture": "./fixture.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"
@@ -19,6 +20,11 @@
       {
         "export": "models",
         "order": 147
+      },
+      {
+        "export": "modelsFixture",
+        "from": "./fixture",
+        "order": 148
       }
     ]
   }

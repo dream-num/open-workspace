@@ -41,7 +41,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running", "automation running", "localization running"]);
+    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running", "localization running", "automation running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));

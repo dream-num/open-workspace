@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { startEmpty } from "./support/workspace";
-import { resetPreferences, setLanguage } from "./support/localization";
+import { resetOrganizationLanguage, resetPreferences, setLanguage } from "./support/localization";
 
 /*
  * The interface languages (docs/design/globalization.md, section 5). English and Simplified Chinese are complete:
@@ -10,6 +10,7 @@ import { resetPreferences, setLanguage } from "./support/localization";
  * show English until their texts are finalized.
  */
 test.beforeEach(startEmpty);
+test.beforeEach(resetOrganizationLanguage);
 test.beforeEach(resetPreferences);
 test.afterEach(resetPreferences);
 

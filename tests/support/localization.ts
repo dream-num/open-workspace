@@ -1,5 +1,6 @@
 import { expect, type APIRequestContext } from "@playwright/test";
 import type { LocalizationPreferencesView } from "../../platform/core/src/localization-settings";
+import type { StoredSettingState } from "../../platform/core/src/configuration";
 import { SERVER } from "./workspace";
 
 export async function preferences(request: APIRequestContext) {
@@ -22,4 +23,16 @@ export async function setLanguage(request: APIRequestContext, value: string) {
     changes: { uiLocale: { value, expectedVersion: uiLocale.version } },
   } });
   expect(response.ok()).toBeTruthy();
+}
+
+export async function resetOrganizationLanguage({ request }: { request: APIRequestContext }) {
+  const endpoint = `${SERVER}/workspace-api/capabilities`;
+  const listed = await request.post(`${endpoint}/admin.setting.list`, { data: { scope: "organization" } });
+  expect(listed.ok()).toBeTruthy();
+  const settings = await listed.json() as { key: string; own?: StoredSettingState }[];
+  for (const { key, own } of settings) {
+    if (!key.startsWith("localization.") || !own || (own.value === undefined && own.lock === undefined)) continue;
+    const reset = await request.post(`${endpoint}/admin.setting.change`, { data: { key, lock: null, expectedVersion: own.version } });
+    expect(reset.ok()).toBeTruthy();
+  }
 }

@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { preferences, resetPreferences } from "./support/localization";
-import { SERVER, startEmpty } from "./support/workspace";
+import { preferences, resetOrganizationLanguage, resetPreferences } from "./support/localization";
+import { startEmpty } from "./support/workspace";
 
 test.beforeEach(startEmpty);
+test.beforeEach(resetOrganizationLanguage);
 test.beforeEach(resetPreferences);
 test.afterEach(resetPreferences);
+test.afterEach(resetOrganizationLanguage);
 
 test("saves independent language, format and zone preferences, and follows the device only when selected (GAT-01, GAT-07)", async ({ browser, page, request }) => {
   const { preferences: initial } = await preferences(request);
@@ -33,6 +35,7 @@ test("saves independent language, format and zone preferences, and follows the d
     await traveling.getByRole("checkbox", { name: "跟随此设备的时区" }).check();
     await traveling.getByRole("button", { name: "保存", exact: true }).click();
     await expect(traveling.getByText(/12\.345,67.*07:00/)).toBeVisible();
+    await expect(traveling.getByLabel("时区", { exact: true })).toHaveValue("America/New_York");
     expect((await preferences(request)).context.timeZone).toBe("Asia/Tokyo");
     await traveling.getByRole("checkbox", { name: "跟随此设备的时区" }).uncheck();
     await traveling.getByRole("button", { name: "保存", exact: true }).click();
@@ -42,8 +45,7 @@ test("saves independent language, format and zone preferences, and follows the d
   }
 });
 
-test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page, request }) => {
-  const endpoint = `${SERVER}/workspace-api/capabilities`;
+test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page }) => {
   const second = await context.newPage();
   try {
     await page.goto("/#/admin/localization");
@@ -68,12 +70,5 @@ test("shows deployment defaults read-only and rejects a stale organization save 
     await expect(page.getByLabel("Time zone", { exact: true })).toHaveValue("Asia/Tokyo");
   } finally {
     await second.close();
-    const listed = await request.post(`${endpoint}/admin.setting.list`, { data: { scope: "organization" } });
-    const setting = (await listed.json() as { key: string; own?: { version: number; value?: unknown; lock?: string } }[])
-      .find(({ key }) => key === "localization.timeZone");
-    if (setting?.own && (setting.own.value !== undefined || setting.own.lock)) {
-      const cleanup = await request.post(`${endpoint}/admin.setting.change`, { data: { key: setting.key, lock: null, expectedVersion: setting.own.version } });
-      expect(cleanup.ok()).toBeTruthy();
-    }
   }
 });

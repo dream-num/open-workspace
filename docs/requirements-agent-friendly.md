@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: every app for people, programs and agents
 
-Version: 1.1
+Version: 1.2
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: every module, the platform, the protocols, the command line, automation, testing
 
-Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md).
+Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md). Version 1.2 adds to-dos to the table of section 3, from [the calendar's requirements](requirements-calendar-todos.md).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -80,6 +80,7 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | Chat | `chat.message.send`, `chat.thread.reply`, `chat.room.create`, members | `chat.message.posted`, `edited`, `removed`, `chat.mention.app` | CHAT-080 to CHAT-084 |
 | Mail | `mail.message.send`, `list`, `get`, `mail.mailbox.list`, shared mailbox members | `mail.message.received`, `sent`, `bounced` | [requirements-mail.md](requirements-mail.md) |
 | Calendar | `calendar.event.create`, `list`, free and busy | `calendar.event.created`, `changed`, `responded` | COM-07 |
+| To-dos (Tasks in Calendar) | `todos.item.create`, `list`, `update`, `complete`, `schedule`, `unschedule`, `confirm`, `dismiss` | `todos.item.created`, `confirmed`, `dismissed`, `changed`, `scheduled`, `unscheduled`, `completed`, `reopened` | [requirements-calendar-todos.md](requirements-calendar-todos.md) |
 | Contacts | `contacts.contact.search`, `create` | `contacts.contact.changed` | COM-06 |
 | Meet and calls | `meet.meeting.create`, `join`, `chat.call.start`, recordings, transcripts | `meet.meeting.started`, `ended`, `rtc.recording.ready`, `transcription.ready` | RTC |
 | Sites | `sites.project.updateFiles`, `sites.release.publish`, `sites.binding.query`, `mutate` | `sites.release.published`, `sites.binding.changed` | SITE-13 |

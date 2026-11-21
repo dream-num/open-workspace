@@ -17,6 +17,9 @@ Before any product code. The combination is tried in a throwaway setup and judge
 7. **Search** across a person's conversations, at a size that matters
 8. **Backup.** The homeserver's data is saved and restored together with the workspace's. For an installation on PostgreSQL, look at a homeserver that stores there and say whether it is mature enough
 9. **Size.** The SDK loads only when Chat is opened; the first script's budget holds
+10. **History and guests.** A space with history visibility `joined` shows a member added later nothing from before; a guest account can be kept from inviting, removing and changing the room, and from finding people outside its rooms
+
+The scenarios are CAT-01 to CAT-06 of [the requirements](../../docs/requirements-chat.md#5-order-of-delivery-and-acceptance).
 
 If it is a no, the provider is written on the workspace database behind the same contract, and steps M1.1 to M1.4 stay as they are.
 
@@ -41,10 +44,11 @@ Needs: M1.1.
 1. Capture and measure Google Chat's screens, as [docs/ui/references.md](../../docs/ui/references.md) says
 2. The list, timeline and composer for direct and group conversations and spaces
 3. Thread replies in context, a stable link to the root and target message, and a return to the timeline position on desktop and a narrow screen
-4. Independent read positions for the timeline and threads, an unread filter and a launcher count. Notify for direct messages, mentions and followed replies using the reader's settings. Open the exact message from the notification
+4. Independent read positions for the timeline and threads, an unread filter and a launcher count. Notify for direct messages, mentions and followed replies using the reader's settings (All, the default, None, mute, pause). Open the exact message from the notification
 5. Reactions, editing and removing a message, and paging through history
+6. Guests: spaces that allow guests, chosen when made; guests in direct messages; the External label; what guests cannot do; the organization's guest settings ([decision 0026](../../docs/decisions/0026-chat-files-and-guests.md))
 
-Proves: Two signed-in people can follow and reply to a thread. Reading the timeline leaves an unread reply in the thread. A mention opens its exact reply and reading it updates the unread mark without clearing another thread. Reconnect on a second client to check that the read position persists. Record the reference comparison in `docs/ui/`.
+Proves: CAT-13, CAT-14, CAT-21 to CAT-25 and CAT-30, CAT-31, CAT-33. Two signed-in people can follow and reply to a thread. Reading the timeline leaves an unread reply in the thread. A mention opens its exact reply and reading it updates the unread mark without clearing another thread. Reconnect on a second client to check that the read position persists. Record the reference comparison in `docs/ui/`.
 
 Can run beside: M1.3 once the contracts are merged.
 
@@ -52,11 +56,12 @@ Can run beside: M1.3 once the contracts are merged.
 
 Needs: M1.1 and Drive sharing. The complete path is tested together with M1.2.
 
-1. Attach a Drive file as a card. Resolve its metadata and open it under the reader's current permission. Offer an explicit Drive share action to a sender allowed to grant access
-2. Open a workbook in the Sheets editor with the internal return target from Chat. Show **Back to thread** and support browser Back. Restore the conversation, root, originating message and an unsent reply when available
-3. Handle removed messages and revoked access on both sides of the return journey using the states in [the design](DESIGN.md#from-a-message-to-a-workbook-and-back)
+1. Attach a Drive file as a card. Resolve its metadata and open it under the reader's current permission. Offer an explicit Drive share action to a sender allowed to grant access: to the conversation, or to its present members
+2. Upload a file from the device into the sender's Drive, in the conversation's folder, and send it as a card, with previews of images
+3. Open a workbook in the Sheets editor with the internal return target from Chat. Show **Back to thread** and support browser Back. Restore the conversation, root, originating message and an unsent reply when available
+4. Handle removed messages and revoked access on both sides of the return journey using the states in [the design](DESIGN.md#from-a-message-to-a-workbook-and-back)
 
-Proves: A teammate mentions a reader on a thread message with a workbook card. The reader follows the notification, opens the original workbook, reloads the editor and returns to the same message to reply. Exercise browser Back and draft restoration too. A second reader sees a restricted card and can open the workbook only after being granted access. Revoking Drive access blocks the file, and revoking conversation access blocks the return link.
+Proves: CAT-10 to CAT-12, CAT-15 to CAT-20 and CAT-32. A teammate mentions a reader on a thread message with a workbook card. The reader follows the notification, opens the original workbook, reloads the editor and returns to the same message to reply. Exercise browser Back and draft restoration too. A second reader sees a restricted card and can open the workbook only after being granted access. Revoking Drive access blocks the file, and revoking conversation access blocks the return link.
 
 ## M1.4: Finding, keeping and meeting cards
 
@@ -77,7 +82,7 @@ Needs: W6 for settings, W7 and W14 for delivery, app identity and grants through
 2. Connect a GitHub App to selected repositories and a destination conversation. Verify incoming deliveries and post an approved pull request or check notification under the app identity
 3. Verify the reusable subscription contract with one scoped subscriber. Deliver signed events with authorized references and stable IDs. Publish the event schemas, grants and setup instructions for another app using the same contract
 
-Proves: The same GitHub delivery posts once. An invalid signature, unapproved repository, unapproved destination audience or revoked grant produces no unauthorized post. Joining a conversation cannot expose private repository history to an unapproved member. A posting-only app cannot read the conversation. An authorized subscriber receives the selected event in its assigned conversation. Revoking access before a retry stops delivery, and a different organization receives nothing from that installation.
+Proves: CAT-50 to CAT-56. The same GitHub delivery posts once. An invalid signature, unapproved repository, unapproved destination audience or revoked grant produces no unauthorized post. Joining a conversation cannot expose private repository history to an unapproved member. A posting-only app cannot read the conversation. An authorized subscriber receives the selected event in its assigned conversation. Revoking access before a retry stops delivery, and a different organization receives nothing from that installation.
 
 ### Agent tasks in a thread
 
@@ -86,7 +91,7 @@ Needs: App grants, W9 for user delegation and task identity, W14 for tasks, and 
 1. Accept a structured `@workspacebot` mention from an authorized person. Start a read-only task with the selected references and a scoped credential. Use the same task contract for other adapters
 2. Show progress and a task link in the originating thread. Support cancellation and private results in the task view
 
-Proves: A permitted mention about a workbook starts one run and returns its status to the original thread. Replay, bot output and copied mention text create no additional tasks. A requester without file access cannot send its contents to the agent. Revocation before a retry prevents the agent from reading the file again. A result that the thread's audience cannot read stays in the authorized task view.
+Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run and returns its status to the original thread. Replay, bot output and copied mention text create no additional tasks. A requester without file access cannot send its contents to the agent. Revocation before a retry prevents the agent from reading the file again. A result that the thread's audience cannot read stays in the authorized task view.
 
 ## Every step
 

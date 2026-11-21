@@ -6,9 +6,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | M1, G7; its calls in R2, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | COM-01, COM-03, COM-08, SUP-01, GLB-049; for its calls RTC-001, RTC-005, RTC-007, RTC-008, RTC-013, RTC-014, RTC-022 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
-| Read first | [Decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
+| Work packages | M1, G7; its calls in R2; its voice input in V3 and V5, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | [Chat](../../docs/requirements-chat.md): CHAT-001 to CHAT-127, scenarios CAT-01 to CAT-66; COM-01, COM-03, COM-08, SUP-01, GLB-049; for voice input VOI-030 to VOI-034; for its calls RTC-001, RTC-005, RTC-007, RTC-008, RTC-013, RTC-014, RTC-022 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
+| Read first | [The Chat requirements](../../docs/requirements-chat.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive`; `modules/rtc` for calls, when it is installed |
 | Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
 
@@ -31,8 +31,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | M1.0 | The verification of `matrix-js-sdk` with Tuwunel against the criteria in the plan, written down, with a yes or a no | planned |
 | M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
-| M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message | planned |
-| M1.3 | First release: permission-checked Drive cards, opening a workbook and returning to the original thread | planned |
+| M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | planned |
+| M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | planned |
 | M1.4 | Search, retention, the Admin page and meeting cards | planned |
 | After the first release | Optional app grants and event subscriptions, GitHub notifications, and an agent task started by a mention | planned |
 | R2 | Calls from a conversation: direct and group, ringing, the call card as a projection of the call's state (`chat.call.start`, `chat.call.invite`) | planned |

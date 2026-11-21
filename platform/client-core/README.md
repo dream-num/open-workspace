@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, U2, W10, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W1, U2, W10, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), PE1 (`PeoplePicker`, `PersonCard`, [decision 0030](../../docs/decisions/0030-people-and-mentions.md)), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03, GLB-019, GLB-026, GLB-044 to GLB-046 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
@@ -17,6 +17,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - App manifests, file kinds, routing, the launcher, the account menu, dialogs
 - The editor shell: title bar, menus, toolbar, save state
 - Contribution points: navigation, file menu, resource type, opener, context provider
+- The shared people picker with its @ for any text input, and the person card, which every app uses instead of its own
 - The storage facade and the API client
 
 ## Offers to others

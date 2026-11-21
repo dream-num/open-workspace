@@ -1,0 +1,22 @@
+{
+  "name": "@open-workspace/models-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The only place that calls a model: connections, models, uses, the calls and their usage",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "models",
+        "order": 147
+      }
+    ]
+  }
+}

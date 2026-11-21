@@ -627,6 +627,9 @@ importers:
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server
+      '@open-workspace/models-server':
+        specifier: workspace:*
+        version: link:../../modules/models/server
       '@open-workspace/office-server':
         specifier: workspace:*
         version: link:../../modules/office/server
@@ -684,6 +687,9 @@ importers:
       '@open-workspace/meet-client':
         specifier: workspace:*
         version: link:../../modules/meet/client
+      '@open-workspace/models-client':
+        specifier: workspace:*
+        version: link:../../modules/models/client
       '@open-workspace/office-client':
         specifier: workspace:*
         version: link:../../modules/office/client
@@ -899,6 +905,27 @@ importers:
         version: link:../../../platform/intl
 
   modules/meet/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  modules/models/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
+  modules/models/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*

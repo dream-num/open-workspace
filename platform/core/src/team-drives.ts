@@ -56,12 +56,12 @@ const shape = (properties: Record<string, JsonSchema>, required: string[]) =>
 const settingLock = shape({ reason: nameSchema, by: idSchema, at: { type: "number" } }, ["reason", "by", "at"]);
 export const teamDriveSchema = shape({
   id: idSchema,
-  name: nameSchema,
+  name: { type: "string" },
   settings: shape(settingProperties, [...teamDriveSettingKeys]),
   settingsVersion: versionSchema,
   locks: shape(Object.fromEntries(teamDriveSettingKeys.map((key) => [key, settingLock])), []),
   role: roleSchema,
-  members: { type: "array", items: shape({ userId: idSchema, role: roleSchema, name: nameSchema }, ["userId", "role"]) },
+  members: { type: "array", items: shape({ userId: idSchema, role: roleSchema, name: { type: "string" } }, ["userId", "role"]) },
 }, ["id", "name", "settings", "settingsVersion", "locks"]);
 
 const byId = shape({ id: idSchema }, ["id"]);

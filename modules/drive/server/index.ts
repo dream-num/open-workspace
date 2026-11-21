@@ -171,7 +171,7 @@ export const files: ServerModule = {
      * the file's settings may keep from the caller. The copy is the caller's.
      */
     async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
-      const { workspace, user } = caller;
+      const { workspace } = caller;
       const original = await allowed(caller, source, "duplicate");
       const parentId = await besides(caller, original);
       const stored = await repository.content(workspace, source);
@@ -181,8 +181,8 @@ export const files: ServerModule = {
       try {
         return await repository.atomically(async (store) => {
           const entry = { ...plan(await store.catalog(workspace), id), parentId };
-          if (entry.kind === "project") throw new CatalogError("A project cannot be copied or made by conversion.");
-          await store.put(workspace, user, entry);
+          if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a project.");
+          await putNewFile(store, caller, entry);
           if (stored) await store.putContent(workspace, id, stored);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
           return entry;

@@ -69,11 +69,14 @@ test("projects get a first manager through browser import, HTTP creation, and th
   });
   assert.equal(created.statusCode, 201, created.body);
   const program = await execute("drive.folder.create", { name: "From a program", project: true }, as("ada")) as { id: string };
+  const copy = await execute("drive.file.copy", { id: program.id }, as("ada")) as { id: string };
   const drives = await repository.teamDrives("default", "local-user");
   assert.equal(drives.find(({ id }) => id === "existing-project")?.role, "manager");
   assert.equal(drives.find(({ id }) => id === created.json().id)?.role, "manager");
-  assert.deepEqual((await repository.teamDriveMembers("default", program.id)).map(({ userId, role }) => ({ userId, role })),
-    [{ userId: "ada", role: "manager" }]);
+  for (const { id } of [program, copy]) {
+    assert.deepEqual((await repository.teamDriveMembers("default", id)).map(({ userId, role }) => ({ userId, role })),
+      [{ userId: "ada", role: "manager" }]);
+  }
 });
 
 test("a store that only reads offers reading and not changing, and says why", async (context) => {

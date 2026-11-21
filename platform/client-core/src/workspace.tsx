@@ -3,6 +3,7 @@ import { useSession } from "./account";
 import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
+import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
 import { listFiles, subscribe } from "./storage";
@@ -21,6 +22,7 @@ const getRoute = () => window.location.hash.slice(1) || "/";
  * it to someone who has not signed in: they get the sign-in page, and come back to the address they asked for.
  */
 export function Workspace() {
+  const localized = Boolean(useLocalizationPreferences());
   const t = useT();
   const form = useFormFactor();
   const [route, setRoute] = useState(getRoute);
@@ -32,6 +34,13 @@ export function Workspace() {
   const outside = Boolean(who?.principal && !who.principal.workspace);
   // Whose files to list is known once the server has said who this is, or that there is no server.
   const known = who !== undefined && !mustSignIn && !outside;
+
+  useEffect(() => {
+    if (!localized) return;
+    const refresh = () => void refreshLocalization().catch(() => {});
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [localized]);
 
   useEffect(() => {
     if (!known) return;

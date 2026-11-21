@@ -2,9 +2,10 @@ import { useState } from "react";
 import type { User } from "@open-workspace/core/api";
 import { answerInvitation, signOut, switchWorkspace, useSession } from "./account";
 import { Avatar } from "./AccountMenu";
+import { appName, apps, turnedOff } from "./apps";
 import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
-import { errorText } from "./shell";
+import { appPath, errorText } from "./shell";
 import { filesPlace } from "./storage";
 import { Building, Check, KeyRound, LogOut, MailPlus, Monitor, Smartphone, X } from "./ui/icons";
 
@@ -58,6 +59,8 @@ export default function AccountPanel({ onApps }: { onApps: () => void }) {
         </div>
       </div>)}
       {failure && <p className="account-note" role="alert">{failure}</p>}
+      {current && apps().filter((app) => app.account && !turnedOff(app, who?.servicesOff)).map((app) =>
+        <a className="account-row" key={app.id} href={appPath(app)}><app.icon size={24}/>{appName(app)}</a>)}
       {withAccounts && <button type="button" className="account-row" onClick={onApps}><KeyRound size={24}/>{t("workspace.appsWithAccess")}</button>}
       {withAccounts
         ? <button type="button" className="account-row" onClick={() => void signOut()}><LogOut size={24}/>{t("workspace.signOut")}</button>

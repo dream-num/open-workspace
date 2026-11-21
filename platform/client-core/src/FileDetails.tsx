@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { describe } from "./apps";
 import { useLocale, useT } from "./i18n";
-import { ancestry, formatBytes, type WorkspaceFile } from "./model";
+import { ancestry, displayDate, formatBytes, type WorkspaceFile } from "./model";
 import { Modal } from "./shell";
 import { extension, viewerFor } from "./uploads";
 
@@ -21,7 +21,7 @@ export function typeLabel(file: WorkspaceFile, t: (id: string, params?: Record<s
 export function DetailsDialog({ file, files, onClose }: { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }) {
   const t = useT();
   const locale = useLocale();
-  const when = (time?: number) => time ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(time) : "—";
+  const when = (time?: number) => time ? displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" }) : "—";
   const path = ancestry(files, file);
   const root = path[0]?.kind === "project" ? [] : [t("workspace.myFiles")];
   const rows: [string, string][] = [

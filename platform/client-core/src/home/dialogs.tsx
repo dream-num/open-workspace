@@ -1,7 +1,8 @@
 import { ExternalLink } from "../ui/icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { Modal } from "../shell";
-import { localeNames, locales, setLocale, useLocale, useT, type Locale } from "../i18n";
+import { localeNames, useLocale, useT } from "../i18n";
+import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { serverStatus, type ServerStatus } from "../server";
 import { filesPlace } from "../storage";
 import { usePreference, writePreference } from "./preferences";
@@ -31,8 +32,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     : covers.reason === "browser" ? t("workspace.theWorkspaceServerNeedsChromeChromium")
     : t("workspace.runPnpmBuildRenderOnceAnd");
   return <Dialog title={t("workspace.settings")} className="ph-settings" onClose={onClose}>
-    <label>{t("workspace.language")}<select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
-      {locales.map((entry) => <option key={entry} value={entry}>{localeNames[entry]}</option>)}
+    <label>{t("workspace.language")}<select value={locale} disabled={interfaceLocales().length < 2} onChange={(event) => chooseInterfaceLocale(event.target.value)}>
+      {interfaceLocales().map((entry) => <option key={entry} value={entry}>{localeNames[entry]}</option>)}
     </select></label>
     <label className="ph-check"><input type="checkbox" checked={!templatesHidden}
       onChange={(event) => writePreference("templates", event.target.checked ? null : "hidden")}/>

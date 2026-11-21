@@ -21,6 +21,7 @@
     "./home/home.css": "./src/home/home.css",
     "./home/preferences": "./src/home/preferences.ts",
     "./i18n": "./src/i18n/index.ts",
+    "./localization": "./src/localization.ts",
     "./model": "./src/model.ts",
     "./server": "./src/server.ts",
     "./shell": "./src/shell.tsx",

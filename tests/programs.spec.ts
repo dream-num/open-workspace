@@ -24,7 +24,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers"]);
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   const listed = await call("tools/list", {});
@@ -35,12 +35,13 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
-    "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list"].sort());
+    "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list",
+    "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running", "automation running"]);
+    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running", "automation running", "localization running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));

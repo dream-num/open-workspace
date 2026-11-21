@@ -175,5 +175,42 @@ The next person should know: <traps, temporary arrangements, the next step>
 
 - Messages are in English: an imperative first line of at most 72 characters, then why the change was made and what it means for whoever uses the thing.
 - One commit does one thing. Restructuring and a change of behavior are separate commits.
-- An agent pushes only its own `wp/` branch. The main line changes only by merging a reviewed pull request, and the owner of the repository decides what is merged.
+- An agent pushes only its own branch. The main line changes only by merging a reviewed pull request, and the owner of the repository decides what is merged.
 - A commit is authored by the person responsible for the work, the one who runs the agent; it carries no trailers naming tools.
+
+## Pull requests, issues and labels
+
+Everything here is written in English, like the code.
+
+**Branch names.** `wp/<id>-<short-name>` for a package (`wp/k2-live-channel`), `fix/<issue>-<short-name>` for a bug, `docs/<short-name>` for documents alone.
+
+**Pull request titles.** `<scope>: <summary>`, at most 72 characters in all.
+
+- The scope is the package's id (`K2`, `F1`, `W15`), or for work outside any package one of `fix`, `docs`, `test`, `ci`, `deps`, `refactor`.
+- The summary is an imperative sentence that says what changes for whoever uses the thing, with a capital first letter and no full stop: `K2: Deliver events to the page over one WebSocket`, `fix: Keep a sheet's selection after a remote edit`, `docs: Describe the Flows app`.
+- No issue numbers, no "WIP": an unfinished pull request is a draft.
+
+**Pull request descriptions.** The template is the handover; fill every part, and keep it true as the pull request changes, since the reviewer reads it first.
+
+- The first line links the issue: `Part of #<n>`, or `Closes #<n>` on the step that finishes the package or the bug.
+- Done says the effect first, for people and for programs, then how. Verified by gives the commands and what they showed, and names what could not be run and why.
+- The requirement ids it implements and the acceptance scenarios that now pass as tests.
+- A change people can see shows the screen before and after, beside the Google product it follows, and says where in `docs/ui/` the measures are recorded.
+- A change to a published contract, the HTTP API, an event, a capability or a setting says what changes and how a caller moves; a change to stored data says how it moves on both databases.
+- A new dependency gives its name, version, license and why the platform's own was not enough.
+- No secret, token, license key or personal data, in the text, the screenshots or the logs.
+
+**Issue titles.** A package's issue is `<id>: <package name>`, as the form sets it. A bug's says what is wrong in one sentence: `Sheets lose the selection after a remote edit`. A question says what has to be decided.
+
+**Labels.** Every issue and pull request has one type and the areas it touches; [.github/labels.yml](.github/labels.yml) lists them all with their meaning.
+
+| Kind | Labels | Rule |
+| --- | --- | --- |
+| Type, exactly one | `wp`, `bug`, `docs`, `test`, `ci`, `dependencies`, `refactor`, `security` | `wp` for a package's issue and its pull requests |
+| Area, one or more | `area:<part>`, by the parts of the map: `area:server-core`, `area:drive`, `area:automation`, … | Every part the change touches |
+| State, when it holds | `question`, `blocked`, `needs-owner` | `blocked` says in the description what it waits for; `needs-owner` is a decision only the owner of the repository makes |
+| Impact, when it holds | `ui`, `breaking`, `migration` | Each asks for its part of the description above |
+
+A vulnerability is not reported in an issue: it goes to the owner privately, and the fix's pull request says no more than it must until the fix is released.
+
+**Reviews.** The reviewer reads the description, runs what CI cannot, and checks the acceptance scenarios. A comment that does not block starts with `nit:`; one that blocks says what would make it right. The author answers every comment, by a commit or a reply, and does not resolve a reviewer's thread for them. A pull request is merged once CI passes and someone who did not build it approves.

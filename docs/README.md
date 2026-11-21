@@ -48,6 +48,7 @@ Decisions so far:
 | [0020](decisions/0020-organizations.md) | Organizations: several per deployment, made by its administrators; the first keeps what the deployment had; joining by verified invitation, verified domain or an open policy; groups |
 | [0021](decisions/0021-tasks-events-and-audit.md) | Tasks, the outbox, the audit log and idempotency keys in the workspace database; stores that join the caller's transaction; leases; the worker as a role of the server process; delivery as tasks |
 | [0022](decisions/0022-editors-on-collaboration.md) | The editors and tools on the Univer Server SDK's collaboration service; Drive's content following the unit; templates as a unit's first content; rights checked again while a document is open; conversions as queued tasks |
+| [0023](decisions/0023-apps-sign-in-with-oauth.md) | Apps and programs sign in with OAuth 2.1 only: PKCE and device codes, self-registration for public clients, organizations that trust or block apps, opaque tokens checked on every call, administration as a scope of its own |
 
 ## Rules
 

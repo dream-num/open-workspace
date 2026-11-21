@@ -16,3 +16,17 @@ Read from accounts.google.com on 2026-11-20 in a window 1440×747 CSS pixels, li
 | Under the card | The language menu in 12px/16px at +16 on the left; Help, Privacy and Terms as text buttons 48px high, radius 8px, padding 8px 12px, 12px/16px, on the right | The language switch in 12px/16px, radius 8px, padding 8px 16px. No Help, Privacy or Terms: a deployment has none of its own yet |
 | Narrow window | Not measured | One column, no card radius, 24px padding |
 | Signed in, in no organization | Not there: a Google account always has its organization | The same card ([NoOrganization.tsx](../../platform/client-core/src/NoOrganization.tsx)): "You're not in an organization yet" as the heading, the account as Google's password step shows it, a chip 32px high with radius 16px, an outline and 14px/20px/500; on the right the invitations waiting, each with Decline and Join, and Sign out ([decision 0020](../decisions/0020-organizations.md)) |
+
+## An app asking for access
+
+When an app or a program asks for access to the account (K1), the same card asks the person ([Consent.tsx](../../platform/client-core/src/Consent.tsx), styles under `.consent` in [styles.css](../../platform/client-core/src/styles.css)), after Google's consent screen. It was not measured side by side with Google's.
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Left column | The mark, "Sign in to {app}" or "{app} wants to access your Google Account", and the account chip | The product icon, "{app} wants to access your Open Workspace account", "In {organization}", and the account chip as above |
+| Right column | What the app will be able to do, one row per permission with its icon, a line between rows; a note to make sure one trusts the app | The same rows, 14px/20px with a 20px icon in `--g-primary` and lines in `#e0e3e7`; the note in 12px/16px |
+| Buttons | "Cancel" as a text button and "Allow" or "Continue" filled, at the bottom right | "Cancel" as a text button and "Allow" filled `#0b57d0`, 40px high, radius 20px, 14px/20px/500, at the bottom right |
+| A device's code | "Enter the code displayed on your device" in a field | "Enter the code shown on your device" in an outlined field 56px high, then "Next"; afterwards the same question, and "You're signed in" once allowed |
+| Refused | The app is blocked by the administrator: a message instead of the permissions | The organization's reason in `--g-error`, and only "Cancel" |
+
+The account menu lists the apps with access to the account ("Apps with access to your account", [AppsWithAccess.tsx](../../platform/client-core/src/AppsWithAccess.tsx)), as Google's account page lists third-party apps: each app, what it may do, when access was given and last used, and "Remove access". Google keeps that list on its account page rather than in the menu; there is no account page here yet.

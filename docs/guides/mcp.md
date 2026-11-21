@@ -7,11 +7,11 @@ How an AI assistant, an MCP client or any other program uses the workspace today
 `POST /workspace-api/mcp`, served by [protocols/mcp/src/mcp.ts](../../protocols/mcp/src/mcp.ts) with the official `@modelcontextprotocol/sdk`.
 
 - Streamable HTTP without sessions: each POST carries one request and is answered with JSON. It works the same behind a proxy or with several servers.
-- It accepts only requests addressed to this machine (it checks `Host`), so a page elsewhere cannot reach it through the browser.
+- It accepts only requests addressed to this machine, or with accounts to the address people open the workspace at (it checks `Host`), so a page elsewhere cannot reach it through the browser.
 - A caller sees the tools its scopes allow and that can run now, and no others. A tool that cannot do what was asked answers with the reason as its result; the request itself does not fail.
-- With accounts turned on it answers 401: programs cannot say whom they act for yet (see [accounts.md](accounts.md)).
+- With accounts turned on, a client presents a token the workspace gave it for a person (K1). Without one the endpoint answers 401 with `WWW-Authenticate` naming its resource metadata (RFC 9728), and a client that follows the MCP authorization specification registers itself, opens the consent page in the person's browser and comes back with a token by itself ([accounts.md](accounts.md#apps-and-programs)). The tools are then the person's, narrowed by what they allowed.
 
-In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`.
+In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`, or with accounts `<WORKSPACE_URL>/workspace-api/mcp`.
 
 ## Over HTTP
 

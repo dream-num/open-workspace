@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { accessRepositoryContract } from "@open-workspace/authorization-server/testing";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
-import { accountsRepositoryContract } from "@open-workspace/identity-server/testing";
+import { accountsRepositoryContract, appsRepositoryContract } from "@open-workspace/identity-server/testing";
 import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
 import { outboxContract } from "@open-workspace/server-core/events/testing";
@@ -14,6 +14,7 @@ import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
 import { postgresAccess } from "./access.ts";
 import { postgresAccounts } from "./accounts.ts";
+import { postgresApps } from "./apps.ts";
 import { postgresCollaboration } from "./collaboration.ts";
 import { postgresConfig } from "./config.ts";
 import { openPostgres, type PostgresDatabase } from "./database.ts";
@@ -59,6 +60,7 @@ organizationRepositoryContract("postgres", async (people) => {
   return postgresOrganization(database);
 });
 accountsRepositoryContract("postgres", async () => postgresAccounts(await fresh()));
+appsRepositoryContract("postgres", async () => { const database = await fresh(); return { apps: postgresApps(database), accounts: postgresAccounts(database) }; });
 configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
 transactionRules("postgres", async () => {
   const database = await fresh();

@@ -11,6 +11,7 @@ import { listFiles, subscribe } from "./storage";
 const EditorShell = lazy(() => import("./editor/Editor"));
 const SignIn = lazy(() => import("./SignIn"));
 const NoOrganization = lazy(() => import("./NoOrganization"));
+const Consent = lazy(() => import("./Consent"));
 const getRoute = () => window.location.hash.slice(1) || "/";
 
 /**
@@ -71,6 +72,10 @@ export function Workspace() {
     </Suspense>;
   }
 
+  // An app or a device asking for access to the account is answered before anything of the workspace is shown.
+  if (/^\/(authorize|device)(\?|$)/.test(route) && who?.principal) {
+    return <Suspense fallback={<main className="message" role="status"/>}><Consent route={route} user={who.principal.user}/></Suspense>;
+  }
   if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
   if (first === "open") {
     return linked ? <main className="message" role="status"/>

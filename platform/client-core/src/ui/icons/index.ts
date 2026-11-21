@@ -109,6 +109,7 @@ export { ListChecks } from "./ListChecks";
 export { ListFilter } from "./ListFilter";
 export { ListOrdered } from "./ListOrdered";
 export { ListTree } from "./ListTree";
+export { KeyRound } from "./KeyRound";
 export { Lock } from "./Lock";
 export { LogOut } from "./LogOut";
 export { Mail } from "./Mail";

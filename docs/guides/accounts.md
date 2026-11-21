@@ -79,6 +79,18 @@ A way of signing in implements `SignInProvider` in [provider.ts](../../modules/i
 
 Signing in and giving programs access are different things. People sign in with the ways above. Programs will get tokens from the workspace acting as an OAuth authorization server, which MCP requires of a server reached over HTTP; that is work package W9 in the [roadmap](../roadmap.md).
 
+## Apps and programs
+
+With accounts, the workspace is an OAuth 2.1 authorization server for the apps and programs people let act for them (K1, [modules/identity/server/apps.ts](../../modules/identity/server/apps.ts), [decision 0023](../decisions/0023-apps-sign-in-with-oauth.md)). Its metadata is at `/.well-known/oauth-authorization-server`, and the MCP endpoint's at `/.well-known/oauth-protected-resource/workspace-api/mcp`, so an MCP client finds its way in by itself.
+
+- **Registering.** An app registers itself at `/workspace-api/oauth/register` (RFC 7591) as a public client, with the addresses it comes back to: HTTPS, a loopback address over HTTP on any port, or a scheme of its own (RFC 8252).
+- **Signing in.** The app sends the person's browser to `/workspace-api/oauth/authorize` with a PKCE challenge (S256). The page asks the person, in the organization their session works in, whether the app may read, write, or administer as they can; `administer` is offered only to an organization's administrators. A program without a browser, such as the command line, asks `/workspace-api/oauth/device` for a code and the person confirms it at `#/device` (RFC 8628).
+- **Tokens.** `/workspace-api/oauth/token` gives an access token for an hour and a refresh token for 30 days; a refresh token is replaced each time it is used, and one used twice ends the grant. `/workspace-api/oauth/revoke` takes a token back (RFC 7009). Codes and tokens are kept as hashes.
+- **Calls.** A request with `Authorization: Bearer …` is the person, through the app: reading and writing as the grant says, administration only when it says `administer`. Every call asks again whether the grant stands, whether the person is still a member, and whether the organization allows the app.
+- **Taking access back.** The person removes an app from the account menu's "Apps with access to your account"; an organization's administrators trust or block apps in Admin › Security › App access control, and the setting "Apps people may use" (`identity.appAccess`) lets them allow only trusted apps. Either way the app's next call is refused.
+
+There are no personal access tokens: scripts sign in with a device code, as the command line does.
+
 ## What is not there
 
-Roles on resources and sharing (W5); synchronizing members from a directory by SCIM (P1); signing out at the provider; roles given to a group, and roles of one's own.
+Synchronizing members from a directory by SCIM (P1); signing out at the provider; roles given to a group, and roles of one's own; apps that keep a secret of their own (confidential clients).

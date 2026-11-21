@@ -192,3 +192,29 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .dr-details dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 24px; margin: 0; }
 .dr-details dt { color: #444746; }
 .dr-details dd { margin: 0; overflow-wrap: anywhere; }
+
+/* An app asking for access to the account (Consent.tsx): Google's consent screen on the sign-in card. */
+.consent .sign-in-ways { justify-content: flex-start; padding-top: 24px; }
+.consent-scopes { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--g-outline-variant, #e0e3e7); }
+.consent-scopes li { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--g-outline-variant, #e0e3e7); font-size: 14px; line-height: 20px; }
+.consent-scopes svg { flex: none; color: var(--g-primary); }
+.sign-in-ways .consent-note { font-size: 12px; line-height: 16px; }
+.consent-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 24px; }
+.consent-actions button { min-height: 40px; padding: 0 24px; border-radius: 20px; font: 500 14px/20px "Google Sans", Roboto, sans-serif; cursor: pointer; }
+.consent-actions .secondary { border: 0; background: transparent; color: var(--g-primary); }
+.consent-actions .secondary:hover { background: color-mix(in srgb, var(--g-primary) 8%, transparent); }
+.consent-actions .primary { border: 0; background: var(--g-primary); color: #fff; }
+.consent-actions .primary:disabled { opacity: .38; cursor: default; }
+.consent-code { display: grid; gap: 8px; }
+.consent-code label { font-size: 14px; line-height: 20px; }
+.consent-code input { height: 56px; padding: 0 16px; border: 1px solid var(--g-outline); border-radius: 4px; font: 400 20px/24px "Google Sans", Roboto, sans-serif; letter-spacing: 2px; text-transform: uppercase; }
+.consent-code input:focus { outline: 2px solid var(--g-primary); outline-offset: -1px; border-color: transparent; }
+@media (max-width: 720px) { .sign-in-card.consent { grid-template-columns: 1fr; row-gap: 24px; } }
+
+/* The apps with access to one's account (AppsWithAccess.tsx), in the dialog of the account menu. */
+.apps-dialog { width: min(560px, calc(100vw - 32px)); }
+.apps-list { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
+.apps-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e0e3e7; }
+.apps-list li > div { display: grid; gap: 2px; min-width: 0; }
+.apps-list strong { font-weight: 500; font-size: 14px; line-height: 20px; }
+.apps-list span { font-size: 12px; line-height: 16px; color: var(--g-ink-variant); }

@@ -1,12 +1,12 @@
 {
   "name": "Accounts",
-  "description": "Signing in, accounts and sessions.",
+  "description": "Signing in, accounts and sessions, and the apps people give access to their accounts.",
   "order": 1,
   "core": true,
   "translations": {
     "zh-CN": {
       "name": "账号",
-      "description": "登录、账号和会话。"
+      "description": "登录、账号和会话，以及用户授权访问其账号的应用。"
     }
   }
 }

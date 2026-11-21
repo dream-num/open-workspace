@@ -52,6 +52,7 @@ export default {
   "admin.module.authorization": "权限",
   "admin.module.exchange": "办公文档",
   "admin.module.files": "云端硬盘",
+  "admin.module.identity": "账号",
   "admin.module.workspace": "服务器",
   "admin.more": "显示更多",
   "admin.narrows": "这是一个上限：此处只能设得更严格",

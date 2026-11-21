@@ -1,0 +1,531 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { routes, type Principal, type Scope } from "@open-workspace/core/api";
+import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers, type WorkspaceRole, type WorkspaceSummary } from "@open-workspace/core/organization";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
+import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository } from "./apps-repository.ts";
+import type { AccountsRepository, SessionHolder } from "./repository.ts";
+
+/*
+ * The workspace as an OAuth 2.1 authorization server for apps and programs (K1; docs/design/clients.md). An app
+ * registers itself (RFC 7591) as a public client, which proves itself with PKCE rather than a secret, and sends its
+ * person's browser to the authorization endpoint; the page shows who asks for what, in which organization, and the
+ * person approves or declines. A program without a browser of its own, such as the command line, asks for a device
+ * code instead (RFC 8628) and the person approves it on the page. Either way the person gives the app a grant in
+ * one organization, and the app gets tokens for it: an access token for an hour and a refresh token that is replaced
+ * each time it is used. Tokens and codes are kept as hashes.
+ *
+ * What an app may do is what its person may do, narrowed by the grant (AG-02): read, write, and administration
+ * only when the grant says `administer`. Every call asks again: whether the grant stands, whether the person still
+ * belongs to the organization, and whether the organization allows the app. Taking a grant back, in the person's
+ * account page or by an administrator blocking the app, stops its next call (AT-13).
+ */
+
+/** What a grant can name. `administer` lets an app use what its person may administer; nothing does without it. */
+export const appScopes = ["read", "write", "administer"] as const;
+const ACCESS_LIFE = 60 * 60 * 1000;
+const REFRESH_LIFE = 30 * 24 * 60 * 60 * 1000;
+const CODE_LIFE = 5 * 60 * 1000;
+const DEVICE_LIFE = 10 * 60 * 1000;
+const DEVICE_INTERVAL = 5;
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+// Letters that cannot be mistaken for one another, as RFC 8628 suggests.
+const USER_CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
+
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const secret = () => randomBytes(32).toString("base64url");
+const loopback = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
+/** The organization settings for apps (ADM-06): whether any app may be used, or only those the administrators trust. */
+export const appSettings: ConfigDefinition[] = [{
+  key: "identity.appAccess", version: 1, type: "enum", options: ["any", "trusted"], label: "Apps people may use",
+  description: "any: people may give any app access to their account, apart from apps the administrators blocked. trusted: only apps the administrators trust.",
+  default: "any", scopes: ["organization"], effect: "live",
+}];
+
+/** A redirect address an app may register: HTTPS, a loopback address over HTTP, or a scheme of its own (RFC 8252). */
+export function acceptableRedirect(uri: string) {
+  if (!URL.canParse(uri)) return false;
+  const address = new URL(uri);
+  if (address.hash) return false;
+  if (address.protocol === "https:") return true;
+  if (address.protocol === "http:") return loopback.has(address.hostname);
+  return /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+:$/.test(address.protocol);
+}
+
+/** Whether a redirect address is one the app registered. A loopback address may come back on any port (RFC 8252, section 7.3). */
+function registered(client: AppClient, uri: string) {
+  if (client.redirectUris.includes(uri)) return true;
+  if (!URL.canParse(uri)) return false;
+  const asked = new URL(uri);
+  if (asked.protocol !== "http:" || !loopback.has(asked.hostname)) return false;
+  return client.redirectUris.some((entry) => {
+    const known = new URL(entry);
+    return known.protocol === "http:" && known.hostname === asked.hostname && known.pathname === asked.pathname && known.search === asked.search;
+  });
+}
+
+/** The scopes asked for, in their order; the default is reading and writing. */
+function scopesOf(value: unknown): string[] | undefined {
+  if (value === undefined || value === null || value === "") return ["read", "write"];
+  if (typeof value !== "string") return undefined;
+  const asked = [...new Set(value.split(" ").filter(Boolean))];
+  return asked.every((scope) => (appScopes as readonly string[]).includes(scope)) ? appScopes.filter((scope) => asked.includes(scope)) : undefined;
+}
+
+/** An OAuth error answer (RFC 6749, section 5.2). */
+class OAuthError extends Error {
+  readonly error: string;
+  readonly status: number;
+  constructor(error: string, description: string, status = 400) {
+    super(description);
+    this.error = error;
+    this.status = status;
+  }
+}
+
+/** An authorization request as the page hands it back with the person's answer. */
+export interface AuthorizationRequest {
+  response_type?: string; client_id?: string; redirect_uri?: string; scope?: string; state?: string;
+  code_challenge?: string; code_challenge_method?: string; resource?: string;
+}
+
+export interface AppsOptions {
+  /** The page's address: the issuer, and where the person answers. */
+  page: URL;
+  repository: AppsRepository;
+  accounts: AccountsRepository;
+  memberships: Memberships;
+  configuration?: ConfigurationService;
+  /** The person a request's session is, for the page's own steps. */
+  holderOf(request: IncomingMessage): Promise<SessionHolder | undefined>;
+}
+
+export function appsServer(options: AppsOptions) {
+  const { page, repository, accounts, memberships, configuration } = options;
+  const issuer = page.origin;
+
+  /** Whether the organization lets people use the app now. */
+  async function admitted(workspace: string, clientId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const policy = await repository.policy(workspace, clientId);
+    if (policy === "blocked") return { ok: false, reason: "Your organization's administrators have blocked this app." };
+    const access = await configuration?.value<string>("identity.appAccess", { organization: workspace }) ?? "any";
+    if (access === "trusted" && policy !== "trusted") return { ok: false, reason: "Your organization lets people use only the apps its administrators trust, and this is not one of them." };
+    return { ok: true };
+  }
+
+  /** An administrator's role in an organization counts for an app only when the grant says `administer`. */
+  const roleFor = (role: WorkspaceRole, grant: string[]): WorkspaceRole => administers(role) && !grant.includes("administer") ? "member" : role;
+
+  /** The principal a bearer token stands for: `null` for a token that is not (or no longer) good. */
+  async function identify(request: IncomingMessage): Promise<Principal | null | undefined> {
+    const header = request.headers.authorization;
+    if (!header) return undefined;
+    const match = /^Bearer\s+([\w\-.~+/]+=*)$/i.exec(header);
+    if (!match) return null;
+    const now = Date.now();
+    const held = await repository.token(hash(match[1]));
+    if (!held || held.kind !== "access" || held.revokedAt || held.expiresAt <= now || held.grant.revokedAt) return null;
+    const { grant, client, user } = held;
+    // Membership, the organization's word on the app and the person's own rights are read for every call.
+    const workspace = (await memberships.of(user.id)).find((entry) => entry.id === grant.workspace);
+    if (!workspace || !(await admitted(grant.workspace, client.id)).ok) return null;
+    const scopes: Scope[] = (["read", "write"] as const).filter((scope) => grant.scopes.includes(scope));
+    if (grant.scopes.includes("administer") && await accounts.isAdministrator(user.id)) scopes.push("admin");
+    await repository.touchGrant(grant.id, now);
+    return {
+      user, kind: "person", scopes, workspace: { ...workspace, role: roleFor(workspace.role, grant.scopes) },
+      via: { client: client.id, name: client.name, grant: grant.id },
+    };
+  }
+
+  /** Tokens for a grant: the access token and the refresh token that replaces itself (OAuth 2.1, section 4.3.1). */
+  async function tokensFor(grant: AppGrant, now: number) {
+    const access = secret();
+    const refresh = secret();
+    await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE);
+    await repository.putToken(hash(refresh), grant.id, "refresh", now, now + REFRESH_LIFE);
+    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: grant.scopes.join(" ") };
+  }
+
+  /** The person's grant to the app in their organization, made or widened to `scopes`. */
+  async function grantTo(holder: SessionHolder, workspace: WorkspaceSummary, client: AppClient, scopes: string[], now: number) {
+    return repository.atomically(async (store) => {
+      const known = await store.grantOf(workspace.id, holder.user.id, client.id);
+      const kept = known && !known.revokedAt ? known.scopes : [];
+      const grant: AppGrant = {
+        id: known?.id ?? randomUUID(), workspace: workspace.id, userId: holder.user.id, clientId: client.id,
+        scopes: appScopes.filter((scope) => kept.includes(scope) || scopes.includes(scope)), createdAt: known && !known.revokedAt ? known.createdAt : now,
+      };
+      await store.putGrant(grant);
+      return grant;
+    });
+  }
+
+  /** What the page needs to ask the person, after checking that the request can be answered at all. */
+  async function described(holder: SessionHolder, asked: { clientId: string; scopes: string[] }) {
+    const client = await repository.client(asked.clientId);
+    if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
+    const workspaces = await memberships.of(holder.user.id);
+    const workspace = chosen(workspaces, holder.workspace);
+    if (!workspace) throw new OAuthError("access_denied", "You are not a member of an organization in this workspace yet.");
+    const admission = await admitted(workspace.id, client.id);
+    // Administration can be given only by someone who administers the organization.
+    const scopes = asked.scopes.filter((scope) => scope !== "administer" || administers(workspace.role) || false);
+    return { client, workspace, scopes, refusal: admission.ok ? undefined : admission.reason };
+  }
+
+  /** Checks an authorization request the way the authorization endpoint does, for the page's steps. */
+  async function checkedRequest(input: AuthorizationRequest) {
+    if (input.response_type !== "code") throw new OAuthError("unsupported_response_type", "Only response_type=code is supported.");
+    const client = input.client_id ? await repository.client(input.client_id) : undefined;
+    if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
+    if (!input.redirect_uri || !registered(client, input.redirect_uri)) throw new OAuthError("invalid_request", "The app asked to come back to an address it did not register.");
+    if (!input.code_challenge || input.code_challenge_method !== "S256" || !/^[\w-]{43,128}$/.test(input.code_challenge)) {
+      throw new OAuthError("invalid_request", "The app must use PKCE with S256 (RFC 7636).");
+    }
+    const scopes = scopesOf(input.scope);
+    if (!scopes) throw new OAuthError("invalid_scope", `The app asked for scopes this workspace does not have. They are: ${appScopes.join(", ")}.`);
+    return { client, redirectUri: input.redirect_uri, scopes, challenge: input.code_challenge };
+  }
+
+  const back = (redirectUri: string, values: Record<string, string | undefined>) => {
+    const address = new URL(redirectUri);
+    for (const [key, value] of Object.entries(values)) if (value !== undefined) address.searchParams.set(key, value);
+    return address.href;
+  };
+
+  /* ---- the token endpoint's grants ---- */
+  async function exchangeCode(body: Record<string, string | undefined>, now: number) {
+    const code = body.code ? await repository.code(hash(body.code)) : undefined;
+    if (!code || code.kind !== "code" || code.clientId !== body.client_id) throw new OAuthError("invalid_grant", "The code is not one this app was given.");
+    if (code.state === "used") {
+      // A code used twice was stolen or replayed: what it gave goes with it (OAuth 2.1, section 4.1.3).
+      if (code.grantId) await repository.revokeGrant(code.grantId, now);
+      throw new OAuthError("invalid_grant", "The code was used already.");
+    }
+    if (code.expiresAt <= now) throw new OAuthError("invalid_grant", "The code ran out. Sign in again.");
+    if (code.redirectUri !== body.redirect_uri) throw new OAuthError("invalid_grant", "redirect_uri is not the one the code was asked with.");
+    const verifier = body.code_verifier ?? "";
+    if (!/^[\w\-.~]{43,128}$/.test(verifier) || createHash("sha256").update(verifier).digest("base64url") !== code.challenge) {
+      throw new OAuthError("invalid_grant", "code_verifier does not match the code's challenge.");
+    }
+    const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
+    if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
+    return tokensFor(grant, now);
+  }
+
+  async function refresh(body: Record<string, string | undefined>, now: number) {
+    const held = body.refresh_token ? await repository.token(hash(body.refresh_token)) : undefined;
+    if (!held || held.kind !== "refresh" || held.client.id !== body.client_id) throw new OAuthError("invalid_grant", "The refresh token is not one this app was given.");
+    if (held.revokedAt) {
+      // A refresh token used after it was replaced was copied: the grant ends (OAuth 2.1, section 4.3.1).
+      await repository.revokeGrant(held.grant.id, now);
+      throw new OAuthError("invalid_grant", "The refresh token was used already. Sign in again.");
+    }
+    if (held.expiresAt <= now || held.grant.revokedAt) throw new OAuthError("invalid_grant", "The grant has ended. Sign in again.");
+    if (!(await admitted(held.grant.workspace, held.client.id)).ok) throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
+    await repository.revokeToken(hash(body.refresh_token!), now);
+    return tokensFor(held.grant, now);
+  }
+
+  async function exchangeDevice(body: Record<string, string | undefined>, now: number) {
+    const code = body.device_code ? await repository.code(hash(body.device_code)) : undefined;
+    if (!code || code.kind !== "device" || code.clientId !== body.client_id) throw new OAuthError("invalid_grant", "The device code is not one this app was given.");
+    if (code.expiresAt <= now) throw new OAuthError("expired_token", "The code ran out. Start again.");
+    if (code.state === "denied") throw new OAuthError("access_denied", "The person declined.");
+    if (code.state === "pending") {
+      const early = code.polledAt !== undefined && now - code.polledAt < DEVICE_INTERVAL * 1000;
+      await repository.pollCode(code.id, now);
+      throw new OAuthError(early ? "slow_down" : "authorization_pending", early ? "Ask less often." : "The person has not answered yet.");
+    }
+    const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
+    if (!grant || grant.revokedAt || !await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
+    return tokensFor(grant, now);
+  }
+
+  function serve(app: FastifyInstance) {
+    const metadata = {
+      issuer,
+      authorization_endpoint: `${issuer}${routes.oauthAuthorize}`,
+      token_endpoint: `${issuer}${routes.oauthToken}`,
+      registration_endpoint: `${issuer}${routes.oauthRegister}`,
+      revocation_endpoint: `${issuer}${routes.oauthRevoke}`,
+      device_authorization_endpoint: `${issuer}${routes.oauthDevice}`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token", DEVICE_GRANT],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      revocation_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: [...appScopes],
+      authorization_response_iss_parameter_supported: true,
+    };
+    const resource = {
+      resource: `${issuer}${routes.mcp}`, authorization_servers: [issuer], scopes_supported: [...appScopes], bearer_methods_supported: ["header"],
+      resource_name: "Open Workspace",
+    };
+    app.get(routes.oauthMetadata, { schema: { hide: true } }, async (_request, reply) => reply.header("Cache-Control", "public, max-age=3600").send(metadata));
+    // RFC 9728 puts the resource's path after the well-known name; the bare name answers for the whole server.
+    for (const path of [routes.resourceMetadata, `${routes.resourceMetadata}${routes.mcp}`]) {
+      app.get(path, { schema: { hide: true } }, async (_request, reply) => reply.header("Cache-Control", "public, max-age=3600").send(resource));
+    }
+
+    // The OAuth endpoints take forms as RFC 6749 has them, and JSON as well.
+    void app.register(async (scope) => {
+      scope.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_request, body, done) => {
+        done(null, Object.fromEntries(new URLSearchParams(body as string)));
+      });
+      const send = (reply: FastifyReply, error: unknown) => {
+        if (error instanceof OAuthError) return reply.code(error.status).header("Cache-Control", "no-store").send({ error: error.error, error_description: error.message });
+        throw error;
+      };
+      const bodyOf = (body: unknown): Record<string, string | undefined> =>
+        Object.fromEntries(Object.entries(body && typeof body === "object" ? body : {}).map(([key, value]) => [key, typeof value === "string" ? value : value === undefined ? undefined : String(value)]));
+
+      scope.post(routes.oauthRegister, { schema: { summary: "Register an app", description: "Dynamic client registration (RFC 7591) for public clients.", tags: ["oauth"] } }, async (request, reply) => {
+        const body = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
+        const name = typeof body.client_name === "string" ? body.client_name.trim().slice(0, 100) : "";
+        const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.filter((uri): uri is string => typeof uri === "string") : [];
+        const grants = Array.isArray(body.grant_types) ? body.grant_types.map(String) : ["authorization_code", "refresh_token"];
+        const fail = (message: string, error = "invalid_client_metadata") => reply.code(400).send({ error, error_description: message });
+        if (!name) return fail("client_name is needed: people are shown it before they give the app access.");
+        if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") return fail("Only public clients register here: token_endpoint_auth_method must be none.");
+        if (grants.some((grant) => !["authorization_code", "refresh_token", DEVICE_GRANT].includes(grant))) return fail("grant_types may name authorization_code, refresh_token and the device code grant.");
+        if (grants.includes("authorization_code") && !uris.length) return fail("redirect_uris is needed for the authorization code grant.", "invalid_redirect_uri");
+        if (uris.length > 10 || uris.some((uri) => !acceptableRedirect(uri))) {
+          return fail("Each redirect address must use HTTPS, a loopback address over HTTP, or a scheme of the app's own (RFC 8252).", "invalid_redirect_uri");
+        }
+        const now = Date.now();
+        const client: AppClient = { id: randomUUID(), name, redirectUris: uris, createdAt: now, ...(typeof body.client_uri === "string" && acceptableRedirect(body.client_uri) ? { uri: body.client_uri } : {}) };
+        await repository.putClient(client);
+        return reply.code(201).header("Cache-Control", "no-store").send({
+          client_id: client.id, client_id_issued_at: Math.floor(now / 1000), client_name: client.name, redirect_uris: client.redirectUris,
+          grant_types: grants, response_types: grants.includes("authorization_code") ? ["code"] : [], token_endpoint_auth_method: "none",
+          ...(client.uri ? { client_uri: client.uri } : {}),
+        });
+      });
+
+      // The browser comes here from the app; the page asks the person, with the request's parameters after its hash.
+      scope.get<{ Querystring: AuthorizationRequest }>(routes.oauthAuthorize, { schema: { summary: "Authorize an app", tags: ["oauth"], hide: true } }, async (request, reply) => {
+        const query = request.query;
+        reply.header("Cache-Control", "no-store");
+        // An app or an address that cannot be trusted is sent nothing (RFC 6749, section 4.1.2.1).
+        const client = query.client_id ? await repository.client(query.client_id) : undefined;
+        const refuse = (message: string) => reply.code(400).type("text/plain; charset=utf-8").send(`This app's request cannot be used: ${message}`);
+        if (!client) return refuse("there is no app with this id. Ask its maker to register it again.");
+        if (!query.redirect_uri || !registered(client, query.redirect_uri)) return refuse("the app asked to come back to an address it did not register.");
+        try {
+          await checkedRequest(query);
+        } catch (error) {
+          if (error instanceof OAuthError) return reply.redirect(back(query.redirect_uri, { error: error.error, error_description: error.message, state: query.state, iss: issuer }));
+          throw error;
+        }
+        const address = new URL(page);
+        address.hash = `/authorize?${new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => typeof entry[1] === "string"))}`;
+        return reply.redirect(address.href);
+      });
+
+      scope.post(routes.oauthToken, { schema: { summary: "Get tokens", description: "The token endpoint: an authorization code with its verifier, a refresh token, or a device code.", tags: ["oauth"] } }, async (request, reply) => {
+        const body = bodyOf(request.body);
+        const now = Date.now();
+        try {
+          if (!body.client_id) throw new OAuthError("invalid_client", "client_id is needed.", 401);
+          const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now)
+            : body.grant_type === "refresh_token" ? await refresh(body, now)
+              : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now)
+                : (() => { throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token or the device code grant."); })();
+          return reply.header("Cache-Control", "no-store").send(answer);
+        } catch (error) { return send(reply, error); }
+      });
+
+      scope.post(routes.oauthRevoke, { schema: { summary: "Revoke a token", description: "RFC 7009. Revoking a refresh token ends its grant.", tags: ["oauth"] } }, async (request, reply) => {
+        const body = bodyOf(request.body);
+        const now = Date.now();
+        const held = body.token ? await repository.token(hash(body.token)) : undefined;
+        if (held && (!body.client_id || body.client_id === held.client.id)) {
+          if (held.kind === "refresh") await repository.revokeGrant(held.grant.id, now);
+          else await repository.revokeToken(hash(body.token!), now);
+        }
+        // The answer is the same whether or not the token was known (RFC 7009, section 2.2).
+        return reply.code(200).send({});
+      });
+
+      scope.post(routes.oauthDevice, { schema: { summary: "Start a device sign-in", description: "RFC 8628: a code for the person to approve on the page.", tags: ["oauth"] } }, async (request, reply) => {
+        const body = bodyOf(request.body);
+        try {
+          const client = body.client_id ? await repository.client(body.client_id) : undefined;
+          if (!client) throw new OAuthError("invalid_client", "There is no app with this id.", 401);
+          const scopes = scopesOf(body.scope);
+          if (!scopes) throw new OAuthError("invalid_scope", `The scopes are: ${appScopes.join(", ")}.`);
+          const now = Date.now();
+          const deviceCode = secret();
+          const letters = randomBytes(8);
+          const userCode = [...letters].map((byte) => USER_CODE_LETTERS[byte % USER_CODE_LETTERS.length]).join("").replace(/^(.{4})/, "$1-");
+          await repository.sweep(now);
+          await repository.putCode({ id: hash(deviceCode), kind: "device", clientId: client.id, scopes, userCode, state: "pending", createdAt: now, expiresAt: now + DEVICE_LIFE });
+          const verification = new URL(page);
+          verification.hash = "/device";
+          const complete = new URL(page);
+          complete.hash = `/device?code=${userCode}`;
+          return reply.header("Cache-Control", "no-store").send({
+            device_code: deviceCode, user_code: userCode, verification_uri: verification.href, verification_uri_complete: complete.href,
+            expires_in: DEVICE_LIFE / 1000, interval: DEVICE_INTERVAL,
+          });
+        } catch (error) { return send(reply, error); }
+      });
+    });
+
+    // The page's own steps: what to ask the person, and their answer. Only the workspace's own page, signed in, takes them.
+    type Asked = AuthorizationRequest & { userCode?: string; approve?: boolean };
+    const pageRequest = async (raw: IncomingMessage, body: Asked) => {
+      const holder = await options.holderOf(raw);
+      if (!holder) throw new OAuthError("login_required", "Sign in to answer the app.", 401);
+      if (body.userCode !== undefined) {
+        const code = await repository.codeByUserCode(String(body.userCode).toUpperCase().replace(/[^A-Z]/g, "").replace(/^(.{4})/, "$1-"));
+        if (!code || code.kind !== "device" || code.state !== "pending" || code.expiresAt <= Date.now()) {
+          throw new OAuthError("invalid_request", "That code is not waiting for an answer. Check it, or start again in the program.", 404);
+        }
+        return { holder, device: code, ...await described(holder, { clientId: code.clientId, scopes: code.scopes }) };
+      }
+      const checked = await checkedRequest(body);
+      return { holder, checked, ...await described(holder, { clientId: checked.client.id, scopes: checked.scopes }) };
+    };
+    const view = (found: { client: AppClient; workspace: WorkspaceSummary; scopes: string[]; refusal?: string }, holder: SessionHolder) => ({
+      app: { id: found.client.id, name: found.client.name, ...(found.client.uri ? { uri: found.client.uri } : {}) },
+      workspace: { id: found.workspace.id, name: found.workspace.name },
+      person: { name: holder.user.name, ...(holder.user.email ? { email: holder.user.email } : {}) },
+      scopes: found.scopes, ...(found.refusal ? { refusal: found.refusal } : {}),
+    });
+    const answerError = (reply: FastifyReply, error: unknown) => {
+      if (error instanceof OAuthError) return reply.code(error.status === 400 ? 400 : error.status).send({ code: error.error, message: error.message });
+      throw error;
+    };
+
+    app.post<{ Body: Asked }>(routes.oauthRequest, { schema: { summary: "Describe an app's request", tags: ["oauth"], hide: true } }, async (request, reply) => {
+      if (request.headers.origin && request.headers.origin !== page.origin) return reply.code(403).send({ message: "Only the workspace's own page asks people." });
+      try {
+        const found = await pageRequest(request.raw, request.body ?? {});
+        return reply.header("Cache-Control", "no-store").send(view(found, found.holder));
+      } catch (error) { return answerError(reply, error); }
+    });
+
+    app.post<{ Body: Asked }>(routes.oauthConsent, { schema: { summary: "Answer an app's request", tags: ["oauth"], hide: true } }, async (request, reply) => {
+      if (request.headers.origin !== page.origin) return reply.code(403).send({ message: "Only the workspace's own page takes the answer." });
+      try {
+        const body = request.body ?? {};
+        const found = await pageRequest(request.raw, body);
+        const now = Date.now();
+        const approve = body.approve === true && !found.refusal;
+        if ("device" in found && found.device) {
+          if (!approve) {
+            await repository.moveCode(found.device.id, "pending", "denied");
+            return reply.send({ done: true, approved: false });
+          }
+          const grant = await grantTo(found.holder, found.workspace, found.client, found.scopes, now);
+          if (!await repository.moveCode(found.device.id, "pending", "approved", grant.id)) throw new OAuthError("invalid_request", "That code was answered already.", 409);
+          return reply.send({ done: true, approved: true });
+        }
+        if (!("checked" in found)) throw new OAuthError("invalid_request", "The request names neither a code nor an app.");
+        const { checked } = found;
+        if (!approve) return reply.send({ redirect: back(checked.redirectUri, { error: "access_denied", state: body.state, iss: issuer }) });
+        const grant = await grantTo(found.holder, found.workspace, found.client, found.scopes, now);
+        const code = secret();
+        await repository.putCode({
+          id: hash(code), kind: "code", clientId: checked.client.id, scopes: found.scopes, redirectUri: checked.redirectUri, challenge: checked.challenge,
+          state: "approved", grantId: grant.id, createdAt: now, expiresAt: now + CODE_LIFE,
+        });
+        return reply.send({ redirect: back(checked.redirectUri, { code, state: body.state, iss: issuer }) });
+      } catch (error) { return answerError(reply, error); }
+    });
+  }
+
+  return { identify, serve, admitted, issuer };
+}
+
+/* ---- the capabilities: a person's apps, and an organization's ---- */
+
+const base = { version: 1, module: "identity", execution: "inline", channels: ["http"] } as const;
+const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false };
+const appSchema: JsonSchema = {
+  type: "object", required: ["grant", "app", "name", "workspace", "scopes", "grantedAt"],
+  properties: {
+    grant: { type: "string" }, app: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, workspace: { type: "string" },
+    scopes: { type: "array", items: { enum: [...appScopes] } }, grantedAt: { type: "number" }, usedAt: { type: "number" },
+  },
+};
+const clientSchema: JsonSchema = {
+  type: "object", required: ["id", "name", "people", "registeredAt"],
+  properties: { id: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, policy: { enum: ["trusted", "blocked"] }, people: { type: "number" }, registeredAt: { type: "number" } },
+};
+
+export function appCapabilities(repository: AppsRepository): Capability[] {
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
+    ({ definition, run: run as Capability["run"] });
+  const administering = (context: ExecutionContext) => {
+    if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators can do this.");
+  };
+  const person = (context: ExecutionContext) => {
+    // An app is never shown, or given a hand in, the grants of the person it acts for.
+    if (context.delegation) throw new WorkspaceError("forbidden", "Apps cannot see or change which apps have access to an account.");
+  };
+  return [
+    capability<Record<string, never>>({
+      ...base, id: "identity.app.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      description: "The apps the caller gave access to their account, in every organization, with what each may do and when it last did something.",
+      output: { type: "array", items: appSchema },
+    }, async (_input, context) => {
+      person(context);
+      return (await repository.grantsOf(context.actor.id)).map(({ grant, client }) => ({
+        grant: grant.id, app: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), workspace: grant.workspace,
+        scopes: grant.scopes, grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
+      }));
+    }),
+    capability<{ grant: string }>({
+      ...base, id: "identity.app.revoke", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      input: { type: "object", required: ["grant"], properties: { grant: { type: "string", description: "The grant, as identity.app.list gives it." } }, additionalProperties: false },
+      description: "Takes back an app's access to the caller's account: its tokens stop working at once, and its tasks stop at their next step.",
+      output: { type: "object", required: ["revoked"], properties: { revoked: { type: "boolean" } } },
+    }, async ({ grant }, context) => {
+      person(context);
+      const found = await repository.grant(grant);
+      if (!found || found.userId !== context.actor.id) throw new WorkspaceError("not_found", "There is no such app with access to your account.");
+      await repository.revokeGrant(found.id, Date.now());
+      return { revoked: true };
+    }),
+    capability<Record<string, never>>({
+      ...base, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      description: "The apps the organization's people use, and those its administrators trusted or blocked, with how many people use each.",
+      output: { type: "array", items: clientSchema },
+    }, async (_input, context) => {
+      administering(context);
+      return (await repository.clientsIn(context.workspace)).map(({ client, policy, people }) => ({
+        id: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(policy ? { policy } : {}), people, registeredAt: client.createdAt,
+      }));
+    }),
+    capability<{ id: string; policy: AppPolicy | null }>({
+      ...base, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      input: {
+        type: "object", required: ["id", "policy"], additionalProperties: false,
+        properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },
+      },
+      description: "Trusts or blocks an app in the organization. A blocked app's calls stop at once, for everyone who gave it access.",
+      output: clientSchema,
+    }, async ({ id, policy }, context) => {
+      administering(context);
+      const client = await repository.client(id);
+      if (!client) throw new WorkspaceError("not_found", "There is no such app.");
+      await repository.setPolicy(context.workspace, id, policy ?? undefined, context.actor.id, Date.now());
+      const entry = (await repository.clientsIn(context.workspace)).find((each) => each.client.id === id);
+      return { id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(entry?.policy ? { policy: entry.policy } : {}), people: entry?.people ?? 0, registeredAt: client.createdAt };
+    }),
+  ];
+}
+
+export type { AppCode };

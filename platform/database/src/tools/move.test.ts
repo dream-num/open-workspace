@@ -6,12 +6,14 @@ import { after, before, test, type TestContext } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
+import { postgresApps } from "../postgres/apps.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
+import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
@@ -48,6 +50,13 @@ async function seeded(context: TestContext) {
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
   await accounts.claimAdministrator("ada@example.com", "u-ada");
+  // Ada let an app act for her, which the organization trusts.
+  const apps = sqliteApps(database);
+  await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
+  await apps.setPolicy("default", "app", "trusted", "u-ada", now);
+  await apps.putGrant({ id: "grant", workspace: "default", userId: "u-ada", clientId: "app", scopes: ["read"], createdAt: now });
+  await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
+  await apps.putToken("token", "grant", "access", now, now + 1000);
   const config = sqliteConfig(database);
   const change = { scope: "organization" as const, scopeId: "default", key: "files.maxUploadMegabytes", value: "16", lock: null, version: 1, changedBy: "u-ada", changedAt: now };
   await config.put(change);
@@ -70,6 +79,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 },
+    { table: "oauth_clients", rows: 1 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 1 }, { table: "oauth_codes", rows: 1 },
+    { table: "oauth_tokens", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -88,6 +99,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");
   assert.equal((await accounts.takeAttempt("state"))?.method, "oidc");
   assert.equal(await accounts.isAdministrator("u-ada"), true);
+  const appsMoved = postgresApps(target);
+  assert.deepEqual(await appsMoved.token("token"), await sqliteApps(source).token("token"));
+  assert.equal(await appsMoved.policy("default", "app"), "trusted");
   // The history goes on numbering after what was moved.
   const config = postgresConfig(target);
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });

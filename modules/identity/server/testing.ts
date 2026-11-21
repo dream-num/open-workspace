@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { User } from "@open-workspace/core/api";
+import type { AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository } from "./repository.ts";
 
 /*
@@ -94,5 +95,71 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     }), /changed my mind/);
     assert.equal(await store.countSignedIn(), 0);
     assert.equal(await store.userOf("https://issuer", "ada"), undefined);
+  });
+}
+
+/** What every store of apps, grants and tokens must do (K1). `make` gives it with the store of accounts on the same database. */
+export function appsRepositoryContract(name: string, make: () => Promise<{ apps: AppsRepository; accounts: AccountsRepository }> | { apps: AppsRepository; accounts: AccountsRepository }) {
+  const app = { id: "app-1", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: 1 };
+  test(`${name}: a grant's tokens stand for its person and app until either is taken back`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.putClient(app);
+    assert.deepEqual(plain(await apps.client(app.id)), app);
+    assert.equal(await apps.client("nobody"), undefined);
+    const grant = { id: "g-1", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read", "write"], createdAt: 2 };
+    await apps.putGrant(grant);
+    assert.deepEqual(plain(await apps.grantOf("default", ada.id, app.id)), grant);
+    await apps.putToken("t-access", grant.id, "access", 3, 100);
+    const held = await apps.token("t-access");
+    assert.deepEqual(plain(held), { kind: "access", expiresAt: 100, grant, client: app, user: ada });
+    await apps.touchGrant(grant.id, 4);
+    assert.equal((await apps.grant(grant.id))?.usedAt, 4);
+    assert.deepEqual(plain((await apps.grantsOf(ada.id)).map((entry) => [entry.grant.id, entry.client.name])), [["g-1", "Notes app"]]);
+    // Taking the grant back ends its tokens with it, and it is no longer among the person's grants.
+    await apps.revokeGrant(grant.id, 5);
+    assert.equal((await apps.token("t-access"))?.revokedAt, 5);
+    assert.equal((await apps.grant(grant.id))?.revokedAt, 5);
+    assert.deepEqual(await apps.grantsOf(ada.id), []);
+    // Granted again, the same row stands once more, as it is given.
+    await apps.putGrant({ ...grant, scopes: ["read"], createdAt: 6 });
+    assert.deepEqual(plain(await apps.grant(grant.id)), { ...grant, scopes: ["read"], createdAt: 6 });
+    await apps.putToken("t-refresh", grant.id, "refresh", 6, 200);
+    await apps.revokeToken("t-refresh", 7);
+    assert.equal((await apps.token("t-refresh"))?.revokedAt, 7);
+  });
+
+  test(`${name}: a code changes state once, from the state it is expected in, and runs out`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.putClient(app);
+    await apps.putCode({ id: "c-1", kind: "device", clientId: app.id, scopes: ["read"], userCode: "ABCD-EFGH", state: "pending", createdAt: 1, expiresAt: 50 });
+    assert.equal((await apps.codeByUserCode("ABCD-EFGH"))?.id, "c-1");
+    await apps.putGrant({ id: "g-2", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read"], createdAt: 2 });
+    assert.equal(await apps.moveCode("c-1", "pending", "approved", "g-2"), true);
+    assert.equal(await apps.moveCode("c-1", "pending", "denied"), false);
+    await apps.pollCode("c-1", 3);
+    assert.deepEqual(plain(await apps.code("c-1")), {
+      id: "c-1", kind: "device", clientId: app.id, scopes: ["read"], userCode: "ABCD-EFGH", state: "approved", grantId: "g-2", createdAt: 1, expiresAt: 50, polledAt: 3,
+    });
+    assert.equal(await apps.moveCode("c-1", "approved", "used"), true);
+    assert.equal(await apps.moveCode("c-1", "approved", "used"), false);
+    await apps.sweep(60);
+    assert.equal(await apps.code("c-1"), undefined);
+  });
+
+  test(`${name}: an organization's word on an app, and the apps its people use`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.putClient(app);
+    await apps.putClient({ ...app, id: "app-2", name: "Calendar app" });
+    assert.deepEqual(await apps.clientsIn("default"), []);
+    await apps.putGrant({ id: "g-3", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read"], createdAt: 2 });
+    await apps.setPolicy("default", "app-2", "blocked", ada.id, 3);
+    assert.equal(await apps.policy("default", "app-2"), "blocked");
+    assert.deepEqual(plain((await apps.clientsIn("default")).map((entry) => [entry.client.name, entry.policy ?? null, entry.people])),
+      [["Calendar app", "blocked", 0], ["Notes app", null, 1]]);
+    await apps.setPolicy("default", "app-2", undefined, ada.id, 4);
+    assert.equal(await apps.policy("default", "app-2"), undefined);
   });
 }

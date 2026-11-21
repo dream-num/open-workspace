@@ -24,12 +24,12 @@ interface TokenService {                       // W9: the workspace as an OAuth 
 In the workspace database, in both of its forms, every row with its workspace.
 
 - `users`, `user_identities` (issuer, subject), `sessions` (hash, expires), `sign_in_attempts`: exist
-- `clients`, `grants`, `tokens` (hash, audience, scopes, expires): W9
+- `oauth_clients`, `oauth_client_policies`, `oauth_grants`, `oauth_codes`, `oauth_tokens` (hashes, scopes, expiry, revocation): built (K1, migration 11)
 
 ## How it works
 
 - A session is a random token in an HttpOnly cookie, kept as a hash; a request from another origin counts as nobody.
-- A program gets a token for one audience and one workspace; what it may do is the person's permission narrowed by the scopes, the resources and the task.
+- A program gets a token for one grant: one person, one app, one workspace. What it may do is the person's permission narrowed by the grant's scopes (`read`, `write`, `administer`), and later by the task; every call reads the grant, the membership and the organization's word on the app again ([decision 0023](../../docs/decisions/0023-apps-sign-in-with-oauth.md)).
 
 ## Interface
 
@@ -39,4 +39,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- Personal access tokens beside OAuth: yes or no
+- Confidential clients, with a secret of their own, for servers that act for people; and an app's own account, for work nobody asked for in person
+- Settled: no personal access tokens (the owner, 2026-11-21; decision 0023)

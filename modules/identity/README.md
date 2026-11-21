@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W9, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, K1, W9, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ID-03, ID-04, ID-07, MCP-03, AG-02 to AG-04 |
 | Read first | [Guide: accounts](../../docs/guides/accounts.md), [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization) |
 | Depends on | `platform/server-core`, `modules/organization` |
-| Today | `modules/identity/server/`, `platform/server-core/src/identity.ts`, and on the page `platform/client-core/src/account.ts`, `SignIn.tsx`, `AccountMenu.tsx`, `NoOrganization.tsx`. OpenID Connect sign-in and sessions work; a session works in one of its person's organizations, and switches and answers invitations through `/workspace-api/session/workspace` and `/workspace-api/invitations/<id>`. |
+| Today | `modules/identity/server/`, `platform/server-core/src/identity.ts`, and on the page `platform/client-core/src/account.ts`, `SignIn.tsx`, `AccountMenu.tsx`, `NoOrganization.tsx`. OpenID Connect sign-in and sessions work; a session works in one of its person's organizations, and switches and answers invitations through `/workspace-api/session/workspace` and `/workspace-api/invitations/<id>`. Apps and programs sign in through the workspace as an OAuth 2.1 authorization server (`server/apps.ts`, K1): registration, PKCE and device codes, refresh and revocation, the consent page (`Consent.tsx`), the account menu's apps with access, and Admin › Security › App access control (`client/`). |
 
 ## Owns
 
@@ -28,6 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | Done | OpenID Connect sign-in, sessions, the sign-in page, the account menu | done |
+| K1 | The workspace as an OAuth 2.1 authorization server for apps and programs, MCP with accounts ([decision 0023](../../docs/decisions/0023-apps-sign-in-with-oauth.md)) | done |
 | W4 | An account is no longer a member: membership moves to `modules/organization` | planned |
 | W9 | The workspace as an OAuth authorization server for programs, personal tokens, delegation, task identity (AT-13, AT-28, AT-29) | planned |
 | P1 | Company sign-in policy (ID-07) | planned |

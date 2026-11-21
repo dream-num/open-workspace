@@ -7,7 +7,10 @@ import type { Config } from "@open-workspace/server-core/config";
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
 import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
+import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
 import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder } from "./repository.ts";
@@ -47,9 +50,14 @@ class Refused extends Error {
  * organization as a member, as a deployment was before it had organizations.
  */
 export const identity: ServerModule = {
-  manifest: { id: "identity", version: "0.1.0", platform: 1, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS], provides: [IDENTITY] },
+  manifest: {
+    id: "identity", version: "0.1.0", platform: 1, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION], provides: [IDENTITY],
+    configuration: appSettings,
+  },
   start(context, services) {
-    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS));
+    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
+      apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION),
+    });
     services.provide(IDENTITY, signIn.identity);
     return signIn.serve(context);
   },
@@ -70,7 +78,8 @@ const everyoneInFirst: Memberships = {
  * The identity of a workspace with accounts, and its sign-in routes. It throws, with words for the person who
  * started the server, when the settings do not add up to a way of signing in.
  */
-export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst): { identity: Identity; serve(context: ServerContext): RunningModule } {
+export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
+  extra: { apps?: AppsRepository; configuration?: ConfigurationService } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
   if (config.auth !== "oidc") {
     throw new SettingError(planned.includes(config.auth)
       ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
@@ -105,7 +114,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
     return address.href;
   }
   // Only an address inside the page is taken, so signing in cannot be made to end on another site.
-  const inside = (value: unknown) => typeof value === "string" && value.length < 512 && /^#\/[\w\-./~%]*$/.test(value) ? value : "";
+  // An app's request comes back with its parameters, after a `?`.
+  const inside = (value: unknown) => typeof value === "string" && value.length < 2048 && /^#\/[\w\-./~%]*(\?[\w\-.~%=&+]*)?$/.test(value) ? value : "";
 
   /** Lets a person in: finds their account or opens one. */
   async function admit(who: ExternalIdentity, now: number): Promise<User> {
@@ -150,9 +160,13 @@ export function accounts(config: Config, repository: AccountsRepository, members
     return { principal: workspace ? { ...principal, workspace } : principal, workspaces };
   }
 
+  // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
+  const apps = extra.apps && appsServer({ page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, holderOf });
+
   const methods = () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
   const identity: Identity = {
     async identify(request) {
+      if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
       const holder = await holderOf(request);
       return holder && (await principalOf(holder)).principal;
     },
@@ -264,7 +278,9 @@ export function accounts(config: Config, repository: AccountsRepository, members
         return reply.header("Set-Cookie", cookie(sessionCookie, "", { seconds: 0, secure })).code(204).send();
       });
 
+      apps?.serve(app);
       return {
+        capabilities: extra.apps ? appCapabilities(extra.apps) : [],
         notes: () => [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
       };
     },

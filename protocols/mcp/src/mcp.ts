@@ -10,8 +10,9 @@ import { contentOf, toolsOf } from "./tools.ts";
  *
  * A caller sees the tools its principal has the scope for and that can run now, and no others. In a workspace of one's own the
  * caller is the local person, and the endpoint accepts requests addressed to this machine only, which keeps
- * a web page elsewhere from reaching it through the browser. In a workspace with accounts a program has no
- * way to say who it acts for yet, so it is turned away: the tokens for that are the next step (identity.ts).
+ * a web page elsewhere from reaching it through the browser. In a workspace with accounts a program presents a
+ * token the workspace gave it for a person (K1, modules/identity/server/apps.ts); without one it is told where to
+ * get one, as the MCP authorization specification has it (RFC 9728).
  */
 
 // The SDK loads with the first MCP request, so a server whose packages predate it still starts.
@@ -26,11 +27,18 @@ const text = (value: string) => ({ type: "text" as const, text: value });
 
 export function serveTools({ app, config, identify }: ServerContext, registry: CapabilityRegistry) {
   const hosts = [...new Set([config.host, "127.0.0.1", "localhost", "[::1]"])].map((host) => `${host}:${config.port}`);
+  // With accounts, programs reach the server at the address people open it at.
+  const page = config.auth !== "local" && config.url && URL.canParse(config.url) ? new URL(config.url) : undefined;
+  if (page) hosts.push(page.host);
+  const challenge = page ? `Bearer resource_metadata="${page.origin}${routes.resourceMetadata}${routes.mcp}"` : undefined;
 
   const schema = { summary: "Model Context Protocol endpoint", description: "Streamable HTTP without sessions: each POST carries one JSON-RPC request.", tags: ["mcp"] };
   app.post(routes.mcp, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
     const principal = await identify(request.raw);
-    if (!principal) return reply.code(401).send(failure("Sign in to use the workspace."));
+    if (!principal) {
+      if (challenge) reply.header("WWW-Authenticate", challenge);
+      return reply.code(401).send(failure(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
+    }
     if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
     const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await sdk().catch(() => []);
     if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));

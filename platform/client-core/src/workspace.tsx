@@ -6,7 +6,6 @@ import { useT } from "./i18n";
 import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
-import { listFiles, subscribe } from "./storage";
 
 // The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
 const EditorShell = lazy(() => import("./editor/Editor"));
@@ -44,15 +43,21 @@ export function Workspace() {
 
   useEffect(() => {
     if (!known) return;
+    let stopped = false;
     let pass = 0;
-    function reload() {
-      const version = ++pass;
-      void listFiles().then((current) => { if (pass === version) setFiles(current); })
-        .catch((error: unknown) => { if (pass === version) setError(errorText(error)); });
-    }
-    reload();
-    const unsubscribe = subscribe(reload);
-    return () => { pass++; unsubscribe(); };
+    let unsubscribe: (() => void) | undefined;
+    // File storage is only needed once the visitor can see the workspace.
+    void import("./storage").then(({ listFiles, subscribe }) => {
+      if (stopped) return;
+      function reload() {
+        const version = ++pass;
+        void listFiles().then((current) => { if (pass === version) setFiles(current); })
+          .catch((error: unknown) => { if (pass === version) setError(errorText(error)); });
+      }
+      reload();
+      unsubscribe = subscribe(reload);
+    }).catch((error: unknown) => { if (!stopped) setError(errorText(error)); });
+    return () => { stopped = true; pass++; unsubscribe?.(); };
   }, [known]);
   useEffect(() => {
     const change = () => setRoute(getRoute());

@@ -102,6 +102,16 @@ export async function applyLocale(locale: Locale, remember = false) {
   await loadLocale(locale).catch(() => {});
   // A later choice wins over an earlier one whose texts arrived late.
   if (request !== asked) return;
+  activateLocale(locale, remember);
+}
+
+export function applyLoadedLocale(locale: Locale) {
+  if (!locales.includes(locale)) return;
+  asked++;
+  activateLocale(locale, false);
+}
+
+function activateLocale(locale: Locale, remember: boolean) {
   if (remember) localStorage.setItem(STORAGE_KEY, locale);
   if (current === locale) return;
   current = locale;

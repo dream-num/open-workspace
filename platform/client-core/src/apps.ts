@@ -106,8 +106,8 @@ export interface AppManifest {
   Mark?: ComponentType<{ size: number }>;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
-  /** Opened from the account menu in place of a tile in the launcher. */
-  account?: boolean;
+  /** Opened from the account menu when available, in place of a tile in the launcher. */
+  account?: () => boolean;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileApp;
   /** The home app also answers every address that no app claims. One app is the home app. */

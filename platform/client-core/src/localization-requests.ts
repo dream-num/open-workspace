@@ -1,20 +1,34 @@
 import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
+import { formatters } from "@open-workspace/intl/format";
 import { negotiate } from "@open-workspace/intl/negotiate";
 import { session } from "./account";
 import { callCapability } from "./capabilities";
-import { applyLocale, getLocale, setCatalogFallback } from "./i18n";
-import { applyLocalization, deviceTimeZone, refreshLocalization, setSignInLocales } from "./localization";
+import { applyLocale, getLocale, loadLocale, setCatalogFallback } from "./i18n";
+import { deviceTimeZone, publishLocalization, setSignInLocales } from "./localization";
 import { serverStatus } from "./server";
 
-export async function read() {
+let readSequence = 0;
+let appliedSequence = 0;
+
+export async function apply(view: LocalizationPreferencesView) {
+  const request = ++appliedSequence;
+  await loadLocale(view.context.uiLocale).catch(() => {});
+  if (request === appliedSequence) publishLocalization(view, formatters(view.context));
+}
+
+export async function refresh() {
+  const request = ++readSequence;
+  const applied = appliedSequence;
   const expectedWorkspace = (await session())?.principal?.workspace?.id;
-  return callCapability<LocalizationPreferencesView>("localization.preferences.get", { deviceTimeZone: deviceTimeZone(), expectedWorkspace });
+  const view = await callCapability<LocalizationPreferencesView>("localization.preferences.get", { deviceTimeZone: deviceTimeZone(), expectedWorkspace });
+  if (request === readSequence && applied === appliedSequence) await apply(view);
+  return view;
 }
 
 export async function saveLanguage(locale: string, expectedVersion: number, expectedWorkspace: string) {
   await callCapability<LocalizationPreferencesView>("localization.preferences.update", {
     deviceTimeZone: deviceTimeZone(), expectedWorkspace, changes: { uiLocale: { value: locale, expectedVersion } },
-  }).then(applyLocalization, () => refreshLocalization().catch(() => undefined));
+  }).then(apply, () => refresh().catch(() => undefined));
 }
 
 export async function load() {
@@ -26,7 +40,7 @@ export async function load() {
   }
   if (!who) return;
   if (who.principal?.workspace) {
-    await refreshLocalization();
+    await refresh();
     return;
   }
   if (!choices) return;

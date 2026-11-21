@@ -59,7 +59,7 @@ export default function AccountPanel({ onApps }: { onApps: () => void }) {
         </div>
       </div>)}
       {failure && <p className="account-note" role="alert">{failure}</p>}
-      {current && apps().filter((app) => app.account && !turnedOff(app, who?.servicesOff)).map((app) =>
+      {current && apps().filter((app) => app.account?.() && !turnedOff(app, who?.servicesOff)).map((app) =>
         <a className="account-row" key={app.id} href={appPath(app)}><app.icon size={24}/>{appName(app)}</a>)}
       {withAccounts && <button type="button" className="account-row" onClick={onApps}><KeyRound size={24}/>{t("workspace.appsWithAccess")}</button>}
       {withAccounts

@@ -91,7 +91,7 @@ Guides: [adding apps, modules and tools](docs/guides/extending.md), [accounts](d
 | Command | Does | Run it |
 | --- | --- | --- |
 | `pnpm dev` | Starts the workspace server and the page together | While developing |
-| `pnpm check` | Type-checks page and server, checks the dependencies between packages, the document links and the licenses of what is installed | After every change; it takes seconds |
+| `pnpm check` | Type-checks page and server, checks the dependencies between packages, that every capability and event is described for programs (`scripts/capabilities.mjs`), the document links and the licenses of what is installed | After every change; it takes seconds |
 | `pnpm test:unit` | The server's own tests (`*.test.ts` next to the code), by Node's test runner, without a browser | After changing server code; it takes a second |
 | `pnpm build` | Production build; ends by checking the size of the first script (budget 100 KB gzip) | After changing page code |
 | `pnpm test:e2e` | End-to-end tests on the production build with the installed Chrome. One file per part of the product in `tests/`, and what they share in `tests/support/workspace.ts` | Before handing over |

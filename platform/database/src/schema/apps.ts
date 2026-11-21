@@ -61,4 +61,8 @@ const tables = (big: string) => `
   ALTER TABLE tasks ADD COLUMN grant_id TEXT;
 `;
 
-export const appsMigrations: Migration[] = [{ id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+export const appsMigrations: Migration[] = [
+  { id: 11, name: "apps, their grants and tokens", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  // The audit log names the app a call came through (AG-03).
+  { id: 12, name: "the app behind an audited call", sqlite: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;", postgres: "ALTER TABLE audit_log ADD COLUMN delegation TEXT;" },
+];

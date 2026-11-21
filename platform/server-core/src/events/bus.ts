@@ -49,7 +49,11 @@ export const DELIVERY = "workspace.event.deliver";
 const wants = (subscriber: Subscriber, type: string) => subscriber.types.some((pattern) =>
   pattern === "*" || pattern === type || (pattern.endsWith(".*") && type.startsWith(pattern.slice(0, -1))));
 
-export function createEvents(options: { outbox: OutboxRepository; tasks: Tasks; now?: () => number }): Events {
+export function createEvents(options: {
+  outbox: OutboxRepository; tasks: Tasks; now?: () => number;
+  /** The modules an organization turned off: their subscribers are not handed its events (EXT-11). */
+  modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
+}): Events {
   const { outbox, tasks } = options;
   const now = options.now ?? Date.now;
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
@@ -60,9 +64,10 @@ export function createEvents(options: { outbox: OutboxRepository; tasks: Tasks; 
   tasks.define({
     kind: DELIVERY, queue: "events", maxAttempts: 8,
     description: "Hands one event to one subscriber.",
-    async run(input: { event: string; subscriber: string }) {
+    async run(input: { event: string; subscriber: string }, { context }) {
       const subscriber = subscribers.get(input.subscriber);
       if (!subscriber) return { skipped: "No subscriber of that name runs here any more." };
+      if ((await options.modulesOff?.(context.workspace))?.has(subscriber.name.split(".")[0])) return { skipped: "The organization has turned the subscriber's module off." };
       const event = await outbox.get(input.event);
       if (!event) return { skipped: "The event is no longer kept." };
       await subscriber.handle(event);
@@ -104,8 +109,12 @@ export function createEvents(options: { outbox: OutboxRepository; tasks: Tasks; 
       const events = await outbox.undispatched(200);
       if (!events.length) return 0;
       const deliveries: { event: EventEnvelope; subscriber: string }[] = [];
+      // A subscriber whose module the event's organization turned off is not handed it.
+      const off = new Map<string, Promise<ReadonlySet<string>>>();
+      const offIn = (workspace: string) => off.get(workspace) ?? off.set(workspace, options.modulesOff?.(workspace) ?? Promise.resolve(new Set<string>())).get(workspace)!;
       for (const event of events) {
         for (const subscriber of subscribers.values()) {
+          if ((await offIn(event.workspace)).has(subscriber.name.split(".")[0])) continue;
           if (wants(subscriber, event.type) && (await subscriber.wants?.(event) ?? true)) deliveries.push({ event, subscriber: subscriber.name });
         }
       }

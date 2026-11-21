@@ -21,8 +21,12 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.equal((await store.add(base("t4", { idempotencyKey: "k", kind: "test.other.do", createdAt: 103 }))).id, "t4");
     assert.deepEqual((await store.get("t1"))?.input, { nested: [1, "two"] });
     assert.deepEqual((await store.get("t1"))?.actor, { id: "ada", name: "Ada", kind: "person" });
-    assert.deepEqual((await store.list({ limit: 10 })).map((task) => task.id), ["t4", "t3", "t1"]);
-    assert.deepEqual((await store.list({ workspace: "default", limit: 10, before: 103 })).map((task) => task.id), ["t1"]);
+    // The grant of the app that asked is kept, for the worker to ask about before each attempt (AT-13).
+    await store.add(base("t5", { grantId: "g-1", createdAt: 99 }));
+    assert.equal((await store.get("t5"))?.grantId, "g-1");
+    assert.equal((await store.get("t1"))?.grantId, undefined);
+    assert.deepEqual((await store.list({ limit: 10 })).map((task) => task.id), ["t4", "t3", "t1", "t5"]);
+    assert.deepEqual((await store.list({ workspace: "default", limit: 10, before: 103 })).map((task) => task.id), ["t1", "t5"]);
     assert.equal(await store.get("t2"), undefined);
   });
 

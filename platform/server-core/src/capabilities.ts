@@ -8,7 +8,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
-import { token } from "./module.ts";
+import { token, turnedOffReason } from "./module.ts";
 
 /*
  * The capability registry and the pipeline every call goes through, whichever way it came in (architecture.md,
@@ -88,6 +88,18 @@ export interface RegistryOptions {
   audit?: AuditRepository;
   /** Where the answers to calls with an idempotency key are kept. */
   idempotency?: IdempotencyRepository;
+  /**
+   * The modules the organization turned off (EXT-11). A module that is off has its capabilities in the catalog as
+   * `not_enabled`, out of MCP's list, and refused. Asked once per catalog and once per call.
+   */
+  modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
+  /** Whether the organization opened administration to outside MCP clients (ADM-06). Off when absent. */
+  administrationOverMcp?(workspace: string): Promise<boolean>;
+  /**
+   * Runs a capability declared `execution: "task"` as a task of the workspace's queues, once the call was checked,
+   * and answers with the task to follow. The task runs it again with its own context, which carries `taskId`.
+   */
+  defer?(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
   now?(): number;
 }
 
@@ -149,13 +161,22 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
   const now = options.now ?? Date.now;
 
-  async function availabilityOf(capability: Capability): Promise<Availability> {
+  const nothingOff: ReadonlySet<string> = new Set();
+  async function availabilityOf(capability: Capability, off: ReadonlySet<string>): Promise<Availability> {
+    if (off.has(capability.definition.module)) return { state: "not_enabled", reason: turnedOffReason(capability.definition.module) };
     try {
       return (await capability.availability?.()) ?? { state: "ready" };
     } catch (error) {
       return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     }
   }
+  /** The ways in that serve a capability for the context: administration reaches MCP only where the organization opened it. */
+  function channelsFor(definition: CapabilityDefinition, administrationOpened: boolean): readonly Channel[] {
+    if (!definition.administrative || definition.channels.includes("mcp")) return definition.channels;
+    return administrationOpened ? [...definition.channels, "mcp"] : definition.channels;
+  }
+  const opened = async (context: ExecutionContext) => await options.administrationOverMcp?.(context.workspace) ?? false;
+  const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
     register(capabilities) {
@@ -182,7 +203,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
     async catalog(context) {
       const allowed = [...entries.values()].filter(({ capability }) => capability.definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
-      return Promise.all(allowed.map(async ({ capability }) => ({ ...capability.definition, availability: await availabilityOf(capability) })));
+      const [off, administration] = await Promise.all([offFor(context), opened(context)]);
+      return Promise.all(allowed.map(async ({ capability }) => ({
+        ...capability.definition, channels: channelsFor(capability.definition, administration), availability: await availabilityOf(capability, off),
+      })));
     },
 
     async execute(id, input, context) {
@@ -193,6 +217,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         await options.audit.add({
           id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
           requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+          ...(context.delegation ? { delegation: context.delegation } : {}),
         // The call has happened either way; a record that could not be written does not undo it.
         }).catch(() => undefined);
       };
@@ -212,16 +237,18 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, input: validInput, output: validOutput } = entry;
     const { definition } = capability;
-    if (context.channel !== "page" && !definition.channels.includes(context.channel as Channel)) {
+    if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
     if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
-    const availability = await availabilityOf(capability);
+    const availability = await availabilityOf(capability, await offFor(context));
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     const given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
+    // Long work answers with its task; the task's own call, which carries its id, does the work.
+    if (definition.execution === "task" && !context.taskId && options.defer) return options.defer(id, given, context);
     const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" ? options.idempotency : undefined;
     if (keyed) {
       const at = now();

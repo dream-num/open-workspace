@@ -5,7 +5,7 @@ import type { OutboxRepository } from "@open-workspace/server-core/events/reposi
 import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+  auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
 } from "../schema/work.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -20,7 +20,7 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
   return repositoryOf<TaskRepository>(database, {
     async add(on, task) {
-      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(24)}) ON CONFLICT DO NOTHING`, taskValues(task));
+      await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(25)}) ON CONFLICT DO NOTHING`, taskValues(task));
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
         : (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [task.workspace, task.kind, task.idempotencyKey]))[0];
     },
@@ -113,8 +113,7 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
 export function postgresAudit(database: PostgresDatabase): AuditRepository {
   return repositoryOf<AuditRepository>(database, {
     async add(on, record) {
-      await on.query(`INSERT INTO audit_log (id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id)
-        VALUES (${placeholders(11)})`, auditValues(record));
+      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(12)})`, auditValues(record));
     },
     async list(on, { workspace, actor, capability, outcome, before, limit }) {
       const where = ["workspace_id = $1"];

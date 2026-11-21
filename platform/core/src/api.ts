@@ -171,6 +171,11 @@ export interface Session {
   workspaces?: WorkspaceSummary[];
   /** Invitations waiting for the caller's verified address. */
   invitations?: PendingInvitation[];
+  /**
+   * The services, by module id, the caller's organization turned off (EXT-11): the page leaves their apps out, and
+   * the server refuses their capabilities whatever the page shows.
+   */
+  servicesOff?: string[];
 }
 
 /**

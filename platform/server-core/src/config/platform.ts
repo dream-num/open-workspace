@@ -31,5 +31,20 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ];
 
+/**
+ * What the platform lets each organization decide for itself, which its administrators change in Admin while the
+ * server runs: which of the deployment's services its people have (EXT-11), and whether apps over MCP may
+ * administer it (ADM-06).
+ */
+export const organizationSettings: ConfigDefinition[] = [{
+  key: "workspace.servicesOff", version: 1, type: "list", label: "Services turned off",
+  description: "The services the organization's people do not have, by module id, such as chat. Their capabilities are refused, their apps leave the launcher and their tasks stop. The services every other one stands on cannot be turned off; Admin's overview shows which.",
+  default: [], scopes: ["organization"], effect: "live",
+}, {
+  key: "workspace.mcpAdministration", version: 1, type: "boolean", label: "Administration over MCP",
+  description: "Whether apps given administration over MCP may administer the organization: change its settings, its members and what apps may do. Off, administrative capabilities are not offered to MCP clients at all.",
+  default: false, scopes: ["organization"], effect: "live",
+}];
+
 /** Variables the workspace's tools read, which are not settings of the server. */
 export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];

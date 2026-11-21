@@ -52,6 +52,19 @@ export interface ServerContext {
   signedIn(): preHandlerAsyncHookHandler;
   /** A folder of the module's own inside the data directory, made when first asked for. */
   directory(name: string): Promise<string>;
+  /**
+   * Whether the organization has the module on (EXT-11). `allow` already refuses a module's routes where it is off;
+   * a module that serves through a transport of its own, such as a WebSocket, asks this before it lets a caller in.
+   */
+  isOn(workspace: string): Promise<boolean>;
+}
+
+/** What a call to a module the organization turned off is told. */
+export const turnedOffReason = (module: string) => `Your organization has turned ${module} off. An administrator can turn it on in Admin › Apps.`;
+
+/** The context the host starts with, which hands each module one of its own. */
+export interface HostContext extends ServerContext {
+  of(module: string): ServerContext;
 }
 
 /** What a started module gives back. Every part is optional. */
@@ -120,6 +133,11 @@ export interface ModuleManifest {
    * lists it and never starts it, and a deployment cannot load it.
    */
   state?: "planned";
+  /**
+   * An organization cannot turn it off (EXT-11): signing in, belonging, permissions, administering and keeping files
+   * are what every other service stands on.
+   */
+  essential?: boolean;
 }
 
 /** A module's view of the services: only what its manifest names. */
@@ -154,18 +172,24 @@ export const WHOLE_FILE = 64 * 1024 * 1024;
  * The context the modules share. `identity` is asked for at each request: the service that answers it may be
  * provided by a module that starts after the others.
  */
-export function createContext(config: Config, app: FastifyInstance, identity: () => Identity): ServerContext {
+export function createContext(config: Config, app: FastifyInstance, identity: () => Identity,
+  modulesOff?: (workspace: string) => Promise<ReadonlySet<string>>): HostContext {
   app.decorateRequest("principal", null);
-  return {
+  const isOn = async (module: string | undefined, workspace: string) => !module || !(await modulesOff?.(workspace))?.has(module);
+  const allow = (module?: string) => (scope: Scope): preHandlerAsyncHookHandler => async (request, reply) => {
+    const principal = await identity().identify(request.raw);
+    if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
+    if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
+    if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
+    if (!await isOn(module, principal.workspace.id)) return reply.code(403).send({ code: "not_enabled", message: turnedOffReason(module!) });
+    request.principal = principal;
+  };
+  const context: HostContext = {
     config, app, http: app.server,
     identify: (request) => identity().identify(request),
-    allow: (scope) => async (request, reply) => {
-      const principal = await identity().identify(request.raw);
-      if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
-      if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
-      if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
-      request.principal = principal;
-    },
+    allow: allow(),
+    isOn: async () => true,
+    of: (module) => ({ ...context, allow: allow(module), isOn: (workspace) => isOn(module, workspace) }),
     signedIn: () => async (request, reply) => {
       const principal = await identity().identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
@@ -177,4 +201,5 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
       return path;
     },
   };
+  return context;
 }

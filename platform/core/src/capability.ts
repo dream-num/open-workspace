@@ -35,6 +35,11 @@ export interface CapabilityDefinition {
   execution: "inline" | "task";
   /** Whether running it twice with the same input does what running it once does. */
   idempotent: boolean;
+  /**
+   * Administration: organizations' and the deployment's settings, members, roles and apps. Not offered to outside MCP
+   * clients unless an organization opens it to them, and then still checked call by call (ADM-06, AT-50).
+   */
+  administrative?: boolean;
 }
 
 /**

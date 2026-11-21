@@ -5,7 +5,7 @@ import type { OutboxRepository } from "@open-workspace/server-core/events/reposi
 import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+  auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
 } from "../schema/work.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -100,7 +100,7 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
 }
 
 export function sqliteAudit(database: SqliteDatabase): AuditRepository {
-  const add = database.prepare("INSERT INTO audit_log (id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const add = database.prepare(`INSERT INTO audit_log (${auditColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   return repositoryOf<AuditRepository>(database, {
     add: (record) => void add.run(...auditValues(record)),
     list: ({ workspace, actor, capability, outcome, before, limit }) => {

@@ -183,3 +183,33 @@ test("a task asked for inside a transaction does not run inside it", async () =>
   await tasks.stop();
   assert.equal(seen, undefined);
 });
+
+test("a task of a module its organization turned off stops at its next attempt, and the others run (EXT-11, AT-29)", async () => {
+  const repository = memoryTasks();
+  const off = new Set<string>();
+  const tasks = createTasks({ repository, modulesOff: async (workspace) => workspace === "acme" ? off : new Set() });
+  tasks.defineQueue(queue());
+  let runs = 0;
+  tasks.define(kind(async () => { runs++; }));
+  const mine = await tasks.enqueue("test.thing.do", {}, ada);
+  const theirs = await tasks.enqueue("test.thing.do", {}, grace);
+  off.add("test");
+  await tasks.tick();
+  await tasks.idle();
+  const stopped = (await tasks.get(mine.id))!;
+  assert.deepEqual([stopped.state, stopped.error?.code], ["failed", "not_enabled"]);
+  assert.match(stopped.error!.message, /turned test off/);
+  assert.deepEqual([(await tasks.get(theirs.id))!.state, runs], ["done", 1]);
+});
+
+test("a context that can no longer be made ends the task with the reason, and the task does nothing (AG-04, AT-13)", async () => {
+  const { tasks } = setup({}, async () => { throw new WorkspaceError("forbidden", "The access of the app that asked for it was taken back."); });
+  let runs = 0;
+  tasks.define(kind(async () => { runs++; }));
+  const asked = await tasks.enqueue("test.thing.do", {}, { ...ada, delegation: { client: "c1", name: "Sync", grant: "g1" } });
+  assert.equal((await tasks.get(asked.id))?.state, "queued");
+  await tasks.tick();
+  await tasks.idle();
+  const ended = (await tasks.get(asked.id))!;
+  assert.deepEqual([ended.state, ended.error, runs], ["failed", { code: "forbidden", message: "The access of the app that asked for it was taken back." }, 0]);
+});

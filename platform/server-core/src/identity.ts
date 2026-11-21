@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import type { Principal, Session, SignInMethod } from "@open-workspace/core/api";
+import type { Principal, Session, SignInMethod, User } from "@open-workspace/core/api";
 import type { WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
@@ -26,6 +26,11 @@ export interface Identity {
   methods(): SignInMethod[];
   /** What the page is told of the caller: who they are, their organizations and the invitations waiting for them. */
   session(request?: IncomingMessage): Promise<Session>;
+  /**
+   * Who an app's grant lets it act as now, for work it asked for that runs later (AG-04): `null` once the grant was
+   * taken back, the app blocked, or the person left. Absent where nobody signs in with apps.
+   */
+  delegation?(grant: string, user: User): Promise<Principal | null>;
 }
 
 /**

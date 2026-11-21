@@ -167,3 +167,47 @@ test("a command with an idempotency key runs once, answers the same again, and r
   await registry.execute("notes.note.add", { text: "hi" }, person());
   assert.equal(runs, 3);
 });
+
+test("a module an organization turned off is in its catalog as not_enabled and refused there, and nowhere else (EXT-11, AT-28)", async () => {
+  const asked: string[] = [];
+  const registry = createRegistry({
+    async modulesOff(workspace) {
+      asked.push(workspace);
+      return new Set(workspace === "default" ? ["notes"] : []);
+    },
+  });
+  registry.register([note(), note({ definition: definition({ id: "notes.note.list", kind: "query", effect: "none" }) })]);
+  const catalog = await registry.catalog(person());
+  assert.deepEqual(catalog.map((entry) => entry.availability.state), ["not_enabled", "not_enabled"]);
+  // The catalog asks once, however many capabilities the module has.
+  assert.deepEqual(asked, ["default"]);
+  assert.equal((await refusal(registry.execute("notes.note.add", { text: "x" }, person()))).code, "not_enabled");
+  const elsewhere = { ...person(), workspace: "other" };
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "x" }, elsewhere), { id: "n1" });
+});
+
+test("administration reaches MCP only where the organization opened it, and is checked call by call when it is (ADM-06, AT-50)", async () => {
+  let opened = false;
+  const registry = createRegistry({ administrationOverMcp: async () => opened });
+  registry.register([note({ definition: definition({ id: "notes.setting.change", channels: ["http"], administrative: true }) })]);
+  const channels = async () => (await registry.catalog(person()))[0].channels;
+  assert.deepEqual(await channels(), ["http"]);
+  assert.equal((await refusal(registry.execute("notes.setting.change", { text: "x" }, person()))).code, "unsupported");
+  opened = true;
+  assert.deepEqual(await channels(), ["http", "mcp"]);
+  assert.deepEqual(await registry.execute("notes.setting.change", { text: "x" }, person()), { id: "n1" });
+  // Opened, its scopes are still asked for.
+  assert.equal((await refusal(registry.execute("notes.setting.change", { text: "x" }, person(["read"])))).code, "forbidden");
+});
+
+test("long work is checked, then handed to the queue; the task's own call does it", async () => {
+  const deferred: { id: string; input: unknown }[] = [];
+  let ran = 0;
+  const registry = createRegistry({ defer: async (id, input) => { deferred.push({ id, input }); return { task: "t1" }; } });
+  registry.register([note({ definition: definition({ execution: "task" }), run: () => { ran++; return { id: "n1" }; } })]);
+  assert.equal((await refusal(registry.execute("notes.note.add", {}, person()))).code, "invalid_input");
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "x" }, person()), { task: "t1" });
+  assert.deepEqual([deferred, ran], [[{ id: "notes.note.add", input: { text: "x" } }], 0]);
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "x" }, { ...person(), taskId: "t1" }), { id: "n1" });
+  assert.equal(ran, 1);
+});

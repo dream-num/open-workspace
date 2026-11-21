@@ -1,4 +1,4 @@
-import { PLATFORM_API, type RunningModule, type ServerContext, type ServerModule, type Services, type Token } from "./module.ts";
+import { PLATFORM_API, type HostContext, type RunningModule, type ServerContext, type ServerModule, type Services, type Token } from "./module.ts";
 
 /*
  * Starting the modules: the checks before anything starts, the order, and closing (DI-02). The server entry
@@ -104,7 +104,8 @@ export async function startModules(modules: ServerModule[], bindings: Bindings, 
           provided.set(wanted.key, service);
         },
       };
-      const running = await module.start(context, services);
+      // Each module is handed a context of its own, whose guards refuse its routes where an organization turned it off.
+      const running = await module.start("of" in context ? (context as HostContext).of(id) : context, services);
       started.push({ module, running });
       const owed = provides.filter((entry) => !provided.has(entry.key));
       if (owed.length) throw new ModuleError(`${id} started without providing ${owed.map((entry) => `${entry.description} (${entry.key})`).join(", ")}`);

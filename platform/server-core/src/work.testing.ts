@@ -13,12 +13,13 @@ const record = (id: string, change: Partial<AuditRecord> = {}): AuditRecord => (
 export function auditContract(name: string, make: () => AuditRepository | Promise<AuditRepository>) {
   test(`${name}: audit records are kept as given and listed newest first by organization, with filters`, async () => {
     const store = await make();
-    await store.add(record("a1", { correlationId: "c1", taskId: "t1" }));
+    await store.add(record("a1", { correlationId: "c1", taskId: "t1", delegation: { client: "app-1", name: "Notes app", grant: "g-1" } }));
     await store.add(record("a2", { at: 200, outcome: "forbidden", actor: { id: "grace", name: "Grace", kind: "person" } }));
     await store.add(record("a3", { at: 300, capability: "drive.file.trash" }));
     await store.add(record("a4", { at: 400, workspace: "other" }));
     assert.deepEqual((await store.list({ workspace: "default", limit: 10 })).map((entry) => entry.id), ["a3", "a2", "a1"]);
-    assert.deepEqual((await store.list({ workspace: "default", limit: 10 }))[2], record("a1", { correlationId: "c1", taskId: "t1" }));
+    // The app a person acted through is kept with the record (AG-03).
+    assert.deepEqual((await store.list({ workspace: "default", limit: 10 }))[2], record("a1", { correlationId: "c1", taskId: "t1", delegation: { client: "app-1", name: "Notes app", grant: "g-1" } }));
     assert.deepEqual((await store.list({ workspace: "default", actor: "grace", limit: 10 })).map((entry) => entry.id), ["a2"]);
     assert.deepEqual((await store.list({ workspace: "default", outcome: "done", limit: 10 })).map((entry) => entry.id), ["a3", "a1"]);
     assert.deepEqual((await store.list({ workspace: "default", capability: "drive.file.trash", limit: 10 })).map((entry) => entry.id), ["a3"]);

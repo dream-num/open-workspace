@@ -1,3 +1,4 @@
+import type { Delegation } from "@open-workspace/core/api";
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import type { ErrorCode } from "@open-workspace/core/errors";
 import { token } from "./module.ts";
@@ -21,6 +22,8 @@ export interface AuditRecord {
   requestId: string;
   correlationId?: string;
   taskId?: string;
+  /** The app the call came through, when an app acted for the actor (AG-03). */
+  delegation?: Delegation;
 }
 
 export interface AuditFilter {

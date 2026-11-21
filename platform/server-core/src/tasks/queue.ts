@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
-import { token } from "../module.ts";
+import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
 
 /*
@@ -123,6 +123,11 @@ export interface TaskOptions {
    * suspended there). Default: the context the task was asked for in.
    */
   contextOf?(task: TaskRecord): Promise<ExecutionContext | undefined>;
+  /**
+   * The modules the organization turned off. A task of one, by its kind's first part, stops at its next attempt
+   * (EXT-11, AT-29).
+   */
+  modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
   now?(): number;
   /** How long a lease lasts; it is renewed at a third of that while the task runs. */
   leaseMs?: number;
@@ -192,7 +197,11 @@ export function createTasks(options: TaskOptions): Tasks {
       await repository.reschedule(task.id, owner, { state: "waiting", runAfter: now() + 60_000, waitingFor: "a worker that has the module that does it" });
       return;
     }
-    const context = await contextOf(task).catch(() => undefined);
+    const module = task.kind.split(".")[0];
+    if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module) } });
+    // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
+    const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
+    if (isWorkspaceError(context)) return end(task, "failed", { error: { code: context.code, message: context.message } });
     if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
 
     const controller = new AbortController();
@@ -311,7 +320,7 @@ export function createTasks(options: TaskOptions): Tasks {
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
         actor: context.actor, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
-        cancelRequested: false, createdAt: at,
+        cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
       };
       const task = await repository.atomically(async (store) => {
         const added = await store.add(record);

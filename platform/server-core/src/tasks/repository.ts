@@ -39,6 +39,8 @@ export interface TaskRecord {
   createdAt: number;
   startedAt?: number;
   endedAt?: number;
+  /** The grant of the app that asked for it for the actor: taken back, the task stops at its next attempt (AT-13). */
+  grantId?: string;
 }
 
 export interface TaskFilter {

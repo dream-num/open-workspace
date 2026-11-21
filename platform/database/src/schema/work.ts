@@ -1,3 +1,4 @@
+import type { Delegation } from "@open-workspace/core/api";
 import type { Actor } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
@@ -97,14 +98,14 @@ export interface TaskRow {
   id: string; workspace_id: string; kind: string; queue: string; priority: number; state: string; input: string; output: string | null; error: string | null;
   attempts: number; max_attempts: number; run_after: number; lease_until: number | null; lease_owner: string | null; idempotency_key: string | null;
   actor: string; scopes: string; request_id: string; correlation_id: string; waiting_for: string | null; cancel_requested: number | boolean;
-  created_at: number; started_at: number | null; ended_at: number | null;
+  created_at: number; started_at: number | null; ended_at: number | null; grant_id?: string | null;
 }
-export const taskColumns = "id, workspace_id, kind, queue, priority, state, input, output, error, attempts, max_attempts, run_after, lease_until, lease_owner, idempotency_key, actor, scopes, request_id, correlation_id, waiting_for, cancel_requested, created_at, started_at, ended_at";
+export const taskColumns = "id, workspace_id, kind, queue, priority, state, input, output, error, attempts, max_attempts, run_after, lease_until, lease_owner, idempotency_key, actor, scopes, request_id, correlation_id, waiting_for, cancel_requested, created_at, started_at, ended_at, grant_id";
 export const taskValues = (task: TaskRecord) => [
   task.id, task.workspace, task.kind, task.queue, task.priority === "interactive" ? 0 : 1, task.state, json(task.input) ?? "null", json(task.output), json(task.error),
   task.attempts, task.maxAttempts, task.runAfter, task.leaseUntil ?? null, task.leaseOwner ?? null, task.idempotencyKey ?? null,
   json(task.actor), json(task.scopes), task.requestId, task.correlationId, task.waitingFor ?? null, task.cancelRequested ? 1 : 0,
-  task.createdAt, task.startedAt ?? null, task.endedAt ?? null,
+  task.createdAt, task.startedAt ?? null, task.endedAt ?? null, task.grantId ?? null,
 ];
 export function taskRow(row: TaskRow): TaskRecord {
   const task: TaskRecord = {
@@ -116,6 +117,7 @@ export function taskRow(row: TaskRow): TaskRecord {
   const optional = {
     output: parsed(row.output), error: parsed<TaskRecord["error"]>(row.error), leaseUntil: present(row.lease_until), leaseOwner: present(row.lease_owner),
     idempotencyKey: present(row.idempotency_key), waitingFor: present(row.waiting_for), startedAt: present(row.started_at), endedAt: present(row.ended_at),
+    grantId: present(row.grant_id ?? null),
   };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) (task as unknown as Record<string, unknown>)[key] = value;
   return task;
@@ -125,14 +127,16 @@ export const envelopeOf = (row: { envelope: string }) => JSON.parse(row.envelope
 
 export interface AuditRow {
   id: string; workspace_id: string; at: number; actor: string; channel: string; capability: string; outcome: string; request_id: string;
-  correlation_id: string | null; task_id: string | null;
+  correlation_id: string | null; task_id: string | null; delegation?: string | null;
 }
+export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation";
 export const auditValues = (record: AuditRecord) => [record.id, record.workspace, record.at, record.actor.id, json(record.actor), record.channel, record.capability,
-  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null];
+  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation)];
 export const auditRow = (row: AuditRow): AuditRecord => ({
   id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
   capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,
   ...(row.correlation_id !== null ? { correlationId: row.correlation_id } : {}), ...(row.task_id !== null ? { taskId: row.task_id } : {}),
+  ...(row.delegation ? { delegation: JSON.parse(row.delegation) as Delegation } : {}),
 });
 
 export interface IdempotencyRow {

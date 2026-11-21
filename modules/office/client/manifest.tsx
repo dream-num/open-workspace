@@ -56,7 +56,7 @@ registerMessages("office", { "en-US": () => import("./messages"), "zh-CN": () =>
 export const office: AppManifest[] = officeKinds.map((id) => {
   const { name, ...kind } = products[id];
   return {
-    id, name, messages: "office", color: kind.color, icon: kind.icon, Page: FileAppHome,
+    id, name, messages: "office", service: "office", color: kind.color, icon: kind.icon, Page: FileAppHome,
     kinds: [{
       // The registry imports the SDK: it loads when a file opens, not with the manifest.
       ...kind, id, editor: async () => (await import("./registry")).load(id), Miniature: Thumbnail,

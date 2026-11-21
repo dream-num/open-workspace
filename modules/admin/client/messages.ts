@@ -1,6 +1,7 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
   "admin.audit.anyOutcome": "Any outcome",
+  "admin.audit.byApp": "{person} through {app}",
   "admin.audit.capability": "Action",
   "admin.audit.capabilityHint": "An action, such as drive.file.trash",
   "admin.audit.chain": "Part of {id}",
@@ -57,9 +58,14 @@ export default {
   "admin.outcome.unauthenticated": "Not signed in",
   "admin.outcome.unavailable": "Unavailable",
   "admin.outcome.unsupported": "Not supported",
-  "admin.overview.lead": "The services this server has, and whether they are on. A service that is off on this server is left out by its WORKSPACE_MODULES; one that is coming has its place and is not built yet.",
+  "admin.overview.essential": "Every other service stands on this one, so it stays on.",
+  "admin.overview.lead": "The services this server has, whether it runs them, and whether your organization's people have them. A service that is off on this server is left out by its WORKSPACE_MODULES; one that is coming has its place and is not built yet. Turning a service off for your organization refuses its calls and stops its tasks at their next step; what it already did stays done.",
+  "admin.overview.offForEveryone": "Off for everyone",
+  "admin.overview.onForEveryone": "On for everyone",
+  "admin.overview.organization": "For your organization",
   "admin.overview.service": "Service",
   "admin.overview.status": "Status",
+  "admin.overview.turn": "Turn {service} on or off for your organization",
   "admin.overview.version": "Version",
   "admin.pending": "Takes effect when the server restarts",
   "admin.planned.comesWith": "It comes with work package {package}.",

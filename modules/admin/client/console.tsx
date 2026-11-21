@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { routes } from "@open-workspace/core/api";
+import { sessionEnded } from "@open-workspace/client-core/account";
 import type { AdminPage, AdminSection } from "@open-workspace/client-core/admin";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -81,7 +82,7 @@ export function Planned({ entry }: { entry: Entry }) {
 }
 
 /** A module as the host's list of modules answers it. */
-interface Listed { id: string; version: string; state: "running" | "not_loaded" | "planned" }
+interface Listed { id: string; version: string; state: "running" | "not_loaded" | "planned"; on?: boolean; essential?: boolean }
 
 const serviceNames: Record<string, string> = {
   exchange: "Office import and export", covers: "File covers", files: "Drive", office: "Document tools", admin: "Admin console",
@@ -91,23 +92,41 @@ const serviceNames: Record<string, string> = {
 };
 const serviceName = (id: string) => translateText(`admin.service.${id}`, serviceNames[id] ?? id);
 
+const call = (address: string, input: object) => fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store" });
+
 /**
- * Apps › Overview: every service this server has and whether it is on, as Google's console lists its services with
- * their status. Turning one on or off for an organization comes with per-organization enablement (EXT-11).
+ * Apps › Overview: every service this server has, whether the server runs it, and whether the organization's people
+ * have it, as Google's console lists its services with their status. An administrator turns a service on or off for
+ * the organization here (EXT-11); the ones every other stands on stay on.
  */
 export function Overview() {
   const t = useT();
   const [modules, setModules] = useState<Listed[]>();
   const [failure, setFailure] = useState<string>();
-  useEffect(() => {
-    fetch(routes.capability("workspace.module.list"), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(t("admin.noServer"));
-        setModules(await response.json() as Listed[]);
-      })
-      .catch((error: unknown) => setFailure(errorText(error)));
+  const [busy, setBusy] = useState<string>();
+  const load = () => call(routes.capability("workspace.module.list"), {})
+    .then(async (response) => {
+      if (!response.ok) throw new Error(t("admin.noServer"));
+      setModules(await response.json() as Listed[]);
+    })
+    .catch((error: unknown) => setFailure(errorText(error)));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => void load(), []);
+  async function turn(module: Listed, on: boolean) {
+    setBusy(module.id);
+    setFailure(undefined);
+    try {
+      const response = await call(routes.capability("workspace.module.turn"), { module: module.id, on });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
+      // The launcher follows what the session says the organization has.
+      sessionEnded();
+      await load();
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(undefined);
+    }
+  }
   const order = { running: 0, not_loaded: 1, planned: 2 };
   return <>
     <h1>{entryName({ ...overview, messages: "admin" })}</h1>
@@ -115,12 +134,17 @@ export function Overview() {
     {failure && <p className="ad-message" role="alert">{failure}</p>}
     {!failure && !modules && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {modules && <table className="ad-table">
-      <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.version")}</th></tr></thead>
+      <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.organization")}</th><th>{t("admin.overview.version")}</th></tr></thead>
       <tbody>
         {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left.id).localeCompare(serviceName(right.id))).map((module) =>
           <tr key={module.id} className={module.state === "planned" ? "planned" : undefined}>
             <td>{serviceName(module.id)}</td>
             <td><span className={`ad-status ${module.state}`}>{t(`admin.status.${module.state}`)}</span></td>
+            <td>{module.state === "running" && <label className="ad-switch" title={module.essential ? t("admin.overview.essential") : undefined}>
+              <input type="checkbox" role="switch" aria-label={t("admin.overview.turn", { service: serviceName(module.id) })}
+                checked={module.on !== false} disabled={module.essential || busy !== undefined} onChange={(event) => void turn(module, event.target.checked)}/>
+              <span>{module.on === false ? t("admin.overview.offForEveryone") : t("admin.overview.onForEveryone")}</span>
+            </label>}</td>
             <td>{module.state === "planned" ? "" : module.version}</td>
           </tr>)}
       </tbody>

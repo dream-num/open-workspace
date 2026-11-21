@@ -10,7 +10,11 @@ import { finished, type TaskView } from "@open-workspace/core/task";
  * places the console kept for them (console.tsx) and call Admin's capabilities (modules/admin/server/work.ts).
  */
 
-interface AuditRecord { id: string; at: number; actor: { id: string; name: string; kind: string }; channel: string; capability: string; outcome: string; requestId: string; correlationId?: string; taskId?: string }
+interface AuditRecord {
+  id: string; at: number; actor: { id: string; name: string; kind: string }; channel: string; capability: string; outcome: string; requestId: string; correlationId?: string; taskId?: string;
+  /** The app the person acted through. */
+  delegation?: { client: string; name: string };
+}
 interface QueueStats { queue: { name: string; concurrency: number; maxWaiting: number; organizationShare: number }; counts: Record<string, number>; runningHere: number; restingUntil?: number }
 
 function useWhen() {
@@ -50,7 +54,7 @@ export function Audit() {
       <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th></tr></thead>
       <tbody>{records.map((record) => <tr key={record.id}>
         <td>{when(record.at)}</td>
-        <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.actor.name}</td>
+        <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name }) : record.actor.name}</td>
         <td><code className="ad-code" title={record.correlationId ? t("admin.audit.chain", { id: record.correlationId }) : undefined}>{record.capability}</code></td>
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>

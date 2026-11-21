@@ -16,10 +16,14 @@ FROM node:${NODE_VERSION}-bookworm-slim AS build
 WORKDIR /workspace
 # pnpm in the version package.json names.
 RUN corepack enable
+# The packages are fetched from the lockfile alone, so this layer is reused, and cached on CI, until the lockfile
+# changes; the source comes after it.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm fetch
 COPY . .
 # Every feature, or those --build-arg WORKSPACE_FEATURES=office,mail names besides the core (scripts/features.mjs).
 ARG WORKSPACE_FEATURES
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --prefer-offline
 # A deployment's own browser license, when it has one. It is the page's, which every browser receives anyway;
 # without it the page uses the development license that comes with the repository.
 ARG VITE_UNIVER_LICENSE

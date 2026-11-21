@@ -34,5 +34,5 @@ export function sqliteConfig(database: SqliteDatabase): ConfigRepository {
     history: (scope, scopeId, key) => (history.all(scope, scopeId, key) as SettingRow[]).map(setting),
     secret: (id) => { const row = secret.get(id) as { sealed: string; version: number } | undefined; return row && { sealed: row.sealed, version: row.version }; },
     putSecret: (id, sealed, version, now) => void putSecret.run(id, sealed, version, now),
-  });
+  }, { joins: true });
 }

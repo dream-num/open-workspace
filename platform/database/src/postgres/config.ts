@@ -38,5 +38,5 @@ export function postgresConfig(database: PostgresDatabase): ConfigRepository {
         ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed, version = excluded.version, changed_at = excluded.changed_at
       `, [id, sealed, version, now]);
     },
-  });
+  }, { joins: true });
 }

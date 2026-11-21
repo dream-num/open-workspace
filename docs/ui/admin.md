@@ -24,6 +24,14 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 | Reporting › Tasks | Not there: Google runs its own queues | The organization's tasks with their state, place in line, what they wait for, who asked, the attempts and the last error, with Cancel and Try again; for the deployment's administrators the queues with their limits and whether one rests. It reads again every five seconds |
 | Account › Organizations | Not there: a Google account is one organization | For the deployment's administrators only: every organization of the deployment, how many people each has, "Create organization" with an owner to invite, and a way to work in it |
 
+## Manage Team Drives (W15)
+
+The [Google Workspace administrator guide](https://knowledge.workspace.google.com/admin/drive/manage-shared-drives-as-an-admin) documents the path through Apps › Google Workspace › Drive and Docs › Manage shared drives. The list filters by name and can find Drives with no managers. Each Drive has a members view with role changes and removal, and a settings view with sharing restrictions and an option to lock them against Drive managers.
+
+Open Workspace's Apps › Drive page will use the Admin console's existing table and settings controls. The recovery scenario starts with the filter for Drives without managers, opens the members view, and appoints a manager without opening a file. The settings view covers the ceilings and locks listed in [Drive's design](../../modules/drive/DESIGN.md#team-drive-roles-w15).
+
+This records the flows from the public guide. Measurements of the signed-in console at 1440×900 and 390×844 are pending access to an administrator session.
+
 ## What differs
 
 - The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.

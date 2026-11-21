@@ -1,6 +1,7 @@
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { FilesAccess } from "./access.ts";
+import { putNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
@@ -32,11 +33,11 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     create: async (caller, file, content) => {
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       return repository.atomically(async (store) => {
-        const { workspace, user } = caller;
+        const { workspace } = caller;
         const now = Date.now();
         const made = planCreate(await store.catalog(workspace), file, now);
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
-        await store.put(workspace, user, entry);
+        await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;

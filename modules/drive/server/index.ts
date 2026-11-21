@@ -23,6 +23,7 @@ import type { FastifyRequest } from "fastify";
 import { accessCapabilities, fileRef, filesAccess, FILE } from "./access.ts";
 import { adminFileCapabilities } from "./admin.ts";
 import { documentsOf, type Announce } from "./documents.ts";
+import { putNewFile } from "./projects.ts";
 import { FILES_REPOSITORY, type OwnedFile } from "./repository.ts";
 
 /*
@@ -136,12 +137,27 @@ export const files: ServerModule = {
       await repository.atomically(async (store) => {
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
-        const entry = planUpdate(await store.catalog(workspace), id, fields, Date.now());
+        const catalog = await store.catalog(workspace);
+        const previous = catalog.find((file) => file.id === id);
+        if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
+          throw new CatalogError("A project cannot be converted to or from another kind.");
+        }
+        const entry = planUpdate(catalog, id, fields, Date.now());
         await store.put(workspace, user, entry);
         await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
       });
       return (await access.view(caller, id))!;
     }
+    async function create(caller: Caller, input: NewFile) {
+      if (input.parentId) await access.check(caller, input.parentId, "create_child");
+      return repository.atomically(async (store) => {
+        const entry = planCreate(await store.catalog(caller.workspace), input, Date.now());
+        await putNewFile(store, caller, entry);
+        await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
+        return entry;
+      });
+    }
+
     // What a program is told of an entry: what it needs to find it again, without the text of its first page.
     const described = ({ preview: _preview, ...entry }: WorkspaceFile) => entry;
     function named(value: unknown) {
@@ -165,6 +181,7 @@ export const files: ServerModule = {
       try {
         return await repository.atomically(async (store) => {
           const entry = { ...plan(await store.catalog(workspace), id), parentId };
+          if (entry.kind === "project") throw new CatalogError("A project cannot be copied or made by conversion.");
           await store.put(workspace, user, entry);
           if (stored) await store.putContent(workspace, id, stored);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
@@ -203,14 +220,7 @@ export const files: ServerModule = {
         },
       }, async (request, reply) => {
         const caller = me(request);
-        const { workspace, user } = caller;
-        if (request.body.parentId) await access.check(caller, request.body.parentId, "create_child");
-        const file = await repository.atomically(async (store) => {
-          const entry = planCreate(await store.catalog(workspace), { ...request.body, id: randomUUID() }, Date.now());
-          await store.put(workspace, user, entry);
-          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
-          return entry;
-        });
+        const file = await create(caller, { ...request.body, id: randomUUID() });
         return reply.code(201).send(await access.view(caller, file.id));
       });
 
@@ -357,7 +367,8 @@ export const files: ServerModule = {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
         schema: { summary: "Take over a browser's catalog", description: "Stores the entries as they are, dates included. An id another file already has is replaced, and the answer maps each such id to its new one. Only an empty catalog accepts them.", tags, body: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "object" } } } } },
       }, async (request, reply) => {
-        const { workspace, user } = me(request);
+        const caller = me(request);
+        const { workspace, user } = caller;
         if (request.body.files.some((file) => !new RegExp(ID).test(String(file.id)))) return reply.code(400).send({ message: "A file has an id that cannot be stored." });
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
@@ -367,7 +378,7 @@ export const files: ServerModule = {
           for (const id of await store.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
           for (const file of request.body.files) {
             const id = ids[file.id] ?? file.id;
-            await store.put(workspace, user, { ...file, id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+            await putNewFile(store, caller, { ...file, id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
             // The browser kept the stars and the openings with the files; here they are the person's marks.
             if (file.starred || file.openedAt) await store.putMark(workspace, user, id, { ...(file.starred ? { starred: true } : {}), ...(file.openedAt ? { openedAt: file.openedAt } : {}) });
           }
@@ -456,15 +467,7 @@ export const files: ServerModule = {
         output: fileEntrySchema,
       }, async ({ name, folder, project }, context) => {
         const caller = callerOf(context);
-        const { workspace, user } = caller;
-        if (folder && !project) await access.check(caller, folder, "create_child");
-        const made = await repository.atomically(async (store) => {
-          const entry = planCreate(await store.catalog(workspace),
-            { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null }, Date.now());
-          await store.put(workspace, user, entry);
-          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
-          return entry;
-        });
+        const made = await create(caller, { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null });
         return described((await access.view(caller, made.id))!);
       }),
       capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({

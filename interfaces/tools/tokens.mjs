@@ -5,6 +5,7 @@ const source = new URL("../google/tokens/", import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, source), "utf8"));
 const reference = /^\{([^{}]+)\}$/;
 const property = (name) => `--ow-${name.replaceAll(".", "-")}`;
+const migrated = ["platform/client-core/src/styles.css", "platform/client-core/src/home/home.css"];
 
 function collect(group, tokens, prefix = "", inheritedType) {
   const groupType = group.$type ?? inheritedType;
@@ -52,6 +53,12 @@ function cssValue({ type, value }, name) {
   }
   if (type === "dimension") return dimension(value);
   if (type === "fontFamily") return value.map((family) => family.includes(" ") ? JSON.stringify(family) : family).join(", ");
+  if (type === "shadow") {
+    return value.map(({ offsetX, offsetY, blur, spread, color }) =>
+      [offsetX, offsetY, blur, spread].map(dimension).concat(cssValue({ type: "color", value: color }, name)).join(" "),
+    ).join(", ");
+  }
+  if (name === "radius.circle") return `${value}%`;
   if (type === "fontWeight" || type === "number") return String(value);
   throw new Error(`Cannot write the ${type} token "${name}" to CSS.`);
 }
@@ -87,6 +94,15 @@ export function lowContrast(tokens) {
   });
 }
 
+export function styleProblems(css, tokens = readTokens()) {
+  const available = new Set([...tokens.keys()].map(property));
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const missing = [...new Set([...source.matchAll(/var\((--ow-[\w-]+)/g)].map(([, name]) => name))]
+    .filter((name) => !available.has(name)).map((name) => `unknown token ${name}`);
+  const literal = source.match(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(|\bborder-radius:\s*(?:0\s+)*\d+(?:px|rem|%)|\bfont-(?:family|weight):\s*(?!\s|var\(|inherit|normal)[^;]+|\bfont-size:\s*\d+(?:px|rem)/gi);
+  return [...missing, ...new Set(literal?.map((value) => `use a token for "${value}"`))];
+}
+
 export function stylesheet(light = readTokens("light"), dark = readTokens("dark")) {
   const blocks = [];
   for (const [theme, tokens] of [["light", light], ["dark", dark]]) {
@@ -117,6 +133,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error(`${theme}: ${foreground} on ${background} is ${ratio.toFixed(2)}:1, expected at least 4.5:1.`);
       process.exitCode = 1;
     }
+  }
+  for (const file of migrated) {
+    const problems = styleProblems(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"));
+    if (!problems.length) continue;
+    console.error(`${file}:\n  ${problems.join("\n  ")}`);
+    process.exitCode = 1;
   }
   if (!process.exitCode) console.log(`Design tokens: ${pairs.length} text contrasts pass in light and dark.`);
 }

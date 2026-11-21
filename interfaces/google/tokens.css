@@ -25,6 +25,10 @@
   --ow-palette-neutral-1000: #000000;
   --ow-palette-overlay-shadow: rgb(0 0 0 / 0.3);
   --ow-palette-overlay-shadow-soft: rgb(0 0 0 / 0.15);
+  --ow-palette-overlay-shadow-faint: rgb(0 0 0 / 0.2);
+  --ow-palette-overlay-shadow-deep: rgb(0 0 0 / 0.4);
+  --ow-palette-overlay-shadow-tinted: rgb(65 69 73 / 0.3);
+  --ow-palette-overlay-shadow-tinted-soft: rgb(65 69 73 / 0.15);
   --ow-font-family-display: "Google Sans Variable", "Roboto Variable", "DM Sans Variable", system-ui, sans-serif;
   --ow-font-family-body: "Roboto Variable", "DM Sans Variable", system-ui, sans-serif;
   --ow-font-family-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -73,7 +77,8 @@
   --ow-radius-24: 24px;
   --ow-radius-28: 28px;
   --ow-radius-pill: 9999px;
-  --ow-radius-circle: 50;
+  --ow-radius-circle: 50%;
+  --ow-control-height-14: 14px;
   --ow-control-height-18: 18px;
   --ow-control-height-20: 20px;
   --ow-control-height-24: 24px;
@@ -91,6 +96,23 @@
   --ow-control-height-56: 56px;
   --ow-control-height-60: 60px;
   --ow-control-height-64: 64px;
+  --ow-control-height-96: 96px;
+  --ow-color-paper: var(--ow-palette-neutral-0);
+  --ow-color-on-paper: var(--ow-palette-neutral-1000);
+  --ow-color-on-paper-variant: #444444;
+  --ow-color-paper-grid: #e1e3e1;
+  --ow-color-paper-tab: var(--ow-palette-neutral-50);
+  --ow-color-primary-shade: var(--ow-palette-neutral-1000);
+  --ow-color-on-avatar: var(--ow-palette-neutral-0);
+  --ow-color-scrim: rgb(0 0 0 / 0.32);
+  --ow-elevation-control: 0px 1px 2px 0px var(--ow-palette-overlay-shadow), 0px 1px 3px 1px var(--ow-palette-overlay-shadow-soft);
+  --ow-elevation-menu: 0px 1px 2px 0px var(--ow-palette-overlay-shadow), 0px 2px 6px 2px var(--ow-palette-overlay-shadow-soft);
+  --ow-elevation-popup: 0px 1px 3px 0px var(--ow-palette-overlay-shadow), 0px 4px 8px 3px var(--ow-palette-overlay-shadow-soft);
+  --ow-elevation-dialog: 0px 4px 8px 3px var(--ow-palette-overlay-shadow-soft), 0px 1px 3px 0px var(--ow-palette-overlay-shadow);
+  --ow-elevation-search: 0px 1px 1px 0px var(--ow-palette-overlay-shadow-tinted), 0px 1px 3px 1px var(--ow-palette-overlay-shadow-tinted-soft);
+  --ow-elevation-drawer: 0px 0px 16px 0px var(--ow-palette-overlay-shadow);
+  --ow-elevation-compact-menu: 0px 2px 4px 0px var(--ow-palette-overlay-shadow-faint), 0px 0px 1px 0px var(--ow-palette-overlay-shadow-faint);
+  --ow-elevation-switch-thumb: 0px 1px 3px 0px var(--ow-palette-overlay-shadow-deep);
   --ow-color-page: var(--ow-palette-neutral-50);
   --ow-color-surface: var(--ow-palette-neutral-0);
   --ow-color-on-surface: var(--ow-palette-neutral-800);
@@ -116,6 +138,14 @@
   --ow-color-inverse-surface: var(--ow-palette-neutral-700);
   --ow-color-on-inverse-surface: #f2f2f2;
   --ow-color-surface-tonal: var(--ow-palette-neutral-100);
+  --ow-color-state-hover-variant: rgb(68 71 70 / 0.08);
+  --ow-color-state-active: rgb(68 71 70 / 0.12);
+  --ow-color-on-surface-menu-disabled: rgb(31 31 31 / 0.55);
+  --ow-color-surface-hover: #f6f9fe;
+  --ow-color-divider-subtle: #ebebeb;
+  --ow-color-switch-track: rgb(11 87 208 / 0.45);
+  --ow-color-thumbnail-hover: var(--ow-palette-primary-400);
+  --ow-color-icon-shade: var(--ow-palette-neutral-1000);
 }
 
 :root[data-theme="dark"] {
@@ -145,4 +175,12 @@
   --ow-color-inverse-surface: var(--ow-palette-neutral-200);
   --ow-color-on-inverse-surface: var(--ow-palette-neutral-800);
   --ow-color-surface-tonal: #292a2d;
+  --ow-color-state-hover-variant: rgb(196 199 197 / 0.08);
+  --ow-color-state-active: rgb(196 199 197 / 0.12);
+  --ow-color-on-surface-menu-disabled: rgb(232 234 237 / 0.55);
+  --ow-color-surface-hover: #282a2e;
+  --ow-color-divider-subtle: #444746;
+  --ow-color-switch-track: rgb(168 199 250 / 0.45);
+  --ow-color-thumbnail-hover: var(--ow-palette-primary-200);
+  --ow-color-icon-shade: var(--ow-palette-neutral-0);
 }

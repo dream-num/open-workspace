@@ -26,6 +26,14 @@
     "on-error-container": {"$value": {"colorSpace": "srgb", "components": [0.5490196, 0.1137255, 0.0941176], "hex": "#8c1d18"}},
     "inverse-surface": {"$value": "{palette.neutral.700}"},
     "on-inverse-surface": {"$value": {"colorSpace": "srgb", "components": [0.9490196, 0.9490196, 0.9490196], "hex": "#f2f2f2"}},
-    "surface-tonal": {"$value": "{palette.neutral.100}"}
+    "surface-tonal": {"$value": "{palette.neutral.100}"},
+    "state-hover-variant": {"$value": {"colorSpace": "srgb", "components": [0.2666667, 0.2784314, 0.2745098], "hex": "#444746", "alpha": 0.08}},
+    "state-active": {"$value": {"colorSpace": "srgb", "components": [0.2666667, 0.2784314, 0.2745098], "hex": "#444746", "alpha": 0.12}},
+    "on-surface-menu-disabled": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f", "alpha": 0.55}},
+    "surface-hover": {"$value": {"colorSpace": "srgb", "components": [0.9647059, 0.9764706, 0.9960784], "hex": "#f6f9fe"}},
+    "divider-subtle": {"$value": {"colorSpace": "srgb", "components": [0.9215686, 0.9215686, 0.9215686], "hex": "#ebebeb"}},
+    "switch-track": {"$value": {"colorSpace": "srgb", "components": [0.0431373, 0.3411765, 0.8156863], "hex": "#0b57d0", "alpha": 0.45}},
+    "thumbnail-hover": {"$value": "{palette.primary.400}"},
+    "icon-shade": {"$value": "{palette.neutral.1000}"}
   }
 }

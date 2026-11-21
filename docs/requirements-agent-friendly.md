@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: every app for people, programs and agents
 
-Version: 1.2
+Version: 1.3
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: every module, the platform, the protocols, the command line, automation, testing
 
-Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md). Version 1.2 adds to-dos to the table of section 3, from [the calendar's requirements](requirements-calendar-todos.md).
+Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md). Version 1.2 adds to-dos to the table of section 3, from [the calendar's requirements](requirements-calendar-todos.md); version 1.3 adds people, knowledge and the Workspace Agent, from [requirements-people-and-mentions.md](requirements-people-and-mentions.md), [requirements-knowledge.md](requirements-knowledge.md) and [requirements-workspace-agent.md](requirements-workspace-agent.md).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -84,7 +84,9 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | Contacts | `contacts.contact.search`, `create` | `contacts.contact.changed` | COM-06 |
 | Meet and calls | `meet.meeting.create`, `join`, `chat.call.start`, recordings, transcripts | `meet.meeting.started`, `ended`, `rtc.recording.ready`, `transcription.ready` | RTC |
 | Sites | `sites.project.updateFiles`, `sites.release.publish`, `sites.binding.query`, `mutate` | `sites.release.published`, `sites.binding.changed` | SITE-13 |
-| Copilot | `copilot.context.resolve`, `copilot.task.start` | `copilot.task.completed` | COP |
+| Copilot and the Workspace Agent | `copilot.context.resolve`, `copilot.task.start`, `copilot.agent.get`, `update`, `stop`, `copilot.proposal.list`, `accept`, `decline`, `copilot.activity.list`, `undo` | `copilot.task.completed`, `copilot.agent.acted`, `copilot.proposal.created` | COP, WSA-040 |
+| Knowledge | `knowledge.search`, `knowledge.passage.get`, `knowledge.entity.get`, `related`, `knowledge.ontology.describe` (all read only) | `knowledge.source.indexed` | KNO-030 |
+| People | `organization.people.search`, `get`; each module's mention in its own content | `<module>.mention.created` | PEO-006, PEO-008 |
 | Models | `models.usage.list` (administrative) | `models.budget.reached` | [design/models.md](design/models.md) |
 | Admin and organizations | Members, groups, settings, services (administrative) | `organization.member.added`, `removed`, `workspace.setting.changed` | ADM, ID |
 | Automation | `automation.flow.create`, `run` | `automation.run.failed` | AG-06 |

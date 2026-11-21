@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: every app for people, programs and agents
 
-Version: 1.3
+Version: 1.4
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: every module, the platform, the protocols, the command line, automation, testing
 
-Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md). Version 1.2 adds to-dos to the table of section 3, from [the calendar's requirements](requirements-calendar-todos.md); version 1.3 adds people, knowledge and the Workspace Agent, from [requirements-people-and-mentions.md](requirements-people-and-mentions.md), [requirements-knowledge.md](requirements-knowledge.md) and [requirements-workspace-agent.md](requirements-workspace-agent.md).
+Written in English from the owner's statement of 2026-11-21, and completed with the owner's answers of the same day (section 6): every app supports MCP and the command line, can be programmed through the API, and works with events and callbacks in the workspace's automation; that is what an agent-friendly design is. The main document already asks for one catalog of capabilities (CAP), one MCP entry (MCP), delegation (AG) and events (EVT). This supplement makes them hold for **every app**, adds what outside programs need to follow events and long work, and makes a feature that skips them unfinished. The choices are in [decision 0028](decisions/0028-every-app-for-programs-and-agents.md). Version 1.2 adds to-dos to the table of section 3, from [the calendar's requirements](requirements-calendar-todos.md); version 1.3 adds people, knowledge and the Workspace Agent, from [requirements-people-and-mentions.md](requirements-people-and-mentions.md), [requirements-knowledge.md](requirements-knowledge.md) and [requirements-workspace-agent.md](requirements-workspace-agent.md); version 1.4 adds section 2.1, how agents come in and what they do with an error, from the owner's question of the same day on MCP or the command line and on errors, answered after Univer Workspace's own MCP server and `uvw` command line ([decision 0035](decisions/0035-ways-in-for-agents.md)).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -69,6 +69,23 @@ The organization's policy can require an administrator's approval of a flow befo
 **AGF-012 P1 Context for agents**
 Modules may offer MCP resources and prompts (MCP-07): a document's content, a conversation's recent messages, a mailbox's thread, each read under the caller's access.
 
+### 2.1 Ways in for agents, and errors they can act on
+
+**AGF-016 P0 Two ways in, one catalog**
+Agents reach the workspace by MCP or by the command line, both made from the one catalog and answering the same. MCP is the way for every agent: the endpoint is part of the server, so an agent without a shell (in a chat app, on a phone) connects with an address and one sign-in in the browser. The command line is the way for agents that run commands (coding agents, scripts, CI): it costs no tool list in their context, shows `--help` only when asked, pipes into other commands, and works where MCP is not set up. A person's settings have a page "Connect an AI assistant" that gives the address, the scopes to ask for, the command to install the command line, and the tokens they have given.
+
+**AGF-017 P0 Toolsets**
+The MCP endpoint offers tools by toolset: `core` by default (finding, reading and writing what people work on), and others by module or purpose (`files`, `mail`, `calendar`, `flows`, `knowledge`, `admin` where allowed), chosen in the address (`/mcp?toolsets=core,mail`, or `all`). A toolset chooses what is listed, never what is allowed: scopes and access decide that. The list is in a fixed order, descriptions say the key point first, and every tool carries its read-only, destructive and open-world annotations.
+
+**AGF-018 P0 Instructions and skills travel with the server**
+The way to work with the workspace (find before writing, read back what was written, keep drafts unless the person says done, never merge or send what the person did not ask for) is given to agents by the server itself: MCP's server instructions, MCP skills where the client reads them with a tool that reads the same bytes where it does not, and `open-workspace skills get <name>` on the command line. Skills are versioned with the server, so an agent never follows guidance for another version.
+
+**AGF-019 P0 Errors an agent can act on**
+Every refusal, on every way in, is the standard error (CAP-06) with: `code`; `message`, one sentence that says what is wrong; `detail`, the fields at fault and the values allowed, the scope missing, the resource and its state; `hint`, what to do next in the terms of the same channel (the tool or command to call first, the flag to add, the person to ask); `retryable`, and `retryAfter` where known. Over MCP a refusal is a tool result with `isError` and the error as its structured content, except a missing or expired sign-in, which is HTTP 401 with `WWW-Authenticate` so the client signs in again. On the command line it is `code: message` and the hint on standard error, the error as JSON with `--json`, and the exit code of its kind (X2). A write whose result is unknown says so and asks to retry with the same idempotency key, or to read back first where there is none. A task that fails carries the same error.
+
+**AGF-020 P0 Results that fit**
+A result over 100,000 characters is cut with `truncated: true` and a cursor that continues it; binary content is a download address, except small images an agent asked to see. A list answers a page and the cursor of the next.
+
 ## 3. Every app
 
 The capabilities and events each app offers, by the requirements above. Names are examples; each module's design settles its list.
@@ -107,6 +124,11 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | AGT-09 | The generated TypeScript client sends the same command twice with one idempotency key | One effect, the same answer twice |
 | AGT-10 | A flow calls an outside service through a connection an administrator authorized, and waits for its callback | The call carries the connection's proof; the callback resumes the flow once; a second, late or malformed callback is refused; without the connection, or with it turned off, the step stops with the reason |
 | AGT-11 | The policy requires approval before a flow first uses a connection | The flow waits for approval and says so; once approved it runs; the approval is audited |
+| AGT-12 | Ada copies the address from "Connect an AI assistant" into a chat app without a shell and signs in once | The chat app lists the `core` tools and creates a document; nothing is installed |
+| AGT-13 | A coding agent installs the command line, reads `open-workspace skills get core`, and edits a sheet | It works without loading a tool list; the skill matches the server's version |
+| AGT-14 | An agent writes to a range with a sheet name that does not exist | The error names the field, lists the sheets there are, and hints to call the lookup first; the agent's next call succeeds |
+| AGT-15 | Over MCP a token expires mid-session; on the command line the same | MCP answers 401 and the client signs in again; the command line exits with code 3 and says to log in |
+| AGT-16 | A create call times out and the agent retries with the same idempotency key | One document exists; the second answer is the first's |
 
 ## 5. Relation to the main requirements
 
@@ -120,6 +142,7 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | AGF-008, AGF-013 to AGF-015 | AG-06 to AG-08, EVT-04; [design/automation.md](design/automation.md); the models' policy on where data may go |
 | AGF-009 | AG-02, AG-03, MCP-02 to MCP-04, EXT-11 |
 | AGF-012 | MCP-07 |
+| AGF-016 to AGF-020 | MCP-01 to MCP-07, CAP-06; the command line of X2; [decision 0035](decisions/0035-ways-in-for-agents.md) |
 
 ## 6. Settled
 

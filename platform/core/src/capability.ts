@@ -38,6 +38,8 @@ export interface CapabilityDefinition {
   execution: "inline" | "task";
   /** Whether running it twice with the same input does what running it once does. */
   idempotent: boolean;
+  /** The capability supports a preview that shows what it would do without applying its effects. */
+  preview?: true;
   /**
    * Why it is not served on each channel it leaves out, written for a person reading the catalog and for a model that
    * looks for another way: administration that reaches MCP only where an organization opens it, a change kept from

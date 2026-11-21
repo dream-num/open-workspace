@@ -1,182 +1,598 @@
-# Open Workspace 产品需求与技术方案
+# Open Workspace architecture
 
-Open Workspace 为个人和团队试用者提供一个统一的文件入口，可以整理文件，并用 Univer 打开和编辑文档、表格与演示文稿。文件首页参考 Drive 的管理流程。Docs、Sheets、Slides 各有单品首页和编辑器，使用 Open Workspace 的视觉设计。
+Status: accepted as the target, 2026-11-20. The code does not match all of it yet; every section says where the code stands today, and [section 20](#20-migration) gives the order in which it gets there.
 
-**当前版本**是浏览器本地单用户版，已能完成「创建或上传 → 整理 → 编辑 → 保存 → 再次打开」。**下一阶段**重点统一三款编辑器的 React + Tailwind 界面，补齐常用工具及状态反馈。账号、跨设备文件、团队协作与 Office 格式转换属于服务端扩展。
+Open Workspace is a workspace platform that modules plug into. The first set of modules is a file manager (Drive), the Office editors built on Univer, and access for AI agents. Mail, chat, contacts, calendar and meetings are modules of the same kind and are not needed for the first set to work. So are the workspace's own Copilot and Sites.
 
-## 1. 产品需求
+**What this document is.** [requirements.md](requirements.md) says what the system must do. Each requirement there has an id, such as `ARC-01`, a priority (P0, P1, P2) and acceptance scenarios (`AT-01` to `AT-50`). A supplement, [requirements-copilot-sites.md](requirements-copilot-sites.md), adds two modules with the ids `SUP`, `COP` and `SITE` and the scenarios `SAT-01` to `SAT-18`. A second, [requirements-globalization.md](requirements-globalization.md), covers languages, formats, time zones and regions with the ids `GLB-001` to `GLB-060` and the scenarios `GAT-01` to `GAT-32`, adjusted by [decision 0009](decisions/0009-globalization-baseline.md). A third, [requirements-rtc-meet.md](requirements-rtc-meet.md), covers calls in Chat, Meet, recording, transcription and minutes with the ids `RTC-001` to `RTC-060` and the scenarios `RAT-01` to `RAT-36`. A fourth, [requirements-voice-input.md](requirements-voice-input.md), covers voice input in Copilot and Chat with the ids `VOI-001` to `VOI-054` and the scenarios `VAT-01` to `VAT-18`. A fifth, [requirements-chat.md](requirements-chat.md), covers Chat: threads, unread, files, guests, apps and agent tasks from a thread, with the ids `CHAT-001` to `CHAT-128` and the scenarios `CAT-01` to `CAT-66`. A sixth, [requirements-mail.md](requirements-mail.md), covers Mail with the ids `MAIL-001` to `MAIL-094` and the scenarios `MAT-01` to `MAT-22`. A seventh, [requirements-agent-friendly.md](requirements-agent-friendly.md), makes every app usable by programs and agents, with the ids `AGF-001` to `AGF-015` and the scenarios `AGT-01` to `AGT-11`. An eighth, [requirements-calendar-todos.md](requirements-calendar-todos.md), adds to-dos beside the calendar, from people, agents and meeting minutes, with the ids `CAL-001` to `CAL-053` and the scenarios `LAT-01` to `LAT-22`. A ninth, [requirements-people-and-mentions.md](requirements-people-and-mentions.md), makes finding, showing and mentioning people a capability every app shares, with the ids `PEO-001` to `PEO-052` and the scenarios `PAT-01` to `PAT-09`. A tenth, [requirements-knowledge.md](requirements-knowledge.md), turns the workspace's content into the organization's knowledge for people and agents, with the ids `KNO-001` to `KNO-053` and the scenarios `KAT-01` to `KAT-10`. An eleventh, [requirements-workspace-agent.md](requirements-workspace-agent.md), gives each person an agent of their own that also works without being asked, with the ids `WSA-001` to `WSA-057` and the scenarios `WAT-01` to `WAT-21`. A twelfth, [requirements-flows.md](requirements-flows.md), gives automation its app, after Google Workspace Studio, with the ids `FLW-001` to `FLW-053` and the scenarios `FAT-01` to `FAT-12`. All thirteen are in English ([decision 0014](decisions/0014-requirements-in-english.md)). This document says how the system is built to meet them: its parts, their contracts, where data lives, and which choices were made. Section headings name the requirements they answer. Where the two documents disagree, the requirements win and this document is wrong. The choices that had alternatives are recorded in [decisions/](decisions/).
 
-### 1.1 核心用户场景
+## 1. Scope and product modes
 
-| 场景 | 用户操作 | 完成条件 |
+*Answers MOD-01 to MOD-06.*
+
+The platform has three ways of being used, and they share one backend:
+
+| Mode | What the customer gets | State today |
 | --- | --- | --- |
-| 从统一入口管理工作资料 | 在首页查看跨类型文件，搜索或进入文件夹，也可切换到列表视图 | 能找到目标文件，看到类型和活动时间，并用对应编辑器或预览打开 |
-| 从单品首页开始工作 | 进入 Docs、Sheets 或 Slides，选择空白文件或模板 | 创建同类型的新文件，立即打开编辑器，原模板还能再次使用 |
-| 继续上次工作 | 从「最近打开」、星标、文件夹或单品首页进入原文件 | 各入口指向同一个文件 ID，名称、位置和内容来自同一份数据 |
-| 清理和恢复文件 | 移入回收站、恢复或确认永久删除 | 常规视图与回收站状态一致。恢复后可继续编辑或下载原内容 |
-| 交付本地文件 | 下载上传的原文件，或导出 Univer 编辑器快照 | 下载内容可以在对应工具中使用，界面明确显示实际导出的格式 |
+| Standalone workspace | The default client: accounts, Drive, the editors, sharing, agent access | Drive and seven editors work for one person per account, in organizations people join and switch between. No sharing |
+| Embedded | A file picker and an editor inside the customer's own portal, without the workspace's home page | Not built |
+| Extended | The default client with a company's own navigation entries, file actions and rules | Extension is at build time only: an app manifest in the page, a module in the server |
 
-### 1.2 页面与入口
+Five things are configured independently of each other (MOD-04): where identities come from, where members come from, where files come from, which interface people use, and which business extensions are installed. A link between a business object and a file is a reference and grants nothing (MOD-05).
 
-| 路由 | 页面 | 主要内容 |
-| --- | --- | --- |
-| `#/` | 工作区首页 | 全局文件搜索、新建与上传、三种空白文件快捷入口、跨类型文件卡片 |
-| `#/files`、`#/folder/:id` | 我的文件、文件夹 | 当前层级文件和子目录、父目录面包屑、文件操作与视图切换 |
-| `#/recent`、`#/starred`、`#/trash` | 最近打开、星标、回收站 | 访问记录、星标集合，以及回收站的恢复和永久删除操作 |
-| `#/doc`、`#/sheet`、`#/slide` | 三个单品首页 | 当前类型的空白入口、模板、文件列表、排序和搜索 |
-| `#/file/:id` | 编辑器或上传文件预览 | 根据文件类型加载 Univer 编辑器或文件预览。无效链接显示提示和返回入口 |
+The smallest host starts without Office and without Drive (MOD-06). It has module management, execution identity, the authorization entry, the capability registry and audit. Everything else is a module that declares what it depends on.
 
-桌面优先展示侧栏与完整工具栏，`Cmd/Ctrl+K` 聚焦工作区搜索。窄屏收起工作区侧栏，保留搜索、新建和类型导航，编辑器工具栏可横向浏览。当前验证以 Chrome 桌面编辑和移动端导航为基线。
+**The default client follows Google Workspace's layout.** Its menus, toolbars and measures are taken from the corresponding Google product, and what the SDK cannot do is shown disabled with the reason. This is a rule of the default client, kept in [ui/](ui/). It is not a rule of the platform: the interface is replaceable, and the backend never assumes it.
 
-### 1.3 文件管理行为
+**Direction for the modules beyond the first set** ([decision 0003](decisions/0003-requirements-baseline.md), [decision 0006](decisions/0006-chat-and-meet-built-here.md), [decision 0027](decisions/0027-mail-providers-and-stalwart.md), [decision 0029](decisions/0029-calendar-and-todos.md)): Chat and Meet are built by this project, with what is heavy in them as Rust engines. Mail has one contract with four providers from its first phase: a self-hosted Stalwart instance for each organization, reached over JMAP and run apart as a named exception to the license rule, and the mailboxes a company already has at Gmail, Microsoft 365 or any IMAP and SMTP server. The calendar keeps calendars, events and to-dos in the workspace's own database first, with to-dos as a module of their own (`todos`) that Meet's minutes, Chat, Copilot and flows fill too; CalDAV and the calendars of Google and Microsoft follow as providers. Contacts get their contract first and connect to services a customer already has. An image editor and a video editor are ordinary modules that register resource types and openers.
 
-- **创建与上传。** 文件夹内创建的文件落在当前目录，工作区和单品首页创建的文件落在根目录。原始上传件按 Blob 保存，名称、类型和大小可查。普通图片支持预览，其他上传件可下载。上传的 `.xlsx`、`.docx` 和 `.pptx` 在本地版作为原始文件管理。
-- **查找与展示。** 搜索按文件名匹配。工作区可以跨类型查找，单品首页限制在对应类型。提供类型筛选、按名称或活动时间排序、列表和网格切换。视图偏好保存在浏览器中。
-- **整理。** 重命名、移入文件夹、加星和取消星标从文件操作菜单进入。名称和位置变化保留原文件 ID。移动时校验目标目录可用，并阻止把文件夹移入自身或后代。
-- **最近打开。** 成功加载编辑器或上传文件预览后记录打开时间。「最近打开」按打开时间排序，文件内容的修改时间独立记录。
-- **回收站。** 文件夹进回收站时，其子项随之从常规视图隐藏。恢复后可重新访问该目录及其可用子项。永久删除前显示确认，成功后同时删除对应目录记录和内容。
-- **反馈。** 空目录、零搜索结果、文件不可用、存储失败分别给出明确提示。成功反馈在存储提交后显示。永久删除使用明确的危险动作文案。
+## 2. Principles
 
-### 1.4 编辑器功能
+1. **One contract layer.** What two parts say to each other is a published, versioned, serializable contract with a runtime schema. Nobody imports another part's internals.
+2. **A module owns its data.** Its tables, its migrations, its repository. Other modules reach it through its public service interface.
+3. **One way in for every caller.** The web client, the HTTP API, the CLI, MCP clients and background jobs run the same business implementation through the same validation, authorization and audit.
+4. **Seeing is not being allowed.** Which capabilities a caller can discover and which resources a call may touch are decided separately, and the second is decided at the time of the call.
+5. **One authority per fact.** For each resource it is stated who is the authority for its identity, its content version and its permissions. Caches and copies never override the authority's refusal.
+6. **States are explainable.** Missing, unsupported, not enabled, not configured, not authorized and temporarily unavailable are different answers. Saved, written back and applied are different states. Nothing reports a vague success.
+7. **Code is trusted or it is outside.** Code in the server process is installed by whoever runs the deployment. Anything a tenant brings runs somewhere else and uses the public API.
+8. **Heavy work is optional, outside first, and queued.** A model, a media engine, a recorder or a headless browser is a service reached by URL: an outside one by default, or an optional service of this project that the main install never carries. Heavy work runs as tasks in queues that a person can watch wait ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)).
+9. **Every app is for people, programs and agents alike.** What a person can do in an app is a capability served over HTTP, MCP, the command line and flows; whatever changes is an event that flows and outside programs can follow, by signed webhooks; long work answers with a task that can be awaited or called back. A feature without them is not finished ([decision 0028](decisions/0028-every-app-for-programs-and-agents.md)).
 
-三个编辑器共用文件标题、返回、星标、保存状态、撤销重做、缩放和下载快照。格式命令作用于当前选区。格式选择器与工具按钮应能反映当前内容状态，并在动作不可用时说明原因。
+## 3. System overview
 
-| 产品 | 当前已实现 | 下一阶段交付目标 |
-| --- | --- | --- |
-| **Sheets** | 单元格编辑和公式计算、公式栏、工作表标签。自定义工具栏提供字体、字号、粗体、斜体、下划线、文字颜色、对齐和数字格式 | 补齐选区格式反馈、填充色、边框和换行入口。保留公式栏与工作表标签的输入、切换和快捷键体验 |
-| **Docs** | 文档输入与模板、段落样式、字体、字号、粗体、斜体、下划线和文字颜色 | 补齐常用段落对齐、列表和链接入口。验证光标、跨段选区、中文输入法和格式选择器之间的焦点行为 |
-| **Slides** | 模板、缩略图、新增幻灯片、文本框、形状和放映 | 补齐常用页面布局和插入入口。让放映、页面和对象三个上下文各自显示合适的操作状态 |
-
-下一阶段以便捷、可验证的常用操作为主。每个新增按钮在纳入工具栏前，需确认 **1.5.2** 的公开操作、所需插件、可用条件和保存路径。
-
-### 1.5 数据范围
-
-本地版的数据归浏览器配置和站点来源所有。刷新和重新打开同一来源可以恢复已保存内容。换设备、换浏览器配置或清除站点数据后，需要另外保留导出的文件。
-
-当前有原始上传件下载和 `.univer.json` 快照导出。项目内通过 IndexedDB 恢复编辑内容。在线共享、组织权限、Office 格式转换和跨设备同步等场景由服务端阶段交付。
-
-## 2. 技术架构
-
-### 2.1 应用结构
+*Answers ARC-01, ARC-04, ARC-05.*
 
 ```mermaid
-flowchart LR
-    Routes["工作区与单品首页"] --> Catalog["文件目录与预览"]
-    Routes --> Shell["React 编辑器外壳"]
-    Shell --> Toolbar["应用工具栏与菜单"]
-    Toolbar --> Adapters["按产品加载的 SDK 适配"]
-    Adapters --> Univer["Univer 1.5.2 画布与编辑模型"]
-    Univer --> Saving["变更监听与快照保存"]
-    Saving --> DB["IndexedDB"]
-    Catalog --> DB
+flowchart TB
+    subgraph Callers
+        Web["Default web client"]
+        Host["Customer portal (embedded)"]
+        CLI["CLI"]
+        Agent["MCP clients, agents"]
+        Jobs["Automations, scheduled jobs"]
+    end
+    subgraph Adapters["Protocol adapters"]
+        HTTP["HTTP API (OpenAPI)"]
+        MCP["MCP endpoint"]
+        Collab["Collaboration protocol"]
+    end
+    Pipeline["Execution pipeline: context, availability, input, target resources, authorization, idempotency, handler, audit, events"]
+    subgraph Modules
+        Platform["Identity · Organization · Authorization · Admin and configuration · Automation · Audit"]
+        Suite["Drive · Office"]
+        Others["Copilot and the Workspace Agent · Knowledge · Sites · Mail · Chat · Contacts · Calendar and to-dos · Meet · Media editors"]
+    end
+    Providers["Providers: identity, blob storage, external drives, models, workflow backend"]
+    Stores["Database · blob store · secret store"]
+    Web --> HTTP
+    Web --> Collab
+    Host --> HTTP
+    Host --> Collab
+    CLI --> HTTP
+    Agent --> MCP
+    Jobs --> Pipeline
+    HTTP --> Pipeline
+    MCP --> Pipeline
+    Collab --> Suite
+    Pipeline --> Modules
+    Modules --> Providers
+    Modules --> Stores
 ```
 
-Vite 负责开发和静态构建，React 负责路由外壳与应用界面。首页与单品首页只读目录元数据和轻量预览。打开文件才加载对应编辑器 SDK 与样式。一个打开的文件拥有一个 Univer 实例，切换文件时释放订阅、定时器、SDK 实例和挂载节点。
+The server is a modular monolith. Module boundaries and process boundaries are separate questions: one codebase runs as three kinds of process, and a small deployment runs them as one. On several machines each runs the roles it was given, behind a load balancer, sharing PostgreSQL, an object store and a bus of the Redis protocol, Valkey by default ([section 26](#26-several-machines)).
 
-| 现有模块 | 职责 |
+| Process | Does | Scales by |
+| --- | --- | --- |
+| API | HTTP API, MCP endpoint, the execution pipeline | Stateless instances |
+| Collaboration | Document sessions, operation order, persistence of operations | Routing by document (DOC-06, P1) |
+| Worker | The queues: import and export, covers, calls to speech and model services, event delivery, long tasks | Queue consumers |
+| Media, optional | The media of calls: mediasoup workers, Routers, transports, behind an internal RPC; a service of its own under `services/media` ([section 25](#25-calls-meetings-and-their-records)) | Rooms placed on nodes and workers |
+| Recorder, optional | Recording tracks of calls through a controlled RTP exit, with FFmpeg; `services/recorder` | Recording tasks |
+| Speech and models, optional | Speech recognition on sherpa-onnx (`services/speech`) and language models on node-llama-cpp (`services/llm`), each behind an OpenAI-compatible API, private connections of the models module ([section 27](#27-models)) | Requests from the connection's queue |
+
+High-frequency editing operations travel over the collaboration protocol and are not turned into HTTP requests. They obey the same content rules and the same authorization (ARC-04).
+
+One business operation can be followed through its request, resource, task, application and audit record by shared ids (ARC-05).
+
+**Today.** One Node process serves everything: Fastify for HTTP, the MCP endpoint, the Univer Server SDK's endpoints, a headless Chromium for covers and a headless Univer for document tools, and the worker that delivers events and runs tasks (W7, W14, [decision 0021](decisions/0021-tasks-events-and-audit.md)). The worker can run in a process of its own with `WORKSPACE_WORKER=only`; several processes share the queues by leases in the database, and no queue service is needed. Conversion, covers and the document tools still run inside the request that asked for them, until their packages move them onto the queues.
+
+## 4. Repository layout
+
+*Answers MONO-01 to MONO-03, CORE-03.*
+
+One repository, managed as a pnpm workspace. Packages hold contracts and implementations; apps hold the entry points that put them together. A package, a deployed process and an installation in a tenant are three different things, and a package does not imply a service. The directories are grouped by who works on them: a module's contracts, server and client sit together under `modules/<domain>/`, so that one directory is one unit of work and of ownership. Every part has a README with its plan, and [AGENTS.md](../AGENTS.md) is the map.
+
+| Target | Holds | Today |
+| --- | --- | --- |
+| `platform/core` | Ids, `ResourceRef`, `ExecutionContext`, capability, event, configuration and admin contribution models, standard errors, versioning rules. No database, no HTTP framework, no browser | `platform/core/src/`: routes and wire types, the file model and its rules, `ResourceRef`, `ExecutionContext`, the error set, capability definitions, event definitions and their envelope, settings' definitions |
+| `platform/client-core` | API client, contribution points, state sync, how capabilities are shown | `platform/client-core/src`, which still holds the default client's own pages |
+| `platform/server-core` | DI container, module lifecycle, registries, the execution pipeline, outbox | `platform/server-core/src`: settings and secrets, the identity seam, manifests, their checks and tokens, the host, the capability registry and pipeline |
+| `modules/<domain>/contracts` | A domain's public models, service interfaces, capability and event definitions | Mixed into `platform/core/src/` |
+| `modules/<domain>/server`, `modules/<domain>/client` | The domain's implementation and optional interface | In place for Drive, Office and identity. The contracts are not separate yet |
+| `protocols/*`, `connectors/*` | HTTP, MCP and AG-UI adapters; providers for outside systems | `protocols/http` and `protocols/mcp`: capabilities over HTTP and as MCP tools |
+| `platform/intl` | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, on both sides ([section 23](#23-globalization)) | `platform/intl/src`: negotiation, the context, formatters |
+| `platform/database` | Both databases, all SQL, the migrations | `platform/database/src`: each module's schema steps for both databases, `sqlite/` and `postgres/` |
+| `engines/*` | Rust engines behind TypeScript interfaces | None |
+| `services/*` | Optional heavy services, each with its own package.json, lockfile and container image outside the main install, reached by URL and replaceable by an outside service ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)) | None. Planned: `media`, `recorder`, `speech` |
+| `interfaces/*` | Interface packs: tokens, skin, arrangement and frames | One interface, in `platform/client-core/src` and the apps' stylesheets |
+| `apps/web`, `apps/api`, `apps/collab`, `apps/worker`, `apps/cli` | Default composition, environment, start-up | `apps/web/src/main.tsx` with the apps listed in `apps/web/src/apps/modules.ts`, and `apps/api/src/server.ts` with `main.ts` and the modules listed in `apps/api/src/modules.ts`; both lists are written from the packages' `openWorkspace` fields |
+
+Rules, checked in CI (MONO-03):
+
+- Core never depends on a domain. A client package never depends on a server package.
+- A module never imports another module's repository or internals, and there are no cycles.
+- An app entry may depend on whatever it puts together.
+
+**Today.** Every part with code is a workspace package: the core, the client core, the server core, the database layer, the HTTP and MCP adapters, the client and server sides of Drive and Office, the server side of identity, and the two entries. Each declares its dependencies on the others and lists what it exports, and `scripts/boundaries.mjs`, which `pnpm check` runs, checks the declarations against the rules above, finds cycles, and checks every import against the declarations and the exports. Contracts are not yet packages of their own: the core still holds the wire types of every module. The file model is the platform's and stays in the core ([decision 0011](decisions/0011-file-model-is-the-platforms.md)). Third-party dependencies are declared in the root `package.json`, so that every package uses the same copy of Univer.
+
+**Outside repositories** (MONO-02) build against a versioned module SDK and a contract test kit. Neither exists yet.
+
+## 5. Core contracts
+
+*Answers CORE-01, CORE-02, CORE-04, CAP-05.*
+
+Core defines only what every module shares. `DriveFile`, `MailMessage` and each domain's configuration schema belong to that domain's contracts package; the global catalog collects definitions without core importing the domains.
+
+| Model | Carries |
 | --- | --- |
-| [工作区页面](../src/workspace.tsx) | 路由、导航、模板入口、文件列表与文件操作 |
-| [文件模型](../src/model.ts) 和 [本地存储](../src/storage.ts) | 文件身份、文件夹关系、回收站判定、存储事务和跨标签页通知 |
-| [编辑器外壳](../src/editors/editor.tsx) 和 [会话接口](../src/editors/session.ts) | 工具栏、通用操作、保存状态与生命周期 |
-| [Sheets](../src/editors/sheet.ts)、[Docs](../src/editors/doc.ts) 和 [Slides](../src/editors/slide.ts) 适配 | SDK 装配、按产品打开与保存、把界面动作映射到公开能力 |
-| [模板](../src/templates.ts) 和 [现有样式](../src/styles.css) | 模板数据、示例目录、应用视觉样式 |
+| Ids | `workspaceId`, `userId`, `resourceId`, `documentId`, `revisionId`, `taskId`, `requestId`. Opaque strings |
+| `ResourceRef` | Workspace, resource type, stable id; for an outside source also the connection and the source's own id |
+| `ExecutionContext` | Workspace, the actor, whom the actor acts for, the client application, the delegation, request and task ids |
+| `CapabilityDefinition` | See [section 7](#7-capabilities-and-the-execution-pipeline) |
+| `EventEnvelope` | CloudEvents attributes plus workspace, module, resource, version, execution identity, correlation and causation ids |
+| Configuration models | See [section 12](#12-configuration-environment-and-admin) |
+| Standard errors | `invalid_input`, `unauthenticated`, `forbidden`, `not_found`, `conflict`, `precondition_failed`, `unsupported`, `not_enabled`, `not_configured`, `unavailable`, `rate_limited`, `internal` |
+| Shared result shapes | Pagination by cursor, conditional write by base revision, task handle with status and cancellation |
 
-### 2.2 Univer 1.5.2 集成
+Contracts are serializable and carry a runtime schema, not only a TypeScript interface. The schema language is JSON Schema: it is what Fastify validates with, what OpenAPI is generated from and what MCP tool inputs already are. How schemas are authored so that types follow from them is an open parameter ([section 21](#21-decisions-and-open-parameters)).
 
-| 产品 | 初始化 | 操作接入 |
-| --- | --- | --- |
-| Sheets | `UniverSheetsCorePreset`，启用 `header` 和 `formulaBar`，隐藏原生工具栏 | 用 Workbook、Worksheet、Range Facade 修改当前选区。公式栏和工作表标签继续使用 SDK 组件 |
-| Docs | `UniverDocsCorePreset`，隐藏原生头部、工具栏和页脚 | 文档内容走 Facade。绑定选区的行内格式、段落样式和缩放走 `@univerjs/docs-ui` 导出的命令 |
-| Slides | Pro 插件模式，组合 License、公共 UI、渲染、Docs、Drawing 和 Slides 插件 | 用 Presentation、Slide 和 Shape Facade 编辑。放映服务从 Univer 容器获取。主动保存前提交仍在编辑的形状文字 |
+The workspace's core and Univer's own core are different things (CORE-04). Univer has its own DI and plugin system inside the Office module. No other module and no API process is made to load editor interface code.
 
-同一发布线的 `@univerjs/*` 与 `@univerjs-pro/*` 固定 **1.5.2**，独立发版的 `@univerjs/icons` 随 SDK 解析。按产品读取自己的语言包、公开 Facade 和样式。SDK 依赖从包管理器安装，上游仓库用于参考。Slides 浏览器授权通过 `VITE_UNIVER_LICENSE` 配置，未配置时开发预览会显示水印。[Slides 1.5.2 安装文档](https://docs.univer.ai/guides/slides/getting-started/installation)
+**Today.** `platform/core/src/api.ts` holds the routes and wire types, and `platform/core/src/files.ts` holds the file model with its rules as pure functions (`planCreate`, `planUpdate`, `planSave` and others), used by the page's browser store and by the server alike. `ResourceRef`, `ExecutionContext`, the error set and `CapabilityDefinition` are in `platform/core/src` as TypeScript types (W2). The inputs and outputs of capabilities are hand-written JSON Schema, and the tests check every output against its schema; the page's routes have their own hand-written schemas on Fastify. The models themselves have no runtime schema yet, and nothing derives types from schemas. The page's routes still answer refusals as HTTP statuses with a message; capabilities answer with the error codes.
 
-### 2.3 React、Tailwind 与 Univer UI 扩展
+## 6. Server composition
 
-当前应用层采用 React 和普通 CSS，Univer 自带编译好的样式。迭代时从共用工具栏、弹出菜单和编辑器头部引入 Tailwind CSS v4。优先加载 `theme` 和 `utilities`，省略 Preflight 全局重置。样式选择器限定到应用自己的控件，避免影响 SDK 的公式输入、浮层、弹窗和画布。[Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight)
+*Answers DI-01 to DI-04, EXT-03, EXT-11.*
 
-应用与编辑器共用颜色、字号、间距、圆角、焦点和状态样式。工作区保留浅色内容区和深绿色强调色，以蓝、绿、琥珀图标区分三类文件，同时保留可读名称。编辑器共用标题行、保存状态和工具分组，每个产品只展示可执行的操作。
+**Modules.** A module is described by a manifest: id, version, the platform API version it was built for, required and optional dependencies, the services it exports, its capabilities, resource types, configuration and environment definitions, admin contributions, events, migrations and lifecycle hooks. The platform checks manifests at start: duplicate ids, missing dependencies, incompatible versions and cycles stop the process with the reason.
 
-应用侧把设计值映射为 CSS 变量和 Tailwind 主题。Univer 侧从完整默认 `Theme` 派生主色、灰阶等值，初始化时传入 SDK。文稿已有的单元格颜色、文本样式和幻灯片背景由各自快照决定。SDK 的主题变量会写入浏览器文档根节点，同页采用统一主题可避免多个实例互相覆盖。[Univer 主题与本地化](https://docs.univer.ai/overview/features/shared/themes-and-locales)
+**Dependency injection.** A public service is an interface plus an injection token, both defined in the domain's contracts package. The implementation is private to the module. The process's entry file binds tokens to implementations explicitly; nothing is matched by name. Providers are visible inside their module unless exported. Dependencies arrive through constructors or factory arguments; business code does not look services up in a global container. Each process has its own container, and a singleton lives only in its process (DI-04).
 
-| 改动性质 | 接入方式 | 使用位置 |
-| --- | --- | --- |
-| 统一颜色、字体和边框视觉 | 完整 `Theme` 和应用 Tailwind 主题 | 编辑器头部、工具栏、SDK 面板、弹窗 |
-| 调整 SDK 菜单项 | `updateMenuConfig()` 按菜单 ID 设置顺序、图标、显隐或网格布局 | 保留原生 Ribbon 的场景，或者继续使用 SDK 的右键菜单 |
-| 置入应用组件 | 用 `IUIPartsService` 注册公开插槽，并随插件释放注册 | 自定义头部、侧边区域、Slides 缩略图叠加元素 |
-| 替换内置组件 | 在公开组件首次打开前调用 `registerComponent(..., { override: true })`，保留属性和行为约定 | 色板和其他已公布替换键的组件 |
-| 扩展缺失的入口 | 为上游补最小的公开插槽或配置项，具体界面由应用插件实现 | 需要替换整个内部区域，且现有公开接口覆盖不全的场景 |
+**Execution context is passed, never stored.** A singleton holds no current user and no current workspace. Every call and every task carries its `ExecutionContext`, built from a verified session. A long task checks identity and authorization again when it resumes (DI-03).
 
-`@univerjs/ui` 负责工作台、菜单、注册表与挂载。各产品 UI 插件拥有表格输入、文档浮动工具栏和幻灯片缩略图等实际行为。`@univerjs/design` 提供跨产品基础组件。共享层改动只有在公开扩展点无法满足需求、且该能力适用于多个集成方时才值得进入上游评审。[Univer UI 架构](https://docs.univer.ai/guides/docs/ui/overview) · [自定义和替换组件](https://docs.univer.ai/guides/sheets/ui/components)
+**Installing and enabling are different** (EXT-11). Whoever runs the deployment decides which trusted code is loaded into the process. An organization's administrator decides, within that, what is enabled, configured and authorized for the organization. A change that needs a restart says so.
 
-### 2.4 第三方图标和工具栏状态
+**Today.** A module is a `ServerModule`: a manifest (id, version, the `PLATFORM_API` it was built for, the tokens it requires, uses when present and provides) and `start(context, services)`, which returns its capabilities, status, notes and `close` ([platform/server-core/src/module.ts](../platform/server-core/src/module.ts)). A token is a typed key with a description; nothing is matched by name. A module's package says in its `openWorkspace` field that it is there, and `pnpm modules` writes the list of installed modules (`apps/api/src/modules.ts`, which is not committed) from those fields, so adding a module edits no central list. [apps/api/src/server.ts](../apps/api/src/server.ts) binds what no module provides: the repositories and the Univer Server SDK's storage that the chosen database answers, and who is asking when there are no accounts. The host ([platform/server-core/src/host.ts](../platform/server-core/src/host.ts)) checks every manifest before anything starts (two modules with one id, another contract version, a token nobody provides or two provide, modules that need each other in a circle) and stops with every reason at once; then it starts the modules in the order their needs give, hands each only the services its manifest names, and closes them in reverse, also when one fails to start. The container is the host's own, about 120 lines without decorators ([decision 0008](decisions/0008-own-module-container.md)). `WORKSPACE_MODULES` chooses which installed modules a deployment loads, and `none` leaves the host alone with who is asking, the catalog and the server's status (AT-25). A manifest also declares the module's settings (W6) and the kinds of event it publishes; before the host starts anything, the server checks every installed module's manifest, loaded or not, for names outside the module's own and for events declared wrongly or twice ([manifest.ts](../platform/server-core/src/manifest.ts)). A module whose place is made and which is not built yet has `state: "planned"`: it is listed and never started, and a deployment cannot load it; the thirteen modules of the plan without code are such places, made by `pnpm new:module`. Each organization turns the loaded modules on and off for its people (W9, EXT-11, [decision 0024](decisions/0024-services-per-organization.md)): the registry, the queues, the events and every module's own guard ask which are off, through a context the host makes for each module (`allow` and `isOn`), and a module that every other stands on says so in its manifest (`essential`). Not yet: services visible only inside their module beyond what a manifest names, admin contributions in the manifest. A module's tables are numbered steps in `platform/database/src/schema/<module>.ts`, with each database's statement side by side (D1).
 
-- **图标。** 应用按钮直接使用现有的 `lucide-react`。SDK 菜单通过容器中的 `IconManager` 注册带应用命名空间的图标，再让菜单项引用注册名。React 适配保留 SDK 传入的 `className` 和 `style`。对 SDK 在组件内部直接导入的图标，改动点在对应组件或其公开扩展接口。
-- **选区。** 工具栏从 SDK 读取当前选区和格式，产品适配负责把点击转换成命令。鼠标点格式按钮时保留画布选区。键盘进入和退出工具栏时要能看到焦点，并在完成操作后继续编辑。
-- **状态。** 格式按钮区分选中、未选中、混合和不可用状态。禁用状态来自实际编辑上下文。撤销和重做沿用 SDK 记录。Slides 内部的文本编辑和放映状态由产品服务负责。
-- **交互。** 图标按钮提供可读名称与提示。弹出菜单可用键盘打开、选择与关闭。对具有多级选项的控件，在窄屏上保留同等操作入口。
+## 7. Capabilities and the execution pipeline
 
-## 3. 数据与保存
+*Answers CAP-01 to CAP-06, ARC-04, AG-01, MCP-05, MCP-06.*
 
-### 3.1 本地数据模型
+A capability is something a module offers to the outside: a command, a query, or an event. Modules contribute them explicitly. Internal classes, methods and editor commands are never published automatically.
 
-| 存储 | 键 | 内容 |
-| --- | --- | --- |
-| IndexedDB `files` | 文件 ID | 类型、名称、父目录 ID、创建及修改时间、最近打开时间、星标、回收站时间、模板、轻量预览与上传件元信息 |
-| IndexedDB `content` | 同一文件 ID | Docs、Sheets、Slides 保存各自 SDK 快照。上传文件保存原始 Blob |
-| localStorage | 用户界面偏好键 | 当前文件列表的网格或列表偏好 |
+```ts
+interface CapabilityDefinition {
+  id: string;                    // "drive.file.list": module namespace, stable
+  version: number;
+  module: string;
+  kind: "query" | "command";
+  description: string;           // written for a model and for a person
+  input: JsonSchema;
+  output: JsonSchema;
+  channels: ("http" | "mcp" | "cli" | "automation")[];
+  requires: { scopes: string[]; actions: string[] };   // what the caller must be allowed to do
+  effect: "none" | "write" | "external" | "destructive";
+  execution: "inline" | "task";
+  idempotent: boolean;
+}
+```
 
-`parentId` 为 `null` 时表示根目录。同一路由在移动和重命名后仍指向原文件。预览内容从编辑模型或模板生成，文件列表从目录读取轻量预览。新建编辑文件时先写目录，首次挂载时写入编辑器快照。上传件的目录记录与 Blob 在同一事务写入。
+One definition has one implementation. The protocol adapters wrap it: an HTTP route, an MCP tool, a CLI command, a workflow action. They may answer in different envelopes; the meaning is the same.
 
-### 3.2 保存、并发和异常
+Every call goes through the same stages:
 
-1. 编辑器监听当前 Unit 的 SDK mutation，批量合并短时间内的编辑。当前的防抖窗口为 360 毫秒。
-2. 快照和预览在同一 IndexedDB 事务保存。界面按最近一次成功提交显示保存状态。失败时保留当前会话内容并显示错误，桌面编辑器提供重试按钮。下一阶段在窄屏保留重试入口。
-3. 应用内返回文件列表和导出前等待待保存内容写入。隐藏页面或卸载时尽力提交。浏览器关闭时，尚未落盘的修改会触发浏览器支持的离开提示。
-4. 文件目录完成写入后通过 BroadcastChannel 通知其他标签页刷新。本地同一文件在多个窗口同时编辑时，以最后提交的快照为准。
-5. 若另一标签页已将文件或父目录移入回收站，存储事务拒绝迟到的快照写入，以免旧编辑器重新写回已删除或回收的内容。
-6. UI 迭代继续读写现有数据库和快照。后续需要改存储结构时，使用版本化升级，并用已有快照验证打开、编辑和重新保存。
+1. Build the execution context from the verified session or token.
+2. Check availability: is the module installed, enabled for this workspace, configured and ready. Each failure has its own state (CAP-06).
+3. Validate the input against the schema.
+4. Resolve the resources the input points at into `ResourceRef`s.
+5. Ask the authorization service about each of them, for the capability's actions.
+6. Apply idempotency for commands that declare it.
+7. Run the handler.
+8. Write the audit record and the outbox event in the handler's transaction.
 
-### 3.3 服务端演进
+The registry checks ids, schemas, versions and dependencies and builds the global catalog. Adding a module that follows the rules needs no edit to a central tool list or a workflow switch (CAP-03). The catalog a caller sees depends on the workspace's installations, their readiness, the client's authorization and the organization's policy (CAP-04).
 
-当产品需要跨设备文件和多人协作时，沿用 Univer Workspace 的分工。应用服务管理用户身份、Space、文件目录、资源、权限、最近访问和回收站。Blob 存储保存上传件和内嵌素材。Univer Collaboration SDK 管理可编辑 Unit 的快照、变更和修订。通过鉴权与权限校验后，前端获取对应 Unit 的编辑入口。格式转换由 Univer Exchange 接入，对上传、任务执行和产物下载分别反馈状态。[Univer Workspace 架构参考](https://github.com/dream-num/univer-workspace/tree/09958c2/apps/workspace/docs)
+**MCP names.** A capability id uses dots. Its MCP tool name is the id with dots replaced by underscores, `drive_file_list`, because some clients accept only letters, digits, underscores and dashes in tool names.
 
-服务端验收应覆盖越权访问、两个独立会话的同步、冲突和断线重连，以及重复提交与失败重试。迁移方案以稳定的文件与 Unit ID 为纽带，验证上传原件、已有快照、文件层级和权限均可恢复。
+**Today.** The registry and the pipeline are built ([platform/server-core/src/capabilities.ts](../platform/server-core/src/capabilities.ts)), with the models in `platform/core`: `CapabilityDefinition`, `Availability`, `ExecutionContext`, `ResourceRef` and the standard errors. A module contributes capabilities when it starts; the registry checks ids, the module prefix, versions, channels and that the schemas compile, and the server does not start when one breaks a rule. The pipeline runs stages 1 to 5 and 7: the context, the channel, the scopes, availability with its reason, the input against its schema, the resources handed to an authorization hook that today allows what the scopes allow, and the implementation. In the tests every output is checked against its schema. A command called with an idempotency key (`Idempotency-Key` over HTTP) runs once and answers the same again for a day; every command and every refusal is recorded in the audit log ([decision 0021](decisions/0021-tasks-events-and-audit.md)). Capabilities come from the host (the server's status, its modules, the caller's tasks), Drive, Office, Admin, the organization and automation. HTTP serves them at `/workspace-api/capabilities` with OpenAPI, MCP as tools named by the rule, automation as steps of flows, and a tool that cannot run now is not offered. A module the caller's organization turned off has its capabilities in the catalog as `not_enabled` and refused (CAP-04). Administrative capabilities (`administrative`) reach MCP only where the organization opened administration to apps (ADM-06). A capability declared `execution: "task"` is checked and then handed to the queues, and its task runs it through the way it was asked; the command line calls the capabilities over HTTP as an app (W9). The page's own routes are not capabilities yet: they share the modules' functions with them and move onto the pipeline with W5, when each must name its resources.
 
-## 4. 质量要求与验收
+## 8. Identity, organizations and authorization
 
-### 4.1 验收场景
+*Answers ID-01 to ID-07, AUTH-01 to AUTH-13.*
 
-| 场景 | 验收动作和结果 |
+**Three separate things.** A `User` is an account. A `Membership` is that account's standing in one workspace (organization): role, state, where it came from. A `Grant` gives a subject a role or actions on a resource. One account can be a member of several workspaces, and each membership has its own state.
+
+**Signing in is not joining.** Single sign-on confirms who someone is. Whether they are a member is looked up afterwards (ID-03). An outside identity is bound to an account by issuer and subject; an email address can change and never merges accounts silently (ID-04).
+
+**Two kinds of role.** Organization roles (owner, admin, member, guest) are about administration. Resource roles (viewer, commenter, editor, manager) are about files. An organization's administrator does not read private files by default; taking over is an explicit, audited act (AUTH-01).
+
+**Authorization service.** One service answers for every module:
+
+| Question | Used by |
 | --- | --- |
-| 文件目录完整流程 | 创建两层目录并上传文件，重命名、加星、移动后可通过搜索和文件夹找到同一记录。下载内容与原件一致 |
-| 回收站与异常 | 回收含文件的目录后，其子文件从常规搜索隐藏。恢复后可重新打开。确认永久删除后，旧链接显示文件不可用 |
-| 单品首页和模板 | 依次访问 Docs、Sheets、Slides 首页，从空白和模板各创建一个文件。初始内容与所选入口一致，各文件独立保存 |
-| Sheets 编辑 | 编辑公式及其引用单元格，计算结果正确。应用数字和单元格格式后检查快照。刷新后验证公式和格式，公式栏与工作表标签仍可操作 |
-| Docs 编辑 | 使用中文输入法和键盘编辑，跨段选择后应用格式。检查选区、撤销、保存与重新打开的结果 |
-| Slides 编辑 | 新增页面、插入文本框和形状，修改后进入及退出放映。重开文件后核对页面顺序与对象内容 |
-| 保存失败和退出 | 制造可恢复的本地存储写入失败，确认当前编辑内容仍在会话中，重试后状态恢复。应用内返回前验证最新一次编辑已落盘 |
-| 视觉和无障碍 | 在桌面和窄屏核对导航与菜单。用键盘完成打开文件、切换工具、选择菜单和关闭弹窗。按钮名称、焦点和选中状态清楚 |
+| May this context do this action on this resource | Every stage 5 of the pipeline |
+| The same for many resources at once | Lists, search, RAG (AUTH-09) |
+| What can this context do with this resource (`canRead`, `canEdit`, `canShare` and others) | Clients and integrations (AUTH-11) |
+| Why: which grants, groups, folders and links produce the answer | Sharing dialogs, administrators (AUTH-04) |
 
-### 4.2 性能、构建与验证方式
+The effective answer is an intersection (AUTH-06): the subject's resource permission, the organization's policy, the application's delegation, the task's scope, the session's limits, and for an outside source that source's own current permission. Local policy only narrows what the source grants. Unknown and unsupported never mean allowed.
 
-- 首页保持轻量。用浏览器网络和生产构建报告确认进入文件列表时只载入目录所需资源，编辑器及其语言包随产品打开按需加载。
-- 对三款编辑器分别记录冷加载大小和首次可编辑时间。Slides 的模块较大，单独核对体积，避免为首页预加载。记录相同设备与浏览器下的前后结果，便于定位回归。
-- 预览与验证只启动本应用所需的单一服务。使用 `pnpm build` 做类型检查和生产构建，随后用 `pnpm test:e2e` 运行 Chrome。命令和运行条件见 [README](../README.md)。
-- 当前已有 4 条浏览器测试，覆盖文件整理、Sheets 公式和格式、Docs 编辑与导航保存、Slides 编辑和放映。表中的中文输入法、存储失败、完整目录恢复等场景作为下一阶段验收补齐。[现有端到端测试](../tests/workspace.spec.ts)
-- UI 逐项验收使用真实 SDK 与编辑器。若新增单元测试，被测对象与真实依赖通过容器注册后获取。测试替身仅用于网络、时间、文件系统或不可用的原生平台边界。测试结束后按项目惯例释放容器与资源。
+Folders have one parent. Grants are inherited downwards and add up; P0 has no way to reduce an inherited grant on a child (AUTH-03). Each module registers its resource types, its actions and how to resolve a reference. Mail, chat, contacts and calendar keep their own meaning of access and are not forced into folder inheritance (AUTH-13).
 
-## 5. 实施顺序
+Organization roles are stored as role assignments, file access as grants with parent and group relations, policy as conditions, all in the workspace database. Replacing the engine later must not change the public meaning.
 
-| 步骤 | 工作内容 | 完成条件 |
+**People in every app** ([decision 0030](decisions/0030-people-and-mentions.md)). Finding, showing and mentioning people is shared like authorization: the organization module keeps the directory, with who may find whom and each member's agent; the client core keeps the @ picker and the person card that every app uses; a mention is a `MentionRef` in the core, which grants nothing, and the notifications module tells each person once. Packages PE1.
+
+**Grant, setting, policy.** For Drive and the editors the answer has three layers, detailed in [design/permissions.md](design/permissions.md). A grant gives a role. A setting on a file or folder says how much a role may do there: who may comment, copy content, take a whole copy (duplicate, print, download, export), see who has access and add people. A policy of the organization says how far a setting may go. Each layer only narrows the one before it, settings on a folder are ceilings for what is inside, and the editors follow the result through the SDK's own permission points while the server refuses what it can refuse.
+
+**Managing is a ladder.** Whoever creates a document manages it; above them are the managers of the folder and of the Drive, then the organization's administrators, then the deployment. An organization's administrator manages any document's settings and access from Admin, may loosen, tighten and lock them, and does not see the content: that takes an explicit takeover, which the owner is told about. There is no level for departments, because no identity standard carries one; groups from the directory take that place.
+
+**Today.** Two ways of identifying a caller exist behind one seam, `identify(request)`: a workspace of one's own, where everyone is the same local person and the owner of the deployment's first organization, and accounts with OpenID Connect sign-in, sessions in a cookie and the issuer-and-subject binding. Organizations are built (W4, [decision 0020](decisions/0020-organizations.md)): a deployment holds several, made by its administrators; a membership has a role (owner, admin, member, guest) and a state of its own; people join by an invitation to their verified address, a verified domain or an organization open to everyone the deployment admits; groups hold people and groups. Admin has their pages for an organization's owners and administrators, and the deployment's organizations for its administrators; the account menu switches organizations and answers invitations. A `Principal` is a user, a kind, the scopes read, write and admin, and the organization its session works in with its role there, which every request's `ExecutionContext` carries. Every file and its content belong to an organization by constraint. Authorization is built for files (W5, [design/permissions.md](design/permissions.md)): the authorization module answers the four questions above from grants on users, groups and all members, inherited along the folders, the P0 settings of each file and folder with folders as ceilings, and the organization's floors in its configuration. Drive asks it on every route, every capability and every call of the documents port the document tools use, so a list shows only what the person may read, a file shared on its own appears at the top of "Shared with me" without the folder around it, and a refusal for want of any role answers as if the file did not exist. Each file in a list carries the person's role and capabilities, which the page follows: the Share dialog after Google's, menus disabled with the reason, and the editor shell read-only for someone who may not edit. Stars and openings are each person's marks. A capability may name the resources it works on and the action, and the pipeline asks the service before it runs. Membership is read on every call, so a person removed or a grant taken away is refused at once. The editors follow the same answers through the Univer SDK's permission points, and the collaboration service checks every way into it, people in an open document again every two seconds (W8, section 10). An organization's owners and administrators manage any of its files from Admin › Apps › Files without a role on it (W13): they find it, see who has access and each setting with where it comes from, put their own value on a setting and lock it with a reason the file's managers read and cannot get around, add or remove access and hand the file to another owner; none of it opens the file, and every look is in the audit log (`audited`). [guides/accounts.md](guides/accounts.md) describes what exists.
+
+## 9. Drive and files
+
+*Answers DRV-01 to DRV-09.*
+
+- A resource has a stable `resourceId` that renaming and moving inside a Drive do not change. A `documentId` names an editable instance and a `revisionId` a committed version. A plain attachment has no document.
+- A personal Drive belongs to a member inside a workspace. A team Drive belongs to the workspace; its creator is an audit fact, not an owner.
+- The database holds names, the tree, ownership, type, current version and deletion state. Bytes go through `BlobStorage` under keys made from stable ids, never from user-visible paths.
+- Resource types register an opener, a previewer, an importer and an exporter. A Base's records and views stay in its own model; Drive is only the common entry.
+- Univer's native content is what is edited. An Office file is an import or an export of a stated version. The binary and the native snapshot are never two independently writable sources.
+- Mounting keeps the source's instance, file id, version and permissions. Importing makes a new resource that lives on its own. The interface shows which one is happening.
+- Replacing content uses a base revision or an ETag. A conflict is never overwritten silently; the person can reload or save a copy.
+- Upload, database reference, version commit and cleanup have explicit states. An object becomes visible after it is verified and committed. Deletion marks first and cleans later, and never removes a version that is still referenced.
+
+**Today.** The catalog is the `files` module: entries in SQLite, bytes in `.data/blobs/<id>`, rules in `platform/core/src/files.ts`. Ids are stable across rename and move. Folders and projects, upload, rename, move, star, trash, restore, permanent delete and copy work. The page's manifest gives each kind of file its editor or viewer, its cover and which uploads it converts. An uploaded Office file stays as it is and an editor file made from it holds the bytes until its editor converts them. A save names the revision it was made from and is refused when the file has moved on. Bytes are written to a temporary name and renamed. There are no Drives, no team ownership, no version history, no mounts, no `BlobStorage` interface (the module writes to disk itself) and no server-side registry of resource types.
+
+## 10. Documents and collaboration
+
+*Answers DOC-01 to DOC-06.*
+
+The Office module contains Univer in three forms: the editors in the browser, a headless runtime on the server, and the collaboration service built from the Univer Server SDK. Import and export run in the worker.
+
+**One write path** (DOC-02). A change to a document, whoever makes it, is a Univer operation submitted to the collaboration service. The service orders operations per document, removes duplicates by operation id, and persists them before confirming. A snapshot records the log position it corresponds to, so a restart or a reconnect restores and replays (DOC-04). The collaboration sequence number and the revision a person sees are different numbers. An agent or a script writes by joining the document through the headless runtime, as one more participant. Nothing overwrites a stored snapshot behind the collaboration state.
+
+Each participant is authorized as themselves: one editor's permission is never another participant's (DOC-05). Presence and cursors are transient.
+
+**Today.** Built (W8). On a workspace server every editor works on the file's unit in the Univer Server SDK's collaboration service, which runs in the API process with its tables in the workspace's database. A file's unit is made from Drive's content the first time it is opened, or from its template or an upload's conversion; the page loads the unit from the service and sends its changes there, and the service orders, confirms and keeps them. Drive's content and preview follow each committed change, written by the module itself, so lists, covers, search and downloads keep reading Drive. Two people, two tabs, or a person and a program edit one file at once and see each other's changes and cursors. The document tools change a document through the same service, as a participant under the caller's name (DOC-02). A restart loses nothing: the next change follows the last one kept (AT-09). Every way into the service asks the workspace (DOC-05): reading needs `read`, a changeset `edit`, or `comment` when it carries only comments; the SDK's permission points in the page ask through the service's authorization routes, so the canvas and Univer's own menus follow the person's role; people in an open document are checked again every two seconds, and anyone whose rights changed is told to ask again, while someone who may no longer read is put out of the session and the page closes the document within five seconds (AUTH-08). Version history and comments are the SDK's services, kept in the same database and checked by the workspace: versions need `read_history`, restoring `restore_version`, comments `comment`, and deleting someone else's comment `manage_access`. Import and export are tasks of the `exchange` queue, converted by the SDK's Exchange Service as the person who asked, when their turn comes ([decision 0021](decisions/0021-tasks-events-and-audit.md)). The headless runtime is the SDK's standard composition, `@univer-cli/headless-univer`, inside the API process. A page with no workspace server behind it keeps saving whole snapshots in the browser. The service has no pub/sub between machines yet, which ties it to one process ([design/cluster.md](design/cluster.md#15-what-ties-todays-code-to-one-machine)).
+
+**Programs change documents through named inputs.** A tool takes rows for a sheet or Markdown for a document. The server does not run code a client sends ([decision 0002](decisions/0002-document-tools.md)). Running client code (the requirements' UaC) needs an isolated runtime first.
+
+## 11. Worktree
+
+*Answers WT-01 to WT-04.*
+
+Worktrees are off by default, `features.worktree.enabled = false`, and are not built. Off means the same everywhere: no entry in the interface, no tool in the CLI or in MCP, and the server refuses related writes. Ordinary version history, comments and saving do not depend on it. If it is built (P1), creating, reading, changing, comparing, approving and merging are authorized separately, and a merge still checks the target's current version and the caller's permission to edit it.
+
+## 12. Configuration, environment and admin
+
+*Answers CFG-01 to CFG-08, ENV-01 to ENV-06, ADM-01 to ADM-06.*
+
+**Definitions.** A module registers its configuration keys under its own namespace: type and schema version, default, the scopes that may set it, visibility, who may read and write it, how values from several sources combine, and when a change takes effect (`live`, `jobBoundary`, `restart`). The service returns, for a key and a context, the effective value with its source, whether it is locked and why, the expected version and the version each process has applied.
+
+**Resolution.** A value is looked up in this order, and a later layer overrides an earlier one only for keys that allow it:
+
+| Layer | Note |
+| --- | --- |
+| Module default | Published with the module |
+| Deployment file | Defaults for the deployment |
+| Deployment environment | Overrides the file for the same key |
+| Organization | Only keys the deployment lets organizations set |
+| Installation | One module or connection in one organization |
+| User preference | Only keys marked personal |
+
+Objects and arrays are replaced whole. Constraints are not ordinary settings: forbidding outside sharing, the allowed models, data residency combine by intersection or upper limit, and a lower layer can never widen them. A write that goes beyond what is allowed is refused with the reason (CFG-04).
+
+**Secrets** are held by a secret store and referred to by `SecretRef`. Once written, a secret never comes back through configuration reads, exports, validation errors, logs, audit or events (CFG-05).
+
+**Environment.** One loader reads environment variables at start, by the definitions the modules registered, merges the deployment file, validates, and hands the result to the configuration service. Modules, routes and pages do not read `process.env`. Platform variables start with `WORKSPACE_` followed by the module's namespace; an unknown `WORKSPACE_` variable is reported. Booleans, numbers, enumerations, URLs and lists have stated conversions, and the string `false` is false. What decides how the process starts (database, listening address, public address, secret store, which code is loaded) is the deployment's and usually needs a restart. Organization and personal settings are stored in the database through Admin, which never writes host files or pretends to change the environment.
+
+**Admin** is a module of its own with an API, and the interface on top of it is replaceable. Modules contribute their configuration groups, form hints, administrative actions and optional pages; a new module needs no edit to a central admin router (ADM-02). Deployment administrators, organization administrators, module administrators and read-only auditors have different reach, and managing a module does not mean reading its mail or files (ADM-03). Saving uses an expected version. A connection test is its own authorized action. MCP does not offer configuration writes, module switches or secret operations unless an administrator opens them (ADM-06).
+
+**First start.** The first administrator is created by a deployment-side command or a one-time credential, and the entry closes afterwards (ENV-05).
+
+**Today** (W6, [decision 0012](decisions/0012-settings-and-secrets.md)). A module declares its settings in its manifest (`configuration`), each with its type, default, the scopes that may set it, whether it is a limit and when a change takes effect; the platform's own are in `platform/server-core/src/config/platform.ts`. At start the loader reads the deployment file (`WORKSPACE_CONFIG_FILE`) and then the environment by those definitions, with one stated conversion per type, stops the server with every value that does not fit, and reports each `WORKSPACE_` variable nothing reads. The configuration service (`config/service.ts`, token `CONFIGURATION`) resolves a setting through the default, the file, the environment, the organization, the installation and the person, with its source, a lock and its reason, and a pending state for a setting that takes effect on restart; a limit only narrows; a change names the version it was read at; secrets are sealed in the database and never read back through it. Values, their history and secrets are kept in both databases. Admin (`modules/admin`) is laid out in Google's sections, with the pages modules register and greyed places for what is not built; it lists every module's settings for the deployment's administrators, changes the organization's and shows the deployment's as their variables set them; its capabilities go over HTTP only. The first administrator is named with `pnpm admin:first`. `platform/server-core/src/config.ts` still reads the process-level settings itself, and a test keeps each of its variables declared. Drive's largest upload is the first module setting (`files.maxUploadMegabytes`). An organization's owners and administrators change its settings too (W4). Not yet: installations (W10), a person's own settings page, events when a setting changes.
+
+## 13. Extensibility
+
+*Answers EXT-01 to EXT-11, MOD-03.*
+
+| Kind | Who installs it | Runs | Reach |
+| --- | --- | --- | --- |
+| Configuration | An administrator | Nowhere: it is data | Brand, theme, navigation, switches, templates, defaults. Hiding a menu changes no permission |
+| Trusted module | Whoever runs the deployment | In the server process and in the client bundle | The public interfaces of other modules. Its own tables and migrations |
+| Remote application | An organization, within what the deployment allows | Outside, on its own origin | The public API under its own, limited authorization |
+
+A plugin's manifest states the most it may ask for. What an organization grants an installation can be less, and it is never access to all files (EXT-05). A tenant cannot upload code into the server. `node:vm`, worker threads and manifests are not isolation for untrusted code (EXT-06).
+
+First extension points: navigation, file menu, resource type, opener, business command, event subscription (EXT-04). The supplement adds one: a context provider, through which an application tells Copilot what the person is looking at (COP-03). Uninstalling never silently deletes business resources; a resource whose opener is gone is still recognized and can be exported (EXT-09).
+
+**Today.** The page has `AppManifest` and `FileKind`: an app adds itself to the launcher, the New menu, the type filters and the open-with list by its package's `openWorkspace` field, from which `pnpm modules` writes `apps/web/src/apps/modules.ts`, and loads its editor only when a file opens. An app that is planned is greyed in the launcher and its page says what is coming: Mail, Calendar, Chat, Meet, Contacts and Sites are such places today. A module is a feature (`module.json`), chosen after `pnpm install`: the core ones always, the others unless a copy leaves them out, and what is left out is in neither list nor the build. Modules register Admin pages the same way, into the console's sections. The server has `ServerModule` with a manifest that the host checks at start, and `WORKSPACE_MODULES` chooses which installed modules a deployment loads. Both are composed at build time. [guides/extending.md](guides/extending.md) shows how. There is no SDK for outside repositories, no per-organization installation and no remote applications.
+
+## 14. Providers and connectors
+
+*Answers CON-01 to CON-04, NAS-01 to NAS-04, NC-01 to NC-07, COM-08.*
+
+| Interface | Does | Must not be mistaken for |
 | --- | --- | --- |
-| 统一视觉基础 | 引入应用侧 Tailwind，定义三款编辑器共享的控件、间距、颜色与图标规范 | 首屏与三款编辑器外壳主题一致，SDK 内置界面无样式回归 |
-| 补齐产品工具 | 逐款确认公开 API，接入选区状态和常用工具，保留公式栏、文档选区与幻灯片播放 | 新增的可见工具都有真实操作结果，撤销和重开可验证 |
-| 调整内嵌区域 | 对可替换组件和公开插槽逐项接入。需要上游变化的能力独立评审 | 插槽与原生操作共存，注册和会话资源随页面释放 |
-| 完成一轮验收 | 运行构建、端到端测试、桌面和窄屏检查，并用真实快照验证保存 | 关键用户场景通过，产品范围与已知限制同步到 README |
+| `IdentityProvider` | Confirms who someone is | Deciding file access |
+| `BlobStorage` | Stores and returns bytes | Organizations, folders or per-user access |
+| `DriveProvider` | An outside tree, its files, versions and effective capabilities | A local copy that can be granted freely |
+| `EditorHost` | Opens and saves from inside another system | A place that trusts user or permission parameters |
+| `PolicyExtension` | A company's extra limits | A way to widen what the source grants |
+| `ModelService` | Calls a model for a use, chosen and limited by the organization's policy; inside the `models` module, one `ModelProvider` per kind of connection ([section 27](#27-models)) | Giving an agent access to files, or a module a key |
+| `WorkflowBackend` | Durable steps, approvals, recovery | One fixed execution guarantee |
+| `AgentProvider` | Runs an agent and says what it supports: streaming, tool calls, state, cancelling, resuming (COP-08) | A model, or permission to use a tool |
+| `BindingProvider` | Connects elements of a page to data in a document, Univer's sheets first (SITE-04) | A way to read as the page's author |
+| `RtcProvider` | Rooms and media for calls, mediasoup first (RTC-005) | Deciding who may join or publish |
+| `TranscriptionProvider` | Timed segments from authorized audio, through an OpenAI-compatible speech service, outside first (RTC-043) | Knowing who a speaker is |
+| `SummaryProvider` | Structured minutes with evidence, through the `ModelService` (RTC-046) | Confirming owners, dates or decisions |
 
-## 参考资料
+A connector states what it supports: reading, writing back, conditional write, locks, versions, share management, event subscription, atomic move. What it lacks is switched off or offered plainly as copy or import. A service account that can read a share does not mean every user can (NAS-03). A module's contract and a provider's actual abilities are versioned separately, and replacing a provider runs the contract tests (COM-08).
 
-- 版本约束、浏览器集成、主题与插件扩展。[dream-num/skills · 0bb65e5](https://github.com/dream-num/skills/tree/0bb65e5)
-- 按产品装配编辑器、关闭默认工具栏及数据边界。[dream-num/univer-workspace · 09958c2](https://github.com/dream-num/univer-workspace/tree/09958c2)
-- 导航、创建与编辑流程。[Google Drive 文件管理](https://support.google.com/drive/answer/2424384) · [Google Docs 单品入口](https://support.google.com/docs/answer/7068618)
+A NAS is storage: an application-owned directory or an object store, with the tree, accounts and permissions kept by the workspace (NAS-01). Nextcloud is a `DriveProvider` and an `EditorHost`: WebDAV for files, the OCS share API for shares, its permission bits translated only inside the adapter. Read is not export, share is not managing access, and an unknown capability is not granted (NC-04). P0 delivers the contract and an open-read-only prototype.
+
+**Today.** One provider seam is in use: sign-in providers implement `SignInProvider`, and OpenID Connect is the one implementation. Storage is an application-owned directory, `.data`, which is the NAS-01 arrangement without the interface. There is no S3 adapter, no `DriveProvider`, no Nextcloud code.
+
+## 15. Agents, MCP and automation
+
+*Answers AG-01 to AG-08, MCP-01 to MCP-07.*
+
+**One endpoint.** The platform has one MCP entry that collects the capabilities the deployment and the organization allow. A client connects once and discovers tools; it does not configure a server per module. A tool appears when its module is loaded, enabled, configured and ready, and the caller is authorized. A scope on a tool is not permission on the mail, event or file a call names; that is checked per call (MCP-02, MCP-03).
+
+**Authorization.** The HTTP endpoint uses the authorization the MCP specification defines for the protocol version in use, and checks the token's audience, workspace and subject. The token a client presents to the platform is never passed on to a mail server or to Nextcloud; the backend uses its own stored source credentials.
+
+**Delegation.** What an agent may do is the intersection of the user's current permission, the application's scope, the task's resources and actions, and the organization's policy (AG-02). No ordinary agent uses an account that can act as anyone. Every act records the actor, the person acted for, the client, the delegation, the task, the resource and the target version (AG-03). A task checks authorization, target version and feature switches again before it retries, resumes, reads something new or writes back (AG-04).
+
+**Every app, every way in** ([decision 0028](decisions/0028-every-app-for-programs-and-agents.md), AGF-001 to AGF-015). Every action a person can take in an app is a capability on HTTP, MCP, the command line and flows; a channel left out names its reason, and `pnpm check` holds it. MCP is the way in for every agent and the command line for agents with a shell; MCP offers its tools by toolset, both carry the server's instructions and skills, and every error has a hint an agent can act on ([decision 0035](decisions/0035-ways-in-for-agents.md), AGF-016 to AGF-020). The command line's commands are generated from the catalog; the OpenAPI description and a TypeScript client generated from it are published; MCP tools carry annotations from each capability's effect and idempotency.
+
+**Change.** The tool list follows module switches, configuration and authorization. A client with an old list is still refused by the server (MCP-04). The full list is paged in a stable order (MCP-06).
+
+**Automation** takes its triggers, conditions and actions from the capability registry. A flow started by a user runs with that user's current permission; an organization's flow runs as a separately authorized service principal. Passing a resource reference from one step to the next passes no permission (AG-08). What a person works with is a flow: a starter and steps, described in words or put together from the registry's capabilities, kept as a file in Drive and run as the person who turned it on. People make, see and follow flows in the Flows app, after Google Workspace Studio, as a flowchart drawn from a definition verified before it is turned on; F3 makes runs durable with Temporal's semantics on the workspace's queues ([decision 0034](decisions/0034-flows.md), [requirements-flows.md](requirements-flows.md)). A flow's starter can also be the owner's Workspace Agent deciding when, and a step can be handed to it; flows stay data, the agent brings judgment only there ([decision 0033](decisions/0033-flows-and-the-agent.md)). [design/automation.md](design/automation.md) has the detail, the two kinds of automation (flows, which are data, and Workspace Script, plain JavaScript or TypeScript run in an isolated runtime once one exists) and the standards for agents the workspace follows: MCP for tools, OAuth for callers, A2A as a later step.
+
+**Today.** One MCP endpoint exists, `POST /workspace-api/mcp`: Streamable HTTP, stateless, one JSON answer per request. Its tools are the capabilities served over MCP, filtered by the caller's scopes and by whether they can run now, and a refusal comes back as the tool's result. In a workspace of one's own it accepts only requests addressed to this machine. With accounts a program presents a token the workspace gave it for a person, as an OAuth 2.1 authorization server (K1, [decision 0023](decisions/0023-apps-sign-in-with-oauth.md)): an app registers itself, the person allows it on the consent page or confirms a device code, and every call is the person through the app, narrowed by the grant and checked again; an unauthenticated request is told where the authorization server is (RFC 9728). A program follows the tasks it asked for (`workspace.task.*`); a task an app asked for keeps its grant and runs only while the grant, the membership and the organization's word still hold, with what the grant allows now (AG-04, AT-13). The list is made for each request from the organization's services and the token, in pages of 50 by name with a cursor that survives changes (MCP-06, AT-38); a call of a tool that went is refused with the reason (MCP-04, AT-29). Administration is offered to apps over MCP only where the organization opened it, and then checked call by call (AT-50). Programs make flows: a starter, an event some module declares, and a step, a capability of another, both from the registry, run as the flow's owner in the worker, once per chain of work (W7, AT-33, AT-34). The command line, `pnpm cli`, signs in with a device code, or works as the local person of a workspace of one's own, and makes a command of every capability served over HTTP from the catalog, with its flags read by the input schema, `--help`, `--table`, `--wait`, exit codes by the kind of refusal, files up and down and the organization's events as they happen (W9, X2). There is no list-change notification, since the endpoint keeps no sessions ([decision 0024](decisions/0024-services-per-organization.md)); flows as files with several steps and a builder are F1. [guides/mcp.md](guides/mcp.md) lists the capabilities.
+
+## 16. Events
+
+*Answers EVT-01 to EVT-06.*
+
+A change to local state and its outbox record commit in one database transaction; a worker delivers afterwards. An event carries its id, workspace, module, resource, version, execution identity and the request it came from, and by default refers to data instead of containing it. The envelope follows CloudEvents; reliability is the outbox's job, not the format's. Delivery is at least once, with deduplication, backoff, a failure state and replay; no side effect outside is assumed to happen exactly once. Events carry correlation and causation ids, and triggers have source filters, duplicate suppression and a run limit so a flow cannot trigger itself forever (EVT-06). Editing operations and cursors stay in the collaboration pipeline; what is published is a committed version or a summary.
+
+**Outside subscribers** (AGF-004, AGF-005). An app with a grant, or an administrator, subscribes an address to event types narrowed by a resource. The worker delivers each event as a CloudEvents request signed by the Standard Webhooks scheme, at least once with a stable id, checking the subscriber's access before each attempt; a subscriber reads what it missed from a cursor. A task's events are the callbacks of long work. Not built: packages X1 and X3.
+
+**Today** (W7, [decision 0021](decisions/0021-tasks-events-and-audit.md)). The contracts are in [platform/core/src/event.ts](../platform/core/src/event.ts): `EventDefinition`, which a module declares in its manifest and the server checks at start and lists with the module, and `EventEnvelope`, CloudEvents 1.0 with the workspace, the module, the actor, the request, the correlation and the causation as extensions. A module publishes through `EVENTS` inside its change's transaction, which the outbox joins; the worker hands each event to every subscriber that wants it as a task of the `events` queue, so a delivery that fails is tried again with backoff, fails in the open and is tried again from Admin, and the change stays committed (AT-21). The files publish `files.file.created`, `changed`, `saved` and `deleted`, the organization `organization.member.joined` and `changed`. Admin lists an organization's events. Pages still tell each other about changes through a `BroadcastChannel` in the same browser; the live channel to the page is K2.
+
+## 17. Data, tenancy and operations
+
+*Answers NFR-01 to NFR-08.*
+
+- **Tenancy.** Every request, resource, task, cache entry and index entry has a `workspaceId`. Global identity tables are separate from tenant data, and constraints across tables prevent references across workspaces. Row-level security may be a second line; it does not replace authorization.
+- **Database.** Two supported databases, chosen at installation ([decision 0004](decisions/0004-postgresql.md)): SQLite by default, which needs nothing installed and serves one machine, and PostgreSQL for a company that runs several instances or its own database operations. Several machines need PostgreSQL with a standby, an S3-compatible store and the bus ([section 26](#26-several-machines)). The choice is the deployment's and moves everything, the Univer Server SDK's tables included. A module declares a repository interface; SQL lives only in the database layer, once per database, with numbered migrations per module and one set of contract tests run against both ([decision 0001](decisions/0001-stack.md)). The requirements recommend PostgreSQL for P0 and allow another choice that keeps their meaning.
+- **Secrets and sessions.** Service credentials, model keys and source tokens never reach the browser or a published event. An embedded session is limited to a subject, resources, actions, an audience and a lifetime.
+- **Isolation of load.** Import, export, model calls and heavy calculation do not hold the API's event loop; they run as tasks in queues, with per-service concurrency and rate limits that honor `Retry-After`, timeouts, retries, circuit breakers, fair shares and quotas per organization, a length limit that refuses new work clearly, cancellation, and a state a person can see while it waits ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md); package W14).
+- **Backup.** A backup covers the database, the file objects, the snapshots and the collaboration log with consistent references, and restoring is rehearsed.
+- **Measured targets.** Baselines for file lists, batch authorization, opening a document, collaboration delay, export, search and connector write-back are set from measurement, not assumed.
+- **Audit.** Sign-in administration, membership changes, grants, outside sharing, content changes, exports and agent acts are recorded, with who acted, for whom and through which application. Reading the audit log is itself authorized.
+
+**Today.** Both databases are built (D1). With SQLite, the default, data lives under `.data`: `workspace.sqlite` (catalog, content, accounts, sessions), `blobs/` (uploaded bytes), and the Univer Server SDK's own `collaboration.sqlite` and `files/`. With `WORKSPACE_DATABASE=postgres` the tables are in the database `WORKSPACE_DATABASE_URL` names, the SDK's in its schema `collaboration` there, and the bytes stay in `.data`. The repositories of files and accounts pass one set of contract tests on both, and the same rules for transactions; CI runs the tests on PostgreSQL 15 as well on every change, and the end-to-end suite on it every night, and `pnpm db:move` moves an installation from SQLite ([guides/installation.md](guides/installation.md)). No table has a workspace column: a row belongs to a user. Sessions are random tokens stored as hashes, in an HttpOnly cookie that counts only for requests from the workspace's own page. The server answers whatever runs it without anyone signing in: `GET /workspace-api/health/live` while the process serves, and `/health/ready` while the database answers and it is not shutting down; a request keeps the `x-request-id` a proxy gave it, or gets one, and the id reaches the `ExecutionContext` of every capability it calls. With `WORKSPACE_WEB_ROOT` the server hands out the built page as well, so that one process is the whole workspace: the container image (`Dockerfile`, with `compose.yaml` beside PostgreSQL) is built that way, and CI builds and starts it. Tasks wait in queues with limits, shares and leases, and the audit log records every command and refusal of the pipeline, read in Admin › Reporting ([decision 0021](decisions/0021-tasks-events-and-audit.md)). There is no metrics endpoint and no backup tooling beyond the guide. One budget is enforced: the script every visit starts with stays under 100 KB gzip.
+
+## 18. The default client
+
+*Answers MOD-01, MOD-02, EXT-02, EXT-04.*
+
+The default client is one composition of client packages: a shell (routing, launcher, account menu, dialogs), the Drive pages, and an editor shell that every editor mounts into (title bar, menus, toolbar, save state). Apps describe themselves in manifests, and the first script carries only the manifests; editors and the SDK load when a file opens. Texts are messages with ids, in catalogs per module and language. Its look and behavior are measured against Google's products and recorded in [ui/](ui/).
+
+For embedding, the file picker and the editor are entry points of their own that take an embedded session and do not need the home page (MOD-02). This is not built.
+
+**The interface is a pack.** What a person sees is four layers that change apart from each other: tokens (color, type, shape, spacing), a skin over the components' stable class names, the arrangement of commands into menus, toolbars and navigation, and the frames that lay a screen out. A pack brings some or all of them, and Google's look is the default pack. Commands, the editor behind `EditorSession` and what the person may do are under all four and belong to no interface. A company goes as far as it needs: a brand set in Admin without code, a pack installed with the deployment, or a client of its own on the public API. An organization decides which packs its people are offered, and a person may change among them. Detail: [design/interface.md](design/interface.md).
+
+**Today.** One interface, Google's, written into the components and four stylesheets, in two form factors: on a phone the apps, kinds and editors that register a part for phones show it, and the others their desktop form; every Office editor but PDF registers Univer's mobile interface there ([design/clients.md](design/clients.md), [decision 0013](decisions/0013-clients.md)). There are no tokens beyond 19 custom properties, no dark mode, no second arrangement and no brand configuration.
+
+## 19. Coverage
+
+Where each group of requirements stands. "Partly" means some of its P0 items hold in the running code.
+
+| Group | Standing | What exists | What is missing first |
+| --- | --- | --- | --- |
+| MOD product modes | Partly | Standalone use; the host starts without Office and Drive and a deployment chooses its modules | Embedding |
+| ARC structure | Partly | Modules, shared implementation for routes and tools | Separate processes, correlation ids, one pipeline |
+| MONO repository | Partly | Workspace packages with exports; dependency rules and cycles checked in CI | Contracts as packages; SDK for outside repositories |
+| CORE contracts | Partly | Shared wire types and catalog rules; `ResourceRef`, `ExecutionContext`, the error set and capability definitions | Runtime schemas for the models, types that follow from schemas, contracts as packages |
+| DI | Partly | Typed tokens, manifests, start-up checks, start in dependency order, services limited to what a manifest names; the execution context passed with every capability call; per-organization enablement | The execution context on the page's routes (W5) |
+| CAP capabilities | Partly | Registry, one definition served over HTTP, MCP and automation, availability states including `not_enabled` per organization, standard errors, idempotency keys, the audit record with the app a call came through, long capabilities as tasks, the command line over HTTP, a command per capability | The page's routes on the pipeline (W5), the CLI as a channel of its own |
+| ID identity | Partly | OpenID Connect sign-in, issuer-and-subject binding; organizations, memberships with roles and states, invitations, verified domains, groups, admission at sign-in; their Admin pages, and the account menu's organizations and invitations; the workspace as an OAuth 2.1 authorization server for apps and programs, with consent, device codes, revocation and organization control (K1) | SCIM and roles given to groups (P1) |
+| AUTH authorization | Partly | The authorization service with roles, grants on users, groups and members, inheritance along folders, the P0 settings with folder ceilings and organization floors, batch checks for lists, capabilities per file and explanations; Drive's routes, capabilities and documents port checked per action; the Share dialog and Shared with me; Admin's files page, where administrators manage and lock a file's access without opening it ([design/permissions.md](design/permissions.md)) | Links, guests' limits, access requests, taking over a file |
+| DRV Drive | Partly | Catalog, lifecycle, conditional save | Drives, versions, blob interface, type registry on the server |
+| DOC collaboration | Yes | Every editor and the document tools on the Server SDK's collaboration service, one write path with the workspace's checks on every way in, version history, comments, read-only and comment-only through the SDK's permission points, revocation within seconds, recovery after a restart, conversions as queued tasks | Pub/sub between machines (N4) |
+| WT worktree | Yes | Not built, nothing shows | A switch to keep it that way once configuration exists |
+| EXT extensibility | Partly | Build-time app manifests; server modules with manifests checked at start; each organization turns the loaded modules on and off, and a module turned off stops new calls, its routes, its tasks and its events (EXT-11) | Installed instances per organization with their own credentials (EXT-05), SDK examples |
+| ADM, CFG, ENV | Partly | Definitions in manifests, the loader with stated conversions and unknown variables reported, resolution with sources, locks, narrowing limits, expected versions and pending restarts, sealed secrets, Admin for the deployment's administrators and each organization's, the services an organization has, administration over MCP only where an organization opens it (ADM-06), the first-start command | Installations, a person's settings page, change events, approvals for administration over MCP, migration of a module's old values (CFG-08) |
+| CON, NAS, NC | Partly | Application-owned directory | Provider interfaces, S3, Nextcloud prototype |
+| AG, MCP | Partly | Global endpoint, its tools by the organization's services and the token, in pages by name; old calls refused with the reason; administration only where opened; a program's tasks, which an app's grant must still allow when they run (AG-04); flows from the registry, run as their owner with loop control (AG-06, AG-08); the command line | List-change notifications (they need sessions); approval policies for administration over MCP; flows as files (F1); models that can be added and replaced (AG-05), in the models module |
+| COM modules | Partly | The file suite works with no mail, chat or meetings | Module contracts; Chat and Meet, which are built here |
+| STD standards | Partly | OpenID Connect; OAuth 2.1 for apps with PKCE, device codes (RFC 8628), dynamic registration (RFC 7591), revocation (RFC 7009) and resource metadata (RFC 9728); OpenAPI; MCP with paging; events published in the CloudEvents 1.0 envelope | SCIM (P1) |
+| EVT events | Partly | Definitions declared in manifests; the outbox in the change's transaction; delivery as tasks with retries, failure and trying again; correlation and causation; loops stopped (EVT-01, EVT-02, EVT-05, EVT-06) | Durable runs (EVT-04, F3), the live channel (K2) |
+| NFR | Partly | Session and secret handling, page size budget; SQLite and PostgreSQL, held together by contract tests, and the move between them; organizations by constraint; the audit log; queues with limits, shares, leases and a worker that can run apart | Backup tooling, metrics |
+| SUP, COP Copilot | No | Outside assistants on MCP | The module, after authorization, configuration, delegation and the models module ([section 27](#27-models)) |
+| SITE Sites | No | | The module; for binding, the collaboration write path and a binding host built here |
+| RTC calls, Meet, meeting records | No | The requirements and the decision ([section 25](#25-calls-meetings-and-their-records)) | Everything in section 25, in packages R1 to R10 |
+| AGF programs and agents | Partly | One catalog served over HTTP, MCP and flows; events in CloudEvents from the outbox; tasks; apps' delegation; the command line with a command for every capability, made from the catalog (X2) | Outside subscriptions with signed webhooks and callbacks, the published client, the check that holds every app to it, outside connections for flows (X1, X3 to X6) |
+| MAIL Mail | No | The requirements, the decision on providers and Stalwart, the plan ([modules/mail](../modules/mail/README.md)) | Everything, in packages E1 to E7 |
+| CHAT Chat | No | The requirements, the design and the plan ([modules/chat](../modules/chat/README.md)); organizations with guests, authorization and events, which it builds on | The verification of the provider (M1.0), then everything in M1 |
+| CAL calendar and to-dos | No | The requirements and decision 0029 ([modules/calendar](../modules/calendar/README.md)) | Everything, in packages L1 to L4 |
+| PEO people and mentions | No | Organizations, members, groups and guests, which the directory builds on; Chat's rule that a mention is a reference | The directory as capabilities, `MentionRef`, the picker and the card (PE1) |
+| KNO knowledge | No | The requirements and decision 0031; authorization's batch checks, events and queues, which it builds on | Everything in section 28, in packages KG1 to KG3 |
+| WSA Workspace Agent | No | The requirements and decision 0032 | Everything, in packages WA1 to WA3, after Copilot (C1) |
+| FLW Flows | Partly | A starter from one module's event running a capability of another, as the owner, with loop control (W7) | The app, the editor, the checks and durable runs (F1 to F4) |
+| VOI voice input | No | The requirements, the design and decision 0025 ([section 27](#27-models)) | Everything, in packages V1 to V5, after the models module |
+| GLB globalization | No | The contracts and the Intl runtime (G1); the page's texts as messages with ids, English and Chinese complete (G3.1); two interface languages kept in the browser; dates formatted by `Intl` in the browser's zone | Everything in section 23, in packages G1 to G10 |
+
+## 20. Migration
+
+The order below keeps the product working at every step. Each step is a work package in [roadmap.md](roadmap.md) with the acceptance scenarios it must pass.
+
+1. **Packages.** Turn the folders into workspace packages without changing behavior: `core`, `server-core`, `client-core`, the Drive and Office domains, the two apps. The boundary rules move to package exports.
+2. **Contracts and the pipeline.** `ResourceRef`, `ExecutionContext`, the error set, capability definitions with schemas, the registry and the pipeline. Convert the existing routes and tools to capabilities; rename tools to the namespace rule.
+3. **Module manifests and DI.** Tokens, module scopes, start-up checks, lifecycle. The minimal host starts without Office and Drive.
+4. **Workspaces and members.** A workspace id on every table, organizations, memberships, invitations, guests.
+5. **Authorization and sharing.** The authorization service, grants, inheritance, sharing with members and guests, capabilities for the client, batch checks.
+6. **Configuration, environment and Admin.** Definitions, the loader, the store, secrets, the Admin API and a generated interface.
+7. **Events and one automation example.** Outbox, envelope, delivery, a trigger in one module that runs a capability of another.
+8. **Collaboration.** The editors move to the collaboration service; document tools write as participants; version history.
+9. **Programs.** Authorization for MCP clients, delegation, tasks, paging and list changes, the CLI.
+10. **Embedding and the extension examples.** Embedded picker and editor; the three examples of EXT-10, one of them built with the public SDK.
+11. **Storage and Nextcloud.** `BlobStorage` with a local and an S3 implementation; the Nextcloud contract and read-only prototype.
+
+Beside these and before step 4: **PostgreSQL as the second database** (package D1). Repositories become asynchronous and get a second implementation, so that the tables of steps 4 to 7 are written for both databases from their first day.
+
+Beside these, once the platform's steps 3 and 6 are in: **several machines** (packages N1 to N9, [section 26](#26-several-machines)). Shared storage comes first, then the cluster and joining, the bus, the roles as processes, and the database's locks.
+
+Beside these from step 2 on: **globalization** (packages G1 to G10, [section 23](#23-globalization)). Its contracts need only step 2; its settings need steps 4 and 6, its notifications step 7.
+
+## 21. Decisions and open parameters
+
+Decided:
+
+| Decision | Record |
+| --- | --- |
+| TypeScript everywhere on Node; Fastify; SQL by hand behind repository interfaces, no ORM; Rust only as an engine behind a TypeScript interface | [0001](decisions/0001-stack.md) |
+| Programs change documents through tools with named inputs; the server runs no client code | [0002](decisions/0002-document-tools.md) |
+| The requirements document governs; connectors before self-hosted communication modules; media editors as ordinary modules; the `WORKSPACE_` prefix stays; all documents in English | [0003](decisions/0003-requirements-baseline.md) |
+| SQLite by default and PostgreSQL as a supported choice at installation; repositories asynchronous, written once per database, held together by contract tests | [0004](decisions/0004-postgresql.md) |
+| PostgreSQL 15 or later; its transactions take turns under one lock, as SQLite's writers do; the tests start PostgreSQL from `embedded-postgres`; the moving command copies the workspace's tables | [0010](decisions/0010-postgresql-in-practice.md) |
+| The file model is the platform's and stays in `platform/core`; Drive's own routes move to `modules/drive/contracts` | [0011](decisions/0011-file-model-is-the-platforms.md) |
+| Secrets sealed in the database; Admin changes the organization's settings and shows the deployment's; the first administrator named by address | [0012](decisions/0012-settings-and-secrets.md) |
+| Only publicly released packages from the public registry; what exists only unpublished is built here or waits | [0005](decisions/0005-public-releases-only.md) |
+| Chat and Meet are built here; whatever is heavy is a Rust engine behind a TypeScript interface | [0006](decisions/0006-chat-and-meet-built-here.md) |
+| The Univer development license comes with the repository; a deployment's own licenses stay out of it | [0007](decisions/0007-development-license.md) |
+| Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators | [0008](decisions/0008-own-module-container.md) |
+| Globalization joins the requirements; the interface languages are Univer's 19; format conventions go to Univer as `region`; the time zone is one resolved setting and a meeting keeps its own; `WORKSPACE_` names; packages G1 to G10 | [0009](decisions/0009-globalization-baseline.md) |
+| Native apps in their own repositories on published, versioned protocols; phones through form factors registered like Univer's mobile plugins | [0013](decisions/0013-clients.md) |
+| The requirements are in English | [0014](decisions/0014-requirements-in-english.md) |
+| Calls: mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; the modules `rtc`, `recording`, `transcription`, `minutes`; packages R1 to R10 | [0015](decisions/0015-calls-meetings-and-minutes.md) |
+| Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL, the project's own under `services/`; durable queues with visible waiting | [0016](decisions/0016-heavy-work-optional-and-queued.md) |
+| Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; machines join by token over npm and systemd; one company's cluster first, cells later | [0017](decisions/0017-several-machines.md) |
+| Models: one `models` module calls every model, by use; connections, models, uses and policies in Admin › Apps › AI models; the Vercel AI SDK inside; deployment, organization and person each narrowing; private model servers and an optional `services/llm`; translation by language models and machine translation services | [0018](decisions/0018-models.md) |
+| Licenses: nothing under terms that forbid commercial use or are only source-available, no copyleft in the workspace's code or images, Univer under its own terms; checked in `pnpm check`, notices written by the build; Valkey, SeaweedFS and an LGPL FFmpeg as the defaults | [0019](decisions/0019-licenses.md) |
+| Organizations: several per deployment, made by its administrators; the first keeps what the deployment had and is open to everyone it admits; joining by a verified invitation, a verified domain or an open policy; owners, admins, members and guests; groups of people and groups | [0020](decisions/0020-organizations.md) |
+| Tasks, the outbox, the audit log and idempotency keys in the workspace database; stores that join the caller's transaction; leases; the worker as a role of the server process; delivering an event as a task | [0021](decisions/0021-tasks-events-and-audit.md) |
+
+Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
+
+| Parameter | Proposal | Settled by |
+| --- | --- | --- |
+| DI container | Settled: a small container of the host's own in `server-core`, typed tokens and manifests, no decorators ([decision 0008](decisions/0008-own-module-container.md)) | Package W3 |
+| How schemas are authored | JSON Schema as the wire format, written so that TypeScript types follow from it. Step 2 wrote them by hand next to the types and checks outputs against them in the tests; deriving the types is still to be tried ([platform/core/DESIGN.md](../platform/core/DESIGN.md#open)) | A trial before the models get runtime schemas |
+| Monorepo tooling | Settled in step 1: pnpm workspaces; `scripts/boundaries.mjs` checks the dependency graph from each package's declared dependencies and exports; one TypeScript configuration for the page and one for the server, without project references. No build orchestrator until build times ask for one | Step 1 |
+| First MCP clients and protocol version | The version the installed MCP SDK negotiates; clients to be named and tested | Step 9 |
+| Secret store | Settled: sealed in the workspace's database with a key from `WORKSPACE_SECRET_KEY` or the data directory, behind `SecretStore` ([decision 0012](decisions/0012-settings-and-secrets.md)) | Step 6 |
+| How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
+| Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
+| First agent runtime for Copilot, and whether AG-UI is used | Chosen by the experience it gives, in a comparison against [design/copilot.md](design/copilot.md), section 7 | Package C1 |
+| The provider of Chat | Matrix: `matrix-js-sdk` and Tuwunel behind a provider, if the verification passes; otherwise written here on the workspace database | The verification, step M1.0 of [modules/chat](../modules/chat/PLAN.md) |
+| The media engine for calls | Settled: mediasoup from npm, in the optional media service `services/media` behind `RtcProvider`; LiveKit or a Rust provider stay possible ([decision 0006](decisions/0006-chat-and-meet-built-here.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md)) | Confirmed against real calls in packages R3 and R9 |
+| The models of the optional local speech service | Among those whose license allows commercial use; the FFmpeg build is settled as an LGPL one ([decision 0019](decisions/0019-licenses.md)) | Package R6 |
+| The project's own license | None chosen; every dependency is permissive, so any choice stays open ([decision 0019](decisions/0019-licenses.md#open)) | The owner, before publishing |
+| The second interface pack, and who chooses a pack | Settled: the second pack follows Microsoft 365, after the default suite is complete. An organization decides which installed packs its people are offered, and a person may change among them ([design/interface.md](design/interface.md)) | Built in package U3 |
+| Where the file model lives | Settled: the platform's. `WorkspaceFile` and the catalog rules stay in `platform/core`, since every app that makes files uses them and both cores need them; Drive's own routes move to `modules/drive/contracts` ([decision 0011](decisions/0011-file-model-is-the-platforms.md)) | The owner, 2026-11-20 |
+| Taking a file over | Off until an organization turns it on; a reason and an end date; the owner is told; a second administrator's approval as an option | The owner, before package W13 |
+| First formats and Office abilities | What the installed Univer version supports, verified with real files and published as a matrix | With each release |
+| A calculation time zone and right-to-left content in Univer | Settled: Univer adds a time zone and an injectable clock per workbook, and right-to-left in the rendering layer; the workspace is built for them and moves to the release that has them ([design/globalization.md](design/globalization.md#11-what-comes-from-univer)) | The owner, 2026-11-20 |
+| The order of the languages | Settled: English and Simplified Chinese first and complete; the other 17 in place, falling back to English and not offered, then finalized and reviewed all at once (decision 0009) | The owner, 2026-11-20 |
+| The Temporal implementation | Native where a runtime has it, otherwise a published polyfill behind one adapter | The support matrix in G4 |
+| Retention of content and trash | Configurable, set per delivery tier | Step 6 |
+| Performance and recovery targets | Set from measurement | Step 8 |
+
+## 22. Copilot and Sites
+
+*Answers SUP-01 to SUP-03, COP-01 to COP-12 and SITE-01 to SITE-14 of the supplement, and WSA-001 to WSA-053 of the Workspace Agent's.*
+
+Two more modules of the ordinary kind. Each registers its capabilities, events, configuration and admin contributions, and core knows neither of them.
+
+**Copilot** is the workspace's own assistant in the client. It is one more client of the capability registry, next to outside assistants on MCP and to flows, and not a gate that agents pass through. Applications tell it what the person is looking at through context providers, and what a page reports is checked on the server. It is each person's **Workspace Agent**, named and with a face: an account of the kind `agent` bound to the person, which never holds more than they do at that moment, acting by their delegation; and it also works on its own, proactive by default, doing what affects only its person and proposing the rest, within levels the organization can set over the person's ([requirements-workspace-agent.md](requirements-workspace-agent.md), [decision 0032](decisions/0032-workspace-agent.md); packages WA1 to WA3). Its agent runtime is a provider, and AG-UI is an optional adapter for showing a run. Chat stays a tool for people and depends on none of this. Detail: [design/copilot.md](design/copilot.md).
+
+**Sites** holds pages that an agent writes as HTML, with drafts, previews and releases. Generated code is untrusted: it runs on a separate origin without credentials and reaches data through a bridge. A page can be bound to a sheet in both directions, through a binding built here on Univer's public API, and data is always read as the visitor, never as the author. Editing a site and editing its data are different permissions. Employees make, publish and share Sites as they do documents; drafts come from the editor, Copilot, or an outside agent over MCP and the command line, which publish only where the organization allows it. An organization's administrators can make one Site its company home, owned by the organization, drawn inside the workspace's own header and navigation and opened after signing in. Detail: [design/sites.md](design/sites.md).
+
+**Today.** Neither exists. Both wait for the platform under them: authorization, configuration and delegation, and for two-way binding the collaboration write path.
+
+## 23. Globalization
+
+*Answers GLB-001 to GLB-060 of the globalization requirements.*
+
+Four settings are kept apart and none is guessed from another: the interface language, the format region (what Univer calls `region`), the time zone and the deployment region (GLB-001). The first three are configuration definitions of section 12, resolved field by field from the person, the installation, the organization and the deployment, with locks an administrator sets and a trace of where each value came from (GLB-013, GLB-016). They resolve into an immutable `LocalizationContext` that travels in the `ExecutionContext` of every request and task (GLB-008). Documents, events, meetings, sites and schedules keep their own settings, fixed when they are made; what a person sees never changes what is stored (GLB-006, GLB-015).
+
+The interface languages are Univer's, 19 today, so that a page and the editor in it never disagree ([decision 0009](decisions/0009-globalization-baseline.md)). Messages have ids and ICU syntax, and each module ships catalogs that are loaded when needed, overridden by an organization and published with versions (GLB-019 to GLB-024). The time zone reaches every module and SDK that takes one: Univer gets the interface language as `locale`, the format region as `region` and the direction as `direction`; a meeting keeps its own zone and each participant sees it in theirs. A workbook's calculation time zone and right-to-left content come with a later Univer release, for which the workspace is built. Time is handled in five types with Temporal's semantics (GLB-027). The deployment region and residency are kept by a module of their own, checked before protected data is stored, processed or sent (GLB-055 to GLB-058).
+
+Detail: [design/globalization.md](design/globalization.md). Packages G1 to G10 in the [roadmap](roadmap.md#globalization).
+
+**Today.** The contracts are in `platform/core/src/localization.ts`, with the 19 interface languages and their states, and `platform/intl` negotiates, works out a context and formats by it (G1). The page's texts are ICU messages with ids in catalogs per module, English and Chinese complete and the other 17 languages showing English (G3.1). The page offers English and Simplified Chinese, chosen and kept in the browser; Univer gets `enUS` or `zhCN` and no `region`. Dates are formatted by `Intl` in the browser's time zone. The server knows no language or time zone of a person. Only two Latin fonts ship with the page. There are no regions.
+
+## 24. Clients beyond the page
+
+*Answers MOD-01, MOD-02 and the client side of ARC-04.*
+
+The page has two form factors, and apps of their own run on iOS and Android, in repositories of their own. Both use only the published protocols: the capabilities over HTTP with OpenAPI, OAuth 2.1 for apps, a live channel carrying the event envelope, push through a notifications module, resumable uploads, file links the apps claim, and the page's mobile editors in a WebView for documents. The protocols change by rules: additive within a version, a new version served beside the old one for anything else. Detail: [design/clients.md](design/clients.md), [decision 0013](decisions/0013-clients.md); packages K1 to K5 and MW1, MW2 in the [roadmap](roadmap.md#clients-phones-and-apps-of-their-own).
+
+**Today.** The form factors are built, with every Office editor but PDF on Univer's mobile interface, and `/d/<id>` links with the files Apple and Android read for the apps a deployment names. Sign-in for apps, the live channel, push, resumable uploads and the embedded editor are not built.
+
+## 25. Calls, meetings and their records
+
+*Answers RTC-001 to RTC-060 of the requirements on calls, Meet and meeting records.*
+
+Calls are shared: Chat and Meet both use the `rtc` module, and each works without the other (RTC-001). `rtc` owns the call (`CallSession`, invitations, participants, endpoints) and enforces the workspace's rules on signaling and on every media object; Chat owns starting a call from a conversation, and Meet owns what makes a call a meeting. Recording, transcription and minutes are modules of their own, each a feature chosen at install, each with its own actions and states (RTC-027, RTC-060).
+
+The API holds the control plane: commands, authorization, the signaling gateway over WSS, and the state in the workspace database. What is heavy is a service reached by URL, and the main install carries none of it (RTC-059, RTC-061): the media service runs mediasoup from npm, its C++ workers forwarding the packets, and answers the API over an internal RPC that no client reaches (RTC-003, RTC-023); the recorder service receives tracks through a controlled RTP exit and writes them with FFmpeg (RTC-038); both are optional services of this project. Speech recognition and minutes go from the worker's queues to OpenAI-compatible services, outside ones first, or the optional local speech service on sherpa-onnx (RTC-043, RTC-046, RTC-062). Business ids and media ids are kept apart, a room binding with a lease and an epoch decides which node owns a call's media, and a lost media node means a new epoch and media negotiated again, shown as such (RTC-015, RTC-019, RTC-020).
+
+A callee is reached before joining by the live channel and, on a closed phone, by push through the notifications module; only an endpoint that joins opens signaling (RTC-007, RTC-056). The signaling protocol is published and versioned with the other client protocols, so the native apps join calls on libmediasoupclient without this repository (RTC-055, [design/clients.md](design/clients.md)). The default interface follows Google Meet (RTC-057).
+
+Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md), [decision 0016](decisions/0016-heavy-work-optional-and-queued.md); packages R1 to R10 in the [roadmap](roadmap.md#calls-meet-and-meeting-records).
+
+**Today.** Nothing of it is built. Meet and Chat have their planned places; `rtc`, `recording`, `transcription` and `minutes` get theirs from R1. Of the platform under them, organizations, events and the queues are built (W4, W7, W14); authorization (W5), private storage (W11), the live channel and push (K2, K3) are not.
+
+## 26. Several machines
+
+*Answers ARC-01, DI-04, DOC-06, NFR-03, NFR-04, NFR-06, NFR-08.*
+
+The same code and the same npm packages run on one machine or on many. On many, each machine runs one or more roles of one package: `api` (the page, the HTTP API, MCP, sign-in, call signaling, the live channel), `collab` (Univer collaboration), `worker` (the queues), and the optional services of section 25, `media`, `recorder`, `speech` and `chat`. A load balancer sits in front of `api` and `collab`; `worker` pulls; `media` is reached directly at the machine a call is placed on. The machines share PostgreSQL with a standby, an S3-compatible object store and a bus of the Redis protocol, Valkey by default ([decision 0019](decisions/0019-licenses.md)); SQLite and the data directory serve one machine only.
+
+Consistency comes from the database, as the Univer Server SDK keeps collaboration correct on several nodes: changes are conditional on revisions and idempotent, events leave through the outbox, whatever has one owner holds a lease with an epoch, caches carry versions, leases use the database's clock, and what the bus carries between machines is a hint a client can recover without. A machine joins with a token made in Admin › Cluster: it checks the cluster by the fingerprint in the token, gets a certificate of its own, and receives the configuration its roles need and nothing more; machines then talk over mutual TLS. Each machine writes itself into a roster in the database and keeps a heartbeat there; the optional services, which get no database credentials, do so over a control connection, and are called at the address the roster gives. A `gateway` role routes requests to the machines the roster names, so a machine added or removed needs no configuration; a company's own load balancer gets its configuration printed from the roster. Upgrades go one machine at a time, with migrations in two releases. Beyond one company's cluster the workspace grows by cells, not by a distributed database. One machine installs and starts with one command, `npx @open-workspace/server`, and becomes a cluster's first with `cluster enable` (N0).
+
+Detail: [design/cluster.md](design/cluster.md), [decision 0017](decisions/0017-several-machines.md); packages N1 to N9 in the [roadmap](roadmap.md#several-machines).
+
+**Today.** One process on one machine, installed from a copy of the repository or the image built from it. What ties it there is listed in [design/cluster.md, section 15](design/cluster.md#15-what-ties-todays-code-to-one-machine): bytes in the data directory, collaboration without pub/sub, one advisory lock for every write on PostgreSQL, the secret key in the data directory, conversion and covers in the API process, features chosen per machine. The health endpoints and request ids a load balancer and a cluster need are built.
+
+## 27. Models
+
+*Answers AG-05, COP-07, COP-08, CFG-04, CFG-05 and NFR-02, and GLB-054 to GLB-057 for models; RTC-043 and RTC-046 through it; VOI-001 to VOI-054 for voice input.*
+
+One module, `models`, calls every model. Copilot, translation, transcription, minutes, writing help in the editors, search, flows and Sites declare their uses in their manifests (`copilot.chat`, `minutes.summary`, `knowledge.embedding`) and ask the module's `ModelService` by use; none holds a key, names a provider or imports an SDK. An administrator connects providers, relays such as OpenRouter and the company's own model servers in Admin › Apps › AI models, from presets, with keys sealed as secret settings; sets a default model for each kind of use, so that one connection is enough to begin; and assigns models, fallbacks and limits per use. The deployment, the organization and the person each narrow what the level above allows (CFG-04).
+
+A call is resolved to a model, checked against the policy (the model allowed, where the data may go, the budget), queued on its connection (W14), made through the Vercel AI SDK inside the module, retried on a fallback that satisfies the same policy, and recorded as usage. Machine translation services have adapters of the module's own beside the SDK. A company that keeps its data on its machines connects its own model servers, marked private, or runs the optional `services/llm` on node-llama-cpp behind the same OpenAI-compatible API ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md)).
+
+Detail: [design/models.md](design/models.md), [decision 0018](decisions/0018-models.md); packages A1 to A4 in the [roadmap](roadmap.md#models).
+
+**Voice input** in Copilot and Chat is speech recognition through the same module (VOI-001 to VOI-054). One `VoiceInput` in client-core serves every composer; a session starts with an HTTP call that checks the use, the policy and the budget, then streams audio over a WebSocket to the module, which calls the engine of the use (`copilot.voice`, `chat.voice`) through `streamTranscribe`, or `transcribe` at the end for an engine without streaming. The text goes back to the composer, which sends it as typed text is sent. A recognizer on the person's device is an engine an administrator may allow, and the only one in an encrypted Chat room. Audio is never kept. Detail: [design/voice-input.md](design/voice-input.md), [decision 0025](decisions/0025-voice-input.md); packages V1 to V5 in the [roadmap](roadmap.md#voice-input).
+
+**Today.** Nothing of it is built, and nothing in the workspace calls a model. Outside assistants bring their own over MCP.
+
+## 28. Knowledge
+
+*Answers KNO-001 to KNO-053 of the requirements on the organization's knowledge, AUTH-09 for search and the global search of COM-08.*
+
+The `knowledge` module turns the workspace's content into the organization's knowledge in three layers ([decision 0031](decisions/0031-knowledge.md)). The **content index** holds passages of every module's sources, each with its `ResourceRef`, anchor and revision, searched by words and by meaning together. The **knowledge graph** holds entities and typed relations, each with its provenance, first from what modules know for certain (authors, members, mentions, owners, meetings and their minutes), later also drawn by a model. The **ontology** says what the graph may hold: a core one in `platform/core`, mapped to schema.org, extended by what each module declares in its manifest and later by the organization's own types.
+
+Modules offer their content through a port in the core and the index follows their events on the queues; words are cut by `Intl.Segmenter` in the server, so Chinese, Japanese and Korean are searched the same on both databases. Everything lives in the workspace's database: full text and vectors with FTS5 and sqlite-vec on SQLite, `tsvector` and pgvector on PostgreSQL, the graph as tables walked with recursive queries; an outside search engine may come later as an optional service behind the same interface (decision 0016). Access is decided at query time: whatever the index narrows first, every passage, entity and relation is checked through the authorization service before it is returned or given to a model, a relation needs both its ends and a source the caller may read, and direct messages and mail are found only by those in them. Embeddings, extraction and answers are uses of the models module, under its policies and budgets.
+
+Agents explore through ordinary capabilities on every channel, `knowledge.search`, `knowledge.entity.get`, `knowledge.entity.related`, `knowledge.ontology.describe` and `knowledge.passage.get`, which only read; acting is done through the other modules' capabilities, under the caller's delegation. Detail: [requirements-knowledge.md](requirements-knowledge.md); packages KG1 to KG3 in the [roadmap](roadmap.md#knowledge).
+
+**Today.** Nothing of it is built. Authorization's batch checks, the events, the outbox and the queues it builds on are.

@@ -1,0 +1,25 @@
+{
+  "name": "@open-workspace/office-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The editors built on Univer, in the page",
+  "exports": {
+    ".": "./manifest.tsx",
+    "./templates": "./templates.ts"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "office",
+        "many": true,
+        "order": 20
+      }
+    ]
+  }
+}

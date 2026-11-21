@@ -1,0 +1,128 @@
+import { resolve } from "node:path";
+import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
+import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
+
+/** Everything the server takes from its environment, read in one place. */
+export interface Config {
+  host: string;
+  port: number;
+  /** Where the server keeps what it stores. Each module has its own files or folder inside. */
+  data: string;
+  /** The built render page that draws file covers (`pnpm build:render`). */
+  renderPage: string;
+  /**
+   * The built page (`pnpm build`, the `dist` folder) for the server to hand to browsers at `/`, so that one process
+   * serves the whole workspace, as in the container image. Without it the server answers its API alone and the page
+   * is served elsewhere: by Vite in development and in the tests, or by a web server in front.
+   */
+  webRoot: string | undefined;
+  /**
+   * The Univer license for a browser, which the server hands to the render page that draws covers and to the
+   * Univer it runs without a page: VITE_UNIVER_LICENSE, or else the development license that comes with the
+   * repository (platform/core/src/license.ts).
+   */
+  browserLicense: string;
+  /**
+   * The pair the server-side Univer SDKs verify: UNIVER_LICENSE and UNIVER_LICENSE_KEY, set together, or else
+   * the development pair that comes with the repository (platform/server-core/src/license.ts), and `development` says
+   * which of the two it is. The pair never leaves the server.
+   */
+  serverLicense: { license: string; licenseKey: string; development: boolean };
+  /** How people sign in: `local` for a workspace of one's own, `oidc` for accounts (platform/server-core/src/identity.ts). */
+  auth: string;
+  /**
+   * The address people open the workspace at, such as https://workspace.example.com. A way of signing in sends
+   * the browser away and back to it, and a session counts only for requests from pages at this address.
+   */
+  url: string | undefined;
+  /**
+   * The OpenID Connect provider people sign in with when `auth` is `oidc`. `name` is what the sign-in page
+   * calls it. With `domains`, only people with a verified address at one of them are let in. The secret
+   * stays on the server.
+   */
+  oidc: { issuer: string | undefined; clientId: string | undefined; clientSecret: string | undefined; name: string | undefined; domains: string[] };
+  /**
+   * The modules this deployment loads, by id, or `undefined` for all that the server has. WORKSPACE_MODULES
+   * lists them; `none` loads none, which leaves the host: who is asking, the catalog and the server's status.
+   */
+  modules: string[] | undefined;
+  /**
+   * Which database holds the workspace's data: `sqlite`, the default, in the data directory, or `postgres`, the
+   * one `databaseUrl` names (decision 0004). The Univer Server SDK keeps its records in the same one.
+   */
+  database: string;
+  /** The address of the PostgreSQL database, from WORKSPACE_DATABASE_URL. It may hold a password: never printed. */
+  databaseUrl: string | undefined;
+  /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
+  secretKey: string | undefined;
+  /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
+  configFile: string | undefined;
+  /**
+   * The deployment's WORKSPACE_ variables as they were, for the configuration loader, which reads the modules'
+   * settings from them and reports those nothing reads (config/loader.ts). Modules read their settings through
+   * the configuration service, never from here.
+   */
+  variables: Readonly<Record<string, string>>;
+  /** Adds what the end-to-end tests need, such as emptying the workspace between cases. Never set otherwise. */
+  testing: boolean;
+  /**
+   * Whether this process runs the worker that delivers events and runs tasks (decision 0021): `embedded`, the
+   * default, beside the API; `off`, the API alone, for a deployment that runs the worker apart; `only`, the worker
+   * alone, without listening for requests. Several processes share the queues.
+   */
+  worker: "embedded" | "off" | "only";
+  /** How often the worker looks for work when nothing told it of any, in milliseconds. */
+  workerInterval: number;
+}
+
+function modulesOf(value: string | undefined) {
+  const listed = value?.trim();
+  if (!listed) return undefined;
+  if (listed === "none") return [];
+  return listed.split(",").map((id) => id.trim()).filter(Boolean);
+}
+
+function workerOf(value: string | undefined): Config["worker"] {
+  const chosen = value?.trim() || "embedded";
+  if (chosen === "embedded" || chosen === "off" || chosen === "only") return chosen;
+  throw new Error(`WORKSPACE_WORKER=${chosen} is not one of embedded, off and only.`);
+}
+
+/** A deployment's own pair replaces the development pair as a whole: half a pair is a mistake, not a choice. */
+function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
+  const license = env.UNIVER_LICENSE?.trim();
+  const licenseKey = env.UNIVER_LICENSE_KEY?.trim();
+  if (!license && !licenseKey) return { license: UNIVER_LICENSE, licenseKey: UNIVER_LICENSE_KEY, development: true };
+  if (!license || !licenseKey) throw new Error("UNIVER_LICENSE and UNIVER_LICENSE_KEY are a pair: set both, or neither to use the development license.");
+  return { license, licenseKey, development: false };
+}
+
+export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return {
+    host: env.HOST ?? "127.0.0.1",
+    port: Number(env.PORT ?? 3010),
+    data: resolve(env.WORKSPACE_DATA ?? ".data"),
+    renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
+    webRoot: env.WORKSPACE_WEB_ROOT?.trim() ? resolve(env.WORKSPACE_WEB_ROOT.trim()) : undefined,
+    browserLicense: env.VITE_UNIVER_LICENSE?.trim() || BROWSER_LICENSE,
+    auth: env.WORKSPACE_AUTH?.trim() || "local",
+    url: env.WORKSPACE_URL?.trim() || undefined,
+    oidc: {
+      issuer: env.WORKSPACE_OIDC_ISSUER?.trim() || undefined,
+      clientId: env.WORKSPACE_OIDC_CLIENT_ID?.trim() || undefined,
+      clientSecret: env.WORKSPACE_OIDC_CLIENT_SECRET?.trim() || undefined,
+      name: env.WORKSPACE_OIDC_NAME?.trim() || undefined,
+      domains: (env.WORKSPACE_OIDC_DOMAINS ?? "").split(",").map((domain) => domain.trim().toLowerCase()).filter(Boolean),
+    },
+    modules: modulesOf(env.WORKSPACE_MODULES),
+    database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
+    databaseUrl: env.WORKSPACE_DATABASE_URL?.trim() || undefined,
+    secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
+    configFile: env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined,
+    variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),
+    testing: env.WORKSPACE_TESTING === "1",
+    worker: workerOf(env.WORKSPACE_WORKER),
+    workerInterval: Number(env.WORKSPACE_WORKER_INTERVAL?.trim() || 1000),
+    serverLicense: serverLicense(env),
+  };
+}

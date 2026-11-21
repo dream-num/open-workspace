@@ -1,0 +1,18 @@
+# What the image is built from is the repository as committed: no installed packages, builds, data or secrets.
+**/node_modules
+dist
+dist-render
+.data*
+.env
+.env.*
+playwright-report
+test-results
+.ref
+.git
+.github
+.DS_Store
+# A copy's own choice of features; an image takes WORKSPACE_FEATURES instead.
+workspace.features.json
+apps/api/src/modules.ts
+apps/web/src/apps/modules.ts
+apps/web/src/apps/admin.ts

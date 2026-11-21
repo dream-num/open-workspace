@@ -1,0 +1,23 @@
+{
+  "name": "@open-workspace/sites-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sites in the page",
+  "exports": {
+    ".": "./manifest.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "sites",
+        "order": 80
+      }
+    ]
+  }
+}

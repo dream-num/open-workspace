@@ -1,0 +1,257 @@
+import { expect, test } from "@playwright/test";
+import { cell, SERVER, saved, downloadSnapshot, firstSheet, startEmpty } from "./support/workspace";
+
+// What a program can do: the MCP endpoint and the tools of the modules.
+test.beforeEach(startEmpty);
+
+test("tells who is asking and serves its modules' tools to MCP clients", async ({ request }) => {
+  const session = await request.get("/workspace-api/session").then((response) => response.json());
+  // A local workspace has no accounts: one person who may do everything, and nothing to sign in with.
+  expect(session.principal).toMatchObject({ user: { id: "local-user" }, kind: "person", scopes: ["read", "write", "admin"] });
+  expect(session.methods).toEqual([{ id: "local", kind: "local", name: "Local workspace" }]);
+
+  // The interface describes itself from the schemas of its routes.
+  const described = await request.get("/workspace-api/openapi.json").then((response) => response.json());
+  expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(["/workspace-api/server", "/workspace-api/cover/{unit}", "/workspace-api/mcp"]));
+
+  // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
+  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp";
+  const call = async (method: string, params: object) => (await request.post(endpoint, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
+  })).json();
+  const hello = await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } });
+  expect(hello.result.capabilities.tools).toBeTruthy();
+  const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
+  const modules = JSON.parse(status.result.content[0].text).modules;
+  // Conversions are checked against Drive's settings, so Drive starts first.
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers"]);
+  // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
+  // only where pages can be drawn.
+  const listed = await call("tools/list", {});
+  expect(listed.result.nextCursor).toBeUndefined();
+  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+    // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
+    "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
+    "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
+    "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
+    "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list"].sort());
+  // The server says which modules it has and which this deployment loaded.
+  const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
+  type Listed = { id: string; state: string };
+  expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
+    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running", "automation running"]);
+  // The modules whose place is made and which are not built yet are listed as such.
+  expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
+    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));
+  expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
+  // A tool that cannot do what was asked says why instead of failing the request.
+  const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });
+  expect(refused.result).toMatchObject({ isError: true, content: [{ type: "text", text: "name is needed. project must be boolean." }] });
+  expect((await request.get(endpoint)).status()).toBe(405);
+  expect((await request.post(endpoint, { headers: { Host: "elsewhere.example:3010" }, data: {} })).status()).toBe(403);
+
+  test.skip(!modules.covers?.ready, "the workspace server cannot draw pages here");
+  const wrong = await call("tools/call", { name: "office_page_render", arguments: { unit: "pdf", content: {} } });
+  expect(wrong.result).toMatchObject({ isError: true, content: [{ type: "text", text: "unit must be one of sheet, doc, slide, board, base." }] });
+  const drawn = await call("tools/call", { name: "office_page_render", arguments: { unit: "sheet", content: {
+    id: "mcp-check", sheetOrder: ["s1"], sheets: { s1: { id: "s1", name: "Sheet1", cellData: { 0: { 0: { v: "Drawn for a program" } } } } },
+  } } });
+  expect(drawn.result.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+  expect(Buffer.from(drawn.result.content[0].data, "base64").subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("serves a capability over HTTP and MCP from one definition and one implementation", async ({ request }) => {
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
+  })).json();
+  const http = (id: string, input: object) => request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+
+  // The catalog describes each capability once: its schemas, the channels it is served over, whether it can run.
+  const catalog = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json();
+  const create = catalog.find((entry: { id: string }) => entry.id === "drive.folder.create");
+  expect(create).toMatchObject({ module: "drive", kind: "command", effect: "write", channels: ["http", "mcp", "automation"], availability: { state: "ready" } });
+  // MCP's tool, the HTTP route and the description of the interface carry that one schema.
+  const tools = (await mcp("tools/list")).result.tools;
+  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema).toEqual(create.input);
+  const described = await (await request.get(`${SERVER}/workspace-api/openapi.json`)).json();
+  expect(described.paths["/workspace-api/capabilities/drive.folder.create"].post.requestBody.content["application/json"].schema).toMatchObject({ required: ["name"] });
+
+  // What is made one way is seen the other way, through the same implementation.
+  const overHttp = await (await http("drive.folder.create", { name: "Made over HTTP" })).json();
+  const overMcp = JSON.parse((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Made over MCP" } })).result.content[0].text);
+  const listedOverHttp = await (await http("drive.file.list", {})).json();
+  const listedOverMcp = JSON.parse((await mcp("tools/call", { name: "drive_file_list", arguments: {} })).result.content[0].text);
+  expect(listedOverHttp).toEqual(listedOverMcp);
+  expect(listedOverHttp.map((file: { name: string }) => file.name).sort()).toEqual(["Made over HTTP", "Made over MCP"]);
+  expect(overHttp).toMatchObject({ kind: "folder", parentId: null });
+  expect(overMcp).toMatchObject({ kind: "folder", parentId: null });
+
+  // A refusal is the same on both, with its code over HTTP. A folder one has no role on is answered as one that is not
+  // there, so a refusal says nothing of what exists.
+  const refused = await http("drive.folder.create", { name: "Lost", folder: "no-such-folder" });
+  expect(refused.status()).toBe(404);
+  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
+  expect((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Lost", folder: "no-such-folder" } })).result)
+    .toMatchObject({ isError: true, content: [{ text: "There is no such file, or it has not been shared with you." }] });
+  const invalid = await http("drive.folder.create", { project: "yes" });
+  expect(invalid.status()).toBe(400);
+  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean." });
+  expect((await http("drive.file.read", { id: "no-such-file" })).status()).toBe(404);
+});
+
+test("lets a program organize the files the way a person does in Drive", async ({ request }) => {
+  const tool = async (name: string, input: object) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
+  })).json().then((answer) => answer.result);
+  const made = async (name: string, input: object) => JSON.parse((await tool(name, input)).content[0].text);
+  const refusal = async (name: string, input: object) => {
+    const result = await tool(name, input);
+    expect(result.isError).toBe(true);
+    return result.content[0].text as string;
+  };
+  const catalog = async (): Promise<{ id: string; name: string; parentId: string | null; trashedAt?: number; starred?: boolean }[]> =>
+    request.get(`${SERVER}/workspace-api/files`).then((response) => response.json());
+
+  // A folder and a project, and a document a person made, with something in it.
+  const plans = await made("drive_folder_create", { name: "  Plans  " });
+  expect(plans).toMatchObject({ kind: "folder", name: "Plans", parentId: null });
+  const team = await made("drive_folder_create", { name: "Team space", project: true });
+  expect(team).toMatchObject({ kind: "project", parentId: null });
+  const brief = await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "doc", name: "Brief", parentId: null } }).then((response) => response.json());
+  expect((await request.put(`${SERVER}/workspace-api/files/${brief.id}/content`, { data: { content: { id: brief.id, body: { dataStream: "Hello\r\n" } }, preview: "" } })).ok()).toBe(true);
+
+  // Rename, move and star in one call; only what is named changes.
+  expect(await made("drive_file_update", { id: brief.id, name: "Launch brief", folder: plans.id, starred: true }))
+    .toMatchObject({ id: brief.id, name: "Launch brief", parentId: plans.id, starred: true });
+  expect(await made("drive_file_update", { id: brief.id, starred: false })).toMatchObject({ name: "Launch brief", parentId: plans.id });
+  expect((await catalog()).find((file) => file.id === brief.id)?.starred).toBeUndefined();
+  expect(await made("drive_file_update", { id: plans.id, folder: team.id })).toMatchObject({ parentId: team.id });
+
+  // A copy has the content of its original and sits next to it.
+  const copy = await made("drive_file_copy", { id: brief.id });
+  expect(copy).toMatchObject({ kind: "doc", name: "Copy of Launch brief", parentId: plans.id });
+  expect(copy.id).not.toBe(brief.id);
+  const copied = await request.get(`${SERVER}/workspace-api/files/${copy.id}/content`).then((response) => response.json());
+  expect(copied.body.dataStream).toBe("Hello\r\n");
+
+  // Trash takes what is inside along, and a program's list no longer shows it. Restore brings it back.
+  expect((await made("drive_file_trash", { id: plans.id })).trashedAt).toBeGreaterThan(0);
+  const listed = JSON.parse((await tool("drive_file_list", {})).content[0].text) as { id: string }[];
+  expect(listed.map((file) => file.id)).toEqual(expect.not.arrayContaining([plans.id, brief.id, copy.id]));
+  expect(listed.map((file) => file.id)).toContain(team.id);
+  expect((await made("drive_file_restore", { id: plans.id })).trashedAt).toBeUndefined();
+  expect((await catalog()).filter((file) => file.parentId === plans.id).map((file) => file.name).sort()).toEqual(["Copy of Launch brief", "Launch brief"]);
+
+  // The catalog's rules hold for a program as for the page, and it is told which one.
+  expect(await refusal("drive_folder_create", { name: "Nested", project: true, folder: plans.id })).toContain("A project stays at the top level.");
+  expect(await refusal("drive_file_update", { id: team.id, folder: plans.id })).toContain("A project stays at the top level.");
+  const inner = await made("drive_folder_create", { name: "Inner", folder: plans.id });
+  expect(await refusal("drive_file_update", { id: plans.id, folder: inner.id })).toContain("A folder cannot be moved into itself.");
+  expect(await refusal("drive_file_update", { id: brief.id, name: "   " })).toContain("A name is needed.");
+  expect(await refusal("drive_file_copy", { id: plans.id })).toContain("The file is unavailable.");
+  expect(await refusal("drive_file_trash", { id: "no-such-file" })).toContain("There is no such file, or it has not been shared with you.");
+  expect(await refusal("drive_folder_create", { name: "Lost", folder: "no-such-folder" })).toContain("There is no such file, or it has not been shared with you.");
+});
+
+test("lets a program make documents and change what is in them, and the page shows it", async ({ page, request }) => {
+  const tool = async (name: string, input: object) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
+  })).json().then((answer) => answer.result);
+  const said = async (name: string, input: object) => {
+    const result = await tool(name, input);
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    return result.content[0].text as string;
+  };
+  const made = async (name: string, input: object) => JSON.parse(await said(name, input));
+  const refusal = async (name: string, input: object) => {
+    const result = await tool(name, input);
+    expect(result.isError).toBe(true);
+    return result.content[0].text as string;
+  };
+
+  // A spreadsheet that starts with rows. Formulas are worked out on the server, by the engine the editor uses.
+  const book = await made("office_document_create", {
+    kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"], ["Cards", 4, 3, "=B3*C3"], ["Sum", null, null, "=SUM(D2:D3)"]],
+  });
+  expect(book).toMatchObject({ kind: "sheet", name: "Budget", parentId: null, preview: expect.stringContaining("Pens\t1.5\t10\t15") });
+  expect(await made("office_sheet_read", { id: book.id })).toEqual({
+    sheets: [{ name: "Sheet1", rows: 4, columns: 4 }], sheet: "Sheet1", range: "A1:D4",
+    values: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, 15], ["Cards", 4, 3, 12], ["Sum", null, null, 27]],
+    formulas: { D2: "=B2*C2", D3: "=B3*C3", D4: "=SUM(D2:D3)" },
+  });
+  // One cell changes, and what depends on it follows.
+  expect((await made("office_sheet_write", { id: book.id, cell: "B2", rows: [[2]] })).values).toEqual([[2]]);
+  expect((await made("office_sheet_read", { id: book.id, range: "D2:D4" })).values).toEqual([[20], [12], [32]]);
+  // A sheet that is named and missing is added; true stays true, and null empties a cell.
+  expect(await made("office_sheet_write", { id: book.id, sheet: "Notes", rows: [["Checked", true], ["Gone", "x"]] }))
+    .toMatchObject({ sheets: [{ name: "Sheet1" }, { name: "Notes", rows: 2, columns: 2 }], range: "A1:B2", values: [["Checked", true], ["Gone", "x"]] });
+  expect((await made("office_sheet_write", { id: book.id, sheet: "Notes", cell: "A2", rows: [[null]] })).values).toEqual([[null]]);
+  // A column goes in, and the formulas that pointed past it point at the same cells as before.
+  await made("office_sheet_reshape", { id: book.id, change: "insert_columns", at: "B" });
+  expect(await made("office_sheet_read", { id: book.id })).toMatchObject({
+    range: "A1:E4", values: [["Item", null, "Cost", "Qty", "Total"], ["Pens", null, 2, 10, 20], ["Cards", null, 4, 3, 12], ["Sum", null, null, null, 32]],
+    formulas: { E2: "=C2*D2", E4: "=SUM(E2:E3)" },
+  });
+  expect(await made("office_sheet_reshape", { id: book.id, change: "rename_sheet", sheet: "Notes", name: "Remarks" })).toEqual({
+    sheets: [{ name: "Sheet1", rows: 4, columns: 5 }, { name: "Remarks", rows: 2, columns: 2 }],
+  });
+  // Rows past the sheet's end make it longer.
+  await made("office_sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
+  expect((await made("office_sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
+  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  expect(await refusal("office_sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
+  expect(await refusal("office_sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
+  expect(await refusal("office_sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");
+
+  // A smart doc is written from Markdown and holds native headings, lists and tables.
+  const plan = await made("office_document_create", {
+    kind: "smartdoc", name: "Plan", text: "# Launch plan\n\nWe ship on **Friday**.\n\n- Draft\n- Review\n\n| Item | Owner |\n| --- | --- |\n| Docs | Ada |\n",
+  });
+  expect(plan.preview).toBe("Launch plan\nWe ship on Friday.\nDraft\nReview\nItem\nOwner");
+  expect(await said("office_doc_read", { id: plan.id })).toBe("# Launch plan\nWe ship on Friday.\nDraft\nReview\nItem\nOwner\nDocs\nAda");
+  const saved = await request.get(`${SERVER}/workspace-api/files/${plan.id}/content`).then((response) => response.json());
+  expect(saved.documentStyle.documentFlavor).toBe(2);
+  expect(saved.body.tables).toHaveLength(1);
+  expect(await said("office_doc_write", { id: plan.id, text: "## Risks\nNone yet." })).toMatch(/Ada\n## Risks\nNone yet\.$/);
+  expect(await said("office_doc_write", { id: plan.id, mode: "replace", text: "# Fresh start\n\nOne line." })).toBe("# Fresh start\nOne line.");
+  expect(await refusal("office_document_create", { kind: "smartdoc", name: "Bad", text: "<div>raw</div>" })).toContain("The Markdown cannot be made into a document. Line 1");
+
+  // A paged doc takes paragraphs, and one made empty takes its first words later.
+  const letter = await made("office_document_create", { kind: "doc", name: "Letter", text: "# Dear team\nThank you.\n## Next\nSee you Monday." });
+  expect(await said("office_doc_read", { id: letter.id })).toBe("# Dear team\nThank you.\n## Next\nSee you Monday.");
+  const blank = await made("office_document_create", { kind: "doc", name: "Blank" });
+  expect(blank.savedAt).toBeUndefined();
+  expect(await said("office_doc_read", { id: blank.id })).toBe("Blank is empty: nothing has been written in it yet.");
+  expect(await said("office_doc_write", { id: blank.id, text: "First words." })).toBe("First words.");
+  // The other editors' files can be made; a tool that works on another kind says which it works on.
+  expect(await made("office_document_create", { kind: "board", name: "Ideas" })).toMatchObject({ kind: "board", name: "Ideas" });
+  expect(await refusal("office_document_create", { kind: "slide", name: "Deck", rows: [[1]] })).toBe("Only a sheet starts with rows.");
+  expect(await refusal("office_doc_read", { id: book.id })).toBe("Budget is a sheet file. This works on doc and smartdoc files.");
+  expect(await refusal("office_sheet_read", { id: "no-such-file" })).toContain("There is no file with that id.");
+
+  // The page opens what the program made, with the program's values in it.
+  await page.goto(`/#/file/${book.id}`);
+  await expect(page.getByLabel("File name")).toHaveValue("Budget");
+  await expect(page.locator(".univer-host canvas").last()).toBeVisible();
+  const opened = await downloadSnapshot(page);
+  const first = opened.data.sheets[opened.data.sheetOrder[0]];
+  expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
+  expect(opened.data.sheetOrder).toHaveLength(2);
+
+  // While the file is open here, the program writes again: it writes as a participant of the document, so the
+  // change arrives in the page, and what the person types goes in beside it (AT-08).
+  await made("office_sheet_write", { id: book.id, cell: "G1", rows: [["Written while it was open"]] });
+  await expect.poll(async () => firstSheet(await downloadSnapshot(page))[0]?.[6]?.v, { timeout: 20_000 }).toBe("Written while it was open");
+  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.keyboard.type("Typed in the page");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await made("office_sheet_read", { id: book.id, range: "A1:G1" })).values)
+    .toEqual([["Typed in the page", null, "Cost", "Qty", "Total", null, "Written while it was open"]]);
+  // Opened again, it has both.
+  await page.reload();
+  await expect(page.getByLabel("File name")).toHaveValue("Budget");
+  const again = firstSheet(await downloadSnapshot(page));
+  expect([again[0][0].v, again[0][6].v]).toEqual(["Typed in the page", "Written while it was open"]);
+  await expect(page.getByRole("status")).toContainText("Saved to Drive");
+});

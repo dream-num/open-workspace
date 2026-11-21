@@ -1,0 +1,133 @@
+# Chat: technical design
+
+How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built.
+
+The owner of the project proposed the Matrix provider on 2026-11-20. Verification determines whether Chat uses Matrix or a provider on the workspace database behind the same contract. The first release focuses on threads, unread state and Drive file cards, with the organization's guests. App notifications and agent tasks follow as optional integrations (COM-01, COM-03, COM-08, SUP-01). The requirements are [requirements-chat.md](../../docs/requirements-chat.md) (CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66); the choices on files and guests are [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md).
+
+## Layers
+
+| Layer | Does |
+| --- | --- |
+| The Chat client | Direct and group conversations, spaces, threads, file cards, and behavior that matches the rest of the workspace |
+| The Chat service | The workspace's own model of conversations, isolation between organizations, the rules, the link to files, notifications, and the capabilities for the API, MCP and flows |
+| The Matrix provider | Carries accounts, sessions, members and operations over to Matrix, and hides which homeserver is used |
+| `matrix-js-sdk` and Tuwunel | Sending and receiving, storing, history, keeping several devices in step, read receipts |
+
+The SDK already does syncing, paging through history, queueing what is sent, retrying, showing a message before the server confirms it, and tracking rooms and members. That is the work this design does not have to do.
+
+## Shape
+
+`contracts/` (the model, `ChatProvider`, capability and event definitions), `server/` (the service and `providers/matrix/`), `client/` (the application; it alone loads `matrix-js-sdk`).
+
+## Contracts
+
+A sketch of the shape, not a published interface.
+
+```ts
+interface Conversation { ref: ResourceRef; kind: "direct" | "group" | "space"; name?: string }
+type ConversationRole = "member" | "manager";
+
+interface ChatProvider {
+  supports: { threads: boolean; reactions: boolean; edits: boolean; receipts: boolean; search: boolean };
+  ensureUser(member: Membership): Promise<void>;
+  sessionFor(context: ExecutionContext): Promise<{ homeserver: string; userId: string; deviceId: string; accessToken: string }>;
+  revoke(user: Id<"user">): Promise<void>;                                  // every session of that person, at once
+  createRoom(conversation: Conversation, members: { user: Id<"user">; role: ConversationRole }[]): Promise<void>;
+  setMembers(conversation: ResourceRef, members: { user: Id<"user">; role: ConversationRole }[]): Promise<void>;
+  send(context: ExecutionContext, conversation: ResourceRef, message: NewMessage): Promise<string>;   // for the API, MCP and flows
+  events(since: string): AsyncIterable<ProviderEvent>;                      // what happened, for audit, flows and notifications
+}
+
+// Resolve visible file metadata through Drive with the reader's permission.
+interface FileCard { type: "org.openworkspace.file"; resource: ResourceRef }
+```
+
+## Data
+
+In the workspace database, in both of its forms, every row with its workspace.
+
+- `chat_conversations` (resource, kind, name, the provider's room id, whether it allows guests, what new members read)
+- `chat_conversation_members` (conversation, user, role): what the workspace says; the homeserver is brought in line with it
+- `chat_provider_users` (user, the provider's user id, state)
+- `chat_stream` (how far the provider's events have been read)
+- `chat_upload_folders` (user, conversation, the Drive folder that person's uploads to it go to)
+- `notifications` (user, kind, resource, read)
+
+**Messages are not here.** The homeserver is their one store, in its own database under the data directory. That is an exception to "one choice of database moves everything" ([decision 0004](../../docs/decisions/0004-postgresql.md)), and a backup has to take the homeserver's data together with the workspace's.
+
+## How it works
+
+- **Two ways in, one set of rules.** The client talks to the homeserver directly through the SDK, with a session the workspace issued for the signed-in person; that is a live channel beside the HTTP API, as collaboration is for documents. The API, MCP and flows go through the execution pipeline and then the provider.
+- **Rules go one way: from the workspace to the homeserver.** Who is in a conversation and with which role is decided in the workspace and carried over as room membership and power levels. Rooms are by invitation only, registration on the homeserver is closed, its user directory shows nobody outside the organization, and federation is off.
+- **Leaving ends access there too.** When a member is suspended or removed, the provider ends every session of theirs on the homeserver and takes them out of the rooms. How long that may take is stated and tested.
+- **Files are cards.** A message carries a reference to a file in Drive. Drive checks the reader's permission when resolving the card and opening the file (AUTH-13, COM-03). A reader without access sees a restricted card. When conversation members lack access, a sender with sharing rights can grant access explicitly through Drive: to the conversation, so that access follows its membership, or to its present members one by one (CHAT-041). A grant to the conversation is a Drive grant whose subject is the conversation; the authorization service asks Chat for its members ([decision 0026](../../docs/decisions/0026-chat-files-and-guests.md)).
+- **Uploads go to Drive.** A file uploaded in Chat is stored through Drive's upload in the sender's Drive, in a folder kept for Chat with one folder per conversation, and sent as a card (CHAT-042). The homeserver's media store keeps no documents or images; the client uploads to Drive, not to the homeserver. Voice messages' recordings are the exception: they belong to their messages and are kept there, with their transcripts as the messages' text (CHAT-074). Where the sender may not own files, as a guest may not under some policies, the upload is refused with the reason.
+- **End-to-end encryption is an option, off by default.** By default the homeserver can read what it stores, so search, retention, flows, audit and Copilot's context work. Where the organization's policy allows it, a conversation can be made encrypted. The server then holds only ciphertext: that conversation has no search on the server, starts no flow from what is written in it, gives Copilot nothing, and its audit says who wrote and when but not what. The client says this before encryption is turned on, and Matrix does not let it be turned off again for that conversation. It also brings keys, which a person can lose together with their history. That is why it comes after the first version.
+- **Where the homeserver runs.** By default the workspace starts Tuwunel itself, with its data under the data directory and its address behind the workspace's own. Its binary comes with the product's install: Tuwunel is not published to npm, but its license allows passing it on, so this project publishes it as npm packages of its own, one per platform, built from the released source where there is no released binary. An organization that runs its own homeserver gives its address instead.
+- **One homeserver, one organization.** The workspace can hold several organizations in one installation, kept apart by a workspace id on every row. A Matrix homeserver has nothing like that: it is one namespace of users with one directory. Two organizations on one homeserver would be kept apart only by this module never making a mistake. So each organization gets a homeserver of its own. An installation for one company, which is the usual case, runs one. An installation that holds several organizations would run one process for each. The owner of the project does not plan such installations, so that is not planned work.
+- **The homeserver's storage is left as it is.** Tuwunel keeps its data in RocksDB, a store of keys and values, not in SQL. RocksDB is a library inside Tuwunel's binary, as SQLite is inside the workspace's server: nothing is installed or run for it, and what it stores is a directory of files. Changing that would mean keeping a fork of a homeserver for good, its security fixes included, in order to get a slower store. What "one database" is for is reached another way. In the light tier the homeserver's data is files under the same data directory as SQLite and is backed up with it. A company on PostgreSQL either backs that directory up as well, or uses a homeserver that stores in PostgreSQL, which the provider allows because Matrix is a standard.
+- **Guests.** The organization's guests (W4) are accounts of its homeserver like members, so the homeserver needs nothing it does not already have. What sets them apart is the workspace's: a conversation that allows guests is marked in `chat_conversations` and in a state event of the workspace's own namespace; a guest's power level lets them post and react but not invite, remove or change the room's state; the client labels them External; the user directory shows a guest only the people they share a room with. Guests get the history the organization's settings for guests allow, none by default (CHAT-064). Guests never get Matrix's own guest access, which is off.
+- **In Admin.** The module contributes a page: whether the homeserver runs, its version and how much it stores; the conversations and their members, without their messages; the policy for encryption, federation and retention; when the last backup was made. Nobody administers the homeserver or its storage by hand.
+- **History for new members** (CHAT-004). Matrix decides history visibility per room and per event, not per person, so "the last N messages" is not something the homeserver can say by itself. Rooms keep visibility `joined`; when someone is added with N earlier messages, the Chat service records the first message they may see, and the client reads those messages through the Chat service, which checks the record and the workspace's rules and reads them from the homeserver as the room's administrator. "All" records the room's first message. In an encrypted room this needs the keys of those messages shared with the new member, which comes with encryption, later. To verify in M1.0.
+- **Being told.** The provider supplies read state for each person. The main timeline and each thread have their own read position. Opening a thread marks only the replies reached in that thread. Reading the main timeline leaves unread replies in other threads available to catch up on. Plain space activity updates the unread mark. Direct messages, explicit mentions and new replies to followed threads notify the person, subject to their mute and notification settings: All, the default, or None for each conversation, and a pause for a time (CHAT-032). Matrix push rules carry these settings, set by the client. The launcher counts unread conversations once each, including conversations with unread followed threads. The server checks access to the conversation again when delivering a notification or opening its link.
+- **Speaking instead of typing.** The composer has the workspace's shared voice input with the use `chat.voice`: what is said is sent as an ordinary text message, a phone's send button is a microphone while the composer is empty, and an encrypted conversation listens only on the device. Voice messages with transcripts come later. Detail: [design/voice-input.md, section 8](../../docs/design/voice-input.md#8-chat), packages V3 and V5 (CHAT-074).
+
+## Interface
+
+Use the Open Workspace shell and components. [Google Chat](../../docs/ui/chat.md) is the layout reference for the conversation list, timeline and composer. [Slack's threads](https://slack.com/help/articles/115000769927-Use-threads-to-organize-discussions) and [activity view](https://slack.com/help/articles/19693583638803-Get-your-work-done-from-the-Activity-view) are behavior references for replying in context and finding messages that need attention.
+
+Opening a thread leaves the parent timeline and its scroll position in place. On a narrow screen the thread becomes its own view, with a back action to that position. A thread has a stable link to its conversation and root message. Notifications and, later, search results use the same link with the triggering reply as the message to reveal.
+
+### From a message to a workbook and back
+
+1. A teammate attaches a Drive workbook to a message in a thread. The card shows the title and file type to readers with access. A mention or a followed reply can notify the reader, and the notification opens the conversation, its thread and the message with the card.
+2. The reader opens the card in the existing Sheets editor. Chat passes an internal return target made from the conversation, thread root and originating message IDs. Each destination resolves its own resources under the signed-in reader's permissions. The first release opens the workbook. A later card can carry a sheet or range target once the editor can resolve it reliably after edits, with the workbook as the fallback.
+3. **Back to thread** and browser Back return to the originating message. Chat restores the main timeline position and any unsent reply on this device when available. The thread and the source message remain addressable after a reload. If the message is gone, Chat can open the surviving thread. If the thread is gone, it can open the conversation with an explanation. If access was revoked, it shows the normal unavailable state.
+
+The screens to capture are in [docs/ui/references.md](../../docs/ui/references.md).
+
+## Apps, events and agent tasks
+
+An organization can opt into integrations after the first release. Build on the [capability pipeline](../../docs/architecture.md#7-capabilities-and-the-execution-pipeline) and [the event outbox and task queues](../../docs/decisions/0021-tasks-events-and-audit.md). Chat owns the thread and the message contract. Adapters translate events or dispatch work through those platform services (AUTH-13, AG-02, AG-08, EVT-01, EVT-02, EVT-05, EVT-06).
+
+Publish the event schemas, the grants they require and the installation flow alongside the HTTP and MCP capabilities. An app runs as a separate service and connects through these contracts. [Slack's Events API](https://docs.slack.dev/apis/events-api/) and [app mentions](https://docs.slack.dev/reference/events/app_mention/) are references for that developer experience.
+
+### Installing an app and granting access
+
+An organization administrator approves an app for that organization. The installation declares its allowed actions, event types and authorized service connections. A conversation manager can enable it in a conversation they manage within the organization's grant. The app has its own identity, displayed on its posts. Its effective access is the intersection of the installation grant, the conversation grant and current resource policy. Read, post, subscribe and start a task are separate permissions. A posting grant can be given without read or subscription access. A file card still resolves through Drive.
+
+| Event or command | Who can use it and what is shared |
+| --- | --- |
+| An inbound GitHub or other provider event | A verified installation can send selected event types from approved sources. Its mapping fixes the destination conversation. It can post there with a posting grant. |
+| A message posted, edited or removed | A registered subscriber needs the event grant and read access to that conversation. Deliver the versioned event type and authorized references. The app fetches permitted content through the API. Read positions and personal notification settings stay private to the person. |
+| An app is mentioned | Deliver only to the specifically mentioned app in a conversation where it is enabled. The trigger is a new human message with a structured mention of the installed app's ID. Forwarded, edited or lookalike text does not start a task. |
+| A task changes state | A permitted worker can update its own task. Its origin thread can show a linked status card when the app still has permission to post there. Task data and output are opened under the reader's own permissions. |
+
+Check grants and resource permissions when an event is queued and again before delivery, including retries. Revoking the grant stops pending deliveries under it. App message events and mention triggers are available in unencrypted conversations. Use versioned events with authorized references and signed deliveries for external subscribers. Give each delivery a stable event ID for deduplication. Use the existing queues and causation chain to suppress duplicate work and keep app replies or task updates from starting the same automation again. Record the installation, actor, destination, outcome and task ID where present in the audit trail.
+
+### GitHub notifications
+
+Start with a [GitHub App webhook](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks). Each mapping names an installation, approved repositories, selected event types or actions and a destination conversation. Verify `X-Hub-Signature-256` against the raw input, check the installation and mapping, and accept each `X-GitHub-Delivery` only once for that installation. Acknowledge after durable acceptance and post asynchronously as the GitHub app. Start with pull requests opened or merged and completed checks that failed. Cards show an authorized summary and a link to GitHub. Post private repository details only where the conversation's membership and history visibility enforce the approved audience. If that audience cannot be enforced, skip the notification. A private deployment can receive external deliveries through a configured relay or a webhook endpoint reachable by GitHub.
+
+### A task from `@workspacebot`
+
+1. A person mentions `@workspacebot` in a thread and asks it to summarize a linked workbook. A mention in the main timeline uses that message as the thread root. The adapter checks that the member may start the selected task there. Context starts with the request and selected resource references. The adapter fetches additional allowed context on demand.
+2. Create one durable task for the mention and installation. The worker acts under the requester's delegation, narrowed by the approved tools and resource grants. Check that delegation again when the task runs, retries or resumes, and on each data access. An external agent connects through an adapter and may use authorized HTTP or MCP tools with a task-scoped credential. Check that organization policy allows the selected context to go to that agent. The app posts status as `@workspacebot` under its own conversation grant.
+3. Show queued, running, waiting for input, completed, failed or cancelled in the original thread, with a link to the authorized task view. The requester can cancel there. A result derived from restricted material belongs in that view. Posting a result to the thread is a separate sharing action that checks its audience. The pilot runs one read-only task. A later coding agent can use the same entry. Changes such as opening a pull request need a separately granted capability, access to the repository and any approval required by organization policy.
+
+An automated GitHub notification uses the app's scoped identity. A person starting an agent task uses their own narrowed delegation. Chat can deliver human messages and resolve file cards without an agent adapter, Copilot or AG-UI.
+
+## Open
+
+Provider questions for the verification in M1.0.
+
+- How a signed-in person gets a session on the homeserver without signing in again: the provider logging in as an application service, the homeserver signing in against the workspace, or a signed token
+- Whether Tuwunel's released binaries cover the platforms the product supports, development machines included
+- Whether the homeserver gives the provider a stream of events, and whether its search is good enough
+- How long ending someone's access takes
+- Whether Tuwunel applies history visibility `joined` to members added later (CAT-06), and that a change of visibility applies only to later events, as Matrix defines
+- Whether the user directory can be limited to people who share a room, for guests
+- Whether threaded read receipts keep the main timeline and each thread apart in Tuwunel and `matrix-js-sdk` (CAT-02)
+- Whether a Rust homeserver that stores in PostgreSQL is mature enough to offer to installations on PostgreSQL
+
+At the agent pilot, verify which runtime or connector can run the scoped task, report progress and cancel. Before adding spreadsheet range links, verify which Office references still resolve after a sheet is renamed or its rows move.

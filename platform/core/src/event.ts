@@ -1,0 +1,68 @@
+import type { JsonSchema } from "./capability.ts";
+
+/*
+ * Events: what a module tells the rest of the workspace has happened (architecture.md, section 16). A module
+ * declares the kinds of event it publishes in its manifest, beside its capabilities and settings, so that the
+ * starters of flows, subscriptions and the catalog know them before any is published (EVT-05). Publishing them
+ * through an outbox, in the transaction of the change, and delivering them are work package W7's; until then a
+ * declaration is checked when the server starts and listed by `workspace.module.list`, and nothing is published.
+ */
+
+/** The kind of an event, as a module declares it. */
+export interface EventDefinition {
+  /**
+   * `<module>.<noun>.<verb in the past>` in lower case, such as `drive.file.created`. The module's id comes first.
+   * Stable: a new meaning gets a new type or a new version.
+   */
+  type: string;
+  /** Raised when `data` changes in a way an existing subscriber would notice. */
+  version: number;
+  /** What happened, written for a person choosing a starter and for a model. */
+  description: string;
+  /** The type of resource the event is about, such as `drive.file`, when it is about one. */
+  resource?: string;
+  /**
+   * The JSON Schema of the event's data. An event refers to what changed instead of carrying it: ids, a version,
+   * the names of the fields that changed. Whoever needs the content reads it with their own permission.
+   */
+  data: JsonSchema & { type: "object" };
+}
+
+/** The form of an event's type: the same as a capability's id. */
+export const EVENT_TYPE = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/;
+
+/**
+ * An event as it is published: the attributes of CloudEvents 1.0 and, as CloudEvents extensions (lower-case
+ * letters and digits), where it happened, who caused it and what chain of work it belongs to. Delivery is at least
+ * once, so a subscriber deduplicates by `id`.
+ */
+export interface EventEnvelope<Data = unknown> {
+  specversion: "1.0";
+  /** Unique for each event; the key a subscriber deduplicates by. */
+  id: string;
+  /** `/workspaces/<workspace>/modules/<module>`. */
+  source: string;
+  /** The definition's `type`. */
+  type: string;
+  /** The id of the resource the event is about, when it is about one. */
+  subject?: string;
+  /** When the change was committed, as RFC 3339. */
+  time: string;
+  datacontenttype: "application/json";
+  data: Data;
+  /** The definition's `version`. */
+  typeversion: number;
+  workspace: string;
+  module: string;
+  /** The definition's `resource`. */
+  resourcetype?: string;
+  /** Who caused it, and as what: a person, a program, or the workspace itself. */
+  actorid: string;
+  actorkind: string;
+  /** The request whose work committed it. */
+  requestid: string;
+  /** The chain it belongs to: the run of a flow, or else the first request. Starters ignore their own chain (EVT-06). */
+  correlationid: string;
+  /** The event or request that caused it directly. */
+  causationid?: string;
+}

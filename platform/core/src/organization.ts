@@ -1,0 +1,114 @@
+/*
+ * Organizations and who belongs to them (ID-01 to ID-07). An account is a person; a membership is that person's
+ * standing in one organization; an organization is the unit every file, setting, task and event belongs to. One
+ * deployment holds several organizations, each made by the deployment's administrators. The words a person sees
+ * say "organization"; the code and the database say "workspace", as `ExecutionContext.workspace` does.
+ */
+
+/**
+ * What a member may do in the organization as a whole. `owner` and `admin` administer it; `member` uses it;
+ * `guest` sees only what is shared with them and nothing of the directory. Permission on a file is a grant of
+ * its own (W5) and is not one of these.
+ */
+export type WorkspaceRole = "owner" | "admin" | "member" | "guest";
+export const workspaceRoles: readonly WorkspaceRole[] = ["owner", "admin", "member", "guest"];
+
+/** Whether a role administers its organization: its members, groups, settings and domains. */
+export const administers = (role: WorkspaceRole | undefined) => role === "owner" || role === "admin";
+
+/** An organization as a member sees it: its name and their role in it. */
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  role: WorkspaceRole;
+}
+
+/**
+ * Who may join without an invitation. `invitation`: only those invited. `domain`: also anyone who signs in with
+ * a verified address at one of the organization's verified domains. `anyone`: everyone the deployment lets sign
+ * in, which is how a deployment behaved before it had organizations.
+ */
+export type JoinPolicy = "invitation" | "domain" | "anyone";
+export const joinPolicies: readonly JoinPolicy[] = ["invitation", "domain", "anyone"];
+
+/** A member's standing. A suspended member keeps their files and grants and cannot sign in to the organization. */
+export type MembershipState = "active" | "suspended";
+
+export interface Organization {
+  id: string;
+  name: string;
+  joinPolicy: JoinPolicy;
+  createdAt: number;
+}
+
+/** A person in an organization, as its administrators see them. */
+export interface Member {
+  userId: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  role: WorkspaceRole;
+  state: MembershipState;
+  /** How they came to be a member: `invitation`, `domain`, `open`, `first`, `created` or `migrated`. */
+  source: string;
+  joinedAt: number;
+}
+
+/** An address asked to join an organization, until its person signs in with it or it is withdrawn. */
+export interface Invitation {
+  id: string;
+  workspace: string;
+  email: string;
+  role: WorkspaceRole;
+  invitedBy: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+/** An invitation as the invited person sees it, before they accept. */
+export interface PendingInvitation {
+  id: string;
+  workspace: string;
+  workspaceName: string;
+  role: WorkspaceRole;
+  invitedByName: string;
+}
+
+/** A domain an organization owns. Until it is verified it admits nobody. */
+export interface OrganizationDomain {
+  domain: string;
+  workspace: string;
+  /** The text a DNS TXT record of the domain must hold to verify it. */
+  verification: string;
+  verifiedAt?: number;
+  addedAt: number;
+}
+
+/** A group of members, which can be given access as one and can hold other groups. */
+export interface Group {
+  id: string;
+  workspace: string;
+  name: string;
+  email?: string;
+  description?: string;
+  createdAt: number;
+  /** How many members it has directly. */
+  memberCount: number;
+}
+
+/** A member of a group: a person, or another group. */
+export interface GroupMember {
+  kind: "user" | "group";
+  id: string;
+  name: string;
+  email?: string;
+}
+
+/** The text a domain's TXT record carries to prove the organization holds it. */
+export const verificationRecord = (token: string) => `open-workspace-verification=${token}`;
+
+/** An address's domain, in lower case, or `undefined` when it has none. */
+export const domainOf = (email: string | undefined) => email?.split("@")[1]?.trim().toLowerCase() || undefined;
+
+/** A domain as people type it, checked: letters, digits and dashes in labels, at least one dot. */
+export const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;

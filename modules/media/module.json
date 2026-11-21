@@ -1,0 +1,14 @@
+{
+  "name": "Image and video editors",
+  "description": "Editing images and videos as files in Drive.",
+  "order": 60,
+  "requires": [
+    "drive"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "图片和视频编辑",
+      "description": "在云端硬盘中编辑图片和视频文件。"
+    }
+  }
+}

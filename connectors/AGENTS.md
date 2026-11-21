@@ -1,0 +1,9 @@
+# Working in `connectors/`
+
+This applies together with the [repository guide](../AGENTS.md).
+
+- A connector implements a provider interface that a module's contracts define, and states what it supports. What it lacks is switched off, never imitated.
+- It runs the contract tests of that interface.
+- Nothing the outside system says about who the user is or what they may do is trusted: identity comes from the workspace's session, and the source's own answer can only narrow access.
+- Its credentials are secrets, referred to and never written into configuration, logs or events.
+- The plans: [storage](storage/README.md), [nextcloud](nextcloud/README.md).

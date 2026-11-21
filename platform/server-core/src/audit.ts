@@ -1,0 +1,64 @@
+import type { Delegation } from "@open-workspace/core/api";
+import type { Actor, ExecutionContext } from "@open-workspace/core/context";
+import type { ErrorCode } from "@open-workspace/core/errors";
+import { token } from "./module.ts";
+
+/*
+ * The audit log (W7, decision 0021): one record for every command run through the capability pipeline and every
+ * call it refused, with who, through what, as part of which request and chain, and how it ended. It says what was
+ * done and not what was read or written: content stays where it is kept. An organization's administrators read
+ * their organization's records in Admin.
+ */
+
+export interface AuditRecord {
+  id: string;
+  workspace: string;
+  at: number;
+  actor: Actor;
+  channel: ExecutionContext["channel"];
+  capability: string;
+  /** `done`, or the code it was refused with. */
+  outcome: "done" | ErrorCode;
+  requestId: string;
+  correlationId?: string;
+  taskId?: string;
+  /** The app the call came through, when an app acted for the actor (AG-03). */
+  delegation?: Delegation;
+}
+
+export interface AuditFilter {
+  workspace: string;
+  actor?: string;
+  capability?: string;
+  outcome?: string;
+  /** Only records before this one, for the next page. */
+  before?: string;
+  limit: number;
+}
+
+export interface AuditRepository {
+  add(record: AuditRecord): Promise<void>;
+  /** Newest first. */
+  list(filter: AuditFilter): Promise<AuditRecord[]>;
+  atomically<T>(change: (store: AuditRepository) => Promise<T>): Promise<T>;
+}
+
+export const AUDIT_LOG = token<AuditRepository>("workspace.audit", "the audit log");
+
+export function memoryAudit(): AuditRepository {
+  let records: AuditRecord[] = [];
+  const store: AuditRepository = {
+    async add(record) { records.push(structuredClone(record)); },
+    async list({ workspace, actor, capability, outcome, before, limit }) {
+      const mine = records.filter((record) => record.workspace === workspace && (!actor || record.actor.id === actor)
+        && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome));
+      const end = before === undefined ? mine.length : mine.findIndex((record) => record.id === before);
+      return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((record) => structuredClone(record));
+    },
+    async atomically(change) {
+      const before = structuredClone(records);
+      try { return await change(store); } catch (error) { records = before; throw error; }
+    },
+  };
+  return store;
+}

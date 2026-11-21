@@ -1,0 +1,153 @@
+import { useEffect, useState } from "react";
+import { routes } from "@open-workspace/core/api";
+import { sessionEnded } from "@open-workspace/client-core/account";
+import type { AdminPage, AdminSection } from "@open-workspace/client-core/admin";
+import { translateText, useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+
+/*
+ * The console's skeleton, after Google's: the pages each section has there. A page nothing here has built yet is kept
+ * in its place, greyed, and says which work package brings it; the module that builds it contributes a page with
+ * the same id (platform/client-core/src/admin.ts), which takes the place of this one. Each module's settings are
+ * pages too: under Apps, and the server's own under Account.
+ */
+
+/** A page of the console as the navigation shows it. */
+export interface Entry {
+  id: string;
+  section: AdminSection;
+  name: string;
+  order: number;
+  /** Where it opens. */
+  href: string;
+  /** Not built: the work package that brings it, or "" when none is planned yet. */
+  planned?: string;
+  /** The namespace of its name's translation. */
+  messages: string;
+}
+
+/** The pages Google's console has that nothing here has built yet, with the work package that brings each. */
+const placeholders: Omit<Entry, "href" | "messages">[] = [
+  { id: "organization.users", section: "directory", name: "Users", order: 10, planned: "W4" },
+  { id: "organization.groups", section: "directory", name: "Groups", order: 20, planned: "W4" },
+  // Groups are what directories carry, so the organization has no tree of departments (modules/organization).
+  { id: "organization.units", section: "directory", name: "Organizational units", order: 30, planned: "" },
+  { id: "calendar.resources", section: "directory", name: "Buildings and resources", order: 40, planned: "P1" },
+  { id: "devices.endpoints", section: "devices", name: "Mobile and endpoints", order: 10, planned: "" },
+  { id: "identity.authentication", section: "security", name: "Authentication", order: 10, planned: "" },
+  { id: "authorization.access", section: "security", name: "Access and data control", order: 20, planned: "W5" },
+  { id: "console.audit", section: "reporting", name: "Audit and investigation", order: 10, planned: "W7" },
+  { id: "console.reports", section: "reporting", name: "Reports", order: 20, planned: "" },
+  { id: "console.billing", section: "billing", name: "Subscriptions", order: 10, planned: "" },
+  { id: "console.roles", section: "account", name: "Admin roles", order: 20, planned: "W4" },
+  { id: "localization.settings", section: "account", name: "Language and region", order: 30, planned: "G2" },
+  { id: "region.settings", section: "account", name: "Data regions", order: 40, planned: "G9" },
+];
+
+/** The console's own built pages besides the settings. */
+export const overview = { id: "console.apps", section: "apps" as const, name: "Overview", order: 0 };
+
+const sectionNames: Record<AdminSection, string> = {
+  directory: "Directory", devices: "Devices", apps: "Apps", security: "Security", reporting: "Reporting", billing: "Billing", account: "Account",
+};
+export const sectionName = (section: AdminSection) => translateText(`admin.section.${section}`, sectionNames[section]);
+export const entryName = (entry: Pick<Entry, "id" | "name" | "messages">) => translateText(`${entry.messages}.admin.${entry.id}.name`, entry.name);
+
+/**
+ * Every page of the console, by section: what modules contribute, the console's own, each module's settings, and the
+ * placeholders nothing has replaced. `settings` names the modules that declare settings, with their names.
+ */
+export function entries(contributed: AdminPage[], settings: { module: string; name: string }[]): Entry[] {
+  const all: Entry[] = [
+    { ...overview, href: `#/admin/p/${overview.id}`, messages: "admin" },
+    ...settings.map(({ module, name }, index) => module === "workspace"
+      ? { id: `${module}.settings`, section: "account" as const, name, order: 10, href: `#/admin/${module}`, messages: "admin" }
+      : { id: `${module}.settings`, section: "apps" as const, name, order: 100 + index, href: `#/admin/${module}`, messages: "admin" }),
+    ...contributed.map((page) => ({ id: page.id, section: page.section, name: page.name, order: page.order, href: `#/admin/p/${page.id}`, messages: page.messages })),
+  ];
+  for (const placeholder of placeholders) {
+    if (!all.some((entry) => entry.id === placeholder.id)) all.push({ ...placeholder, href: `#/admin/p/${placeholder.id}`, messages: "admin" });
+  }
+  return all.sort((left, right) => left.order - right.order);
+}
+
+/** The page of a part of the console that is not built yet. */
+export function Planned({ entry }: { entry: Entry }) {
+  const t = useT();
+  return <>
+    <h1>{entryName(entry)}</h1>
+    <p className="ad-lead">{t("admin.planned.lead")}</p>
+    <p className="ad-message">{entry.planned ? t("admin.planned.comesWith", { package: entry.planned }) : t("admin.planned.notPlanned")}</p>
+  </>;
+}
+
+/** A module as the host's list of modules answers it. */
+interface Listed { id: string; version: string; state: "running" | "not_loaded" | "planned"; on?: boolean; essential?: boolean }
+
+const serviceNames: Record<string, string> = {
+  exchange: "Office import and export", covers: "File covers", files: "Drive", office: "Document tools", admin: "Admin console",
+  identity: "Accounts", organization: "Organizations", authorization: "Permissions", localization: "Language and region", region: "Data regions",
+  media: "Image and video editors", mail: "Mail", calendar: "Calendar", chat: "Chat", meet: "Meet", contacts: "Contacts", sites: "Sites",
+  automation: "Flows", copilot: "Copilot",
+};
+const serviceName = (id: string) => translateText(`admin.service.${id}`, serviceNames[id] ?? id);
+
+const call = (address: string, input: object) => fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store" });
+
+/**
+ * Apps › Overview: every service this server has, whether the server runs it, and whether the organization's people
+ * have it, as Google's console lists its services with their status. An administrator turns a service on or off for
+ * the organization here (EXT-11); the ones every other stands on stay on.
+ */
+export function Overview() {
+  const t = useT();
+  const [modules, setModules] = useState<Listed[]>();
+  const [failure, setFailure] = useState<string>();
+  const [busy, setBusy] = useState<string>();
+  const load = () => call(routes.capability("workspace.module.list"), {})
+    .then(async (response) => {
+      if (!response.ok) throw new Error(t("admin.noServer"));
+      setModules(await response.json() as Listed[]);
+    })
+    .catch((error: unknown) => setFailure(errorText(error)));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => void load(), []);
+  async function turn(module: Listed, on: boolean) {
+    setBusy(module.id);
+    setFailure(undefined);
+    try {
+      const response = await call(routes.capability("workspace.module.turn"), { module: module.id, on });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
+      // The launcher follows what the session says the organization has.
+      sessionEnded();
+      await load();
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+  const order = { running: 0, not_loaded: 1, planned: 2 };
+  return <>
+    <h1>{entryName({ ...overview, messages: "admin" })}</h1>
+    <p className="ad-lead">{t("admin.overview.lead")}</p>
+    {failure && <p className="ad-message" role="alert">{failure}</p>}
+    {!failure && !modules && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {modules && <table className="ad-table">
+      <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.organization")}</th><th>{t("admin.overview.version")}</th></tr></thead>
+      <tbody>
+        {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left.id).localeCompare(serviceName(right.id))).map((module) =>
+          <tr key={module.id} className={module.state === "planned" ? "planned" : undefined}>
+            <td>{serviceName(module.id)}</td>
+            <td><span className={`ad-status ${module.state}`}>{t(`admin.status.${module.state}`)}</span></td>
+            <td>{module.state === "running" && <label className="ad-switch" title={module.essential ? t("admin.overview.essential") : undefined}>
+              <input type="checkbox" role="switch" aria-label={t("admin.overview.turn", { service: serviceName(module.id) })}
+                checked={module.on !== false} disabled={module.essential || busy !== undefined} onChange={(event) => void turn(module, event.target.checked)}/>
+              <span>{module.on === false ? t("admin.overview.offForEveryone") : t("admin.overview.onForEveryone")}</span>
+            </label>}</td>
+            <td>{module.state === "planned" ? "" : module.version}</td>
+          </tr>)}
+      </tbody>
+    </table>}
+  </>;
+}

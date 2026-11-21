@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TaskRecord, TaskRepository } from "./repository.ts";
+
+/* What every task repository does, run against each (memory here, both databases in platform/database). */
+
+const base = (id: string, change: Partial<TaskRecord> = {}): TaskRecord => ({
+  id, workspace: "default", kind: "test.thing.do", queue: "test", priority: "batch", state: "queued", input: { id },
+  attempts: 0, maxAttempts: 3, runAfter: 100, actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"],
+  requestId: `r-${id}`, correlationId: `c-${id}`, cancelRequested: false, createdAt: 100, ...change,
+});
+
+export function taskRepositoryContract(name: string, make: () => TaskRepository | Promise<TaskRepository>) {
+  test(`${name}: tasks are added once per key, listed newest first, and kept as they were given`, async () => {
+    const store = await make();
+    const first = await store.add(base("t1", { idempotencyKey: "k", input: { nested: [1, "two"] } }));
+    assert.equal(first.id, "t1");
+    assert.equal((await store.add(base("t2", { idempotencyKey: "k", createdAt: 101 }))).id, "t1");
+    // The same key in another organization, or for another kind, is another task.
+    assert.equal((await store.add(base("t3", { idempotencyKey: "k", workspace: "other", createdAt: 102 }))).id, "t3");
+    assert.equal((await store.add(base("t4", { idempotencyKey: "k", kind: "test.other.do", createdAt: 103 }))).id, "t4");
+    assert.deepEqual((await store.get("t1"))?.input, { nested: [1, "two"] });
+    assert.deepEqual((await store.get("t1"))?.actor, { id: "ada", name: "Ada", kind: "person" });
+    // The grant of the app that asked is kept, for the worker to ask about before each attempt (AT-13).
+    await store.add(base("t5", { grantId: "g-1", createdAt: 99 }));
+    assert.equal((await store.get("t5"))?.grantId, "g-1");
+    assert.equal((await store.get("t1"))?.grantId, undefined);
+    assert.deepEqual((await store.list({ limit: 10 })).map((task) => task.id), ["t4", "t3", "t1", "t5"]);
+    assert.deepEqual((await store.list({ workspace: "default", limit: 10, before: 103 })).map((task) => task.id), ["t1", "t5"]);
+    assert.equal(await store.get("t2"), undefined);
+  });
+
+  test(`${name}: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost`, async () => {
+    const store = await make();
+    await store.add(base("old", { createdAt: 100 }));
+    await store.add(base("new", { createdAt: 200 }));
+    await store.add(base("now", { createdAt: 300, priority: "interactive" }));
+    await store.add(base("later", { createdAt: 50, runAfter: 10_000 }));
+    await store.add(base("elsewhere", { queue: "other" }));
+    assert.deepEqual((await store.due("test", 1000, 10)).map((task) => task.id), ["now", "old", "new"]);
+    assert.equal(await store.waiting("test"), 4);
+    assert.equal(await store.ahead((await store.get("new"))!), 2);
+    await store.take("now", "p1", 1000, 2000);
+    const taken = (await store.get("now"))!;
+    assert.deepEqual([taken.state, taken.attempts, taken.leaseOwner, taken.leaseUntil, taken.startedAt], ["running", 1, "p1", 2000, 1000]);
+    assert.deepEqual(await store.running("test", 1500), { default: 1 });
+    assert.deepEqual((await store.due("test", 1500, 10)).map((task) => task.id), ["old", "new"]);
+    assert.deepEqual(await store.renew("now", "p2", 3000), { held: false, cancelRequested: false });
+    assert.deepEqual(await store.renew("now", "p1", 3000), { held: true, cancelRequested: false });
+    // A lease that ran out lets another process take the task again.
+    assert.deepEqual((await store.due("test", 3500, 10)).map((task) => task.id), ["now", "old", "new"]);
+    assert.deepEqual(await store.running("test", 3500), {});
+  });
+
+  test(`${name}: a task its owner holds ends or goes back; one it does not hold is left alone`, async () => {
+    const store = await make();
+    await store.add(base("a"));
+    await store.take("a", "p1", 1000, 2000);
+    assert.equal(await store.finish("a", "p2", { state: "done", at: 1500 }), false);
+    assert.equal(await store.reschedule("a", "p1", { state: "retrying", runAfter: 5000, error: { code: "internal", message: "Boom" } }), true);
+    const back = (await store.get("a"))!;
+    assert.deepEqual([back.state, back.runAfter, back.error, back.leaseOwner], ["retrying", 5000, { code: "internal", message: "Boom" }, undefined]);
+    assert.deepEqual(await store.due("test", 4000, 10), []);
+    await store.take("a", "p1", 5000, 6000);
+    assert.equal((await store.get("a"))!.attempts, 2);
+    assert.equal(await store.finish("a", "p1", { state: "done", output: { rows: 3 }, at: 5500 }), true);
+    const done = (await store.get("a"))!;
+    assert.deepEqual([done.state, done.output, done.endedAt, done.leaseOwner], ["done", { rows: 3 }, 5500, undefined]);
+    assert.equal(await store.waiting("test"), 0);
+  });
+
+  test(`${name}: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again`, async () => {
+    const store = await make();
+    await store.add(base("waits"));
+    await store.add(base("runs"));
+    await store.take("runs", "p1", 1000, 2000);
+    assert.equal((await store.cancel("waits", 1100))?.state, "cancelled");
+    assert.equal((await store.get("waits"))?.endedAt, 1100);
+    const asked = (await store.cancel("runs", 1100))!;
+    assert.deepEqual([asked.state, asked.cancelRequested], ["running", true]);
+    assert.deepEqual(await store.renew("runs", "p1", 3000), { held: true, cancelRequested: true });
+    await store.finish("runs", "p1", { state: "failed", error: { code: "internal", message: "No" }, at: 1200 });
+    const again = (await store.retry("runs", 2000))!;
+    assert.deepEqual([again.state, again.attempts, again.runAfter, again.error, again.cancelRequested], ["queued", 0, 2000, undefined, false]);
+    assert.equal(await store.cancel("nothing", 1), undefined);
+    await store.purge(1150);
+    assert.equal(await store.get("waits"), undefined, "an ended task is forgotten once it is old");
+    assert.equal((await store.get("runs"))?.state, "queued");
+    const counts = await store.counts();
+    assert.deepEqual(counts.filter((entry) => entry.queue === "test"), [{ queue: "test", state: "queued", count: 1 }]);
+  });
+
+  test(`${name}: what a transaction added is taken back when it fails`, async () => {
+    const store = await make();
+    await assert.rejects(store.atomically(async (inside) => {
+      await inside.add(base("x"));
+      throw new Error("changed my mind");
+    }), /changed my mind/);
+    assert.equal(await store.get("x"), undefined);
+  });
+}

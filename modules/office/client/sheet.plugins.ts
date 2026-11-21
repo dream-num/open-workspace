@@ -1,0 +1,79 @@
+import { UniverSheetsAdvancedPreset } from "@univerjs/preset-sheets-advanced";
+import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
+import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import { UniverSheetsDataValidationPreset } from "@univerjs/preset-sheets-data-validation";
+import { UniverSheetsDrawingPreset } from "@univerjs/preset-sheets-drawing";
+import { UniverSheetsFilterPreset } from "@univerjs/preset-sheets-filter";
+import { UniverSheetsFindReplacePreset } from "@univerjs/preset-sheets-find-replace";
+import { UniverSheetsHyperLinkPreset } from "@univerjs/preset-sheets-hyper-link";
+import { UniverSheetsNotePreset } from "@univerjs/preset-sheets-note";
+import { UniverSheetsSortPreset } from "@univerjs/preset-sheets-sort";
+import { UniverSheetsTablePreset } from "@univerjs/preset-sheets-table";
+import { UniverSheetsThreadCommentPreset } from "@univerjs/preset-sheets-thread-comment";
+import { UniverSheetsCrosshairHighlightPlugin } from "@univerjs/sheets-crosshair-highlight";
+import { UniverWatermarkPlugin } from "@univerjs/watermark";
+import "@univerjs/preset-sheets-core/lib/index.css";
+import "@univerjs/preset-sheets-drawing/lib/index.css";
+import "@univerjs/preset-sheets-conditional-formatting/lib/index.css";
+import "@univerjs/preset-sheets-filter/lib/index.css";
+import "@univerjs/preset-sheets-hyper-link/lib/index.css";
+import "@univerjs/preset-sheets-data-validation/lib/index.css";
+import "@univerjs/preset-sheets-find-replace/lib/index.css";
+import "@univerjs/preset-sheets-note/lib/index.css";
+import "@univerjs/preset-sheets-sort/lib/index.css";
+import "@univerjs/preset-sheets-table/lib/index.css";
+import "@univerjs/preset-sheets-thread-comment/lib/index.css";
+import "@univerjs/preset-sheets-advanced/lib/index.css";
+import "@univerjs/sheets-crosshair-highlight/lib/index.css";
+import "@univerjs/sheets-crosshair-highlight/facade";
+import "@univerjs/watermark/facade";
+import { license } from "./license";
+
+// Every Sheets capability Univer 1.5.2 ships that runs without a server. The order follows the Univer
+// `all-unit` example: the open-source features first, then the Pro preset, then comments.
+// The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
+
+// A collaborated spreadsheet keeps its pictures on the server: the collaboration client takes their storage over.
+export const sheetPresets = (container: HTMLElement, collaborates = false) => [
+  UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true }),
+  UniverSheetsDrawingPreset({ collaboration: collaborates }),
+  UniverSheetsConditionalFormattingPreset(),
+  UniverSheetsFilterPreset(),
+  UniverSheetsHyperLinkPreset(),
+  UniverSheetsDataValidationPreset(),
+  UniverSheetsFindReplacePreset(),
+  UniverSheetsNotePreset(),
+  UniverSheetsSortPreset(),
+  UniverSheetsTablePreset(),
+  UniverSheetsAdvancedPreset({
+    license, universerEndpoint: window.location.origin,
+    // An imported file gets at least the grid of a new Google spreadsheet, however small its data is.
+    exchangeClientOptions: { minSheetRowCount: 1000, minSheetColumnCount: 26 },
+  }),
+  UniverSheetsThreadCommentPreset(),
+];
+
+/** Plugins that have no preset. */
+export const sheetPlugins = [UniverSheetsCrosshairHighlightPlugin, UniverWatermarkPlugin];
+
+// Each preset ships its own locale pack; only the active language is loaded.
+export const sheetLocales = {
+  "en-US": () => Promise.all([
+    import("@univerjs/preset-sheets-core/locales/en-US"), import("@univerjs/preset-sheets-drawing/locales/en-US"),
+    import("@univerjs/preset-sheets-conditional-formatting/locales/en-US"), import("@univerjs/preset-sheets-filter/locales/en-US"),
+    import("@univerjs/preset-sheets-hyper-link/locales/en-US"), import("@univerjs/preset-sheets-data-validation/locales/en-US"),
+    import("@univerjs/preset-sheets-find-replace/locales/en-US"), import("@univerjs/preset-sheets-note/locales/en-US"),
+    import("@univerjs/preset-sheets-sort/locales/en-US"), import("@univerjs/preset-sheets-table/locales/en-US"),
+    import("@univerjs/preset-sheets-advanced/locales/en-US"), import("@univerjs/preset-sheets-thread-comment/locales/en-US"),
+    import("@univerjs/sheets-crosshair-highlight/locale/en-US"),
+  ]),
+  "zh-CN": () => Promise.all([
+    import("@univerjs/preset-sheets-core/locales/zh-CN"), import("@univerjs/preset-sheets-drawing/locales/zh-CN"),
+    import("@univerjs/preset-sheets-conditional-formatting/locales/zh-CN"), import("@univerjs/preset-sheets-filter/locales/zh-CN"),
+    import("@univerjs/preset-sheets-hyper-link/locales/zh-CN"), import("@univerjs/preset-sheets-data-validation/locales/zh-CN"),
+    import("@univerjs/preset-sheets-find-replace/locales/zh-CN"), import("@univerjs/preset-sheets-note/locales/zh-CN"),
+    import("@univerjs/preset-sheets-sort/locales/zh-CN"), import("@univerjs/preset-sheets-table/locales/zh-CN"),
+    import("@univerjs/preset-sheets-advanced/locales/zh-CN"), import("@univerjs/preset-sheets-thread-comment/locales/zh-CN"),
+    import("@univerjs/sheets-crosshair-highlight/locale/zh-CN"),
+  ]),
+};

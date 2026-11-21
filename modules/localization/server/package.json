@@ -1,0 +1,22 @@
+{
+  "name": "@open-workspace/localization-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Localization on the server",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "localization",
+        "order": 115
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+# Drive: implementation plan
+
+How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+## W4: Drives
+
+Needs: W4 of `modules/organization`.
+
+1. A personal Drive per member; team Drives with managers; today's files become the first administrator's personal Drive
+
+Proves: AT-01.
+
+## W5b: Sharing
+
+Needs: W5a.
+
+1. The Share dialog: people, roles, general access
+2. The permission settings panel, with locked choices and their reasons
+3. "Shared with me"; breadcrumbs that show only what the person can read
+
+Proves: AT-06.
+
+Can run beside: W5c.
+
+## W8: Versions
+
+Needs: W8 of `modules/office`.
+
+1. Version history: list, open, restore
+
+## W11: Bytes behind an interface
+
+1. Use `BlobStorage` from `connectors/storage`
+
+Proves: AT-14.
+
+## Every step
+
+- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
+- Sets its state in the README's plan table and corrects the "Today" line.
+- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

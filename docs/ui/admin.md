@@ -1,0 +1,36 @@
+# Admin
+
+The Admin console (`modules/admin/client`), against the Google Admin console. Built 2026-11-20 from the console's structure, the organization's pages 2026-11-21; not measured yet, because the console asks for the owner's password again before it opens ([references.md](references.md)).
+
+## What follows the console
+
+| Part | Google Admin console | Here |
+| --- | --- | --- |
+| Product bar | Product mark and name, a search box for users, groups and settings, the apps launcher, the account | The bar of the product home pages: the Admin mark and name, "Search settings", the language switch, the launcher, the account |
+| Navigation | A left column: Home, then Directory, Devices, Apps (with each Google Workspace service), Security, Reporting, Billing, Account | The same sections. Under Apps an overview of the services and a page per module that declares settings; the server's own under Account. The pages Google's has that nothing here has built are kept in their place, greyed, and say which work package brings them |
+| Home | Cards for the areas, each with what is under it | A card per section with its pages, how many settings each has, and the greyed ones |
+| Apps › Overview | The services with their status, on or off for everyone or by unit | The services this server has: on, off on this server (`WORKSPACE_MODULES`), or coming; and for the organization a switch with "On for everyone" or "Off for everyone". The services every other stands on (Accounts, Organizations, Permissions, Admin, Drive) have their switch on and disabled, with the reason. There are no units, so a service is on or off for the whole organization |
+| A service's settings | Rows of a card: the setting's name and description at the start, its value and whether it is inherited at the end; a row opens to change it, with Save and Cancel, and "Inherit" where it was overridden | The same rows, drawn from each setting's definition: a switch, a number, a list, a choice, an address or a secret. The value in effect, where it comes from, a lock and its reason, "A limit", "Takes effect when the server restarts". Change, Save, Cancel, and "Use the inherited value" |
+| Organizational units | A column to choose which unit the settings are for | Not there, and not planned: an organization's people are gathered in groups, which is what directories carry ([decision 0020](../decisions/0020-organizations.md)). Installations come with W10 |
+| Directory › Users | A table of users with name, email, status and last sign-in; "Add new user" and "Invite new user"; a user's page with reset, rename, suspend and delete | A table with name, email, role, status and when they joined; "Invite new user" asks for an address and a role. A row changes the role, suspends or reactivates, and removes after asking. Invitations not yet taken up are listed under it, with Revoke. Nobody is added with a password: people sign in with the deployment's provider |
+| Directory › Groups | A table of groups with name, email and member count; "Create group"; a group's page with its members | The same table and button; a group's page lists its people and groups, adds one of either, removes, edits and deletes |
+| Account › Account settings | The organization's profile: name, contact, language, preferences | The organization's name, and who joins it without an invitation: only invited people, also people at its verified domains, or everyone the deployment lets sign in, which only the deployment's administrators can choose |
+| Account › Admin roles | The roles, built-in and custom, with their privileges and who is assigned | The four roles with what each can do and who holds owner and administrator. Roles given to groups and roles of one's own are not there |
+| Account › Domains | Manage domains: the primary domain, secondary domains and aliases, each with its verification state | The organization's domains, each with its state and the TXT record that verifies it; Add, Verify, Remove |
+| Apps › Files | Not one page: Drive's investigation tool finds files and changes their sharing, and Drive and Docs › Transfer ownership hands a person's files over | One page after the console's tables: a search by name and owner, then a file's page with what it is and where, who has access with Remove, each setting with its value, who set it and a lock with its reason, and Transfer ownership. Nothing opens the file |
+| Apps › Mail | Gmail's settings, and Google's own mail service behind them | Planned (E1 to E5): not configured, with a local test, connecting a Stalwart instance or the deployment guide; once connected, the instance's state and domains, testing it, personal and shared mailboxes with their members and rights, delivery search per recipient, and the organization's Gmail, Microsoft 365 and IMAP with SMTP providers ([requirements](../requirements-mail.md)) |
+| Apps › Sites | Google Sites' settings: who can create and edit sites, and sharing outside the organization | Planned (S1, S4): who may create and publish Sites and whether programs may publish them; and the company home, which Google does not have: its Site, name, logo, theme, navigation, audience, publishers and whether people land on it, in the console's rows of settings, with the Site's own page as Apps › Files has one ([design/sites.md](../design/sites.md#3-the-company-home)) |
+| Reporting › Audit and investigation | A log of events by application, with filters by date, user and event, and conditions | The organization's audit log, newest first: when, who (or the workspace itself), the action's id, the way in (the page, the API, MCP, a flow or task) and the outcome. Filtered by action and outcome; "Show more" pages on |
+| Reporting › Tasks | Not there: Google runs its own queues | The organization's tasks with their state, place in line, what they wait for, who asked, the attempts and the last error, with Cancel and Try again; for the deployment's administrators the queues with their limits and whether one rests. It reads again every five seconds |
+| Account › Organizations | Not there: a Google account is one organization | For the deployment's administrators only: every organization of the deployment, how many people each has, "Create organization" with an owner to invite, and a way to work in it |
+
+## What differs
+
+- The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.
+- A save names the version it read. When someone saved in between, the row says so and offers to reload, rather than overwriting.
+- A secret is shown as set or not set, never as its value.
+- The organization's pages are offered to its owners and administrators as well as the deployment's; the deployment's own settings and its organizations stay with the deployment's administrators. The server decides either way ([decision 0020](../decisions/0020-organizations.md)).
+
+## To measure
+
+The Overview's service status column and its switch against the console's "Service status", row height and padding, the navigation's widths and the active entry's shape, the card's border and radius, the edit state of a row, the search results page, the Users and Groups tables and their dialogs. Captured in the owner's Chrome, with the owner typing the password.

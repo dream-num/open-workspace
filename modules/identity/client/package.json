@@ -1,0 +1,24 @@
+{
+  "name": "@open-workspace/identity-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The identity module's pages in Admin: which apps people may give access to their accounts",
+  "exports": {
+    ".": "./admin.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "admin": [
+      {
+        "export": "identityPages",
+        "many": true,
+        "order": 15
+      }
+    ]
+  }
+}

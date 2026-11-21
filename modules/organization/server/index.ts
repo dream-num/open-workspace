@@ -1,0 +1,469 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { resolveTxt } from "node:dns/promises";
+import type { User } from "@open-workspace/core/api";
+import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  administers, DOMAIN, domainOf, joinPolicies, verificationRecord, workspaceRoles,
+  type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
+} from "@open-workspace/core/organization";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { LOCAL_USER } from "@open-workspace/server-core/identity";
+import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
+
+/*
+ * Organizations and who belongs to them (W4; ID-01, ID-02, ID-03, ID-06, AUTH-01). An account is a person; a
+ * membership is their standing in one organization, with a role and a state of its own there, so suspending
+ * someone in one organization leaves them as they are in the others (AT-04). Signing in says who someone is, and
+ * whether they belong is looked up here afterwards (ID-03, AT-03): by an invitation to their verified address, a
+ * verified domain the organization holds and lets in, or an organization open to everyone the deployment lets sign
+ * in. An address alone, unverified, admits nobody (ID-02).
+ *
+ * The deployment's administrators make organizations; an organization's owners and administrators keep its members,
+ * invitations, domains and groups. Owners alone make or unmake owners, and an organization always keeps one.
+ */
+
+const INVITATION_LIFE = 30 * 24 * 60 * 60 * 1000;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const base = { version: 1, module: "organization", execution: "inline" } as const;
+const query = { ...base, kind: "query", effect: "none", idempotent: true } as const;
+const command = { ...base, kind: "command", effect: "write" } as const;
+// Administration goes over HTTP to Admin only, never to MCP clients (ADM-06). The directory is offered to programs.
+// Administration: over HTTP to the page, and to apps over MCP only where the organization opened it (ADM-06).
+const admin = { channels: ["http"], requires: { scopes: ["read"] }, administrative: true } as const;
+const directory = { channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] } } as const;
+
+const role: JsonSchema = { enum: [...workspaceRoles] };
+const organizationSchema: JsonSchema = {
+  type: "object", required: ["id", "name", "joinPolicy", "createdAt"],
+  properties: { id: { type: "string" }, name: { type: "string" }, joinPolicy: { enum: [...joinPolicies] }, createdAt: { type: "number" }, members: { type: "number" }, role },
+};
+const memberSchema: JsonSchema = {
+  type: "object", required: ["userId", "name", "role", "state", "source", "joinedAt"],
+  properties: {
+    userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" }, role,
+    state: { enum: ["active", "suspended"] }, source: { type: "string" }, joinedAt: { type: "number" },
+  },
+};
+const invitationSchema: JsonSchema = {
+  type: "object", required: ["id", "workspace", "email", "role", "invitedBy", "createdAt", "expiresAt"],
+  properties: { id: { type: "string" }, workspace: { type: "string" }, email: { type: "string" }, role, invitedBy: { type: "string" }, createdAt: { type: "number" }, expiresAt: { type: "number" } },
+};
+const domainSchema: JsonSchema = {
+  type: "object", required: ["domain", "workspace", "verification", "addedAt"],
+  properties: { domain: { type: "string" }, workspace: { type: "string" }, verification: { type: "string" }, verifiedAt: { type: "number" }, addedAt: { type: "number" }, record: { type: "string" } },
+};
+const groupSchema: JsonSchema = {
+  type: "object", required: ["id", "workspace", "name", "createdAt", "memberCount"],
+  properties: { id: { type: "string" }, workspace: { type: "string" }, name: { type: "string" }, email: { type: "string" }, description: { type: "string" }, createdAt: { type: "number" }, memberCount: { type: "number" } },
+};
+const groupMemberSchema: JsonSchema = {
+  type: "object", required: ["kind", "id", "name"],
+  properties: { kind: { enum: ["user", "group"] }, id: { type: "string" }, name: { type: "string" }, email: { type: "string" } },
+};
+const userId: JsonSchema = { type: "string", description: "The member's user id, as organization.member.list gives it." };
+const groupId: JsonSchema = { type: "string", description: "The group's id, as organization.group.list gives it." };
+const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false };
+
+/** The rules of one organization's members, written once for the capabilities and for admitting people. */
+function rules(repository: OrganizationRepository) {
+  const deny = (message: string) => new WorkspaceError("forbidden", message);
+  return {
+    /** Administers the context's organization: its owners and administrators, and the deployment's administrators. */
+    administering(context: ExecutionContext) {
+      if (!administers(context.role) && !context.scopes.includes("admin")) throw deny("Only the organization's administrators can do this.");
+    },
+    /** Sees the directory: every member but a guest. */
+    member(context: ExecutionContext) {
+      if (context.role === "guest") throw deny("Guests do not see the organization's directory.");
+    },
+    deployment(context: ExecutionContext) {
+      if (!context.scopes.includes("admin")) throw deny("Only the deployment's administrators can do this.");
+    },
+    /**
+     * Whether `context` may give `userId` the role and state asked for. Owners alone touch owners, and the last
+     * active owner stays one.
+     */
+    async change(store: OrganizationRepository, context: ExecutionContext, target: string, next: { role?: WorkspaceRole; state?: MembershipState; remove?: boolean }) {
+      const current = await store.member(context.workspace, target);
+      if (!current) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+      const owner = context.role === "owner" || context.scopes.includes("admin");
+      if ((current.role === "owner" || next.role === "owner") && !owner) throw deny("Only an owner can make someone an owner or change an owner.");
+      const losesOwner = current.role === "owner" && current.state === "active" && (next.remove || (next.role && next.role !== "owner") || next.state === "suspended");
+      if (losesOwner && await store.owners(context.workspace) <= 1) throw new WorkspaceError("conflict", "An organization keeps at least one owner. Make someone else an owner first.");
+      return current;
+    },
+  };
+}
+
+/** Publishes what changed in a membership, inside the change's transaction. */
+export type MemberNews = (context: ExecutionContext, type: "organization.member.joined" | "organization.member.changed", data: Record<string, unknown>) => Promise<void>;
+
+/** The context of what a person does for themselves outside any request a capability served: joining, answering. */
+const own = (user: User, workspace: string): ExecutionContext =>
+  ({ workspace, actor: { id: user.id, name: user.name, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() });
+
+/** Who belongs where, as the accounts module and the server entry ask it (platform/server-core/src/memberships.ts). */
+export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined): Memberships {
+  const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
+    emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
+  return {
+    async of(user) {
+      return (await repository.membershipsOf(user)).filter((entry) => entry.state === "active")
+        .map(({ workspace, name, role }) => ({ id: workspace, name, role }));
+    },
+    admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
+      const join = async (workspace: string, as: WorkspaceRole, source: string) => {
+        if (await store.member(workspace, user.id)) return false;
+        await store.putMember(workspace, user.id, as, "active", source, now);
+        await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
+        return true;
+      };
+      // A deployment's administrator owns its first organization while nobody does; signing in first makes nobody one.
+      if (administrator && await store.owners(DEFAULT_WORKSPACE) === 0) {
+        const there = await store.member(DEFAULT_WORKSPACE, user.id);
+        await store.putMember(DEFAULT_WORKSPACE, user.id, "owner", "active", there?.source ?? "administrator", there?.joinedAt ?? now);
+      }
+      if (emailVerified && user.email) {
+        for (const invitation of await store.invitationsFor(user.email, now)) {
+          await join(invitation.workspace, invitation.role, "invitation");
+          await store.removeInvitation(invitation.id);
+        }
+        const held = await store.domain(domainOf(user.email) ?? "");
+        const holder = held?.verifiedAt ? await store.organization(held.workspace) : undefined;
+        if (holder && holder.joinPolicy !== "invitation") await join(holder.id, "member", "domain");
+      }
+      for (const workspace of await store.openOrganizations()) await join(workspace, "member", "open");
+    }),
+    async invitations({ user, emailVerified }, now) {
+      const mine = new Set((await repository.membershipsOf(user.id)).map((entry) => entry.workspace));
+      return (await pending(repository, user, emailVerified, now)).filter((entry) => !mine.has(entry.workspace))
+        .map(({ id, workspace, workspaceName, role, invitedByName }): PendingInvitation => ({ id, workspace, workspaceName, role, invitedByName }));
+    },
+    answer: ({ user, emailVerified }, id, accept, now) => repository.atomically(async (store) => {
+      const invitation = (await pending(store, user, emailVerified, now)).find((entry) => entry.id === id);
+      if (!invitation) throw new WorkspaceError("not_found", "That invitation is not for your verified address, or it has expired.");
+      await store.removeInvitation(id);
+      if (!accept) return undefined;
+      if (!await store.member(invitation.workspace, user.id)) {
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now);
+        await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
+      }
+      const joined = await store.member(invitation.workspace, user.id);
+      return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
+    }),
+    groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
+    async people(workspace, userIds) {
+      const wanted = new Set(userIds);
+      return (await repository.members(workspace)).filter((member) => wanted.has(member.userId))
+        .map((member) => ({ id: member.userId, name: member.name, ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}) }));
+    },
+    async local(): Promise<WorkspaceSummary> {
+      const organization = await repository.organization(DEFAULT_WORKSPACE);
+      return { id: DEFAULT_WORKSPACE, name: organization?.name ?? "My organization", role: "owner" };
+    },
+  };
+}
+
+/** The organization's capabilities: its profile, members, invitations, domains and groups. */
+export function organizationCapabilities(repository: OrganizationRepository, options: { verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews } = {}): Capability[] {
+  const news = options.news ?? (async () => undefined);
+  const check = rules(repository);
+  const lookup = options.verifyDomain ?? ((domain: string) => resolveTxt(domain));
+  const named = (value: unknown, what = "A name") => {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!text) throw new WorkspaceError("invalid_input", `${what} is needed.`);
+    return text;
+  };
+  const group = async (context: ExecutionContext, id: string) => {
+    const found = await repository.group(context.workspace, id);
+    if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
+    return found;
+  };
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
+    ({ definition, run: run as Capability["run"] });
+
+  return [
+    capability<Record<string, never>>({
+      ...query, ...directory, id: "organization.organization.get",
+      description: "The organization the caller works in: its name, who may join it without an invitation, and the caller's role there.",
+      input: none, output: organizationSchema,
+    }, async (_input, context) => {
+      const found = await repository.organization(context.workspace);
+      if (!found) throw new WorkspaceError("not_found", "This organization no longer exists.");
+      return { ...found, ...(context.role ? { role: context.role } : {}) };
+    }),
+    capability<{ name?: string; joinPolicy?: JoinPolicy }>({
+      ...command, ...admin, id: "organization.organization.update", idempotent: true,
+      description: "Renames the organization, or changes who may join it without an invitation: only those invited, also people with a verified address at one of its verified domains, or everyone the deployment lets sign in.",
+      input: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, joinPolicy: { enum: [...joinPolicies] } } },
+      output: organizationSchema,
+    }, async ({ name, joinPolicy }, context) => {
+      check.administering(context);
+      // Opening an organization to everyone the deployment admits is the deployment's decision, not its own.
+      if (joinPolicy === "anyone") check.deployment(context);
+      if (name !== undefined) await repository.rename(context.workspace, named(name));
+      if (joinPolicy) await repository.setJoinPolicy(context.workspace, joinPolicy);
+      return repository.organization(context.workspace);
+    }),
+    capability<Record<string, never>>({
+      ...query, ...admin, id: "organization.organization.list",
+      description: "Every organization of the deployment, with how many active members each has. For the deployment's administrators.",
+      input: none, output: { type: "array", items: organizationSchema },
+    }, async (_input, context) => {
+      check.deployment(context);
+      return repository.organizations();
+    }),
+    capability<{ name: string; owner?: string }>({
+      ...command, ...admin, id: "organization.organization.create", idempotent: false,
+      description: "Makes an organization, with the caller as its first owner and, when an address is given, an invitation to it as an owner too. New organizations let in only those they invite until their administrators verify a domain. For the deployment's administrators.",
+      input: { type: "object", required: ["name"], additionalProperties: false, properties: { name: { type: "string" }, owner: { type: "string", description: "The address of someone to invite as an owner." } } },
+      output: organizationSchema,
+    }, async ({ name, owner }, context) => {
+      check.deployment(context);
+      if (context.actor.id === LOCAL_USER) throw new WorkspaceError("unsupported", "A workspace without accounts has one organization. Turn accounts on to have more.");
+      if (owner !== undefined && !EMAIL.test(owner.trim())) throw new WorkspaceError("invalid_input", "That is not an email address.");
+      const now = Date.now();
+      const organization = { id: randomUUID(), name: named(name), joinPolicy: "invitation" as const, createdAt: now };
+      await repository.atomically(async (store) => {
+        await store.putOrganization({ ...organization, createdBy: context.actor.id });
+        await store.putMember(organization.id, context.actor.id, "owner", "active", "created", now);
+        await news({ ...context, workspace: organization.id }, "organization.member.joined", { userId: context.actor.id, role: "owner", source: "created" });
+        if (owner) await store.putInvitation({ id: randomUUID(), workspace: organization.id, email: owner.trim().toLowerCase(), role: "owner", invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE });
+      });
+      return { ...organization, members: 1 };
+    }),
+
+    capability<Record<string, never>>({
+      ...query, ...directory, id: "organization.member.list",
+      description: "The members of the organization, by name: each with their address, role (owner, admin, member or guest), whether they are active or suspended, and how they joined. Guests do not see it.",
+      input: none, output: { type: "array", items: memberSchema },
+    }, async (_input, context) => {
+      check.member(context);
+      return repository.members(context.workspace);
+    }),
+    capability<{ userId: string; role?: WorkspaceRole; state?: MembershipState }>({
+      ...command, ...admin, id: "organization.member.update", idempotent: true,
+      description: "Changes a member's role, or suspends them or makes them active again. A suspended member cannot work in this organization and keeps their files; it changes nothing in their other organizations. Owners alone make or change owners, and the last owner stays one.",
+      input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId, role, state: { enum: ["active", "suspended"] } } },
+      output: memberSchema,
+    }, async ({ userId: target, role: nextRole, state }, context) => {
+      check.administering(context);
+      return repository.atomically(async (store) => {
+        const current = await check.change(store, context, target, { role: nextRole, state });
+        await store.putMember(context.workspace, target, nextRole ?? current.role, state ?? current.state, current.source, current.joinedAt);
+        await news(context, "organization.member.changed", { userId: target, role: nextRole ?? current.role, state: state ?? current.state });
+        return store.member(context.workspace, target);
+      });
+    }),
+    capability<{ userId: string }>({
+      ...command, ...admin, id: "organization.member.remove", idempotent: true, effect: "destructive",
+      description: "Removes someone from the organization. Their account stays, as do the files they own here; they lose every access the membership gave them (AUTH-10).",
+      input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId } },
+      output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
+    }, async ({ userId: target }, context) => {
+      check.administering(context);
+      await repository.atomically(async (store) => {
+        await check.change(store, context, target, { remove: true });
+        await store.removeMember(context.workspace, target);
+        await news(context, "organization.member.changed", { userId: target, removed: true });
+      });
+      return { removed: target };
+    }),
+
+    capability<Record<string, never>>({
+      ...query, ...admin, id: "organization.invitation.list",
+      description: "The addresses invited to the organization that have not signed in yet, with the role each was invited as and when the invitation ends.",
+      input: none, output: { type: "array", items: invitationSchema },
+    }, async (_input, context) => {
+      check.administering(context);
+      return repository.invitations(context.workspace);
+    }),
+    capability<{ email: string; role?: WorkspaceRole }>({
+      ...command, ...admin, id: "organization.invitation.create", idempotent: true,
+      description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. An invitation lasts 30 days; inviting the same address again renews it.",
+      input: { type: "object", required: ["email"], additionalProperties: false, properties: { email: { type: "string" }, role } },
+      output: invitationSchema,
+    }, async ({ email, role: as = "member" }, context) => {
+      check.administering(context);
+      if (as === "owner" && context.role !== "owner" && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
+      const address = email.trim().toLowerCase();
+      if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
+      const now = Date.now();
+      const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
+      await repository.putInvitation(invitation);
+      return invitation;
+    }),
+    capability<{ id: string }>({
+      ...command, ...admin, id: "organization.invitation.revoke", idempotent: true,
+      description: "Withdraws an invitation that has not been taken up.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
+      output: { type: "object", required: ["revoked"], properties: { revoked: { type: "string" } } },
+    }, async ({ id }, context) => {
+      check.administering(context);
+      const invitation = await repository.invitation(id);
+      if (!invitation || invitation.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such invitation in this organization.");
+      await repository.removeInvitation(id);
+      return { revoked: id };
+    }),
+
+    capability<Record<string, never>>({
+      ...query, ...admin, id: "organization.domain.list",
+      description: "The domains the organization holds, each with whether it is verified and the DNS TXT record that verifies it.",
+      input: none, output: { type: "array", items: domainSchema },
+    }, async (_input, context) => {
+      check.administering(context);
+      return (await repository.domains(context.workspace)).map((entry) => ({ ...entry, record: verificationRecord(entry.verification) }));
+    }),
+    capability<{ domain: string }>({
+      ...command, ...admin, id: "organization.domain.add", idempotent: true,
+      description: "Adds a domain the organization holds. It admits nobody until it is verified: by a DNS TXT record the answer gives, or by the deployment's administrators.",
+      input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
+      output: domainSchema,
+    }, async ({ domain }, context) => {
+      check.administering(context);
+      const name = domain.trim().toLowerCase();
+      if (!DOMAIN.test(name)) throw new WorkspaceError("invalid_input", "That is not a domain name, such as example.com.");
+      const there = await repository.domain(name);
+      if (there && there.workspace !== context.workspace) throw new WorkspaceError("conflict", "Another organization of this deployment holds that domain.");
+      const entry = there ?? { domain: name, workspace: context.workspace, verification: randomBytes(16).toString("hex"), addedAt: Date.now() };
+      await repository.putDomain(entry);
+      return { ...entry, record: verificationRecord(entry.verification) };
+    }),
+    capability<{ domain: string }>({
+      ...command, ...admin, id: "organization.domain.verify", idempotent: true,
+      description: "Verifies a domain: looks for its TXT record in DNS, or, for the deployment's administrators, takes their word for it. A verified domain lets in people with a verified address there when the organization's join policy allows it.",
+      input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
+      output: domainSchema,
+    }, async ({ domain }, context) => {
+      check.administering(context);
+      const entry = await repository.domain(domain.trim().toLowerCase());
+      if (!entry || entry.workspace !== context.workspace) throw new WorkspaceError("not_found", "This organization does not hold that domain. Add it first.");
+      if (!entry.verifiedAt && !context.scopes.includes("admin")) {
+        const records = await lookup(entry.domain).catch(() => [] as string[][]);
+        if (!records.some((parts) => parts.join("") === verificationRecord(entry.verification))) {
+          throw new WorkspaceError("precondition_failed", `The TXT record ${verificationRecord(entry.verification)} was not found at ${entry.domain}. DNS can take a while to change; try again later.`);
+        }
+      }
+      const verified = { ...entry, verifiedAt: entry.verifiedAt ?? Date.now() };
+      await repository.putDomain(verified);
+      return { ...verified, record: verificationRecord(verified.verification) };
+    }),
+    capability<{ domain: string }>({
+      ...command, ...admin, id: "organization.domain.remove", idempotent: true,
+      description: "Gives up a domain. Members who joined through it stay members.",
+      input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
+      output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
+    }, async ({ domain }, context) => {
+      check.administering(context);
+      const entry = await repository.domain(domain.trim().toLowerCase());
+      if (!entry || entry.workspace !== context.workspace) throw new WorkspaceError("not_found", "This organization does not hold that domain.");
+      await repository.removeDomain(entry.domain);
+      return { removed: entry.domain };
+    }),
+
+    capability<Record<string, never>>({
+      ...query, ...directory, id: "organization.group.list",
+      description: "The organization's groups, by name, each with its address, description and how many members it has directly. A group can be given access as one, and can hold other groups. Guests do not see it.",
+      input: none, output: { type: "array", items: groupSchema },
+    }, async (_input, context) => {
+      check.member(context);
+      return repository.groups(context.workspace);
+    }),
+    capability<{ id?: string; name: string; email?: string; description?: string }>({
+      ...command, ...admin, id: "organization.group.save", idempotent: true,
+      description: "Makes a group, or changes the name, address or description of one when its id is given.",
+      input: { type: "object", required: ["name"], additionalProperties: false, properties: { id: groupId, name: { type: "string" }, email: { type: "string" }, description: { type: "string" } } },
+      output: groupSchema,
+    }, async ({ id, name, email, description }, context) => {
+      check.administering(context);
+      const existing = id ? await group(context, id) : undefined;
+      if (email && !EMAIL.test(email.trim())) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
+      const saved = {
+        id: existing?.id ?? randomUUID(), workspace: context.workspace, name: named(name), createdAt: existing?.createdAt ?? Date.now(),
+        ...(email?.trim() ? { email: email.trim().toLowerCase() } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
+      };
+      await repository.putGroup(saved);
+      return repository.group(context.workspace, saved.id);
+    }),
+    capability<{ id: string }>({
+      ...command, ...admin, id: "organization.group.delete", idempotent: true, effect: "destructive",
+      description: "Deletes a group. Its members stay members of the organization; what was shared with the group is no longer theirs through it.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
+      output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
+    }, async ({ id }, context) => {
+      check.administering(context);
+      await group(context, id);
+      await repository.removeGroup(context.workspace, id);
+      return { removed: id };
+    }),
+    capability<{ id: string }>({
+      ...query, ...directory, id: "organization.group.members",
+      description: "The direct members of a group: people and the groups it holds.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
+      output: { type: "array", items: groupMemberSchema },
+    }, async ({ id }, context) => {
+      check.member(context);
+      await group(context, id);
+      return repository.groupMembers(context.workspace, id);
+    }),
+    capability<{ id: string; kind: "user" | "group"; member: string }>({
+      ...command, ...admin, id: "organization.group.add", idempotent: true,
+      description: "Adds a member of the organization, or another group, to a group. A group cannot come to hold itself.",
+      input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string", description: "The user id or the group id." } } },
+      output: { type: "array", items: groupMemberSchema },
+    }, async ({ id, kind, member }, context) => {
+      check.administering(context);
+      await group(context, id);
+      if (kind === "user" && !await repository.member(context.workspace, member)) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+      if (kind === "group") {
+        await group(context, member);
+        if (member === id || (await repository.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
+      }
+      await repository.addGroupMember(context.workspace, id, kind, member);
+      return repository.groupMembers(context.workspace, id);
+    }),
+    capability<{ id: string; kind: "user" | "group"; member: string }>({
+      ...command, ...admin, id: "organization.group.remove", idempotent: true,
+      description: "Takes a person or a group out of a group.",
+      input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string" } } },
+      output: { type: "array", items: groupMemberSchema },
+    }, async ({ id, kind, member }, context) => {
+      check.administering(context);
+      await group(context, id);
+      await repository.removeGroupMember(context.workspace, id, kind, member);
+      return repository.groupMembers(context.workspace, id);
+    }),
+  ];
+}
+
+export const organization: ServerModule = {
+  manifest: {
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
+    optional: [EVENTS],
+    events: [
+      {
+        type: "organization.member.joined", version: 1, resource: "organization.member",
+        description: "Someone became a member of the organization: invited, by a verified domain, as the organization's maker, or because it lets everyone in.",
+        data: { type: "object", required: ["userId", "role", "source"], properties: { userId: { type: "string" }, role: { enum: [...workspaceRoles] }, source: { type: "string" } } },
+      },
+      {
+        type: "organization.member.changed", version: 1, resource: "organization.member",
+        description: "A member's role or state changed, or they were removed (`removed`).",
+        data: { type: "object", required: ["userId"], properties: { userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" } } },
+      },
+    ],
+  },
+  start(_context, services) {
+    const repository = services.get(ORGANIZATION_REPOSITORY);
+    const events = services.find(EVENTS);
+    const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
+    services.provide(MEMBERSHIPS, membershipsOf(repository, news));
+    return { capabilities: organizationCapabilities(repository, { news }) };
+  },
+};

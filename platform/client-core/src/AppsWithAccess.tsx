@@ -1,0 +1,50 @@
+import { useCallback, useEffect, useState } from "react";
+import { callCapability } from "./capabilities";
+import { useLocale, useT } from "./i18n";
+import { errorText, Modal } from "./shell";
+
+interface Granted { grant: string; app: string; name: string; uri?: string; workspace: string; scopes: string[]; grantedAt: number; usedAt?: number }
+
+/**
+ * The apps a person gave access to their account (K1), as Google's account page lists "Third-party apps with account
+ * access": each app, what it may do and when it last did something, and a way to remove its access. Removing it
+ * stops its calls at once, and its tasks at their next step.
+ */
+export default function AppsWithAccess({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const locale = useLocale();
+  const [apps, setApps] = useState<Granted[]>();
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    callCapability<Granted[]>("identity.app.list").then(setApps, (failure: unknown) => setError(errorText(failure)));
+  }, []);
+  useEffect(load, [load]);
+  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  async function remove(entry: Granted) {
+    setError("");
+    try {
+      await callCapability("identity.app.revoke", { grant: entry.grant });
+      load();
+    } catch (failure) { setError(errorText(failure)); }
+  }
+  const scope = (name: string) => t(name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister");
+  return <Modal className="file-dialog apps-dialog" labelledBy="apps-title" onClose={onClose}>
+    <h2 id="apps-title">{t("workspace.appsWithAccess")}</h2>
+    <p>{t("workspace.appsWithAccessLead")}</p>
+    {apps && !apps.length && <p>{t("workspace.noAppsWithAccess")}</p>}
+    {apps && apps.length > 0 && <ul className="apps-list" aria-label={t("workspace.appsWithAccess")}>
+      {apps.map((entry) => <li key={entry.grant}>
+        <div>
+          <strong>{entry.name}</strong>
+          <span>{entry.scopes.map(scope).join(" · ")}</span>
+          <span>{t("workspace.appGrantedOn", { date: date(entry.grantedAt) })}{entry.usedAt ? ` · ${t("workspace.appLastUsed", { date: date(entry.usedAt) })}` : ""}</span>
+        </div>
+        <button type="button" className="text-button" aria-label={t("workspace.removeAccessOf", { app: entry.name })} onClick={() => void remove(entry)}>
+          {t("workspace.removeAccess")}
+        </button>
+      </li>)}
+    </ul>}
+    {error && <p className="error" role="alert">{t(error)}</p>}
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.close")}</button></div>
+  </Modal>;
+}

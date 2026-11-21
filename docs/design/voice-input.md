@@ -1,0 +1,227 @@
+# Voice input in Copilot and Chat
+
+How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). Nothing of it is built.
+
+## 1. The parts
+
+```
+ composer (Copilot, Chat, later comments, mail)
+   │  onText(text, how: "send" | "review")
+ VoiceInput  ── platform/client-core/src/voice/ ── loaded when a composer that has it is shown
+   │  device engine?  ── Web Speech on the device; iOS and Android recognizers in the apps
+   │  server engine:   WebSocket /workspace-api/models/voice   (or POST for a whole recording)
+ models module ── the voice endpoint, tickets, policy, queue, usage, audit
+   │  ModelService.streamTranscribe / transcribe
+ engines ── AI SDK transcription where its provider has the mode; adapters of the module's own otherwise
+   │
+ a cloud speech API, an OpenAI-compatible service, the company's own server, services/speech (sherpa-onnx)
+```
+
+| Part | Owns | Where |
+| --- | --- | --- |
+| The protocol | The frames, the session's start and its answers, the errors; versioned and published with the OpenAPI description, for the apps (VOI-041) | `platform/core/src/voice.ts` |
+| `VoiceInput` | The microphone button, the listening composer, the waveform and the timer, the live text, Send, Stop and Cancel, the language menu, the shortcut, the phone gestures, the states, the device engines in the page | `platform/client-core/src/voice/` |
+| The voice endpoint | Starting a session, checking it, streaming to the engine, ending it, usage and audit | `modules/models/server/voice.ts` |
+| Engines | One adapter per kind of service, behind `ModelService` | `modules/models/server/engines/` |
+| The composers | Where the text goes and what sending means | `modules/copilot/client`, `modules/chat/client` |
+
+The composers give `VoiceInput` a use and a function; they know nothing of engines. A module that wants voice input declares a use of the kind `speech-to-text` in its manifest and puts the component in its composer (VOI-001).
+
+## 2. Uses, kinds and settings
+
+The models module ([design/models.md](models.md)) gains:
+
+| Use | Declared by | Kind | Needs |
+| --- | --- | --- | --- |
+| `copilot.voice` | copilot | speech to text, interactive | Streaming preferred; text at the end accepted |
+| `chat.voice` | chat | speech to text, interactive | The same |
+| `chat.voiceMessage` | chat | speech to text, batch | Any transcription |
+| `models.voiceTidy` | models | fast text | Tidying a transcript (VOI-013); P1 |
+| `copilot.speech` | copilot | text to speech | Reading answers aloud (VOI-022); P1 |
+
+A model's capabilities, as the Models page lists them, add `streaming transcription` (partial text while audio arrives) beside `transcription`, and `speech` for text to speech. A use that prefers streaming takes a model without it, and the person then sees "transcribing" at the end instead of live words (VOI-003). The default model of the kind "speech", which the models design already has, serves every speech use not assigned one by one.
+
+**The device as an engine.** Two connections exist without being added: *on the person's device*, which never leaves it and so meets every policy, and *the browser's or phone's vendor service*, which leaves the company to a region nobody configured and so meets none that restricts either. The deployment decides whether either may be offered; an organization allows them per use; the Uses page lists them with the server models. The server calls neither: when one is chosen, the session's start tells the client to recognize on its own.
+
+**Settings**, through the configuration service, with sources, versions and locks like every other (VOI-040):
+
+| Setting | Level | Value | Default |
+| --- | --- | --- | --- |
+| `copilot.voiceInput`, `chat.voiceInput` | Organization | On or off | On where a speech model is configured |
+| `chat.voiceMessages` | Organization | On or off | On where a speech model is configured |
+| `chat.voiceRecordingDays` | Organization | How long a voice message's recording is kept; its transcript stays with the message | As long as the message |
+| `models.voice.engines` | Deployment, then organization | Which of `server`, `device`, `vendor` may be offered | `server`, `device` |
+| `models.voice.ending` | Organization, then person | `send` or `review` | `send` |
+| `models.voice.silence` | Organization, then person | Off, or 1 to 10 seconds | Off |
+| `models.voice.maxSeconds` | Deployment, then organization, per use | Seconds | 120 for voice input, 600 for voice messages |
+| `models.voice.tidy` | Organization | The uses whose transcripts are tidied | None |
+| `models.voice.language` | Person | A language tag, or the interface language | The interface language |
+| `models.voice.engine` | Person | One of the engines the organization allows, where it lets people choose | The organization's |
+
+A module turned off (decision 0024) has no voice input, whatever these say.
+
+## 3. One session
+
+```
+client                                   models module                         engine
+  │ tap the microphone: AudioContext starts, frames buffered locally
+  │ POST /workspace-api/models/voice/sessions {use, language?, hints?, encrypted?}
+  │ ───────────────────────────────────▶ resolve the use for the caller; policy; budget;
+  │                                      module on; at most 2 sessions open (VOI-052)
+  │ ◀─ {engine: "server", ticket, partials, maxSeconds, silence, ending}
+  │    or {engine: "device", language, maxSeconds, silence, ending}
+  │    or a refusal with its reason (VOI-010)
+  │ WebSocket /workspace-api/models/voice
+  │ {type: "start", ticket, format}  ──▶ ticket checked (single use, 60 s, this person)
+  │                                      a slot on the connection's queue (interactive)
+  │                                      streamTranscribe(...)  ──────────────────────▶
+  │ ◀─ {type: "ready"}                   buffered frames flushed to the engine
+  │ binary audio frames ──────────────▶  ──────────────────────────────────────────────▶
+  │ ◀─ {type: "partial", segment, text}  ◀────────────────────────────── partial results
+  │ ◀─ {type: "final", segment, text}    ◀────────────────────────────── a segment ends
+  │ Send / Stop / silence / the limit
+  │ {type: "stop"} ───────────────────▶  end of audio ─────────────────────────────────▶
+  │ ◀─ {type: "final", ...}              ◀────────────────────────────── the last segment
+  │ ◀─ {type: "done", text, seconds}     usage recorded, audit written, socket closed
+  │ onText(text, "send")  → the composer sends it as a typed message would be sent
+```
+
+1. **Nothing is lost at the start.** Capture begins on the tap; frames wait in the page until the server says `ready`, and the server holds them until the engine is ready, up to 5 seconds. A person can begin speaking at once.
+2. **The start is an HTTP call.** It does every check with the ordinary guards (`allow`, the module on, the policy, the budget), so the WebSocket only redeems a ticket. The ticket travels in the first frame, not the address, and is bound to the person, the organization, the use and the engine chosen.
+3. **One protocol whatever the engine.** With an engine that only answers at the end, the server keeps the audio in memory, sends no partials (`partials: false` in the answer to the start), and on `stop` calls `transcribe` with all of it; the page shows "transcribing" meanwhile. An OpenAI-compatible service that streams text back while transcribing (`stream=true`) answers in `final` pieces.
+4. **Ending.** Send, the microphone tapped again, Enter, a hold released, and silence when it is on, all end with `send`; Stop ends with `review`; Cancel sends `{type: "cancel"}`, closes and drops anything that still arrives (VOI-005). The longest duration ends with `review` and says why, so a person who talked past the limit decides what to send (VOI-004).
+5. **Silence is measured in the page.** The capture worklet measures the level of each frame; when "send when I stop speaking" is on and the level stays under the threshold for the chosen seconds after speech, the page ends with `send`. The engine's own endpointing only closes segments. One rule for every engine, the device's included.
+6. **The composer sends.** The text goes through the composer's own path: Copilot's run with the same context and delegation (VOI-020), Chat's message to the same room or thread (VOI-030). Voice input grants nothing and sends nothing itself, so what a spoken message may do is exactly what a typed one may.
+7. **Failures.** A refusal at the start, a lost socket, an engine that fails or a budget reached mid-way end the session with an error frame or a closed socket; whatever was recognized, the finals and the last partial, goes into the composer unsent with the reason (VOI-010, VAT-08). The socket is not reopened in the middle of an utterance (VOI-051). A fallback model of the use is tried only before `ready`, never mid-stream.
+
+**Frames.** Text frames are JSON; audio frames are binary.
+
+| From | Frame | Fields |
+| --- | --- | --- |
+| Client | `start` | `ticket`, `format` (`pcm16` at 16 kHz mono; `opus` later), `version` |
+| Client | binary | 20 to 100 ms of audio; at most 64 KiB |
+| Client | `stop`, `cancel` | |
+| Server | `ready` | `sessionId` |
+| Server | `partial` | `segment` (a number), `text`: replaces the segment's earlier partial |
+| Server | `final` | `segment`, `text`, `start` and `end` in milliseconds where the engine gives them |
+| Server | `done` | `text` (the finals joined by the language's rule), `seconds` |
+| Server | `error` | `code` from the standard error set (`unavailable`, `not_enabled`, `quota_exceeded`, `limit`, `engine_failed`, `invalid`), `message` for the person, in their language |
+
+Audio is 16-bit PCM at 16 kHz, mono, from an AudioWorklet: what streaming engines accept or resample from, 32 KB a second. The server resamples for an engine that wants another rate (24 kHz for OpenAI's realtime sessions) and wraps the audio as WAV for one that wants a file. Opus is a later option for poor networks.
+
+**Joining the text.** Finals are joined with a space in languages that space their words and with nothing in Chinese, Japanese and Korean, by the language of the session (VOI-009); an engine's own punctuation is kept.
+
+**The whole-recording route.** `POST /workspace-api/models/voice/transcriptions` takes a recording and the same start fields and answers with the text, for a client that cannot keep a WebSocket open and for the apps' fallback. It is subject to the same checks and limits.
+
+## 4. The models module
+
+`ModelService` ([design/models.md, section 4](models.md#4-one-call)) changes in two places:
+
+```ts
+interface ModelService {
+  // audio may now be bytes in memory, for voice input; a ResourceRef stays for recordings in Drive.
+  transcribe(input: { use: string; audio: ResourceRef | AudioBytes; language?: string; hints?: string[] }, ctx: ExecutionContext): Promise<TranscriptResult>;
+  // new: a stream in both directions, for voice input and later for live captions.
+  streamTranscribe(input: { use: string; format: AudioFormat; language?: string; hints?: string[]; signal: AbortSignal }, ctx: ExecutionContext): Promise<TranscriptStream>;
+  speak(input: { use: string; text: string; language?: string; voice?: string }, ctx: ExecutionContext): Promise<AudioBytes>;   // P1
+  // ...generate, embed, translate, available as before
+}
+interface TranscriptStream {
+  write(audio: Uint8Array): void;
+  end(): void;
+  events: AsyncIterable<{ type: "partial" | "final"; segment: number; text: string; start?: number; end?: number }>;
+}
+```
+
+The session is resolved, checked and queued like every call (section 4 of the models design): the person's engine where allowed, else the organization's, else the default of the kind; the policy (model allowed, region and owner of the data, budget); a slot on the connection's queue as interactive work, held for the length of the session, so a connection's concurrency is respected; and "busy" after 3 seconds without a slot, rather than listening into a queue (VOI-008). Usage is recorded in seconds of audio, which is how speech is priced.
+
+**Engines.** The module's server uses the Vercel AI SDK's transcription (`experimental_transcribe`, and `experimental_streamTranscribe` where a provider streams) for the providers the SDK covers, and adapters of its own for the rest, each one file behind one interface. Which presets come first is open (below).
+
+| Engine | How it is reached | Partials | Notes |
+| --- | --- | --- | --- |
+| OpenAI realtime transcription | WebSocket session with a transcription model (gpt-realtime-whisper, gpt-4o-transcribe) | Yes | Its turn detection off; the page decides when to end |
+| Any OpenAI-compatible `/audio/transcriptions` | HTTP with the whole audio; text streamed back where `stream=true` is supported | No | Groq, the company's own Whisper servers (vLLM, speaches), many Chinese providers' compatible endpoints |
+| Deepgram (Nova-3, Flux), AssemblyAI (Universal realtime, and its Dictation API, which answers with the text already cleaned), ElevenLabs (Scribe realtime) | Their streaming APIs | Yes | Presets in V1, beside OpenAI's |
+| Google Cloud Speech-to-Text (Chirp), Azure Speech, Gladia, Speechmatics, Cartesia | Their streaming APIs | Yes | Presets after V1 |
+| Alibaba Cloud (Paraformer and Fun-ASR realtime), Volcengine, iFlytek | Their WebSocket APIs | Yes | Presets for deployments in China; adapters of the module's own |
+| `services/speech` on sherpa-onnx | Its WebSocket server, streaming Zipformer or Paraformer models for Chinese and English | Yes | The optional local speech service (Apache-2.0), a private connection, also used by meetings (R6) |
+| On the device | Not called by the server | Yes | Section 5 |
+
+**Any engine is a model connection.** A preset only fills in a provider's address, its kinds of model and how it streams; any other service is added as a connection like every model ([design/models.md](models.md)), and one that speaks OpenAI's transcription API needs no adapter. Dictation products for end users, such as Typeless, are applications with no API to connect; what they do, speech made into finished text, is a speech model followed by tidying (VOI-013), or a provider that does both, as AssemblyAI's Dictation API does.
+
+Keys never leave the server (NFR-02): the page talks only to the workspace, and the workspace to the provider. Letting a page connect straight to a provider with a short-lived token, which some realtime APIs offer, would save a hop but bypass the queue, the policy and the audit; it is not done (decision 0025).
+
+## 5. Engines on the device
+
+| Where | Recognizer | Counts as |
+| --- | --- | --- |
+| Chrome 139 and later, Edge | The Web Speech API with `processLocally` set; the language pack checked with `SpeechRecognition.available` and fetched with `install` when the person agrees | On the device |
+| The same API without `processLocally`, Safari where it does not run locally | The browser vendor's service | The vendor's, off unless allowed (VOI-007) |
+| The iOS app | `SFSpeechRecognizer` with `requiresOnDeviceRecognition` | On the device |
+| The Android app | The on-device `SpeechRecognizer` (Android 12 and later) | On the device |
+| Firefox, older browsers | None | The microphone says why (VOI-054) |
+
+The device engine in the page is an adapter of `VoiceInput` with the same events as the server's frames, so the composer cannot tell them apart. The server still starts the session (the checks, the limits, the audit) but sees no audio and no text; the client reports how it ended, and that is what the audit holds. A recognizer in WebAssembly (sherpa-onnx's web build) could make every browser an on-device engine; it is a later step, for the size of its models.
+
+## 6. The interface
+
+Measured against the references of [requirements section 2](../requirements-voice-input.md#2-what-googles-products-do-as-the-reference) by the rules of [ui/references.md](../ui/references.md) when built: the Gemini web app's prompt box, Google Chat's composer on the web and on Android.
+
+- **Idle.** A microphone icon button in the composer's row, its tooltip naming the shortcut. On a phone, in Chat, the send button shows the microphone while the composer is empty (VOI-031). Disabled with the reason as its tooltip when voice input cannot run (VOI-010).
+- **Listening.** The text field gives way to a waveform with the elapsed time, the live text above or in place of it, and three controls: Cancel (×), Stop (a square), and Send, the filled primary button, as in the Gemini app. The text typed before is kept, and the speech lands at the cursor (VOI-002).
+- **Transcribing.** With an engine without partials, after the end: a short progress state, Send disabled until the text comes.
+- **Phones.** Tap toggles. Press and hold listens until release, which sends; sliding left past a mark cancels, sliding up locks it open, after which Send ends it (VOI-012, VAT-15).
+- **Language.** A menu on the microphone (a long press on a phone): the session's language, remembered as `models.voice.language`; "send when I stop speaking" where the organization allows the person to choose.
+- **Keyboard and screen readers.** Ctrl+Shift+S, ⌘+Shift+S on a Mac, starts and ends with the person's ending; Escape cancels; Enter sends. The button is a toggle with `aria-pressed`; a polite live region announces listening, transcribing, sent and each error; the live words are not read out word by word. The shortcut is checked against the editors' own before it is fixed.
+- **Messages.** Every label and error is a message of client-core's catalog (`workspace.voice.*`), in every interface language.
+- **Size.** The component, its worklet and the device adapter are a chunk of their own, fetched when a composer with voice input is shown; nothing in the first script (VOI-053).
+
+## 7. Copilot
+
+The Copilot panel's composer ([design/copilot.md](copilot.md)) puts `VoiceInput` with the use `copilot.voice`. A spoken prompt is a user message with `input: "voice"` in its metadata, which the conversation shows as a small microphone mark (VOI-020). Speaking during a run is allowed, and what Send does then is what Send does for typed text at that moment (VOI-021). Reading answers aloud (P1) goes through `speak` with the use `copilot.speech`, or the device's own speech synthesis where an organization prefers it, and stops when the person speaks or types.
+
+A live conversation (VOI-023, P2) would keep one socket open both ways: this session's frames for what the person says, `speak` for the answers, and the run cancelled when the person interrupts. Nothing here prevents it.
+
+## 8. Chat
+
+Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1); the composer is the Chat client's.
+
+- **Voice input** (V3) sends `m.room.message` with `msgtype: m.text`, exactly as typed text is sent (VOI-030). A person who wants others to know may add a mark, a field of the workspace's own namespace that other Matrix clients ignore.
+- **Encrypted rooms.** Where the room has `m.room.encryption`, the composer asks the start with `encrypted: true`, and the server offers only the device engine or refuses with the reason (VOI-032, VAT-11). The server never receives that audio.
+- **Voice messages** (V3, with voice input) follow what other Matrix clients send and play: an `m.audio` event with the voice flag and waveform of MSC3245 and MSC1767, recorded with `MediaRecorder` in Opus where the browser has it. In a room that is not encrypted, the Chat module transcribes it in the background through `chat.voiceMessage` on the batch queue and attaches the transcript as a related event, which the client shows under "View transcript", search indexes, and retention keeps with the attachment (VOI-033). In an encrypted room, the transcript is made by the sender's device engine and travels inside the encrypted event, or there is none. The exact event shapes, the container other clients play (Ogg or WebM), and whether a converter is needed are verified in M1's first step with `matrix-js-sdk` and Tuwunel. The recording is kept in the provider's media store, with its message, not in Drive: a recording means little on its own, and what matters is its transcript, which is the message's searchable text, read by search, by agents and by programs through Chat's capabilities under the caller's access ([decision 0026](../decisions/0026-chat-files-and-guests.md)). Where the organization keeps recordings for less time than messages, the recording is removed and the transcript stays.
+- Chat stays independent of Copilot (SUP-01): it depends on client-core and on the models module's endpoint, as Copilot does.
+
+## 9. Security, privacy and audit
+
+- **Audio is not kept.** It lives in memory for the length of a session, is never written to disk, logs or events, and is dropped at the end (VOI-011). A voice message's audio is kept as the message's attachment and nothing else.
+- **What crosses the socket is checked.** The page's origin for a socket opened with the session's cookie; a ticket used once, within 60 seconds, by the person it was made for; frames of at most 64 KiB; audio arriving faster than twice real time refused; a session closed after 10 seconds without audio or at its longest duration.
+- **Policy before engine.** Where data may not leave the company or a region (GLB-055 to GLB-057), the start offers only engines that keep to it; a fallback never crosses the policy, and an engine never changes mid-session.
+- **Audit.** Each session writes one record through the audit log: the person, the organization, the app (the grant, for a native app), the use, the engine and connection, seconds, the ending (`sent`, `reviewed`, `cancelled`, `failed`, `limit`) and the error, never the audio or the words (VAT-16). The message that is sent is recorded where messages are recorded, as any message is.
+- **Programs.** The session's start is a route of the page and the apps, not a capability offered over MCP; a program cannot listen for a person (VOI-042). The settings are read and changed through the configuration service's capabilities like every setting.
+
+## 10. Packages
+
+| Id | Package | Needs | Must pass |
+| --- | --- | --- | --- |
+| V1 | The shared voice input: the protocol, the models module's voice endpoint with tickets, streaming and the whole-recording route, `streamTranscribe` and `transcribe` with bytes, the OpenAI realtime and OpenAI-compatible engines, the settings, usage in seconds and the audit; `VoiceInput` in client-core with Send, Stop, Cancel, the live text, the silence rule, the states, the shortcut and its messages | A1, W14 | VAT-03, VAT-05 to VAT-08, VAT-10, VAT-12 to VAT-14, VAT-16, VAT-18 |
+| V2 | Copilot's voice input: the composer, the spoken mark, speaking during a run | V1, C1 | VAT-01, VAT-02 |
+| V3 | Chat's voice input and voice messages: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only; recording, playing, transcripts in the background, search by transcript, choosing between text and a voice message | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15, VAT-17 |
+| V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the device's sessions in the audit; the protocol's description for the iOS and Android apps | V1 | VAT-11 with a device engine |
+| V5 | P1: tidying transcripts, reading Copilot's answers aloud | V1, A1 | Scenarios of its own |
+
+`services/speech` comes with R6; whichever of V1 and R6 is built first builds it, and the other uses it. More engines are presets of the same interface and can come at any time after V1.
+
+## Settled
+
+The owner's answers of 2026-11-21:
+
+- **Ending on a pause** is off by default everywhere, phones included; a person turns it on where the organization allows.
+- **Voice messages** come with voice input in Chat (V3), not later.
+- **Tidying** is off by default.
+- **Engines.** OpenAI's realtime and OpenAI-compatible engines, Deepgram, AssemblyAI and ElevenLabs come as presets in V1; Google, Azure, Gladia, Speechmatics, Cartesia and the providers for China follow; any other is a model connection.
+- **Audio always goes through the workspace's server**; a page never connects to a provider.
+- **A voice message's recording** is kept in the message provider's media store with its message, not in Drive; its transcript is the message's text, which search, agents and programs read by conversation.
+
+## Open
+
+- **Opus on the wire.** Proposed later, if PCM's 32 KB a second proves too much on phones' networks.

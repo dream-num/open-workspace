@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/protocol-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Model Context Protocol endpoint: the capabilities as tools",
+  "exports": {
+    ".": "./src/mcp.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

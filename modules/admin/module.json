@@ -1,0 +1,12 @@
+{
+  "name": "Admin console",
+  "description": "Settings and administration of the workspace.",
+  "order": 6,
+  "core": true,
+  "translations": {
+    "zh-CN": {
+      "name": "管理控制台",
+      "description": "工作区的设置与管理。"
+    }
+  }
+}

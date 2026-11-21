@@ -1,0 +1,87 @@
+# Documentation
+
+Every document of the project, what it answers, and the rules for keeping them. Start here.
+
+## Which document answers what
+
+| Question | Document | Authority |
+| --- | --- | --- |
+| What must the system do, and how is that checked | [requirements.md](requirements.md), its supplement on Copilot and Sites, [requirements-copilot-sites.md](requirements-copilot-sites.md), the one on languages, formats, time zones and regions, [requirements-globalization.md](requirements-globalization.md), the one on calls, Meet and meeting records, [requirements-rtc-meet.md](requirements-rtc-meet.md), the one on voice input in Copilot and Chat, [requirements-voice-input.md](requirements-voice-input.md), the one on Chat, [requirements-chat.md](requirements-chat.md), the one on Mail, [requirements-mail.md](requirements-mail.md), the one on to-dos beside the calendar, [requirements-calendar-todos.md](requirements-calendar-todos.md), the one on people and mentions shared by every app, [requirements-people-and-mentions.md](requirements-people-and-mentions.md), the one on the organization's knowledge, [requirements-knowledge.md](requirements-knowledge.md), the one on each person's Workspace Agent, [requirements-workspace-agent.md](requirements-workspace-agent.md), the one on Flows, [requirements-flows.md](requirements-flows.md), and the one that makes every app usable by programs and agents, [requirements-agent-friendly.md](requirements-agent-friendly.md) | The requirements, the owner's. Ids such as `ARC-01` and `AT-01` are quoted everywhere else |
+| How is the system built, and where does the code stand | [architecture.md](architecture.md) | The target and the state today. Wrong wherever it disagrees with the requirements |
+| How does one part work in detail | [design/](design/) | The detail of one architecture section, target like the architecture. So far: [permissions on files and documents](design/permissions.md), [automation and the standards for agents](design/automation.md), [Copilot](design/copilot.md), [Sites](design/sites.md), [a replaceable interface](design/interface.md), [globalization](design/globalization.md), [clients: phones and native apps](design/clients.md), [several machines](design/cluster.md), [models](design/models.md), [voice input](design/voice-input.md) |
+| What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
+| What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
+| What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
+| What do we use from others, and under which license | [licenses.md](licenses.md) | The inventory, by [decision 0019](decisions/0019-licenses.md); `pnpm check` refuses a license the rule does not allow |
+| Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
+| How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
+| How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
+| How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
+| What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |
+| What does the default client look like and why | [ui/](ui/README.md) | Behavior of the default suite and the measures taken from Google's products |
+| How do I work in this repository | [AGENTS.md](../AGENTS.md) | Rules for people and agents. `CLAUDE.md` points to it |
+| How do I run it | [README.md](../README.md) | Set-up, commands, settings |
+
+Decisions so far:
+
+| Record | Choice |
+| --- | --- |
+| [0001](decisions/0001-stack.md) | TypeScript on Node, Fastify, SQL by hand behind repository interfaces, Rust only as an engine |
+| [0002](decisions/0002-document-tools.md) | Programs change documents through named inputs; no client code runs on the server |
+| [0003](decisions/0003-requirements-baseline.md) | The requirements govern; connectors first; `WORKSPACE_` prefix; English documentation; staged migration |
+| [0004](decisions/0004-postgresql.md) | SQLite by default, PostgreSQL as a supported choice at installation |
+| [0005](decisions/0005-public-releases-only.md) | Only publicly released packages from the public registry |
+| [0006](decisions/0006-chat-and-meet-built-here.md) | Chat and Meet are built here; what is heavy is Rust |
+| [0007](decisions/0007-development-license.md) | The Univer development license comes with the repository; a deployment's own stay out of it |
+| [0008](decisions/0008-own-module-container.md) | Modules are put together by a small container of the host's own: typed tokens, manifests checked before start, no decorators |
+| [0009](decisions/0009-globalization-baseline.md) | Globalization joins the requirements; Univer's 19 languages; format region to Univer as `region`; one resolved time zone, a meeting keeps its own |
+| [0010](decisions/0010-postgresql-in-practice.md) | PostgreSQL 15 or later; its transactions take turns under one lock; tests start PostgreSQL themselves; the move copies the workspace's tables |
+| [0011](decisions/0011-file-model-is-the-platforms.md) | The file model stays in `platform/core`; only Drive's own routes move to its contracts |
+| [0012](decisions/0012-settings-and-secrets.md) | Secrets sealed in the database; Admin changes what the database keeps and shows the deployment's; the organization is the workspace until W4; the first administrator named by address |
+| [0013](decisions/0013-clients.md) | Phones through form factors registered like Univer's mobile plugins; native apps in their own repositories on published, versioned protocols; sign-in for apps comes forward |
+| [0014](decisions/0014-requirements-in-english.md) | The requirements are in English, under names without a language suffix |
+| [0015](decisions/0015-calls-meetings-and-minutes.md) | Calls shared by Chat and Meet; mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; packages R1 to R10 |
+| [0016](decisions/0016-heavy-work-optional-and-queued.md) | Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL; the project's own under `services/`; durable queues with visible waiting |
+| [0017](decisions/0017-several-machines.md) | Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; joining by token over npm and systemd; one company's cluster first |
+| [0018](decisions/0018-models.md) | Models: one module calls every model, by use; connections, uses and policies in Admin; the Vercel AI SDK inside; three levels; private model servers and an optional local one; translation by language models and machine translation |
+| [0019](decisions/0019-licenses.md) | Licenses: nothing that forbids commercial use or is only source-available, Univer apart; no copyleft in the workspace's code or images; checked in `pnpm check`, notices in the build; Valkey, SeaweedFS and an LGPL FFmpeg as defaults |
+| [0020](decisions/0020-organizations.md) | Organizations: several per deployment, made by its administrators; the first keeps what the deployment had; joining by verified invitation, verified domain or an open policy; groups |
+| [0021](decisions/0021-tasks-events-and-audit.md) | Tasks, the outbox, the audit log and idempotency keys in the workspace database; stores that join the caller's transaction; leases; the worker as a role of the server process; delivery as tasks |
+| [0022](decisions/0022-editors-on-collaboration.md) | The editors and tools on the Univer Server SDK's collaboration service; Drive's content following the unit; templates as a unit's first content; rights checked again while a document is open; conversions as queued tasks |
+| [0023](decisions/0023-apps-sign-in-with-oauth.md) | Apps and programs sign in with OAuth 2.1 only: PKCE and device codes, self-registration for public clients, organizations that trust or block apps, opaque tokens checked on every call, administration as a scope of its own |
+| [0024](decisions/0024-services-per-organization.md) | Each organization turns services on and off as a setting the platform asks everywhere, modules say they are essential, the tool list is paged by name without list-change notifications, administration reaches MCP only where opened, and a task keeps the grant it came through |
+| [0025](decisions/0025-voice-input.md) | One voice input for every composer, its engines uses of the models module reached through the server, the device an engine an administrator allows, speaking ends in sending when the person says so; voice messages in Chat with it |
+| [0026](decisions/0026-chat-files-and-guests.md) | Every file in Chat is a Drive file, uploads included; a conversation can be granted access that follows its membership; Chat's first release admits the organization's guests, without federation |
+| [0027](decisions/0027-mail-providers-and-stalwart.md) | Mail has one contract with four providers from the first phase, Stalwart over JMAP, Gmail, Microsoft 365, IMAP with SMTP; Stalwart's Community edition as a named exception to the license rule, run apart and never shipped inside the workspace; one instance per organization |
+| [0028](decisions/0028-every-app-for-programs-and-agents.md) | Every app for programs and agents: each action a capability on HTTP, MCP, the command line and flows, held by a check; each change an event; outside subscribers by CloudEvents signed with Standard Webhooks; callbacks as task events; the command line generated from the catalog; a published TypeScript client |
+| [0029](decisions/0029-calendar-and-todos.md) | Calendar and to-dos in the workspace's own database first; to-dos as a module of their own, `todos`, called Tasks in the interface; a due date and a planned time as two fields of one to-do; action items from minutes confirmed by their owner or the organizer; agents take over later in three ways |
+| [0030](decisions/0030-people-and-mentions.md) | People and mentions shared by every app: the organization module's directory, the client core's @ picker and person card, `MentionRef` in the core, told once through notifications; a mention grants nothing |
+| [0031](decisions/0031-knowledge.md) | Knowledge: a module `knowledge` with one content index, a graph with provenance and a core ontology modules extend, in the workspace's database (FTS5 and sqlite-vec, `tsvector` and pgvector), words cut by `Intl.Segmenter`, access decided at query time |
+| [0032](decisions/0032-workspace-agent.md) | The Workspace Agent in the Copilot module: one per person, named and with a face, an account of the kind `agent` bound to its person, proactive by default, three autonomy levels the organization can override, cheap when idle |
+| [0033](decisions/0033-flows-and-the-agent.md) | Flows and the agent: flows stay data; the agent can be a flow's starter and a step, proposes flows and answers approvals by rule; load kept down by woken runs, rules first, work done once per organization, conversations first |
+| [0034](decisions/0034-flows.md) | Flows: an app after Google Workspace Studio; a flowchart drawn from a definition, edited by insertion and verified before it runs; the workspace's own durable engine with Temporal's semantics; n8n's code not used for its license |
+| [0035](decisions/0035-ways-in-for-agents.md) | Ways in for agents: MCP for every agent, the command line for agents with a shell; toolsets, server instructions and skills; errors with a hint, `retryable` and sign-in as 401; results cut with a cursor; after Univer Workspace's `uvw` and MCP server |
+| [0036](decisions/0036-flows-in-open-workflow.md) | A flow is an Open Workflow DSL 1.0 document (the CNCF's specification, formerly Serverless Workflow): capabilities as functions of a catalog, Check if as `switch`, approvals as `listen`, the agent starter from standard tasks; jq expressions; import and export are the file |
+
+## Rules
+
+1. **English.** Every document is in English, the requirements included ([decision 0014](decisions/0014-requirements-in-english.md)). Their wording is still the owner's: a translation changes no meaning, and a change of content is a new version from the owner. No document is kept in a second language beside its English one, and examples in a document are English too; the rule for code and translations is in [AGENTS.md](../AGENTS.md#rules).
+2. **One fact, one place.** A fact is written in the document that owns it and linked from the others. The table above says who owns what. A guide does not restate the architecture; the architecture does not restate a guide's steps.
+3. **Target and today are told apart.** The architecture describes the target and marks what exists under "Today". A design says in its status line what of it is built. Guides describe only what runs. Nothing describes a plan as if it were built.
+4. **Requirements are quoted by id.** A section, a work package or a test that implements a requirement names it.
+5. **Documents change with the code.** A change that makes a document wrong fixes the document in the same commit. A new module or app updates the guide that lists them; a structural change updates the architecture's "Today" and its coverage table.
+6. **Decisions are records.** Add `decisions/NNNN-short-name.md` with context, decision and consequences. Do not rewrite an old record: write a new one and mark the old one superseded in its status line.
+7. **Links are checked.** `pnpm check` verifies that relative links in every document resolve.
+8. **Measures come from the product measured.** A number in [ui/](ui/README.md) was read from the Google product it names. One that was not measured says so.
+
+## Where a new document goes
+
+| It is | It goes to |
+| --- | --- |
+| A requirement | Not here: the requirements are changed by their owner, and the new version replaces the file |
+| A structure, a contract, a boundary | A section of [architecture.md](architecture.md) |
+| The detail of one section, when it would outgrow it | `design/`, linked from the section and naming the requirements it answers |
+| A how-to for something that runs | `guides/` |
+| A reference for the default client | `ui/` |
+| A choice between alternatives | `decisions/` |
+| A plan or a status | [roadmap.md](roadmap.md) |

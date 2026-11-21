@@ -1,0 +1,11 @@
+{
+  "name": "Copilot",
+  "description": "The workspace's own assistant beside every app.",
+  "order": 51,
+  "translations": {
+    "zh-CN": {
+      "name": "智能助手",
+      "description": "每个应用旁边的工作区助手。"
+    }
+  }
+}

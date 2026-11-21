@@ -1,0 +1,11 @@
+{
+  "name": "Calendar",
+  "description": "Calendars, events, availability and invitations.",
+  "order": 31,
+  "translations": {
+    "zh-CN": {
+      "name": "日历",
+      "description": "日历、活动、空闲时间与邀请。"
+    }
+  }
+}

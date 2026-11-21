@@ -1,0 +1,48 @@
+# Product home pages, compared with Google's
+
+The home pages of the seven products (`#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf`) are one component, [ProductHome](../../platform/client-core/src/home/ProductHome.tsx), laid out like the home pages of Google Docs, Sheets and Slides. Sizes and colors were read from the computed styles of the live pages on 2026-11-19 and are in [home.css](../../platform/client-core/src/home/home.css). Base, Board and PDF have no home page at Google and use the same layout.
+
+## Layout
+
+| Area | Google, measured | This application |
+| --- | --- | --- |
+| Top bar | 64px high, white, 8px padding. Menu button 48px round, icon `#444746`. Product name 22px, `#1f1f1f`. Search field at most 720px wide, 48px high, `#f0f4f9`, 16px text, placeholder "Search" | The same. On the right are the language switch, the launcher (Drive and the products) and the account picture |
+| Drawer | 280px wide, shadow `0 0 16px rgba(0,0,0,.3)`, slides in over 0.25 s. Title row 64px. Entries 40px high, 24px left padding, radius 20px on the right, 14px/500. Dividers `#ebebeb` with 6px above and below | The same. The entries are the products, then Settings and Help & Feedback, then Drive. Where Google has its privacy and terms links, this shows where the files are kept |
+| Template strip | Full width on `#f0f4f9`; content 1140px wide. Title 16px in a 64px row. Template previews: Docs 144×185, Sheets 173×130, Slides 173×98, border `#c4c7c5`, radius 4px. Two lines of caption, 14px, the first at weight 500 | The same. Base and Board use the Sheets proportions, PDF the Docs proportions |
+| Recent files heading | 64px high, sticks under the top bar while scrolling. Title 16px/500. On the right: owner filter, list or grid, sort, file picker | The same |
+| File card | 210px wide, 20px apart, at most 5 columns. Thumbnail: Docs 208×263, Sheets 208×157, Slides 208×119. Border `#c4c7c5`, blue on hover. Title 14px/500, `#444746`. Time 12px | The same. Columns go from 5 down to 2 with the window's width |
+| Menus | Radius 4px, 6px padding above and below. Filter and sort entries 34px high; file menu entries 40px with an icon | The same |
+
+The list layout and the dialogs were not measured; they use the type sizes, colors and spacing above. Google's product icons and its four-colored plus are trademarks, so these are drawn for this application. A product icon is a rounded square in a light tint of the product's color with a glyph in a dark shade of it; in lists and menus, where it is small, only the glyph is shown. The plus is one rounded shape in a blend from teal through blue to indigo, the colors of the Univer mark.
+
+## Entries
+
+| Google's entry | This application | Note |
+| --- | --- | --- |
+| Main menu button | Opens the drawer | A click outside it or Esc closes it |
+| Search | Filters this product's files by name | While typing, the template strip hides and the heading becomes "Search results". `/` or Cmd/Ctrl+K focuses the field |
+| Start a new document | A blank file and templates | Docs has 7 entries, Sheets and Slides 6 each, as many as Google's first row. Smart Docs has 4. Base, Board and PDF have the blank file only |
+| Template gallery | Shows or hides all templates | Google opens a gallery by category. There are few templates here, so they unfold in place |
+| ⋮ › Hide all templates | Hides the template strip | A New button then appears at the bottom right, and Settings brings the strip back, as at Google |
+| Owned by anyone / by me / not by me | Owner filter | Every file belongs to the person looking at it, so "Not owned by me" is empty and says why. It becomes a real filter with sharing |
+| List view / Grid view | Switches the layout | The list is grouped into today, yesterday, previous 7 days, previous 30 days and earlier. The choice is kept in the browser and shared with Drive |
+| Sort | Last opened by me, Last modified by me, Last modified, Title | Without sharing, the "by me" orders equal the others. A card shows "Opened" or "Modified" according to the order, and "—" for a file never opened |
+| Open file picker | File picker | Goes through folders and projects and lists only this product's files |
+| Card ⋮ › Rename | Renames | |
+| Card ⋮ › Remove | Moves to Trash | Drive's Trash restores it |
+| Card ⋮ › Open in new tab | Opens in a new tab | |
+| Card ⋮ › Available offline | Disabled, shown as on | Without a server the files are on the device anyway |
+| Drawer › Settings | Language, showing templates, converting uploads, where files are kept | The same dialog as in Drive. "Convert uploads" is the setting of that name in Google Drive |
+| Drawer › Help & Feedback | Shortcuts, where files are kept, a link to Univer's documentation | There is no feedback channel |
+| Drawer › Drive | Goes to Drive's home `#/` | Drive's launcher leads back to each product's home page |
+| Product icon at the editor's top left | Goes to the product's home page | As "Docs home" in Google's editors. The file is saved first |
+
+## Thumbnails
+
+Google draws a spreadsheet's thumbnail as the top of a printed page: the page is 8.5 inches wide with margins of 0.7 inch left and right and 0.75 inch at the top, so the content on a card has white around it (17px left and right and 18px above on a card 204px wide) and is cut off at the bottom. The cards for Sheets and Base files leave the same margins, in Drive too. A Docs thumbnail is the whole page with its own margins; a Slides thumbnail fills the card.
+
+Thumbnails of templates and files are drawn by [Thumbnail](../../modules/office/client/Thumbnail.tsx) from the template's definition or from the text preview an editor saved, without loading an editor. Docs is drawn as a page, Sheets as a grid showing the results of the template's formulas, Slides as the first slide. The colors of templates are in `templateStyles` in [templates.ts](../../modules/office/client/templates.ts), and the editors make the real content from the same colors, so a thumbnail matches the opened file. Base, Board and PDF have no content preview and show the product icon.
+
+Where the workspace server can draw covers, a file that has been saved shows its real first page, and the sketch is used only until the cover arrives. See [covers.md](covers.md).
+
+On file cards the sketch is drawn in the proportions of a real cover: a sheet as a grid 640px wide (24px rows, 11pt type), a document as a page 794px wide (11pt body, 28pt title), a slide as a 16:9 picture. A file without a cover therefore looks consistent next to one that has it. The template strip keeps its enlarged drawing.

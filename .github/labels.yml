@@ -1,0 +1,84 @@
+# The labels of the repository, with their meaning. AGENTS.md, "Pull requests, issues and labels",
+# says when each is used. The repository's labels are kept equal to this list.
+
+# Type: exactly one on every issue and pull request.
+- name: wp
+  color: "1a73e8"
+  description: A work package of docs/roadmap.md, its issue and its pull requests
+- name: bug
+  color: "d93025"
+  description: The workspace does not do what its requirements say
+- name: docs
+  color: "5f6368"
+  description: Documents only
+- name: test
+  color: "188038"
+  description: Tests only
+- name: ci
+  color: "5f6368"
+  description: CI, scripts and tooling
+- name: dependencies
+  color: "f9ab00"
+  description: Adds, removes or upgrades a dependency; the description gives its license and reason
+- name: refactor
+  color: "9334e6"
+  description: Restructuring with no change of behavior
+- name: security
+  color: "b31412"
+  description: Affects security; vulnerabilities are reported privately, not in an issue
+
+# State: when it holds.
+- name: question
+  color: "e37400"
+  description: Waits for an answer from a person
+- name: blocked
+  color: "b06000"
+  description: Waits for another package or for something outside; the description says which
+- name: needs-owner
+  color: "e37400"
+  description: A decision only the owner of the repository makes
+
+# Impact: when it holds; each asks for its part of the pull request's description.
+- name: ui
+  color: "12b5cb"
+  description: Changes what a person sees; screenshots beside the Google product it follows
+- name: breaking
+  color: "b31412"
+  description: Changes a published contract, the API, an event, a capability or a setting
+- name: migration
+  color: "b06000"
+  description: Changes stored data; says how it moves on both databases
+
+# Area: one or more, by the parts of the map in AGENTS.md.
+- { name: "area:core", color: "c5cae9", description: "platform/core" }
+- { name: "area:server-core", color: "c5cae9", description: "platform/server-core" }
+- { name: "area:client-core", color: "c5cae9", description: "platform/client-core" }
+- { name: "area:intl", color: "c5cae9", description: "platform/intl" }
+- { name: "area:database", color: "c5cae9", description: "platform/database" }
+- { name: "area:identity", color: "c8e6c9", description: "modules/identity" }
+- { name: "area:organization", color: "c8e6c9", description: "modules/organization" }
+- { name: "area:authorization", color: "c8e6c9", description: "modules/authorization" }
+- { name: "area:localization", color: "c8e6c9", description: "modules/localization" }
+- { name: "area:region", color: "c8e6c9", description: "modules/region" }
+- { name: "area:admin", color: "c8e6c9", description: "modules/admin" }
+- { name: "area:automation", color: "c8e6c9", description: "modules/automation, the Flows app" }
+- { name: "area:drive", color: "c8e6c9", description: "modules/drive" }
+- { name: "area:office", color: "c8e6c9", description: "modules/office" }
+- { name: "area:copilot", color: "c8e6c9", description: "modules/copilot, the Workspace Agent" }
+- { name: "area:models", color: "c8e6c9", description: "modules/models" }
+- { name: "area:knowledge", color: "c8e6c9", description: "modules/knowledge" }
+- { name: "area:sites", color: "c8e6c9", description: "modules/sites" }
+- { name: "area:chat", color: "c8e6c9", description: "modules/chat" }
+- { name: "area:meet", color: "c8e6c9", description: "modules/meet and the calls" }
+- { name: "area:mail", color: "c8e6c9", description: "modules/mail" }
+- { name: "area:calendar", color: "c8e6c9", description: "modules/calendar and modules/todos" }
+- { name: "area:contacts", color: "c8e6c9", description: "modules/contacts" }
+- { name: "area:media", color: "c8e6c9", description: "modules/media" }
+- { name: "area:protocols", color: "ffe0b2", description: "protocols/http, protocols/mcp, protocols/ag-ui" }
+- { name: "area:connectors", color: "ffe0b2", description: "connectors/storage, connectors/nextcloud" }
+- { name: "area:interfaces", color: "ffe0b2", description: "interfaces/" }
+- { name: "area:web", color: "ffe0b2", description: "apps/web" }
+- { name: "area:api", color: "ffe0b2", description: "apps/api, apps/worker, apps/collab" }
+- { name: "area:cli", color: "ffe0b2", description: "apps/cli" }
+- { name: "area:engines", color: "ffe0b2", description: "engines/" }
+- { name: "area:docs", color: "ffe0b2", description: "docs/" }

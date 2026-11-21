@@ -1,0 +1,290 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { readConfig } from "@open-workspace/server-core/config";
+import { ModuleError } from "@open-workspace/server-core/host";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { compose, installed } from "./server.ts";
+
+/* The server put together the way a deployment asks for it (server.ts). */
+
+// The modules whose place is made and which are not built yet: listed, never started (scripts/new-module.mjs).
+const planned = installed.filter((module) => module.manifest.state === "planned").map((module) => module.manifest.id);
+
+function settings(context: TestContext, env: Record<string, string>) {
+  const data = mkdtempSync(join(tmpdir(), "workspace-server-"));
+  context.after(() => rmSync(data, { recursive: true, force: true }));
+  // Documents are worked on in this thread: a worker still loading when the test ends would take Node down (exchange.ts).
+  return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...env });
+}
+
+test("the host starts without Office and Drive, and offers what it has (AT-25)", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  context.after(() => server.close());
+  const call = async (method: "GET" | "POST", url: string, payload?: object) => {
+    const response = await server.app.inject({ method, url, payload });
+    return { status: response.statusCode, body: response.json() };
+  };
+  assert.deepEqual(await call("GET", "/workspace-api/server"), { status: 200, body: { ok: true, modules: {} } });
+  assert.equal((await call("GET", "/workspace-api/session")).body.principal.user.id, "local-user");
+  const catalog = await call("GET", "/workspace-api/capabilities");
+  assert.deepEqual(catalog.body.map((entry: { id: string; availability: { state: string } }) => `${entry.id} ${entry.availability.state}`),
+    ["workspace.status.get ready", "workspace.module.list ready", "workspace.module.turn ready", "workspace.task.get ready", "workspace.task.list ready", "workspace.task.cancel ready"]);
+  const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
+  assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
+    // In the order the server has them: the built ones this deployment left out, and the planned ones.
+    installed.map(({ manifest }) => `${manifest.id} ${planned.includes(manifest.id) ? "planned" : "not_loaded"}`));
+  // What a module would have offered is not there at all.
+  assert.equal((await call("POST", "/workspace-api/capabilities/drive.file.list", {})).status, 404);
+  assert.equal((await call("GET", "/workspace-api/files")).status, 404);
+});
+
+test("a deployment that loads Drive alone gets Drive, and Office's tools are not there", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "files" }));
+  context.after(() => server.close());
+  const catalog = (await server.app.inject({ method: "GET", url: "/workspace-api/capabilities" })).json() as { id: string }[];
+  assert.ok(catalog.some((entry) => entry.id === "drive.folder.create"));
+  assert.ok(!catalog.some((entry) => entry.id.startsWith("office.")));
+});
+
+test("a module whose needs nobody loaded stops the server, and says what is missing", async (context) => {
+  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "office" })), (error: Error) => {
+    assert.ok(error instanceof ModuleError);
+    assert.match(error.message, /office: needs the files, for the modules that work on what is inside them \(workspace\.documents\), and no module that is loaded provides it/);
+    return true;
+  });
+  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
+    assert.ok(error instanceof SettingError);
+    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, organization, authorization, automation, or none.");
+    return true;
+  });
+});
+
+test("a planned module is listed and never started, and naming one stops the server", async (context) => {
+  assert.ok(planned.includes("calendar"), "calendar's place is made and it is not built");
+  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,calendar" })), (error: Error) => {
+    assert.ok(error instanceof SettingError);
+    assert.equal(error.message, "WORKSPACE_MODULES names calendar, which is planned and not built yet.");
+    return true;
+  });
+  // Every module loaded: the planned ones are still only listed.
+  const server = await compose(settings(context, {}));
+  context.after(() => server.close());
+  const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; state: string }[];
+  assert.deepEqual(modules.filter((module) => module.state === "planned").map((module) => module.id), planned);
+  assert.ok(modules.filter((module) => module.state !== "planned").every((module) => module.state === "running"));
+  assert.deepEqual(Object.keys((await server.app.inject({ method: "GET", url: "/workspace-api/server" })).json().modules).filter((id) => planned.includes(id)), []);
+});
+
+test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", async (context) => {
+  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "mysql" })), (error: Error) => {
+    assert.ok(error instanceof SettingError);
+    assert.match(error.message, /WORKSPACE_DATABASE=mysql is not a database this server has/);
+    return true;
+  });
+  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "postgres" })), /WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL/);
+  // An address nothing answers at stops the server with the driver's reason, and without the address itself.
+  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: "postgres://someone:secret@127.0.0.1:9/none" })), (error: Error) => {
+    assert.ok(error instanceof SettingError);
+    assert.match(error.message, /^The PostgreSQL database WORKSPACE_DATABASE_URL names could not be opened: /);
+    assert.doesNotMatch(error.message, /secret/);
+    return true;
+  });
+});
+
+test("Admin shows every module's settings to an administrator, changes the organization's, and is not offered to MCP clients (AT-39, AT-45)", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES: "100", WORKSPACE_UNKNOWN_THING: "1" }));
+  context.after(() => server.close());
+  const call = async (id: string, input: object) => {
+    const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
+    return { status: response.statusCode, body: response.json() };
+  };
+  const listed = await call("admin.setting.list", { scope: "organization" });
+  assert.equal(listed.status, 200);
+  // A workspace of one's own has one person, the owner of its organization, as the organization's pages show.
+  const members = await call("organization.member.list", {});
+  assert.deepEqual(members.body.map(({ userId, role, state }: { userId: string; role: string; state: string }) => ({ userId, role, state })),
+    [{ userId: "local-user", role: "owner", state: "active" }]);
+  const uploads = listed.body.find((setting: { key: string }) => setting.key === "files.maxUploadMegabytes");
+  // The files module declared it; Admin found it without being told.
+  assert.deepEqual({ module: uploads.module, variable: uploads.variable, effective: uploads.effective, own: uploads.own },
+    { module: "files", variable: "WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES", effective: { key: "files.maxUploadMegabytes", value: 100, source: "environment" }, own: { version: 0 } });
+  const database = (await call("admin.setting.list", { scope: "deployment" })).body.find((setting: { key: string }) => setting.key === "workspace.databaseUrl");
+  assert.deepEqual(database.effective, { key: "workspace.databaseUrl", source: "default", set: false });
+  assert.equal(database.default, undefined);
+
+  const changed = await call("admin.setting.change", { key: "files.maxUploadMegabytes", value: 10, expectedVersion: 0 });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(changed.body.effective, { key: "files.maxUploadMegabytes", value: 10, source: "organization" });
+  const stale = await call("admin.setting.change", { key: "files.maxUploadMegabytes", value: 20, expectedVersion: 0 });
+  assert.deepEqual([stale.status, stale.body.code], [409, "conflict"]);
+  const wider = await call("admin.setting.preview", { key: "files.maxUploadMegabytes", value: 500, expectedVersion: 1 });
+  assert.deepEqual([wider.status, wider.body.code], [403, "forbidden"]);
+  const deploymentOnly = await call("admin.setting.change", { key: "workspace.database", value: "postgres", expectedVersion: 0 });
+  assert.deepEqual([deploymentOnly.status, deploymentOnly.body.code], [403, "forbidden"]);
+  const history = await call("admin.setting.history", { key: "files.maxUploadMegabytes" });
+  assert.deepEqual(history.body.map((entry: { value: number; changedBy: string }) => [entry.value, entry.changedBy]), [[10, "local-user"]]);
+
+  // A variable no setting reads is said when the server starts.
+  assert.ok((await server.notes()).includes("WORKSPACE_UNKNOWN_THING is not a setting of this server."));
+  // MCP clients are not offered Admin's capabilities.
+  const tools = await server.app.inject({ method: "POST", url: "/workspace-api/mcp", headers: { Accept: "application/json, text/event-stream" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+  assert.ok(!tools.body.includes("admin_setting"));
+});
+
+test("the first administrator is named once, and a second run makes nobody an administrator (AT-49)", async (context) => {
+  const { nameFirstAdministrator } = await import("./first-administrator.ts");
+  const local = settings(context, {});
+  await assert.rejects(nameFirstAdministrator(local, "ada@example.com"), /its one person administers it/);
+  const accounts = readConfig({ WORKSPACE_DATA: local.data, WORKSPACE_AUTH: "oidc" });
+  await assert.rejects(nameFirstAdministrator(accounts, "not an address"), /is not an address to sign in with/);
+  assert.match(await nameFirstAdministrator(accounts, "Ada@Example.com"), /^ada@example.com is the workspace's first administrator/);
+  await assert.rejects(nameFirstAdministrator(accounts, "eve@example.com"), /has an administrator already/);
+});
+
+test("whatever runs the server asks whether it lives and is ready, without signing in, and every answer names its request", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_AUTH: "oidc", WORKSPACE_OIDC_ISSUER: "https://id.example.com", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "secret", WORKSPACE_URL: "https://workspace.example.com" }));
+  context.after(() => server.close());
+  const live = await server.app.inject({ method: "GET", url: "/workspace-api/health/live" });
+  assert.equal(live.statusCode, 200);
+  assert.deepEqual(live.json(), { live: true });
+  const ready = await server.app.inject({ method: "GET", url: "/workspace-api/health/ready" });
+  assert.equal(ready.statusCode, 200);
+  assert.deepEqual(ready.json(), { ready: true });
+  assert.equal(ready.headers["cache-control"], "no-store");
+  // The workspace itself still asks who is calling.
+  assert.equal((await server.app.inject({ method: "GET", url: "/workspace-api/capabilities" })).statusCode, 401);
+  // A proxy's request id is kept; one that could be confused with something else is replaced.
+  const kept = await server.app.inject({ method: "GET", url: "/workspace-api/health/live", headers: { "x-request-id": "edge-42.a:b" } });
+  assert.equal(kept.headers["x-request-id"], "edge-42.a:b");
+  const replaced = await server.app.inject({ method: "GET", url: "/workspace-api/health/live", headers: { "x-request-id": "two words; and more" } });
+  assert.match(String(replaced.headers["x-request-id"]), /^[0-9a-f-]{36}$/);
+  assert.match(String(live.headers["x-request-id"]), /^[0-9a-f-]{36}$/);
+});
+
+test("the module list says which events each module declares", async (context) => {
+  const listed = installed.map(({ manifest }) => ({ id: manifest.id, events: (manifest.events ?? []).map((event) => event.type) }));
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  context.after(() => server.close());
+  const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; events: string[] }[];
+  assert.deepEqual(modules.map(({ id, events }) => ({ id, events })), listed);
+});
+
+test("a server given the built page hands it out at /, with its API beside it", async (context) => {
+  const web = mkdtempSync(join(tmpdir(), "workspace-web-"));
+  context.after(() => rmSync(web, { recursive: true, force: true }));
+  mkdirSync(join(web, "assets"));
+  writeFileSync(join(web, "index.html"), "<!doctype html><title>Workspace</title>");
+  writeFileSync(join(web, "assets", "index-abc123.js"), "export {};");
+  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_WEB_ROOT: web }));
+  context.after(() => server.close());
+  const page = await server.app.inject({ method: "GET", url: "/" });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /<title>Workspace<\/title>/);
+  assert.equal(page.headers["cache-control"], "no-cache");
+  const script = await server.app.inject({ method: "GET", url: "/assets/index-abc123.js" });
+  assert.equal(script.statusCode, 200);
+  assert.equal(script.headers["cache-control"], "public, max-age=31536000, immutable");
+  // Nothing outside the folder, and the API is still the API.
+  assert.equal((await server.app.inject({ method: "GET", url: "/../package.json" })).statusCode, 404);
+  assert.equal((await server.app.inject({ method: "GET", url: "/assets/missing.js" })).statusCode, 404);
+  assert.equal((await server.app.inject({ method: "GET", url: "/workspace-api/health/live" })).json().live, true);
+  // Without the setting there is no page.
+  const alone = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  context.after(() => alone.close());
+  assert.equal((await alone.app.inject({ method: "GET", url: "/" })).statusCode, 404);
+});
+
+test("a file's link leads to the page, and the files Apple and Android read name the deployment's apps", async (context) => {
+  const fingerprint = Array.from({ length: 32 }, (_, index) => index.toString(16).padStart(2, "0")).join(":");
+  const server = await compose(settings(context, {
+    WORKSPACE_MODULES: "none", WORKSPACE_APPLE_APPS: "ABCDE12345.com.example.workspace", WORKSPACE_ANDROID_APPS: `com.example.workspace@${fingerprint}`,
+  }));
+  context.after(() => server.close());
+  const link = await server.app.inject({ method: "GET", url: "/d/file-1" });
+  assert.equal(link.statusCode, 302);
+  assert.equal(link.headers.location, "/#/open/file-1");
+  assert.equal((await server.app.inject({ method: "GET", url: "/d/not%20an%20id" })).statusCode, 400);
+  const apple = (await server.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).json();
+  assert.deepEqual(apple.applinks.details[0].appIDs, ["ABCDE12345.com.example.workspace"]);
+  assert.deepEqual(apple.applinks.details[0].components, [{ "/": "/d/*", comment: "A file of the workspace" }]);
+  const android = (await server.app.inject({ method: "GET", url: "/.well-known/assetlinks.json" })).json();
+  assert.equal(android[0].target.package_name, "com.example.workspace");
+  assert.deepEqual(android[0].target.sha256_cert_fingerprints, [fingerprint.toUpperCase()]);
+  // Without apps named, there is nothing to claim the links.
+  const plain = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  context.after(() => plain.close());
+  assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).statusCode, 404);
+  assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/assetlinks.json" })).statusCode, 404);
+});
+
+test("a flow runs another module's capability when an event happens, once, and does not set itself off again (AT-33, AT-34)", async (context) => {
+  const server = await compose(settings(context, { WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,office,organization,automation,admin" }));
+  context.after(() => server.close());
+  const call = async (id: string, input: object) => {
+    const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
+    return { status: response.statusCode, body: response.json() };
+  };
+  // Its starter and its step come from the registry; something else is refused with the reason.
+  assert.deepEqual((await call("automation.flow.create", { name: "x", starter: { event: "files.file.invented" }, step: { capability: "office.document.create", input: {} } })).body.code, "invalid_input");
+  assert.match((await call("automation.flow.create", { name: "x", starter: { event: "files.file.created" }, step: { capability: "admin.setting.list", input: {} } })).body.message, /not offered to automation/);
+  const made = await call("automation.flow.create", {
+    name: "Notes for every new file", starter: { event: "files.file.created" },
+    step: { capability: "office.document.create", input: { kind: "doc", name: "Notes for {{event.data.name}}" } },
+  });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+
+  const created = await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "sheet", name: "Budget", parentId: null } });
+  assert.equal(created.statusCode, 201);
+  const names = async () => (await server.app.inject({ method: "GET", url: "/workspace-api/files" })).json().map((file: { name: string }) => file.name).sort();
+  const until = async (done: () => Promise<boolean>) => {
+    for (let tries = 0; tries < 200 && !await done(); tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+  await until(async () => (await call("automation.run.list", {})).body.some((run: { state: string }) => run.state === "suppressed"));
+  // The document the step made set the flow off again, in the run's own chain: that run was stopped, with the reason.
+  const runs = (await call("automation.run.list", {})).body;
+  assert.deepEqual(runs.map((run: { state: string; reason?: string }) => run.reason ?? run.state).sort(), ["done", "loop"]);
+  assert.deepEqual(await names(), ["Budget", "Notes for Budget"]);
+  // The step ran as the flow's owner, through the pipeline: the audit log has it, in the event's chain.
+  const records = await call("admin.audit.list", {});
+  const step = records.body.find((record: { capability: string; channel: string }) => record.capability === "office.document.create");
+  assert.deepEqual([step?.channel, step?.outcome, step?.actor.id], ["automation", "done", "local-user"]);
+
+  // Switched off, it is set off by nothing.
+  await call("automation.flow.update", { id: made.body.id, enabled: false });
+  await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "sheet", name: "Ledger", parentId: null } });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(await names(), ["Budget", "Ledger", "Notes for Budget"]);
+});
+
+test("a change is kept when handing on its event fails, and the event is handed on again until it is taken (AT-21)", async (context) => {
+  const seen: string[] = [];
+  let failures = 1;
+  const probe: ServerModule = {
+    manifest: { id: "probe", version: "0.0.0", platform: PLATFORM_API, requires: [EVENTS] },
+    start(_context, services) {
+      services.get(EVENTS).subscribe({
+        name: "probe.listener", types: ["files.*"],
+        async handle(event) {
+          if (failures-- > 0) throw new Error("The listener is down.");
+          seen.push(`${event.type} ${(event.data as { name?: string }).name}`);
+        },
+      });
+      return {};
+    },
+  };
+  const server = await compose(settings(context, { WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,admin,probe" }), [...installed, probe]);
+  context.after(() => server.close());
+  const created = await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "folder", name: "Plans", parentId: null } });
+  assert.equal(created.statusCode, 201);
+  // The folder is there at once, whatever becomes of its event.
+  assert.deepEqual((await server.app.inject({ method: "GET", url: "/workspace-api/files" })).json().map((file: { name: string }) => file.name), ["Plans"]);
+  for (let tries = 0; tries < 100 && !seen.length; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(seen, ["files.file.created Plans"]);
+  // The delivery failed once, waited and was tried again; it is a task like any other.
+  const tasks = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/admin.task.list", payload: { queue: "events" } })).json();
+  assert.deepEqual(tasks.map((task: { state: string; attempts: number }) => [task.state, task.attempts]), [["done", 2]]);
+});

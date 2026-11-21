@@ -1,0 +1,155 @@
+import { describe } from "./apps";
+import type { FilePatch, Kind, WorkspaceFile } from "./model";
+import { routes, serverStatus } from "./server";
+import { copyCover, dropCovers, local } from "./storage/local";
+import { moveIn, remote, type NewIds } from "./storage/remote";
+import type { FileStore } from "./storage/store";
+
+export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
+
+/*
+ * The files of the workspace, for every part of the page. Where they are kept is decided once per visit:
+ *
+ *  - The workspace server keeps them when it runs its files module. That is the usual case: every browser,
+ *    and every program with permission, then sees the same workspace.
+ *  - A page without a server keeps them in the browser, as it always did.
+ *
+ * The first time a browser meets a server that has no files, it hands over its own, so nothing is left behind
+ * in the move. From then on that browser does not fall back to its own copy when the server is away: an older
+ * set of files shown as if it were the workspace would be worse than saying that the server is not running.
+ */
+
+const MOVED = "open-workspace:files-on-server";
+// A browser that forbids storage simply asks again on the next visit; the server keeps what it was given.
+const recall = () => { try { return localStorage.getItem(MOVED); } catch { return null; } };
+const remember = (state: string) => { try { localStorage.setItem(MOVED, state); } catch { /* see above */ } };
+// While a move is under way: the ids the server gave to files whose own were taken.
+const NEW_IDS = "open-workspace:moved-ids";
+const newIds: NewIds = {
+  read() { try { return JSON.parse(localStorage.getItem(NEW_IDS) ?? "{}") as Record<string, string>; } catch { return {}; } },
+  write(ids) { try { localStorage.setItem(NEW_IDS, JSON.stringify(ids)); } catch { /* see above */ } },
+};
+
+let chosen: Promise<FileStore> | undefined;
+let onServer = false;
+function store() {
+  return chosen ??= (async () => {
+    const moved = recall();
+    if ((await serverStatus(Boolean(moved)))?.modules.files?.ready) {
+      if (moved !== "done") {
+        remember("moving");
+        await moveIn(local, moved === "moving", newIds);
+        remember("done");
+        try { localStorage.removeItem(NEW_IDS); } catch { /* see above */ }
+      }
+      onServer = true;
+      return remote;
+    }
+    if (moved) throw new Error("The workspace server is not running. Start it and reload this page.");
+    return local;
+  })().catch((error: unknown) => { chosen = undefined; throw error; });
+}
+
+const changes = new BroadcastChannel("open-workspace");
+const listeners = new Set<() => void>();
+const tell = () => listeners.forEach((listener) => listener());
+changes.onmessage = tell;
+// Another browser may have changed the server's files while this tab was in the background.
+document.addEventListener("visibilitychange", () => { if (onServer && document.visibilityState === "visible") tell(); });
+
+function notify() {
+  tell();
+  changes.postMessage(null);
+}
+
+/**
+ * How the interface says where the files are: on the save badge, in the drawer and wherever it explains
+ * what working offline means here. Asked after the catalog was first read, which is when it is known.
+ */
+/**
+ * Opens an editor's file for collaboration on the workspace server (W8): its unit is made from what the server keeps,
+ * or from `initial` for a file with nothing yet. Answers the unit's newest revision.
+ */
+export async function openForCollaboration(id: string, initial?: unknown): Promise<{ revision: number }> {
+  const response = await fetch(window.location.origin + routes.fileUnit(id), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(initial === undefined ? {} : { initial }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.message === "string" ? body.message : `The workspace server answered ${response.status}.`);
+  return body;
+}
+
+/** The file as the server shows it to this person now, or `null` once they have no access to it. */
+export async function fileAsNow(id: string): Promise<WorkspaceFile | null> {
+  const response = await fetch(window.location.origin + routes.file(id), { cache: "no-store" });
+  if (response.status === 404 || response.status === 403) return null;
+  if (!response.ok) throw new Error(`The workspace server answered ${response.status}.`);
+  return response.json();
+}
+
+/** Whether files may be shared here: they are on the workspace server, where other people are too. */
+export const sharingHere = () => onServer;
+
+/** Says that the catalog may have changed for reasons the page did not cause itself, such as a share. */
+export const filesChanged = () => notify();
+
+export const filesPlace = () => onServer
+  ? { saved: "workspace.place.server.saved", name: "workspace.place.server.name", kept: "workspace.place.server.kept", note: "workspace.place.server.note" }
+  : { saved: "workspace.place.local.saved", name: "workspace.place.local.name", kept: "workspace.place.local.kept", note: "workspace.place.local.note" };
+
+/** Calls `listener` whenever the catalog may have changed, in this tab or another. */
+export function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export const listFiles = async () => (await store()).list();
+export const readFile = async (id: string) => (await listFiles()).find((file) => file.id === id);
+export const readContent = async (id: string) => (await store()).content(id);
+
+export async function createFile(kind: Kind, parentId: string | null, options: {
+  name?: string; templateId?: string; blob?: File; preview?: string;
+  /** With `blob` for an editor file: the Office file's name; the editor converts the bytes on first open. */
+  importName?: string;
+} = {}) {
+  const file = await (await store()).create({
+    kind, parentId, name: options.name?.trim() || describe(kind).title, templateId: options.templateId,
+    preview: options.preview, importName: options.importName,
+    ...(kind === "upload" ? { mediaType: options.blob?.type, size: options.blob?.size } : {}),
+  }, options.blob);
+  notify();
+  return file;
+}
+
+export async function updateFile(id: string, patch: FilePatch) {
+  await (await store()).update(id, patch);
+  notify();
+}
+
+export async function saveContent(id: string, snapshot: unknown, preview: string) {
+  await (await store()).save(id, snapshot, preview);
+  notify();
+}
+
+/** Copies a file and its content. The editors rewrite the snapshot's unit ID to the new file ID when it opens. */
+export async function duplicateFile(id: string, name: string) {
+  const copy = await (await store()).copy(id, name);
+  await copyCover(id, copy);
+  notify();
+  return copy;
+}
+
+/**
+ * Opens an uploaded Office or PDF file with an editor: a new file of that product appears next to the upload,
+ * holding the upload's bytes until the editor converts them on first open. The upload itself stays as it is.
+ */
+export async function createFromUpload(id: string, kind: Kind) {
+  const converted = await (await store()).convert(id, kind);
+  notify();
+  return converted;
+}
+
+export async function deleteFile(id: string) {
+  await dropCovers(await (await store()).remove(id));
+  notify();
+}

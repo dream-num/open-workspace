@@ -1,0 +1,6 @@
+/* Apps › Files in Admin (AdminFiles.tsx), on the console's own tables and fields (modules/admin/client/admin.css). */
+.ph .df-link { padding: 0; border: 0; background: none; color: #0b57d0; font: 500 14px/20px var(--ph-heading); text-align: left; cursor: pointer; }
+.ph .df-link:hover { text-decoration: underline; }
+.ph .df-heading { margin: 40px 0 0; font: 400 22px/28px var(--ph-heading); color: #1f1f1f; }
+.ph .df-back { margin: 8px 0 16px; }
+.ad-table th[scope=row] { width: 200px; border-bottom: 1px solid #f1f3f4; font-weight: 500; }

@@ -1,0 +1,97 @@
+import { expect, test } from "@playwright/test";
+import { navigation, side, cell, row, actions, menu, startEmpty } from "./support/workspace";
+
+// The home page of a product: templates, recent files and search.
+test.beforeEach(startEmpty);
+
+test("starts, finds and manages files from a product home page", async ({ page }) => {
+  await page.goto("/#/sheet");
+  await expect(page.getByRole("heading", { name: "Start a new spreadsheet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent spreadsheets" })).toBeVisible();
+  const titles = page.locator(".ph-card-title");
+  await expect(titles).toHaveText(["Budget tracker", "Roadmap", "Inventory"]);
+
+  // Search narrows the files and puts the templates away; sorting by title reorders them.
+  await page.getByRole("searchbox", { name: "Search" }).fill("road");
+  await expect(titles).toHaveText(["Roadmap"]);
+  await expect(page.getByRole("heading", { name: "Start a new spreadsheet" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.getByLabel("Sort options").click();
+  await page.getByRole("menuitemradio", { name: "Title" }).click();
+  await expect(titles).toHaveText(["Budget tracker", "Inventory", "Roadmap"]);
+
+  // A local workspace has one owner, so nothing is owned by someone else.
+  await page.getByLabel("Owned by anyone").click();
+  await page.getByRole("menuitemradio", { name: "Not owned by me" }).click();
+  await expect(page.getByText("No spreadsheets yet")).toBeVisible();
+  await page.getByLabel("Not owned by me").click();
+  await page.getByRole("menuitemradio", { name: "Owned by anyone" }).click();
+
+  await actions(page, "Roadmap").click();
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Roadmap 2027");
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await actions(page, "Inventory").click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(titles).toHaveText(["Budget tracker", "Roadmap 2027"]);
+
+  // The list layout groups files by day; the layout choice is kept.
+  await page.getByRole("button", { name: "List view" }).click();
+  await expect(page.locator(".ph-list-row")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator(".ph-list-row")).toHaveCount(2);
+  await page.getByRole("button", { name: "Grid view" }).click();
+
+  // Hiding the templates leaves a button for a blank file; Settings brings them back.
+  await page.getByLabel("More options").click();
+  await page.getByRole("button", { name: "Hide all templates" }).click();
+  await expect(page.getByRole("button", { name: "Create new spreadsheet" })).toBeVisible();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Display recent templates on home screens").check();
+  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Blank spreadsheet/ })).toBeVisible();
+
+  // The file picker walks the folders; the drawer leads to the other products and to Drive.
+  await page.getByRole("button", { name: "Open file picker" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Studio projects" }).click();
+  await expect(page.getByRole("dialog").getByRole("link", { name: /Roadmap 2027/ })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await navigation(page, "Slides").click();
+  await expect(page.getByRole("heading", { name: "Recent presentations" })).toBeVisible();
+  await page.getByRole("button", { name: "Main menu" }).click();
+  await navigation(page, "Drive").click();
+  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+  await side(page, "Trash").click();
+  await expect(cell(page, "Inventory")).toBeVisible();
+});
+
+test("an app that is planned is greyed in the launcher, and its page says what is coming", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Apps").click();
+  const calendar = page.locator(".apps-card").getByRole("link", { name: "Calendar", exact: true });
+  await expect(calendar).toHaveClass(/planned/);
+  await expect(calendar).toHaveAttribute("title", "Not available yet");
+  await expect(page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true })).not.toHaveClass(/planned/);
+  await calendar.click();
+  await expect(page.getByRole("heading", { name: "Calendar is coming" })).toBeVisible();
+  await expect(page.getByText("Calendars, events, availability and invitations.")).toBeVisible();
+  await expect(page.getByText("Nothing here keeps any data.")).toBeVisible();
+  // The bar is every app's: its launcher leads back to the apps that are built.
+  await page.getByLabel("Apps").click();
+  await page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+});
+
+test("a file's link opens the file, as a shared link or an app would", async ({ page }) => {
+  await page.goto("/#/sheet");
+  await page.locator(".ph-template").first().click();
+  await expect(page.getByRole("status")).toContainText("Saved to Drive", { timeout: 60_000 });
+  const id = new URL(page.url()).hash.split("/")[2];
+  await page.goto(`/d/${id}`);
+  await expect(page).toHaveURL(new RegExp(`#/file/${id}$`));
+  await expect(page.getByRole("menubar")).toBeVisible();
+  await page.goto("/d/no-such-file");
+  await expect(page.getByRole("heading", { name: "File unavailable" })).toBeVisible();
+});

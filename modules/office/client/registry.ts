@@ -1,0 +1,62 @@
+import { CommandType } from "@univerjs/core";
+import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
+import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
+import type { OfficeKind } from "./kinds";
+import { registerMessages } from "@open-workspace/client-core/i18n";
+import type { EditorSession, ProductModule } from "./session";
+
+// The menus and toolbars of every editor keep their English beside their entries; their translations come here.
+registerMessages("office.menu", { "zh-CN": () => import("./menus.zh-CN") });
+
+/**
+ * One entry per product. Each module is its own chunk and loads when a file of that kind opens,
+ * so the workspace home never pays for an editor it does not show.
+ */
+// Each module is typed against its own session; the shell only uses the shared `EditorSession` surface.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const products: Record<OfficeKind, () => Promise<ProductModule<any>>> = {
+  doc: () => import("./doc"),
+  smartdoc: () => import("./smartdoc"),
+  sheet: () => import("./sheet"),
+  slide: () => import("./slide"),
+  base: () => import("./base"),
+  board: () => import("./board"),
+  pdf: () => import("./pdf"),
+};
+
+/** Tells the shell what a Univer editor does, in the shell's terms. Every command runs through the SDK's event. */
+function watch({ api }: EditorSession, unitId: string, events: EditorEvents) {
+  const commands = api.addEvent(api.Event.CommandExecuted, (event) => {
+    // A mutation is a change to a document. Other units, such as a cell editor's own document, are not the file.
+    if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === unitId)) events.edited();
+    events.acted();
+  });
+  // Feature plugins register many commands only once the editor has rendered or settled.
+  const lifecycle = api.addEvent(api.Event.LifeCycleChanged, () => events.grew());
+  return () => { commands.dispose(); lifecycle.dispose(); };
+}
+
+/**
+ * The editor of one Office kind, as the platform's editor shell takes it (platform/client-core/src/editor/session.ts).
+ * This file imports the SDK, so the manifest reaches it through `import()` and it stays out of the first page.
+ */
+export async function load(kind: OfficeKind): Promise<EditorModule> {
+  const product = await products[kind]();
+  return {
+    ...product,
+    // Every Office editor can be mounted on the workspace server's collaboration (collaboration.ts).
+    collaborates: true,
+    async mount(container, file, data, options) {
+      const session: EditorSession = await product.mount(container, file, data, options);
+      // In development the Facade is reachable from the console, so a result can be read back from the model.
+      if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
+      return Object.assign(session, {
+        watch: (events: EditorEvents) => watch(session, file.id, events),
+        // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
+        // focus once, and a claim that fails against the shell's open menu is never made again: it then takes
+        // no typing until the page is loaded again. Held, the SDK waits and claims it when it is let go.
+        holdFocus: (held: boolean) => session.commands.setContext(DISABLE_AUTO_FOCUS_KEY, held),
+      });
+    },
+  };
+}

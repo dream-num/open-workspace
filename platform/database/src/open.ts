@@ -1,0 +1,108 @@
+import type { AccessRepository } from "@open-workspace/authorization-server/repository";
+import type { AutomationRepository } from "@open-workspace/automation-server/repository";
+import type { FilesRepository } from "@open-workspace/drive-server/repository";
+import type { AccountsRepository } from "@open-workspace/identity-server/repository";
+import type { AppsRepository } from "@open-workspace/identity-server/apps-repository";
+import type { OrganizationRepository } from "@open-workspace/organization-server/repository";
+import type { CollaborationStorage } from "@open-workspace/office-server/storage";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { ConfigRepository } from "@open-workspace/server-core/config/repository";
+import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
+import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
+import { postgresAccounts } from "./postgres/accounts.ts";
+import { postgresApps } from "./postgres/apps.ts";
+import { postgresAccess } from "./postgres/access.ts";
+import { postgresAutomation } from "./postgres/automation.ts";
+import { postgresCollaboration } from "./postgres/collaboration.ts";
+import { postgresConfig } from "./postgres/config.ts";
+import { openPostgres } from "./postgres/database.ts";
+import { postgresFiles } from "./postgres/files.ts";
+import { postgresOrganization } from "./postgres/organization.ts";
+import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./postgres/work.ts";
+import { workspaceMigrations } from "./schema/index.ts";
+import { sqliteAccounts } from "./sqlite/accounts.ts";
+import { sqliteApps } from "./sqlite/apps.ts";
+import { sqliteAccess } from "./sqlite/access.ts";
+import { sqliteAutomation } from "./sqlite/automation.ts";
+import { sqliteCollaboration } from "./sqlite/collaboration.ts";
+import { sqliteConfig } from "./sqlite/config.ts";
+import { openDatabase } from "./sqlite/database.ts";
+import { sqliteFiles } from "./sqlite/files.ts";
+import { sqliteOrganization } from "./sqlite/organization.ts";
+import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./sqlite/work.ts";
+
+/*
+ * The database a deployment chose (decision 0004), with the answer to every module's repository interface and the
+ * Univer Server SDK's adapters for the same database. The server entry binds them; nothing else knows which
+ * database it is.
+ */
+
+export type DatabaseKind = "sqlite" | "postgres";
+export const databaseKinds: readonly DatabaseKind[] = ["sqlite", "postgres"];
+
+export interface WorkspaceDatabase {
+  readonly kind: DatabaseKind;
+  files: FilesRepository;
+  accounts: AccountsRepository;
+  apps: AppsRepository;
+  organization: OrganizationRepository;
+  automation: AutomationRepository;
+  /** Who has been given what on each file, the files' settings, and each person's marks are the files' (W5). */
+  access: AccessRepository;
+  config: ConfigRepository;
+  /** The platform's own stores: tasks, the outbox of events, the audit log, idempotency keys (decision 0021). */
+  work: { tasks: TaskRepository; outbox: OutboxRepository; audit: AuditRepository; idempotency: IdempotencyRepository };
+  /** Opened when first asked for, so that a server without the modules that use it makes nothing for it. */
+  collaboration(): Promise<CollaborationStorage>;
+  /** Answers once the database does, and fails when it does not within a few seconds: what readiness asks. */
+  ping(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** How long a ping waits for the database before it counts as not answering. */
+const PING_TIMEOUT = 3_000;
+function within<T>(work: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`The database did not answer within ${milliseconds / 1000} s.`)), milliseconds); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * `directory` is the data directory, where SQLite keeps its files; `url` names the PostgreSQL. The steps of the
+ * schema that have not run yet run now.
+ */
+export async function openWorkspaceDatabase(kind: DatabaseKind, options: { directory: string; url?: string }): Promise<WorkspaceDatabase> {
+  if (kind === "postgres") {
+    if (!options.url) throw new Error("PostgreSQL needs the address of its database.");
+    const database = await openPostgres(options.url, workspaceMigrations);
+    let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
+    return {
+      kind, files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), config: postgresConfig(database),
+      work: { tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database) },
+      collaboration: () => collaboration ??= postgresCollaboration(database),
+      async ping() {
+        await within(database.pool.query("SELECT 1"), PING_TIMEOUT);
+      },
+      async close() {
+        await (await collaboration?.catch(() => undefined))?.close();
+        await database.close();
+      },
+    };
+  }
+  const database = openDatabase(options.directory, workspaceMigrations);
+  let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
+  return {
+    kind, files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), config: sqliteConfig(database),
+    work: { tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database) },
+    collaboration: () => collaboration ??= sqliteCollaboration(options.directory),
+    // The file is opened in this process and answers at once, or throws once it is closed.
+    async ping() {
+      database.prepare("SELECT 1").get();
+    },
+    async close() {
+      await (await collaboration?.catch(() => undefined))?.close();
+      database.close();
+    },
+  };
+}

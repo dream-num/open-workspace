@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/protocol-http",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The capabilities over HTTP, described by OpenAPI",
+  "exports": {
+    ".": "./src/http.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

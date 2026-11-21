@@ -1,0 +1,14 @@
+{
+  "name": "Sites",
+  "description": "Websites for teams and projects, made without code.",
+  "order": 40,
+  "requires": [
+    "drive"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "协作平台",
+      "description": "无需编写代码，即可为团队和项目搭建网站。"
+    }
+  }
+}

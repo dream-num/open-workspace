@@ -1,0 +1,42 @@
+import type { ConfigScope } from "@open-workspace/core/configuration";
+import { token } from "../module.ts";
+
+/*
+ * What the configuration service asks of a database: the values kept for organizations, installations and people,
+ * the history of their changes, and sealed secrets. The SQL that answers it lives with each database
+ * (platform/database/src/sqlite/config.ts, postgres/config.ts); both pass the contract in testing.ts.
+ */
+
+/** A value kept at one place: its JSON, the lock a higher place puts on those below, and its version. */
+export interface StoredSetting {
+  scope: ConfigScope;
+  scopeId: string;
+  key: string;
+  /** JSON. A secret's is the reference to it, never the secret. */
+  value: string | null;
+  /** With a reason, nothing below this place may set the key. */
+  lock: string | null;
+  version: number;
+  changedBy: string;
+  changedAt: number;
+}
+
+/** One change, as the history keeps it. `value` null is a reset. */
+export type SettingChange = Omit<StoredSetting, "lock"> & { lock: string | null };
+
+export interface ConfigRepository {
+  /** Every value kept at one place. */
+  list(scope: ConfigScope, scopeId: string): Promise<StoredSetting[]>;
+  get(scope: ConfigScope, scopeId: string, key: string): Promise<StoredSetting | undefined>;
+  put(setting: StoredSetting): Promise<void>;
+  remove(scope: ConfigScope, scopeId: string, key: string): Promise<void>;
+  record(change: SettingChange): Promise<void>;
+  /** A key's changes at one place, the newest first. */
+  history(scope: ConfigScope, scopeId: string, key: string): Promise<SettingChange[]>;
+  secret(id: string): Promise<{ sealed: string; version: number } | undefined>;
+  putSecret(id: string, sealed: string, version: number, now: number): Promise<void>;
+  /** As the other repositories' `atomically`: all of it is kept, or none. */
+  atomically<T>(change: (store: ConfigRepository) => Promise<T>): Promise<T>;
+}
+
+export const CONFIG_REPOSITORY = token<ConfigRepository>("workspace.config-repository", "the store of settings and secrets");

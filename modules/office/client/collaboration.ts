@@ -1,0 +1,162 @@
+import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
+import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
+import { CollaborationController, CollaborationStatus, DataLoaderService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
+import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-comment-datasource";
+import { of, switchMap } from "rxjs";
+import "@univerjs-pro/collaboration-client-ui/lib/index.css";
+import "./collaboration.css";
+import type { CollaborationState, MountOptions } from "@open-workspace/client-core/editor/session";
+import type { Locale } from "@open-workspace/client-core/i18n";
+import type { OfficeKind } from "./kinds";
+import { packLanguage, univerLocale } from "./commands";
+
+/*
+ * The editors on the workspace server's collaboration (W8; modules/office/server/collaboration.ts). Every product
+ * registers the same client after its own plugins: the socket to the server's rooms, Univer's answer to what the
+ * person may do there (the server asks the workspace), comments kept on the server, and the version history of the
+ * product. The document is then loaded from the server rather than made here, and its changes are confirmed by the
+ * server rather than saved by the shell. This file loads only when a document is opened that way.
+ */
+
+const base = () => `${window.location.origin}/universer-api`;
+
+/** Each product's version history, loaded with it. */
+const histories = {
+  sheet: () => import("@univerjs-pro/sheets-history-ui").then((module) => ({ plugin: module.UniverSheetsHistoryUIPlugin, open: "univer.operation.toggle-edit-history" })),
+  doc: () => import("@univerjs-pro/docs-history-ui").then((module) => ({ plugin: module.UniverDocsHistoryUIPlugin, open: "docs-history-ui.operation.open" })),
+  slide: () => import("@univerjs-pro/slides-history-ui").then((module) => ({ plugin: module.UniverSlidesHistoryUIPlugin, open: "slides-history-ui.operation.open" })),
+  base: () => import("@univerjs-pro/bases-history-ui").then((module) => ({ plugin: module.UniverBasesHistoryUIPlugin, open: "bases-history-ui.operation.open" })),
+  board: () => import("@univerjs-pro/boards-history-ui").then((module) => ({ plugin: module.UniverBoardsHistoryUIPlugin, open: "boards-history-ui.operation.open" })),
+};
+const historyOf = (kind: OfficeKind) => kind === "smartdoc" ? histories.doc : kind === "pdf" ? undefined : histories[kind];
+// Docs and Slides draw their history with styles of their own.
+const historyStyles: Record<string, () => Promise<unknown>> = {
+  sheet: () => import("@univerjs-pro/sheets-history-ui/lib/index.css"), base: () => import("@univerjs-pro/bases-history-ui/lib/index.css"),
+  board: () => import("@univerjs-pro/boards-history-ui/lib/index.css"),
+};
+
+type Pack = () => Promise<{ default: object }>;
+const historyTexts: Record<string, Record<"en-US" | "zh-CN", Pack>> = {
+  sheet: { "en-US": () => import("@univerjs-pro/sheets-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/sheets-history-ui/locale/zh-CN") },
+  doc: { "en-US": () => import("@univerjs-pro/docs-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/docs-history-ui/locale/zh-CN") },
+  slide: { "en-US": () => import("@univerjs-pro/slides-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/slides-history-ui/locale/zh-CN") },
+  base: { "en-US": () => import("@univerjs-pro/bases-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/bases-history-ui/locale/zh-CN") },
+  board: { "en-US": () => import("@univerjs-pro/boards-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/boards-history-ui/locale/zh-CN") },
+};
+const clientTexts: Record<"en-US" | "zh-CN", Pack> = {
+  "en-US": () => import("@univerjs-pro/collaboration-client-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-CN"),
+};
+
+/** The texts of the collaboration client and of the product's history, in the editor's language. */
+async function texts(kind: OfficeKind, locale: Locale) {
+  const language = packLanguage(locale);
+  const history = historyTexts[kind === "smartdoc" ? "doc" : kind]?.[language];
+  return (await Promise.all([clientTexts[language](), history?.()])).filter((pack) => pack !== undefined).map((pack) => pack!.default);
+}
+
+/** A plugin as `createUniver` and `registerPlugin` take it: alone, or with its configuration. */
+type Entry = [PluginCtor<Plugin>, object | undefined];
+
+/**
+ * The collaboration client's plugins, to register after the product's own and before the Facade is made: the
+ * Facade of the client needs them from its start. `withCore` adds the collaboration core, for a Univer that does
+ * not have it yet. Answers them and the command that opens the version history.
+ */
+export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean) {
+  // The history viewer mounts inside the editor's container, which it finds by id.
+  container.id ||= `univer-${crypto.randomUUID()}`;
+  const history = await historyOf(kind)?.();
+  await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
+  const plugins: Entry[] = [
+    ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
+    [UniverCollaborationClientPlugin, {
+      socketService: BrowserCollaborationSocketService,
+      enableOfflineEditing: true,
+      // Several tabs of one person each take part on their own, as several people do.
+      enableSingleActiveInstanceLock: false,
+      enableAuthServer: true,
+      authzUrl: `${base()}/authz`,
+      snapshotServerUrl: `${base()}/snapshot`,
+      collabSubmitChangesetUrl: `${base()}/comb`,
+      collabWebSocketUrl: `${base().replace(/^http/, "ws")}/comb/connect`,
+      loginUrlKey: `${window.location.origin}/`,
+      uploadFileServerUrl: `${base()}/stream/file/upload`,
+      signUrlServerUrl: `${base()}/file/{fileID}/sign-url`,
+      downloadEndpointUrl: `${window.location.origin}/`,
+      wsSessionTicketUrl: `${base()}/user/session-ticket`,
+      sendChangesetTimeout: 200,
+    }],
+    [UniverCollaborationClientUIPlugin, { enableDefaultConflictUI: true }],
+    [UniverThreadCommentDataSourcePlugin, undefined],
+    ...(history ? [[history.plugin, { univerContainerId: container.id, historyServerUrl: `${base()}/history` }] as Entry] : []),
+  ];
+  return { plugins, openHistory: history?.open };
+}
+
+/** Registers plugins as `collaborationPlugins` answers them, on a Univer made in plugin mode. */
+export function register(univer: Univer, plugins: Entry[]) {
+  for (const [plugin, config] of plugins) univer.registerPlugin(plugin, config as never);
+}
+
+/** The person the client works as, and its texts in the editor's language. */
+export async function prepare(univer: Univer, kind: OfficeKind, options: MountOptions) {
+  const { user } = options.collaboration!;
+  const injector = univer.__getInjector();
+  for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
+  injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
+}
+
+/*
+ * The SDK's Facade for collaboration is left out on purpose: its extension of `FUniver` asks every Univer made
+ * afterwards for the collaboration client, and the page also makes short-lived editors without one, to convert an
+ * upload or fill a template. The few calls the editors need go to the client's services instead.
+ */
+
+const types: Record<OfficeKind, UniverInstanceType> = {
+  sheet: UniverInstanceType.UNIVER_SHEET, doc: UniverInstanceType.UNIVER_DOC, smartdoc: UniverInstanceType.UNIVER_DOC,
+  slide: UniverInstanceType.UNIVER_SLIDE, base: UniverInstanceType.UNIVER_BASE, board: UniverInstanceType.UNIVER_BOARD, pdf: UniverInstanceType.UNIVER_PDF,
+};
+
+/** Loads the file's unit from the server and waits until it takes part; answers whether it was there. */
+export async function loadUnit(univer: Univer, kind: OfficeKind, id: string) {
+  const injector = univer.__getInjector();
+  if (!await injector.get(DataLoaderService).loadUnit(id, types[kind])) return false;
+  await injector.get(CollaborationController).readyForCollab(id);
+  return true;
+}
+
+/** Where the document stands with the server, in the shell's terms. */
+export function collaborationState(univer: Univer, api: FUniver, unitId: string, openHistory: string | undefined): CollaborationState {
+  const injector = univer.__getInjector();
+  const controller = injector.get(CollaborationController);
+  const status = () => controller.getCollabEntity(unitId)?.state.status ?? CollaborationStatus.NOT_COLLAB;
+  return {
+    watch(listener) {
+      const subscription = controller.getCollabEntity$(unitId).pipe(switchMap((entity) => entity?.status$ ?? of(CollaborationStatus.NOT_COLLAB)))
+        .subscribe((now) => listener(
+          now === CollaborationStatus.SYNCED || now === CollaborationStatus.NOT_COLLAB ? "saved"
+            : now === CollaborationStatus.OFFLINE ? "offline" : now === CollaborationStatus.CONFLICT ? "conflict" : "saving"));
+      return () => subscription.unsubscribe();
+    },
+    // The status follows an edit a moment after it is made, so what waits to be sent is asked as well. Someone who
+    // only reads takes part without sending anything, and has nothing to wait for.
+    async flush() {
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const now = status();
+        if (now === CollaborationStatus.NOT_COLLAB || now === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) return;
+        if (now === CollaborationStatus.CONFLICT) throw new Error("This document's changes conflict with the server's. Reload it.");
+        if (Date.now() > deadline) throw new Error("The edits could not be handed to the workspace server in time.");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    pending: () => controller.hasWritePending(unitId),
+    // The history viewer registers its command once it has started, and not at all on phones: until it has, the
+    // button says it is not available.
+    get history() {
+      return openHistory && injector.get(ICommandService).hasCommand(openHistory) ? () => api.executeCommand(openHistory) : undefined;
+    },
+  };
+}

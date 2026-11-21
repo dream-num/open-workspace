@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { accessRepositoryContract } from "@open-workspace/authorization-server/testing";
+import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
+import { accountsRepositoryContract, appsRepositoryContract } from "@open-workspace/identity-server/testing";
+import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
+import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
+import { outboxContract } from "@open-workspace/server-core/events/testing";
+import { taskRepositoryContract } from "@open-workspace/server-core/tasks/testing";
+import { auditContract, idempotencyContract } from "@open-workspace/server-core/work/testing";
+import { openWorkspaceDatabase } from "../open.ts";
+import { workspaceMigrations } from "../schema/index.ts";
+import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
+import { transactionRules } from "../testing/transactions.ts";
+import { postgresAccess } from "./access.ts";
+import { postgresAccounts } from "./accounts.ts";
+import { postgresApps } from "./apps.ts";
+import { postgresCollaboration } from "./collaboration.ts";
+import { postgresConfig } from "./config.ts";
+import { openPostgres, type PostgresDatabase } from "./database.ts";
+import { postgresFiles } from "./files.ts";
+import { postgresOrganization } from "./organization.ts";
+import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./work.ts";
+import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
+import { postgresAutomation } from "./automation.ts";
+
+/*
+ * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
+ * WORKSPACE_TEST_DATABASE_URL names (testing/postgres.ts). Each case has an empty database of its own. The
+ * repositories run the same contracts as SQLite's, and the same rules for transactions.
+ */
+
+let server: TestPostgres;
+const opened: PostgresDatabase[] = [];
+before(async () => { server = await startTestPostgres(); });
+after(async () => {
+  for (const database of opened) await database.close();
+  await server?.stop();
+});
+
+async function fresh() {
+  const database = await openPostgres(await server.database(), workspaceMigrations);
+  opened.push(database);
+  return database;
+}
+
+filesRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresFiles(database);
+});
+accessRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresAccess(database);
+});
+organizationRepositoryContract("postgres", async (people) => {
+  const database = await fresh();
+  for (const person of people) await database.pool.query("INSERT INTO users (id, name, email, created_at) VALUES ($1, $2, $3, 1)", [person.id, person.name, person.email ?? null]);
+  return postgresOrganization(database);
+});
+accountsRepositoryContract("postgres", async () => postgresAccounts(await fresh()));
+appsRepositoryContract("postgres", async () => { const database = await fresh(); return { apps: postgresApps(database), accounts: postgresAccounts(database) }; });
+configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
+transactionRules("postgres", async () => {
+  const database = await fresh();
+  return { files: postgresFiles(database), accounts: postgresAccounts(database), outbox: postgresOutbox(database) };
+});
+taskRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresTasks(database);
+});
+outboxContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresOutbox(database);
+});
+automationRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresAutomation(database);
+});
+auditContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresAudit(database);
+});
+idempotencyContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresIdempotency(database);
+});
+
+test("postgres: the steps run once, also when two servers start on one database at the same moment", async () => {
+  const url = await server.database();
+  const [first, second] = await Promise.all([openPostgres(url, workspaceMigrations), openPostgres(url, workspaceMigrations)]);
+  opened.push(first, second);
+  const third = await openPostgres(url, workspaceMigrations);
+  opened.push(third);
+  const steps = (await third.pool.query<{ id: number; name: string }>("SELECT id, name FROM schema_migrations ORDER BY id")).rows;
+  assert.deepEqual(steps, [...workspaceMigrations].sort((left, right) => left.id - right.id).map(({ id, name }) => ({ id, name })));
+});
+
+test("postgres: times in milliseconds come back as numbers, and an entry as the page keeps it", async () => {
+  const files = postgresFiles(await fresh());
+  const now = 1_795_178_678_700;
+  await files.put("default", "me", { id: "f", name: "Budget", kind: "sheet", parentId: null, createdAt: now, modifiedAt: now, size: 3_000_000_000 });
+  assert.deepEqual(await files.list("default", "me"), [{
+    id: "f", name: "Budget", kind: "sheet", parentId: null, createdAt: now, modifiedAt: now,
+    openedAt: undefined, trashedAt: undefined, savedAt: undefined, starred: undefined, templateId: undefined, watermark: undefined,
+    importName: undefined, preview: undefined, mediaType: undefined, size: 3_000_000_000,
+  }]);
+});
+
+test("postgres: the Univer Server SDK keeps its tables beside the workspace's, and opens them again", async () => {
+  const database = await fresh();
+  await postgresCollaboration(database);
+  const schemas = (await database.pool.query<{ table_schema: string; table_name: string }>(
+    "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema IN ('public', 'collaboration') ORDER BY 1, 2")).rows;
+  assert.ok(schemas.some((row) => row.table_schema === "collaboration" && row.table_name === "units"));
+  assert.ok(schemas.some((row) => row.table_schema === "collaboration" && row.table_name === "files"));
+  assert.ok(schemas.some((row) => row.table_schema === "public" && row.table_name === "files"));
+  // A second start finds the schema and checks it.
+  await postgresCollaboration(database);
+});
+
+test("postgres: the database answers a ping while it is open, and not once it is closed", async () => {
+  const database = await openWorkspaceDatabase("postgres", { directory: "", url: await server.database() });
+  await database.ping();
+  await database.close();
+  await assert.rejects(database.ping());
+});

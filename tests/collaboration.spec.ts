@@ -1,0 +1,114 @@
+import { expect, test } from "@playwright/test";
+import { api, call, make, openTheOrganization, remove, signInAs, visit, workIn } from "./support/accounts";
+import { downloadSnapshot, firstSheet, madeSheet, menu, saved, startEmpty, tool } from "./support/workspace";
+
+/*
+ * The editors on the collaboration service (W8; modules/office/README.md). A file opened in the workspace is the
+ * service's unit: what one person, another tab or a program changes reaches everyone who has it open, the service
+ * keeps the versions, and what someone may do there is the workspace's answer, asked again on every change.
+ */
+
+const typeInto = async (page: import("@playwright/test").Page, position: { x: number; y: number }, text: string) => {
+  await page.locator(".univer-host canvas").last().click({ position });
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+};
+const A1 = { x: 76, y: 35 };
+const A2 = { x: 76, y: 58 };
+
+test.describe("one person", () => {
+  test.beforeEach(startEmpty);
+
+  test("two tabs of a spreadsheet see each other's edits and comments, a program's arrives while it is open, and the versions open (AT-08)", async ({ page, context, request }) => {
+    // Two editors, a program's change and the history take about half a minute on a loaded machine.
+    test.setTimeout(90_000);
+    const { book, read } = await madeSheet(request);
+    await page.goto(`/#/file/${book.id}`);
+    await saved(page);
+    const other = await context.newPage();
+    await other.goto(`/#/file/${book.id}`);
+    await saved(other);
+
+    // What one tab types, the other shows, without reloading, and the server has it.
+    await typeInto(page, A1, "Shared item");
+    await expect.poll(async () => firstSheet(await downloadSnapshot(other))[0]?.[0]?.v, { timeout: 20_000 }).toBe("Shared item");
+    expect(await read("A1")).toBe("Shared item");
+
+    // A program writes as a participant: both tabs show it a moment later.
+    await tool(request, "office_sheet_write", { id: book.id, cell: "A3", rows: [["Markers", 2]] });
+    for (const tab of [page, other]) {
+      await expect.poll(async () => firstSheet(await downloadSnapshot(tab))[2]?.[0]?.v, { timeout: 20_000 }).toBe("Markers");
+    }
+    await saved(page);
+
+    // A comment is kept by the service: the other tab finds it in its comments.
+    await page.locator(".univer-host canvas").last().click({ position: A2 });
+    await menu(page, "Insert", "Comment");
+    await page.keyboard.type("Check the price");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await other.getByRole("button", { name: "Comments", exact: true }).click();
+    await expect(other.getByText("Check the price", { exact: true })).toBeVisible({ timeout: 20_000 });
+
+    // Every change is a version of the service's history.
+    await page.getByRole("button", { name: "Version history", exact: true }).click();
+    await expect(page.getByText("Edit History").first()).toBeVisible();
+  });
+});
+
+test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is shown out within 5 s of losing access (AT-05, AT-08)", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const stamp = Date.now();
+  const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
+  await openTheOrganization(hedy);
+  await signInAs(ada, "Ada Lovelace");
+  await signInAs(grace, "Grace Hopper");
+  await Promise.all([ada, grace].map(workIn));
+  const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+
+  const sheet = await make(ada, "sheet", `Plan ${stamp}`);
+  await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "viewer" });
+  // A first opening in a new browser loads the editor's code, which takes a while.
+  await visit(ada, `#/file/${sheet}`);
+  await saved(ada, 60_000);
+  await visit(grace, `#/file/${sheet}`);
+  await expect(grace.getByText("View only", { exact: true })).toBeVisible({ timeout: 60_000 });
+
+  // What Ada types reaches Grace while she reads.
+  await typeInto(ada, A1, "Shared plan");
+  await expect.poll(async () => firstSheet(await downloadSnapshot(grace))[0]?.[0]?.v, { timeout: 20_000 }).toBe("Shared plan");
+
+  // Grace's typing changes nothing: Univer asked the workspace, which says she may only view, and it tells her so.
+  await typeInto(grace, A2, "Grace was here");
+  const refusal = grace.getByRole("dialog").filter({ hasText: "you do not have edit permission" });
+  await expect(refusal).toBeVisible();
+  await refusal.getByRole("button", { name: "ok", exact: true }).click();
+  expect(firstSheet(await downloadSnapshot(grace))[1]?.[0]?.v).toBeUndefined();
+  const asked = await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A1:A2" });
+  expect(asked.values[0]).toEqual(["Shared plan"]);
+  expect(JSON.stringify(asked.values)).not.toContain("Grace");
+
+  // Made a commenter while she has it open, Grace comments without reopening it, and Ada sees her comment: the
+  // service tells her editor to ask again what she may do.
+  const askedAgain = grace.waitForResponse((response) => response.url().includes("/universer-api/authz/") && response.request().method() === "POST");
+  await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "commenter" });
+  await askedAgain;
+  await expect(grace.getByText("Comment only", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await grace.locator(".univer-host canvas").last().click({ position: A1 });
+  await menu(grace, "Insert", "Comment");
+  await grace.keyboard.type("Ship it on Friday?");
+  await grace.getByRole("button", { name: "Comment", exact: true }).click();
+  await ada.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(ada.getByText("Ship it on Friday?", { exact: true })).toBeVisible({ timeout: 20_000 });
+  expect((await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A1" })).values).toEqual([["Shared plan"]]);
+
+  // Ada takes the access away: Grace's editor closes within 5 s, without her doing anything.
+  await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: graceId } });
+  await expect(grace.getByText("You no longer have access to this file", { exact: true })).toBeVisible({ timeout: 5_000 });
+  expect((await grace.request.post(api(`files/${sheet}/unit`), { data: {} })).status()).toBe(404);
+  // Only Grace is put out: Ada keeps working.
+  await typeInto(ada, A2, "Still here");
+  await expect.poll(async () => (await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet, range: "A2" })).values, { timeout: 10_000 })
+    .toEqual([["Still here"]]);
+
+  await remove(ada, sheet);
+});

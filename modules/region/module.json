@@ -1,0 +1,15 @@
+{
+  "name": "Data regions",
+  "description": "Where an organization's data is kept and may go.",
+  "order": 5,
+  "core": true,
+  "requires": [
+    "organization"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "数据区域",
+      "description": "组织的数据存放在哪里、可以去往哪里。"
+    }
+  }
+}

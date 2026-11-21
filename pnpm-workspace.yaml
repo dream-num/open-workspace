@@ -1,3 +1,21 @@
+# The parts of the repository that hold code. Each is a package; AGENTS.md says which may depend on which. A part
+# that has only its plan has no package.json yet, and is not a package until it has one.
+packages:
+  - platform/*
+  - protocols/*
+  - interfaces/*
+  - connectors/*
+  - modules/*/contracts
+  - modules/*/server
+  - modules/*/client
+  - apps/*
+
 onlyBuiltDependencies:
+  # The PostgreSQL the tests start for themselves: its install script links the libraries the binaries load.
+  - "@embedded-postgres/darwin-arm64"
+  - "@embedded-postgres/darwin-x64"
+  - "@embedded-postgres/linux-arm64"
+  - "@embedded-postgres/linux-x64"
+  - "@embedded-postgres/windows-x64"
   - esbuild
   - protobufjs

@@ -1,0 +1,17 @@
+{
+  "name": "@open-workspace/identity-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Accounts and signing in on the server",
+  "exports": {
+    ".": "./index.ts",
+    "./repository": "./repository.ts",
+    "./apps-repository": "./apps-repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

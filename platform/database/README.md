@@ -1,0 +1,43 @@
+# Database layer
+
+The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together.
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
+| | |
+| --- | --- |
+| Work packages | D1, N6, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | NFR-01, DRV-03; decisions 0001 and 0004 |
+| Read first | [Decision 0004](../../docs/decisions/0004-postgresql.md), [Architecture, section 17](../../docs/architecture.md#17-data-tenancy-and-operations) |
+| Depends on | `platform/core` |
+| Today | Both databases. `schema/` holds each module's numbered steps with the SQLite and the PostgreSQL statement side by side; `sqlite/` and `postgres/` answer the repositories of files with each person's marks, accounts, organizations, flows and access (grants and settings, migration 10, W5), and the platform's own stores of tasks, events, the audit log and idempotency keys, which join whatever transaction they are called in (`repositoryOf(…, { joins: true })`, [decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)); they give the Univer Server SDK its adapters for the same database; `open.ts` opens the one `WORKSPACE_DATABASE` chose, and pings it for the server's readiness. Both pass the contracts of each repository's module (`modules/*/server/testing.ts`, `platform/server-core/src/**/testing.ts`) and the same rules for transactions (`testing/transactions.ts`). The tests start a PostgreSQL of their own from `embedded-postgres`, or use the one `WORKSPACE_TEST_DATABASE_URL` names, as CI does with PostgreSQL 15. `pnpm db:move` moves an installation from SQLite to PostgreSQL (`tools/move.ts`); `pnpm postgres` starts one for development. |
+
+## Owns
+
+- Opening SQLite or PostgreSQL as the deployment chose
+- Numbered migrations per module and per database
+- The contract test harness that runs one set of tests against both
+- The command that moves an installation from SQLite to PostgreSQL
+
+## Offers to others
+
+- A database handle and a transaction scope; each module's repository interface is answered here
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| D1.1 | Repository interfaces become asynchronous; modules, the `Documents` port and the tools follow | done |
+| D1.2 | `postgres/` implementations for files and accounts; the Univer Server SDK's PostgreSQL adapters | done |
+| D1.3 | Contract tests on both databases; a PostgreSQL service in CI; the end-to-end suite once on PostgreSQL | done. The workflow has not run on the shared repository yet; the suite passed on PostgreSQL 18 here, and the database tests on 15 |
+| D1.4 | The moving command; the installation guide | done: `pnpm db:move`, [docs/guides/installation.md](../../docs/guides/installation.md) |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- All SQL lives here. A module declares an interface and holds no SQL
+- A module's files here, `schema/<module>.ts`, `sqlite/<module>.ts` and `postgres/<module>.ts`, are changed by whoever works on that module, with its line in `open.ts`; the runners, the harness and the moving command by whoever works on this part
+- A migration that has shipped is never edited
+- Only what both databases have: text ids, integer milliseconds (`BIGINT` in PostgreSQL, read back as numbers), JSON as text
+- A table the moving command should copy is listed in `workspaceTables` (`schema/index.ts`), in an order that keeps its references

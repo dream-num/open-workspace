@@ -96,7 +96,7 @@ A project is a top-level container next to My files. It corresponds to a shared 
 | Trash | A project in Trash hides what is inside it; restoring brings it back |
 | Home pages | The file picker can enter projects. Recent files are not divided by project |
 
-A project is the visible entry for an organization-owned Team Drive. Managers use Manage Team Drive in the project header to add members, change roles, and edit the Drive's sharing and copying settings. Locks set in Admin appear with their reason. Moving a folder moves its contents with it, and the displayed owner follows the destination. The navigation and move dialog use the existing Drive controls. Workspace's Team Drive controls were implemented using the documented shared-drive interactions and existing Drive styling.
+A project is the visible entry for an organization-owned Team Drive. Managers use Manage Team Drive in the project header to add members, change roles, and edit the Drive's sharing and copying settings. Locks set in Admin appear with their reason. Moving a folder moves its contents with it, and the displayed owner follows the destination. The navigation and move dialog use the existing Drive controls. The Team Drive controls follow the [public shared drive guide](https://support.google.com/a/users/answer/9310249) and reuse the existing Drive styling. The new controls were tested in the workspace browser scenario. Signed-in reference measurements for these controls are unavailable.
 
 A native Office document can still open for viewing under a copy restriction. Previewing a raw upload, or a document without a collaboration unit, can require its original bytes. When those bytes cannot be downloaded, the workspace refuses the raw preview as well.
 

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03, GLB-019, GLB-026, GLB-044 to GLB-046 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
-| Today | `platform/client-core/src/`. Every app's page starts with the product bar (`home/ProductBar.tsx`); an app that is planned gets the page that says what is coming (`home/PlannedApp.tsx`) and is greyed in the launcher. The form factor (`formFactor.ts`) picks each app's, kind's and editor's part for phones, and the editor shell keeps one row on a phone; `admin.ts` is where modules register their Admin pages. |
+| Today | `platform/client-core/src/`. Every app's page starts with the product bar (`home/ProductBar.tsx`); an app that is planned gets the page that says what is coming (`home/PlannedApp.tsx`) and is greyed in the launcher. The form factor (`formFactor.ts`) picks each app's, kind's and editor's part for phones, and the editor shell keeps one row on a phone; `admin.ts` is where modules register their Admin pages, and `capabilities.ts` how a page calls a capability. With accounts, the account menu names the organization one works in, switches to another and answers invitations, and `NoOrganization.tsx` is the page of someone signed in who belongs to none. |
 
 ## Owns
 

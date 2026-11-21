@@ -19,53 +19,53 @@ const ids = (all: WorkspaceFile[]) => all.map((file) => file.id).sort();
 export function transactionRules(name: string, open: Open) {
   test(`${name}: a transaction keeps what it stored only when it ends well`, async (context) => {
     const { files } = await open(context);
-    await files.atomically((store) => store.put("me", folder("kept")));
+    await files.atomically((store) => store.put("default", "me", folder("kept")));
     await assert.rejects(files.atomically(async (store) => {
-      await store.put("me", folder("dropped"));
+      await store.put("default", "me", folder("dropped"));
       throw new Error("changed my mind");
     }), /changed my mind/);
-    assert.deepEqual(ids(await files.list("me")), ["kept"]);
+    assert.deepEqual(ids(await files.list("default", "me")), ["kept"]);
   });
 
   test(`${name}: transactions take turns, so what one read still holds when it writes`, async (context) => {
     const { files } = await open(context);
-    await files.put("me", folder("counter", { size: 0 }));
+    await files.put("default", "me", folder("counter", { size: 0 }));
     // Each reads the count, waits, and writes it one higher. Without turns, most would write the same number.
     await Promise.all(Array.from({ length: 8 }, () => files.atomically(async (store) => {
-      const counter = (await store.list("me")).find((file) => file.id === "counter")!;
+      const counter = (await store.list("default", "me")).find((file) => file.id === "counter")!;
       await wait(5);
-      await store.put("me", { ...counter, size: (counter.size ?? 0) + 1 });
+      await store.put("default", "me", { ...counter, size: (counter.size ?? 0) + 1 });
     })));
-    assert.equal((await files.list("me")).find((file) => file.id === "counter")?.size, 8);
+    assert.equal((await files.list("default", "me")).find((file) => file.id === "counter")?.size, 8);
   });
 
   test(`${name}: inside a transaction, the repository outside it refuses to work`, async (context) => {
     const { files, accounts } = await open(context);
     const refusal = /use the repository it hands over/;
     await assert.rejects(files.atomically(async (store) => {
-      await store.put("me", folder("dropped"));
-      await files.list("me");
+      await store.put("default", "me", folder("dropped"));
+      await files.list("default", "me");
     }), refusal);
     // Another module's repository in the same database is refused just the same.
-    await assert.rejects(files.atomically(() => accounts.countUsers()), refusal);
-    await assert.rejects(files.atomically(() => files.atomically((store) => store.list("me"))), refusal);
+    await assert.rejects(files.atomically(() => accounts.countSignedIn()), refusal);
+    await assert.rejects(files.atomically(() => files.atomically((store) => store.list("default", "me"))), refusal);
     // The refusal ended the transaction, and the database goes on answering.
-    assert.deepEqual(await files.list("me"), []);
+    assert.deepEqual(await files.list("default", "me"), []);
   });
 
   test(`${name}: a transaction asked for inside a transaction is part of it`, async (context) => {
     const { files } = await open(context);
     await assert.rejects(files.atomically(async (store) => {
-      await store.atomically((inner) => inner.put("me", folder("dropped")));
+      await store.atomically((inner) => inner.put("default", "me", folder("dropped")));
       throw new Error("the outer one fails");
     }), /the outer one fails/);
-    assert.deepEqual(await files.list("me"), []);
+    assert.deepEqual(await files.list("default", "me"), []);
   });
 
   test(`${name}: the repository of a transaction stops working when the transaction ends`, async (context) => {
     const { files } = await open(context);
     const kept = await files.atomically(async (store) => store);
-    await assert.rejects(kept.list("me"), /a transaction that has ended/);
-    await assert.rejects(kept.atomically((store) => store.list("me")), /a transaction that has ended/);
+    await assert.rejects(kept.list("default", "me"), /a transaction that has ended/);
+    await assert.rejects(kept.atomically((store) => store.list("default", "me")), /a transaction that has ended/);
   });
 }

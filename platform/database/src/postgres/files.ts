@@ -2,6 +2,7 @@ import type { FilesRepository, StoredContent } from "@open-workspace/drive-serve
 import { fileColumns, fileEntry, fileValues, optional, type FileRow } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
+// An entry is replaced only within its organization and by its owner.
 const put = `
   INSERT INTO files (${fileColumns.join(", ")}) VALUES (${fileColumns.map((_, index) => `$${index + 1}`).join(", ")})
   ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name, parent_id = excluded.parent_id,
@@ -9,35 +10,36 @@ const put = `
     trashed_at = excluded.trashed_at, saved_at = excluded.saved_at, starred = excluded.starred,
     template_id = excluded.template_id, watermark = excluded.watermark, import_name = excluded.import_name,
     preview = excluded.preview, media_type = excluded.media_type, size = excluded.size
-  WHERE files.owner = excluded.owner
+  WHERE files.owner = excluded.owner AND files.workspace_id = excluded.workspace_id
 `;
 
 export function postgresFiles(database: PostgresDatabase): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
     // In the order the entries were made, as SQLite hands them back.
-    list: async (on, owner) => (await on.query<FileRow>("SELECT * FROM files WHERE owner = $1 ORDER BY created_at, id", [owner])).rows.map(fileEntry),
-    put: async (on, owner, file) => { await on.query(put, fileValues(owner, file)); },
+    list: async (on, workspace, owner) => (await on.query<FileRow>(
+      "SELECT * FROM files WHERE workspace_id = $1 AND owner = $2 ORDER BY created_at, id", [workspace, owner])).rows.map(fileEntry),
+    put: async (on, workspace, owner, file) => { await on.query(put, fileValues(workspace, owner, file)); },
     async taken(on, ids) {
       const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1)", [ids])).rows.map((row) => row.id));
       return ids.filter((id) => found.has(id));
     },
-    // One statement, so that an entry and its content go together even outside a transaction.
-    async remove(on, owner, ids) {
-      await on.query(`
-        WITH gone AS (DELETE FROM files WHERE owner = $1 AND id = ANY($2) RETURNING id)
-        DELETE FROM file_contents WHERE file_id IN (SELECT id FROM gone)
-      `, [owner, ids]);
+    // The content goes with its entry by the constraint between them.
+    async remove(on, workspace, owner, ids) {
+      await on.query("DELETE FROM files WHERE workspace_id = $1 AND owner = $2 AND id = ANY($3)", [workspace, owner, ids]);
     },
-    async content(on, id) {
+    async content(on, workspace, id) {
       const [row] = (await on.query<{ kind: StoredContent["kind"]; body: string | null; media_type: string | null }>(
-        "SELECT kind, body, media_type FROM file_contents WHERE file_id = $1", [id])).rows;
+        "SELECT kind, body, media_type FROM file_contents WHERE workspace_id = $1 AND file_id = $2", [workspace, id])).rows;
       return row && { kind: row.kind, body: optional(row.body), mediaType: optional(row.media_type) };
     },
-    async putContent(on, id, stored) {
+    // Content belongs to a file of the same organization; there is nothing to keep it for otherwise.
+    async putContent(on, workspace, id, stored) {
       await on.query(`
-        INSERT INTO file_contents (file_id, kind, body, media_type) VALUES ($1, $2, $3, $4)
+        INSERT INTO file_contents (workspace_id, file_id, kind, body, media_type)
+          SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
         ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, body = excluded.body, media_type = excluded.media_type
-      `, [id, stored.kind, stored.body ?? null, stored.mediaType ?? null]);
+        WHERE file_contents.workspace_id = excluded.workspace_id
+      `, [workspace, id, stored.kind, stored.body ?? null, stored.mediaType ?? null]);
     },
   });
 }

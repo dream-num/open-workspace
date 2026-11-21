@@ -106,6 +106,19 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--g-ink) 8%, var(--g-surface)); }
 .account-row svg { color: var(--g-ink-variant); }
 .account-note { margin: 12px 0 0; padding: 16px; border-radius: 20px; background: var(--g-surface); font-size: 14px; line-height: 20px; color: var(--g-ink-variant); }
+.account-person .account-organization { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.account-group { display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border-radius: 28px; background: var(--g-surface); }
+.account-group h3 { margin: 0; padding: 8px 20px; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-ink-variant); }
+.popover.account .popover-items .account-group .account-row { height: 48px; margin: 0; border-radius: 0; background: transparent; font-weight: 400; font-size: 14px; }
+.popover.account .popover-items .account-group .account-row:hover { background: var(--g-hover); }
+.account-group .account-row.current { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.account-group .account-row.current svg { color: var(--g-primary); }
+.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 16px; border-radius: 20px; background: var(--g-surface); }
+.account-invitation > svg { color: var(--g-primary); }
+.account-invitation p { margin: 0; font-size: 14px; line-height: 20px; white-space: normal; }
+.account-invitation div { display: flex; grid-column: 2; justify-content: flex-end; gap: 8px; }
+.popover.account .popover-items .account-invitation .account-text { width: auto; padding: 8px 16px; border-radius: 20px; font-weight: 500; color: var(--g-primary); }
+.popover.account .popover-items .account-invitation .account-text.primary { background: var(--g-primary); color: #fff; }
 
 /* The sign-in page: a card on a tinted page, the app's name on one side and the ways of signing in on the other. */
 .sign-in { display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 24px; background: #f0f4f9; color: var(--g-ink); font-family: "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
@@ -122,6 +135,17 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-ways a:focus-visible, .sign-in-foot button:focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-error { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; color: var(--g-error); }
 .sign-in-error svg { flex: none; margin-top: 2px; }
+/* Who signed in, as Google's password step shows the account: a chip 32px high. */
+.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding: 3px 12px 3px 3px; width: fit-content; border: 1px solid var(--g-outline); border-radius: 16px; font-weight: 500; font-size: 14px; line-height: 20px; }
+.sign-in-ways h2 { margin: 0; font-weight: 500; font-size: 16px; line-height: 24px; }
+.sign-in-invitation { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--g-outline); border-radius: 16px; }
+.sign-in-invitation > svg { color: var(--g-primary); }
+.sign-in-invitation p { color: var(--g-ink); }
+.sign-in-ways button { min-height: 40px; padding: 8px 24px; border: 1px solid var(--g-outline); border-radius: 20px; background: transparent; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-primary); cursor: pointer; }
+.sign-in-ways button:hover { background: color-mix(in srgb, var(--g-primary) 8%, transparent); }
+.sign-in-ways button.primary { border-color: var(--g-primary); background: var(--g-primary); color: #fff; }
+.sign-in-ways button:focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
+.sign-in-ways .sign-in-out { align-self: flex-start; }
 .sign-in-foot { display: flex; width: min(1040px, 100%); padding: 12px 20px 0; }
 .sign-in-foot button { margin-left: -16px; padding: 8px 16px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 12px; line-height: 16px; color: var(--g-ink); cursor: pointer; }
 .sign-in-foot button:hover { background: var(--g-hover); }

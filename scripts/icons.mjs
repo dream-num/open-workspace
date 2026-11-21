@@ -13,7 +13,7 @@ const map = {
   AlignRight: "format_align_right", AlignVerticalJustifyCenter: "vertical_align_center", AlignVerticalJustifyEnd: "vertical_align_bottom",
   AlignVerticalJustifyStart: "vertical_align_top", ArrowDown: "arrow_downward", ArrowDownAZ: "sort_by_alpha", ArrowLeft: "arrow_back", ArrowRight: "arrow_right",
   ArrowUp: "arrow_upward", ArrowUpDown: "swap_vert", Baseline: "format_color_text", Bell: "notifications", Bold: "format_bold",
-  BookOpen: "menu_book", Bookmark: "bookmark", CalendarDays: "calendar_month", Contact: ["contacts", "contact_page"], AppWindow: "web", MessagesSquare: "chat", ChartColumn: ["insert_chart", "bar_chart"], ChartLine: "show_chart", Check: "check",
+  BookOpen: "menu_book", Building: ["corporate_fare", "domain"], Users: "group", UserMinus: "person_remove", MailPlus: ["forward_to_inbox", "mail"], Bookmark: "bookmark", CalendarDays: "calendar_month", Contact: ["contacts", "contact_page"], AppWindow: "web", MessagesSquare: "chat", ChartColumn: ["insert_chart", "bar_chart"], ChartLine: "show_chart", Check: "check",
   ChevronDown: "keyboard_arrow_down", ChevronRight: "chevron_right", ChevronUp: "keyboard_arrow_up", ChevronsDownUp: "unfold_less",
   ChevronsUpDown: "unfold_more", CircleAlert: "error", CircleCheck: "check_circle", CircleCheckBig: "task_alt",
   CircleChevronDown: ["arrow_drop_down_circle", "expand_circle_down"], CircleHelp: "help", ClipboardList: "assignment",

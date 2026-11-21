@@ -43,10 +43,13 @@ export interface ServerContext {
   /** Who a request acts for, or `undefined` when the caller has to sign in first (platform/server-core/src/identity.ts). */
   identify(request?: IncomingMessage): Promise<Principal | undefined>;
   /**
-   * Guards a route, as its `preHandler`: the request goes on only when its principal has the scope, with the
-   * principal in `request.principal`. Without a principal the answer is 401, without the scope 403.
+   * Guards a route, as its `preHandler`: the request goes on only when its principal has the scope and works in an
+   * organization, with the principal in `request.principal`. Without a principal the answer is 401; without the
+   * scope, or without an organization, 403.
    */
   allow(scope: Scope): preHandlerAsyncHookHandler;
+  /** Guards a route that a signed-in person may use before they belong to any organization, such as answering an invitation. */
+  signedIn(): preHandlerAsyncHookHandler;
   /** A folder of the module's own inside the data directory, made when first asked for. */
   directory(name: string): Promise<string>;
 }
@@ -141,6 +144,9 @@ declare module "fastify" {
   }
 }
 
+/** What someone who signed in and belongs to no organization is told when they reach for one's content. */
+export const NO_ORGANIZATION = "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.";
+
 /** The size up to which a route that takes a whole file's content accepts a body. */
 export const WHOLE_FILE = 64 * 1024 * 1024;
 
@@ -156,7 +162,13 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     allow: (scope) => async (request, reply) => {
       const principal = await identity().identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
+      if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
       if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
+      request.principal = principal;
+    },
+    signedIn: () => async (request, reply) => {
+      const principal = await identity().identify(request.raw);
+      if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
       request.principal = principal;
     },
     async directory(name) {

@@ -1,0 +1,52 @@
+import { useState } from "react";
+import { switchWorkspace } from "@open-workspace/client-core/account";
+import { useT } from "@open-workspace/client-core/i18n";
+import { Building } from "@open-workspace/client-core/ui/icons";
+import type { Organization } from "@open-workspace/core/organization";
+import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
+
+type Listed = Organization & { members?: number; role?: string };
+
+/**
+ * Account › Organizations, for the deployment's administrators: every organization the deployment holds, and a new
+ * one. Whoever makes an organization is its first owner and can hand it to someone by inviting them as an owner.
+ */
+export default function Organizations() {
+  const t = useT();
+  const date = useDate();
+  const reader = useReader();
+  const refusal = useRefusal();
+  const organizations = useAnswer<Listed[]>(reader.deployment ? "organization.organization.list" : undefined);
+  const [creating, setCreating] = useState(false);
+  const [failure, setFailure] = useState("");
+  if (!reader.deployment) return <><Heading title={t("organization.organizations.title")}/><p className="ad-message">{t("organization.organizations.deploymentOnly")}</p></>;
+  return <>
+    <Heading title={t("organization.organizations.title")} lead={t("organization.organizations.lead")}>
+      <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><Building size={18}/>{t("organization.organizations.create")}</button>
+    </Heading>
+    <Failure text={organizations.failure || failure}/>
+    {organizations.answer && <table className="ad-table og-table" aria-label={t("organization.organizations.title")}>
+      <thead><tr><th>{t("organization.name")}</th><th>{t("organization.organizations.members")}</th><th>{t("organization.account.joining")}</th>
+        <th>{t("organization.organizations.created")}</th><th><span className="og-hidden">{t("organization.actions")}</span></th></tr></thead>
+      <tbody>{organizations.answer.map((organization) => <tr key={organization.id}>
+        <td>{organization.name}</td><td>{organization.members ?? "—"}</td><td>{t(`organization.join.${organization.joinPolicy}`)}</td>
+        <td>{date(organization.createdAt)}</td>
+        <td className="og-row-actions"><button type="button" className="ad-button"
+          onClick={() => { setFailure(""); switchWorkspace(organization.id).catch((error: unknown) => setFailure(refusal(error))); }}>{t("organization.organizations.open")}</button></td>
+      </tr>)}</tbody>
+    </table>}
+    {creating && <Create onClose={() => setCreating(false)} onDone={organizations.reload}/>}
+  </>;
+}
+
+function Create({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const [owner, setOwner] = useState("");
+  return <FormDialog title={t("organization.organizations.create")} action={t("organization.create")} disabled={!name.trim()} onClose={onClose}
+    onSubmit={() => capability("organization.organization.create", { name: name.trim(), ...(owner.trim() ? { owner: owner.trim() } : {}) }).then(onDone)}>
+    <p>{t("organization.organizations.createLead")}</p>
+    <label className="og-field">{t("organization.name")}<input value={name} onChange={(event) => setName(event.target.value)} autoFocus required/></label>
+    <label className="og-field">{t("organization.organizations.owner")}<input type="email" value={owner} onChange={(event) => setOwner(event.target.value)}/></label>
+  </FormDialog>;
+}

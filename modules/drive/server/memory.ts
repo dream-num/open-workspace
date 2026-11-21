@@ -13,7 +13,7 @@ export interface MemoryOptions {
 }
 
 export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
-  let files = new Map<string, { owner: string; file: WorkspaceFile }>();
+  let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
   const pause = options.pause ?? (async () => {});
   const writing = () => {
@@ -21,39 +21,41 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   };
   const store: FilesRepository = {
     readOnly: options.readOnly,
-    async list(owner) {
+    async list(workspace, owner) {
       await pause();
-      return [...files.values()].filter((entry) => entry.owner === owner).map((entry) => structuredClone(entry.file));
+      return [...files.values()].filter((entry) => entry.workspace === workspace && entry.owner === owner).map((entry) => structuredClone(entry.file));
     },
-    async put(owner, file) {
+    async put(workspace, owner, file) {
       writing();
       await pause();
       const there = files.get(file.id);
-      // An id names one file in the whole workspace: someone else's entry is not replaced.
-      if (there && there.owner !== owner) return;
-      files.set(file.id, { owner, file: structuredClone(file) });
+      // An id names one file in the whole deployment: someone else's entry, or another organization's, is not replaced.
+      if (there && (there.owner !== owner || there.workspace !== workspace)) return;
+      files.set(file.id, { workspace, owner, file: structuredClone(file) });
     },
     async taken(ids) {
       await pause();
       return ids.filter((id) => files.has(id));
     },
-    async remove(owner, ids) {
+    async remove(workspace, owner, ids) {
       writing();
       await pause();
       for (const id of ids) {
-        if (files.get(id)?.owner !== owner) continue;
+        const there = files.get(id);
+        if (there?.owner !== owner || there.workspace !== workspace) continue;
         files.delete(id);
         contents.delete(id);
       }
     },
-    async content(id) {
+    async content(workspace, id) {
       await pause();
-      const stored = contents.get(id);
+      const stored = files.get(id)?.workspace === workspace ? contents.get(id) : undefined;
       return stored && structuredClone(stored);
     },
-    async putContent(id, content) {
+    async putContent(workspace, id, content) {
       writing();
       await pause();
+      if (files.get(id)?.workspace !== workspace) return;
       contents.set(id, structuredClone(content));
     },
     // All or nothing: what the change stored is put back when it fails.

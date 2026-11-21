@@ -26,7 +26,8 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   // What the page has asked for is kept per page load, so what is missing is gathered after each step.
   const found = new Map((await missing(page)).map((entry) => [entry.id, entry]));
   // Admin, with every module's settings and the server's own.
-  for (const address of ["/#/admin", "/#/admin/files", "/#/admin/exchange", "/#/admin/workspace", "/#/admin/p/console.apps", "/#/admin/p/organization.users"]) {
+  for (const address of ["/#/admin", "/#/admin/files", "/#/admin/exchange", "/#/admin/workspace", "/#/admin/p/console.apps", "/#/admin/p/organization.users",
+    "/#/admin/p/organization.groups", "/#/admin/p/organization.account", "/#/admin/p/console.roles", "/#/admin/p/organization.domains", "/#/admin/p/organization.organizations"]) {
     await page.goto(address);
     await expect(page.locator(".ad-main h1")).toBeVisible();
     await expect(page.locator(".ad-main [role=status]")).toHaveCount(0);

@@ -636,6 +636,9 @@ importers:
       '@open-workspace/office-client':
         specifier: workspace:*
         version: link:../../modules/office/client
+      '@open-workspace/organization-client':
+        specifier: workspace:*
+        version: link:../../modules/organization/client
       '@open-workspace/sites-client':
         specifier: workspace:*
         version: link:../../modules/sites/client
@@ -859,6 +862,18 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/organization/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
   modules/organization/server:
     dependencies:
       '@open-workspace/core':
@@ -923,6 +938,9 @@ importers:
       '@open-workspace/office-server':
         specifier: workspace:*
         version: link:../../modules/office/server
+      '@open-workspace/organization-server':
+        specifier: workspace:*
+        version: link:../../modules/organization/server
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../server-core

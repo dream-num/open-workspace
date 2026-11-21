@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import type { Principal } from "@open-workspace/core/api";
 import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
-import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -82,10 +82,14 @@ export interface ExecutionRecord {
   outcome: "done" | ErrorCode;
 }
 
-/** The context of one call from a principal, as an adapter builds it. */
+/**
+ * The context of one call from a principal, as an adapter builds it. A principal that works in no organization
+ * has none: an adapter answers it as refused (`NO_ORGANIZATION` in module.ts).
+ */
 export function contextFor(principal: Principal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
-  const { user, kind, scopes } = principal;
-  return { workspace: DEFAULT_WORKSPACE, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId };
+  const { user, kind, scopes, workspace } = principal;
+  if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.");
+  return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */

@@ -41,6 +41,26 @@ export function useSession() {
 /** Where a way of signing in starts. The server brings the browser back to the address it is on now. */
 export const signInAddress = (method: SignInMethod) => `${at(method.start ?? "")}?return=${encodeURIComponent(window.location.hash)}`;
 
+/** Works in another of one's organizations: the page starts over in it, as its files and settings are its own. */
+export async function switchWorkspace(workspace: string) {
+  const response = await fetch(at(routes.sessionWorkspace), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace }),
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
+  window.location.assign(window.location.pathname + "#/");
+  window.location.reload();
+}
+
+/** Accepts or declines an invitation to the caller's address. Accepting moves the page into the organization joined. */
+export async function answerInvitation(id: string, accept: boolean) {
+  const response = await fetch(at(routes.invitation(id)), { method: accept ? "POST" : "DELETE" });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
+  if (accept) {
+    window.location.assign(window.location.pathname + "#/");
+    window.location.reload();
+  } else sessionEnded();
+}
+
 export async function signOut() {
   await fetch(at(routes.signOut), { method: "POST" }).catch(() => undefined);
   // Everything the page holds belonged to the person who left, so it starts over.

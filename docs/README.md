@@ -45,6 +45,7 @@ Decisions so far:
 | [0017](decisions/0017-several-machines.md) | Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; joining by token over npm and systemd; one company's cluster first |
 | [0018](decisions/0018-models.md) | Models: one module calls every model, by use; connections, uses and policies in Admin; the Vercel AI SDK inside; three levels; private model servers and an optional local one; translation by language models and machine translation |
 | [0019](decisions/0019-licenses.md) | Licenses: nothing that forbids commercial use or is only source-available, Univer apart; no copyleft in the workspace's code or images; checked in `pnpm check`, notices in the build; Valkey, SeaweedFS and an LGPL FFmpeg as defaults |
+| [0020](decisions/0020-organizations.md) | Organizations: several per deployment, made by its administrators; the first keeps what the deployment had; joining by verified invitation, verified domain or an open policy; groups |
 
 ## Rules
 

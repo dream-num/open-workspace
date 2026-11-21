@@ -1,13 +1,16 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { routes, SIGN_IN_ERROR, type SignInError, type User } from "@open-workspace/core/api";
+import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { Config } from "@open-workspace/server-core/config";
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
+import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
-import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity } from "./repository.ts";
+import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder } from "./repository.ts";
 
 /*
  * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
@@ -39,22 +42,33 @@ class Refused extends Error {
 
 /**
  * Accounts as a module: it needs the store of accounts and provides who is asking. The server entry loads it
- * when WORKSPACE_AUTH asks for accounts, and binds the local person otherwise.
+ * when WORKSPACE_AUTH asks for accounts, and binds the local person otherwise. Which organizations someone belongs
+ * to is the organization module's to say (MEMBERSHIPS); a server started without it puts everyone in its first
+ * organization as a member, as a deployment was before it had organizations.
  */
 export const identity: ServerModule = {
-  manifest: { id: "identity", version: "0.1.0", platform: 1, requires: [ACCOUNTS_REPOSITORY], provides: [IDENTITY] },
+  manifest: { id: "identity", version: "0.1.0", platform: 1, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS], provides: [IDENTITY] },
   start(context, services) {
-    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY));
+    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS));
     services.provide(IDENTITY, signIn.identity);
     return signIn.serve(context);
   },
+};
+
+/** Everyone in the first organization, for a server started without the organization module. */
+const everyoneInFirst: Memberships = {
+  of: async () => [{ id: DEFAULT_WORKSPACE, name: "My organization", role: "member" }],
+  admit: async () => {},
+  invitations: async () => [],
+  answer: async () => undefined,
+  local: async () => ({ id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" }),
 };
 
 /**
  * The identity of a workspace with accounts, and its sign-in routes. It throws, with words for the person who
  * started the server, when the settings do not add up to a way of signing in.
  */
-export function accounts(config: Config, repository: AccountsRepository): { identity: Identity; serve(context: ServerContext): RunningModule } {
+export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst): { identity: Identity; serve(context: ServerContext): RunningModule } {
   if (config.auth !== "oidc") {
     throw new SettingError(planned.includes(config.auth)
       ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
@@ -101,26 +115,52 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
       const known = await store.userOf(who.issuer, who.subject);
       // The first account takes over the local person's id, and with it the files of the workspace as it
       // was before it had accounts.
-      const id = known?.id ?? (await store.countUsers() ? randomUUID() : LOCAL_USER);
+      const id = known?.id ?? (await store.countSignedIn() ? randomUUID() : LOCAL_USER);
       const user: User = { id, name: who.name, email: who.email, picture: who.picture };
-      await store.putUser(user, now);
+      await store.putUser(user, now, who.emailVerified);
       if (!known) await store.link(who.issuer, who.subject, id);
       // An administrator named by address becomes this person once they sign in with it, verified.
       if (who.emailVerified && who.email) await store.claimAdministrator(who.email, id);
       return user;
+    }).then(async (user) => {
+      // Which organizations they belong to is looked up once they are known (ID-03): invitations to their verified
+      // address, their domain, the organizations open to everyone.
+      await memberships.admit({ user, emailVerified: who.emailVerified, administrator: await repository.isAdministrator(user.id) }, now);
+      return user;
     });
   }
 
+  /** The person a request's session is, with the organization it works in. */
+  async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
+    if (!request || foreign(request)) return undefined;
+    const token = readCookie(request.headers.cookie, sessionCookie);
+    const holder = token ? await repository.session(hash(token), Date.now()) : undefined;
+    return holder && token ? { ...holder, token } : undefined;
+  }
+  async function principalOf(holder: SessionHolder) {
+    const { user } = holder;
+    const workspaces = await memberships.of(user.id);
+    // The deployment's administrators administer it as well (ENV-05).
+    const principal: Principal = {
+      user, kind: "person", scopes: await repository.isAdministrator(user.id) ? ["read", "write", "admin"] : ["read", "write"],
+    };
+    const workspace = chosen(workspaces, holder.workspace);
+    return { principal: workspace ? { ...principal, workspace } : principal, workspaces };
+  }
+
+  const methods = () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
   const identity: Identity = {
     async identify(request) {
-      if (!request || foreign(request)) return undefined;
-      const token = readCookie(request.headers.cookie, sessionCookie);
-      const user = token ? await repository.sessionUser(hash(token), Date.now()) : undefined;
-      if (!user) return undefined;
-      // The deployment's administrators administer it as well (ENV-05).
-      return { user, kind: "person", scopes: await repository.isAdministrator(user.id) ? ["read", "write", "admin"] : ["read", "write"] };
+      const holder = await holderOf(request);
+      return holder && (await principalOf(holder)).principal;
     },
-    methods: () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) })),
+    methods,
+    async session(request): Promise<Session> {
+      const holder = await holderOf(request);
+      if (!holder) return { principal: null, methods: methods() };
+      const { principal, workspaces } = await principalOf(holder);
+      return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
+    },
   };
 
   const signIn = {
@@ -179,6 +219,41 @@ export function accounts(config: Config, repository: AccountsRepository): { iden
           return reply.header("Set-Cookie", forget).redirect(pageAt(attempt.returnTo, error instanceof Refused ? error.reason : "failed"));
         }
       });
+
+      app.put<{ Body: { workspace: string } }>(routes.sessionWorkspace, {
+        schema: {
+          summary: "Work in another organization", description: "Chooses, among the caller's organizations, the one their session works in from now on.",
+          tags: ["identity"], body: { type: "object", required: ["workspace"], properties: { workspace: { type: "string" } } },
+        },
+      }, async (request, reply) => {
+        const holder = await holderOf(request.raw);
+        if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
+        const workspace = (await memberships.of(holder.user.id)).find((entry) => entry.id === request.body.workspace);
+        if (!workspace) return reply.code(403).send({ message: "You are not an active member of that organization." });
+        await repository.setSessionWorkspace(hash(holder.token), workspace.id);
+        return reply.send(workspace);
+      });
+
+      const answer = (accept: boolean) => async (request: { raw: IncomingMessage; params: { id: string } }, reply: import("fastify").FastifyReply) => {
+        const holder = await holderOf(request.raw);
+        if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
+        try {
+          const joined = await memberships.answer(holder, request.params.id, accept, Date.now());
+          // Someone who accepts goes to work in the organization they joined.
+          if (joined) await repository.setSessionWorkspace(hash(holder.token), joined.id);
+          return reply.send({ workspace: joined ?? null });
+        } catch (error) {
+          if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : 403).send({ message: error.message });
+          throw error;
+        }
+      };
+      const invitation = { type: "object", properties: { id: { type: "string" } }, required: ["id"] } as const;
+      app.post<{ Params: { id: string } }>(routes.invitation(":id"), {
+        schema: { summary: "Accept an invitation", description: "Joins the organization an invitation to the caller's verified address is from.", tags: ["identity"], params: invitation },
+      }, answer(true));
+      app.delete<{ Params: { id: string } }>(routes.invitation(":id"), {
+        schema: { summary: "Decline an invitation", tags: ["identity"], params: invitation },
+      }, answer(false));
 
       app.post(routes.signOut, { schema: { summary: "Sign out", description: "Ends the caller's session.", tags: ["identity"] } }, async (request, reply) => {
         if (foreign(request.raw)) return reply.code(403).send({ message: "Only the workspace's own page can sign someone out." });

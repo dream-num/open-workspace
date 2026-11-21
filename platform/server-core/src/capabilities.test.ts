@@ -17,7 +17,7 @@ const definition = (overrides: Partial<CapabilityDefinition> = {}): CapabilityDe
 });
 const note = (overrides: Partial<Capability> = {}): Capability => ({ definition: definition(), run: () => ({ id: "n1" }), ...overrides });
 const person = (scopes: ("read" | "write")[] = ["read", "write"], channel: ExecutionContext["channel"] = "mcp") =>
-  contextFor({ user: { id: "u1", name: "Ada" }, kind: "person", scopes }, channel, "r1");
+  contextFor({ user: { id: "u1", name: "Ada" }, kind: "person", scopes, workspace: { id: "default", name: "Test", role: "member" } }, channel, "r1");
 const refusal = async (promise: Promise<unknown>) => {
   try { await promise; } catch (error) { if (error instanceof WorkspaceError) return { code: error.code, message: error.message }; throw error; }
   assert.fail("it was not refused");
@@ -28,7 +28,7 @@ test("a call runs with the context it was given, and answers with the output", a
   let seen: ExecutionContext | undefined;
   registry.register([note({ run: (input, context) => { seen = context; return { id: `for ${input.text}` }; } })]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "hello" }, person()), { id: "for hello" });
-  assert.deepEqual(seen, { workspace: "default", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
+  assert.deepEqual(seen, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
 });
 
 test("the catalog refuses a capability that breaks its rules, with every reason", () => {

@@ -15,10 +15,11 @@ Proves: AT-23.
 
 Needs: W4.1.
 
-1. Create an organization with its first administrator from the command line
-2. Invite, accept, suspend, remove; guests
+1. Create an organization with its first administrator: the deployment's administrator, named from the command line, makes organizations in Admin and invites their first owners ([decision 0020](../../docs/decisions/0020-organizations.md))
+2. Invite, accept, suspend, remove; guests; verified domains and who joins by them
+3. The pages: Admin's Users, Account settings, Admin roles, Domains and Organizations; the account menu's organizations and invitations; the page for someone in no organization
 
-Proves: AT-01, AT-03, AT-04.
+Proves: AT-01, AT-03, AT-04, AT-23 (`tests/organizations.spec.ts`).
 
 Can run beside: W5a contracts.
 
@@ -27,6 +28,7 @@ Can run beside: W5a contracts.
 Needs: W4.2.
 
 1. Groups and membership of groups; `groupsOf` for authorization
+2. Admin's Groups page
 
 ## Every step
 

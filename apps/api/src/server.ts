@@ -9,6 +9,7 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
+import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
@@ -21,7 +22,9 @@ import { sealedSecrets, secretKey } from "@open-workspace/server-core/config/sec
 import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { manifestProblems } from "@open-workspace/server-core/manifest";
-import { IDENTITY, localIdentity, type Identity } from "@open-workspace/server-core/identity";
+import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 
@@ -98,15 +101,24 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const bindings = new Bindings()
     .bind(FILES_REPOSITORY, database.files)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
+    .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());
-  // A workspace of one's own has one person and nothing to sign in to. Any other setting brings accounts, which
-  // provide who is asking.
-  if (config.auth === "local") bindings.bind(IDENTITY, localIdentity());
-  else loaded.push(accounts);
+  // A workspace of one's own has one person and nothing to sign in to, who works in the deployment's first
+  // organization as its owner. Any other setting brings accounts, which provide who is asking.
+  let started: Awaited<ReturnType<typeof startModules>> | undefined;
+  const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
+  if (config.auth === "local") {
+    bindings.bind(IDENTITY, localIdentity(local));
+    // That person is a member like any other, so the organization's pages list them as its owner. When the
+    // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
+    const now = Date.now();
+    await database.accounts.putUser({ id: LOCAL_USER, name: "Local user" }, now);
+    if (!await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
+  } else loaded.push(accounts);
 
   const app = fastify({
     // A request keeps the id a proxy in front of the server gave it, so that one id follows it through every log and
@@ -129,6 +141,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     throw error;
   });
   identity = host.find(IDENTITY)!;
+  started = host;
 
   async function status() {
     const report: ServerStatus = { ok: true, modules: {} };
@@ -202,8 +215,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   app.get(routes.status, { schema: { summary: "What the server can do right now", tags: ["server"] } }, async (_request, reply) =>
     reply.header("Cache-Control", "no-store").send(await status()));
   // Who the caller is, and how people sign in when they have to.
-  app.get(routes.session, { schema: { summary: "Who is asking, and how people sign in", tags: ["server"] } }, async (request, reply) => {
-    const session: Session = { principal: await identity!.identify(request.raw) ?? null, methods: identity!.methods() };
+  app.get(routes.session, { schema: { summary: "Who is asking, their organizations and how people sign in", tags: ["server"] } }, async (request, reply) => {
+    const session: Session = await identity!.session(request.raw);
     return reply.header("Cache-Control", "no-store").send(session);
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());

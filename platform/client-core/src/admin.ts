@@ -16,7 +16,7 @@ export const adminSections: readonly AdminSection[] = ["directory", "devices", "
 export interface AdminPageProps { route: string }
 
 export interface AdminPage {
-  /** `<module>.<page>`, such as `organization.users`. The page's address is `#/admin/p/<id>`. */
+  /** `<module>.<page>`, such as organization.users. The page's address is `#/admin/p/<id>`. */
   id: string;
   section: AdminSection;
   /** English; translated under `<messages>.admin.<id>.name` and `.description`, `messages` being the module's namespace. */
@@ -25,6 +25,8 @@ export interface AdminPage {
   messages: string;
   /** Its place in the section. */
   order: number;
+  /** For the deployment's administrators alone: the console does not offer it to an organization's. */
+  deployment?: boolean;
   Page: ComponentType<AdminPageProps>;
 }
 

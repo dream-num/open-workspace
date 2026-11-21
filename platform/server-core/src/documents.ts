@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "./module.ts";
 
@@ -7,22 +8,27 @@ import { token } from "./module.ts";
  * its manifest and the host hands it over, so such a module neither reads the database nor knows the files module. Whatever it does goes by the catalog's
  * rules, as the page's routes do.
  */
+/** Whose files a call works on: a person, in one organization. */
+export interface Caller { workspace: string; user: string }
+/** The caller a capability's context names. */
+export const callerOf = (context: Pick<ExecutionContext, "workspace" | "actor">): Caller => ({ workspace: context.workspace, user: context.actor.id });
+
 export interface Documents {
-  /** One person's file. A file in Trash, or someone else's, is not found. */
-  find(owner: string, id: string): Promise<WorkspaceFile | undefined>;
+  /** One person's file in their organization. A file in Trash, someone else's, or another organization's is not found. */
+  find(caller: Caller, id: string): Promise<WorkspaceFile | undefined>;
   /**
    * What an editor saved for a file, and the revision that is. The snapshot is `undefined` for a file nobody
    * has opened since it was made.
    */
-  read(owner: string, id: string): Promise<{ snapshot: unknown; revision: number }>;
+  read(caller: Caller, id: string): Promise<{ snapshot: unknown; revision: number }>;
   /** Adds an editor's file under an id the caller made, with its first content when there is some. */
-  create(owner: string, file: { id: string; kind: string; name: string; parentId: string | null }, content?: SavedContent): Promise<WorkspaceFile>;
+  create(caller: Caller, file: { id: string; kind: string; name: string; parentId: string | null }, content?: SavedContent): Promise<WorkspaceFile>;
   /**
    * Stores new content for a file, the way an editor's save does. `base` is the revision the content was
    * made from: when the file has been saved by someone else since, this fails with a CatalogError whose
    * message is CHANGED_ELSEWHERE (platform/core/src/files.ts) and stores nothing.
    */
-  save(owner: string, id: string, content: SavedContent, base: number): Promise<WorkspaceFile>;
+  save(caller: Caller, id: string, content: SavedContent, base: number): Promise<WorkspaceFile>;
 }
 
 /** An editor's snapshot, and the few lines of text a file list shows of it. */

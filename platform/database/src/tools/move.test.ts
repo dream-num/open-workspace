@@ -29,13 +29,14 @@ async function seeded(context: TestContext) {
   const files = sqliteFiles(database);
   const accounts = sqliteAccounts(database);
   const now = 1_795_178_678_700;
-  await files.put("u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
-  await files.put("u-ada", { id: "sheet", name: "Budget", kind: "sheet", parentId: "folder", createdAt: now + 1, modifiedAt: now + 2, savedAt: now + 2, preview: "Item\tCost" });
-  await files.putContent("sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
-  await files.put("u-grace", { id: "upload", name: "notes.txt", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "text/plain", size: 12 });
-  await files.putContent("upload", { kind: "bytes", mediaType: "text/plain" });
+  await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
+  await files.put("default", "u-ada", { id: "sheet", name: "Budget", kind: "sheet", parentId: "folder", createdAt: now + 1, modifiedAt: now + 2, savedAt: now + 2, preview: "Item\tCost" });
+  await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
+  await files.put("default", "u-grace", { id: "upload", name: "notes.txt", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "text/plain", size: 12 });
+  await files.putContent("default", "upload", { kind: "bytes", mediaType: "text/plain" });
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
+  database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -54,21 +55,23 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
-    { table: "files", rows: 3 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 3 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
-    { table: "administrators", rows: 1 }, { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
+    { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
+    { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
+    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
-  for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list(owner), await before.list(owner));
-  assert.deepEqual(await moved.content("sheet"), await before.content("sheet"));
-  assert.deepEqual(await moved.content("upload"), await before.content("upload"));
+  for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
+  assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
+  assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
-  assert.equal((await accounts.sessionUser("session", now))?.id, "u-ada");
+  assert.equal((await accounts.session("session", now))?.user.id, "u-ada");
   assert.equal((await accounts.takeAttempt("state"))?.method, "oidc");
   assert.equal(await accounts.isAdministrator("u-ada"), true);
   // The history goes on numbering after what was moved.
@@ -94,7 +97,7 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
   await assert.rejects(moveToPostgres({ directory, url }), /keeps 1 collaborative document here, which this command cannot move yet/);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(() => target.close());
-  assert.deepEqual(await postgresFiles(target).list("u-ada"), []);
+  assert.deepEqual(await postgresFiles(target).list("default", "u-ada"), []);
 });
 
 test("a data directory without a workspace says so", async (context) => {

@@ -3,9 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Organization on the server",
+  "description": "Organizations, members, invitations, domains and groups on the server",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

@@ -68,11 +68,15 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   for (const section of ["Directory", "Devices", "Apps", "Security", "Reporting", "Billing", "Account"]) {
     await expect(nav.getByRole("heading", { name: section, exact: true })).toBeVisible();
   }
-  // Users are W4's: the place is kept, greyed, and says so.
-  await expect(nav.getByRole("link", { name: "Users", exact: true })).toHaveClass(/planned/);
+  // Audit is W7's: the place is kept, greyed, and says so.
+  await expect(nav.getByRole("link", { name: "Audit and investigation", exact: true })).toHaveClass(/planned/);
+  await nav.getByRole("link", { name: "Audit and investigation", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Audit and investigation", exact: true })).toBeVisible();
+  await expect(page.getByText("It comes with work package W7.")).toBeVisible();
+  // Users are the organization module's page, which took the place's id: a workspace of one's own has its one person.
+  await expect(nav.getByRole("link", { name: "Users", exact: true })).not.toHaveClass(/planned/);
   await nav.getByRole("link", { name: "Users", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
-  await expect(page.getByText("It comes with work package W4.")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Users" }).getByRole("row", { name: /Local user/ })).toContainText("Owner");
   // Apps › Overview lists what this server has: what runs, and what is coming.
   await nav.getByRole("link", { name: "Overview", exact: true }).click();
   const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });

@@ -1,6 +1,6 @@
 import { routes } from "@open-workspace/core/api";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
+import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { contentOf, toolsOf } from "./tools.ts";
 
 /*
@@ -31,6 +31,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   app.post(routes.mcp, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
     const principal = await identify(request.raw);
     if (!principal) return reply.code(401).send(failure("Sign in to use the workspace."));
+    if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
     const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await sdk().catch(() => []);
     if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));
 

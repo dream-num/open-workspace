@@ -8,16 +8,16 @@ const person = (row: UserRow | undefined): User | undefined =>
 
 export function postgresAccounts(database: PostgresDatabase): AccountsRepository {
   return repositoryOf<AccountsRepository>(database, {
-    countUsers: async (on) => (await on.query<{ users: number }>("SELECT COUNT(*)::integer AS users FROM users")).rows[0].users,
+    countSignedIn: async (on) => (await on.query<{ users: number }>("SELECT COUNT(DISTINCT user_id)::integer AS users FROM user_identities")).rows[0].users,
     userOf: async (on, issuer, subject) => person((await on.query<UserRow>(`
       SELECT users.id, users.name, users.email, users.picture FROM user_identities
       JOIN users ON users.id = user_identities.user_id WHERE issuer = $1 AND subject = $2
     `, [issuer, subject])).rows[0]),
-    async putUser(on, user, now) {
+    async putUser(on, user, now, emailVerified = false) {
       await on.query(`
-        INSERT INTO users (id, name, email, picture, created_at) VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture
-      `, [user.id, user.name, user.email ?? null, user.picture ?? null, now]);
+        INSERT INTO users (id, name, email, picture, created_at, email_verified) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
+      `, [user.id, user.name, user.email ?? null, user.picture ?? null, now, emailVerified ? 1 : 0]);
     },
     async link(on, issuer, subject, userId) {
       await on.query("INSERT INTO user_identities (issuer, subject, user_id) VALUES ($1, $2, $3)", [issuer, subject, userId]);
@@ -25,10 +25,14 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async putSession(on, id, userId, now, expiresAt) {
       await on.query("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)", [id, userId, now, expiresAt]);
     },
-    sessionUser: async (on, id, now) => person((await on.query<UserRow>(`
-      SELECT users.id, users.name, users.email, users.picture FROM sessions
-      JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
-    `, [id, now])).rows[0]),
+    async session(on, id, now) {
+      const [row] = (await on.query<UserRow & { email_verified: number; workspace_id: string | null }>(`
+        SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id FROM sessions
+        JOIN users ON users.id = sessions.user_id WHERE sessions.id = $1 AND sessions.expires_at > $2
+      `, [id, now])).rows;
+      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}) };
+    },
+    async setSessionWorkspace(on, id, workspace) { await on.query("UPDATE sessions SET workspace_id = $1 WHERE id = $2", [workspace, id]); },
     async removeSession(on, id) { await on.query("DELETE FROM sessions WHERE id = $1", [id]); },
     async putAttempt(on, entry) {
       await on.query("INSERT INTO sign_in_attempts (state, method, memo, return_to, created_at) VALUES ($1, $2, $3, $4, $5)",

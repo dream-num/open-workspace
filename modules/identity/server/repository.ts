@@ -17,6 +17,15 @@ export interface ExternalIdentity {
   picture?: string;
 }
 
+/** The person a session is, as identifying a request needs them. */
+export interface SessionHolder {
+  user: User;
+  /** Whether their address was verified when they last signed in. */
+  emailVerified: boolean;
+  /** The organization the session chose, when it chose one. */
+  workspace?: string;
+}
+
 /** A sign-in that has left for the provider and not come back yet. */
 export interface SignInAttempt {
   /** The unguessable value the provider hands back, which ties its answer to this attempt. */
@@ -30,18 +39,27 @@ export interface SignInAttempt {
 }
 
 export interface AccountsRepository {
-  countUsers(): Promise<number>;
+  /**
+   * How many people have signed in: users an identity is bound to. The local person of a workspace without accounts
+   * is a user no identity is bound to, until the first account takes it over.
+   */
+  countSignedIn(): Promise<number>;
   /** The user an identity belongs to, when it has signed in before. */
   userOf(issuer: string, subject: string): Promise<User | undefined>;
-  /** Adds a user, or replaces the name, address and picture of the one with the same id. */
-  putUser(user: User, now: number): Promise<void>;
+  /**
+   * Adds a user, or replaces the name, address and picture of the one with the same id. `emailVerified` is whether
+   * the provider vouched for the address at this sign-in.
+   */
+  putUser(user: User, now: number, emailVerified?: boolean): Promise<void>;
   /** Says that an identity is this user. */
   link(issuer: string, subject: string, userId: string): Promise<void>;
 
   /** `id` is the SHA-256 of the session's token, so a copy of the database signs nobody in. */
   putSession(id: string, userId: string, now: number, expiresAt: number): Promise<void>;
-  /** Whose session this is, unless it has ended. */
-  sessionUser(id: string, now: number): Promise<User | undefined>;
+  /** Whose session this is, unless it has ended, and the organization it chose to work in. */
+  session(id: string, now: number): Promise<SessionHolder | undefined>;
+  /** The organization a session works in from now on. */
+  setSessionWorkspace(id: string, workspace: string): Promise<void>;
   removeSession(id: string): Promise<void>;
 
   putAttempt(attempt: SignInAttempt): Promise<void>;

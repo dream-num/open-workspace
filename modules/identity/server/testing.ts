@@ -14,16 +14,18 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? null));
 export function accountsRepositoryContract(name: string, make: () => AccountsRepository | Promise<AccountsRepository>) {
   test(`${name}: an identity names its user once linked, and a user's details can change`, async () => {
     const store = await make();
-    assert.equal(await store.countUsers(), 0);
+    assert.equal(await store.countSignedIn(), 0);
     assert.equal(await store.userOf("https://issuer", "ada"), undefined);
     await store.putUser(ada, 1);
+    // A user nobody has signed in as, such as the local person, is not counted.
+    assert.equal(await store.countSignedIn(), 0);
     await store.link("https://issuer", "ada", ada.id);
     assert.deepEqual(plain(await store.userOf("https://issuer", "ada")), ada);
     // The same subject with another issuer is someone else.
     assert.equal(await store.userOf("https://other", "ada"), undefined);
     await store.putUser({ id: ada.id, name: "Ada L." }, 2);
     assert.deepEqual(plain(await store.userOf("https://issuer", "ada")), { id: ada.id, name: "Ada L." });
-    assert.equal(await store.countUsers(), 1);
+    assert.equal(await store.countSignedIn(), 1);
   });
 
   test(`${name}: a session names its user until it ends or is removed`, async () => {
@@ -31,12 +33,23 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     await store.putUser(ada, 1);
     await store.putSession("s1", ada.id, 10, 100);
     await store.putSession("s2", ada.id, 10, 100);
-    assert.equal((await store.sessionUser("s1", 99))?.id, ada.id);
-    assert.equal(await store.sessionUser("s1", 100), undefined, "a session has ended at its expiry");
-    assert.equal(await store.sessionUser("unknown", 50), undefined);
+    assert.equal((await store.session("s1", 99))?.user.id, ada.id);
+    assert.equal(await store.session("s1", 100), undefined, "a session has ended at its expiry");
+    assert.equal(await store.session("unknown", 50), undefined);
     await store.removeSession("s1");
-    assert.equal(await store.sessionUser("s1", 50), undefined);
-    assert.equal((await store.sessionUser("s2", 50))?.id, ada.id);
+    assert.equal(await store.session("s1", 50), undefined);
+    assert.equal((await store.session("s2", 50))?.user.id, ada.id);
+  });
+
+  test(`${name}: a session remembers its person's verified address and the organization it chose`, async () => {
+    const store = await make();
+    await store.putUser(ada, 1, true);
+    await store.putSession("s1", ada.id, 10, 100);
+    assert.deepEqual(plain(await store.session("s1", 50)), { user: ada, emailVerified: true });
+    await store.setSessionWorkspace("s1", "w-2");
+    assert.equal((await store.session("s1", 50))?.workspace, "w-2");
+    await store.putUser(ada, 2);
+    assert.equal((await store.session("s1", 50))?.emailVerified, false, "a sign-in without a verified address unverifies it");
   });
 
   test(`${name}: a sign-in attempt is handed out once, and old ones are swept`, async () => {
@@ -51,8 +64,8 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     await store.putSession("live", ada.id, 1, 100);
     await store.sweep(10, 3);
     assert.equal(await store.takeAttempt("old"), undefined);
-    assert.equal(await store.sessionUser("ended", 0), undefined, "a swept session is gone, whatever the time asked");
-    assert.equal((await store.sessionUser("live", 50))?.id, ada.id);
+    assert.equal(await store.session("ended", 0), undefined, "a swept session is gone, whatever the time asked");
+    assert.equal((await store.session("live", 50))?.user.id, ada.id);
   });
 
   test(`${name}: an administrator's address becomes the person's who signs in with it, once`, async () => {
@@ -79,7 +92,7 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
       await inside.link("https://issuer", "ada", ada.id);
       throw new Error("changed my mind");
     }), /changed my mind/);
-    assert.equal(await store.countUsers(), 0);
+    assert.equal(await store.countSignedIn(), 0);
     assert.equal(await store.userOf("https://issuer", "ada"), undefined);
   });
 }

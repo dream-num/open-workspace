@@ -4,6 +4,8 @@
  * runs as it is, so nothing in this folder may import from src/ or server/.
  */
 
+import type { PendingInvitation, WorkspaceSummary } from "./organization.ts";
+
 /** The server's own routes sit under this prefix. The Univer endpoints keep the paths the SDK gives them. */
 export const API = "/workspace-api";
 
@@ -23,6 +25,10 @@ export const routes = {
   capability: (id: string) => `${API}/capabilities/${id}`,
   /** GET: who the caller is and how people sign in, as a `Session`. */
   session: `${API}/session`,
+  /** PUT `{ workspace }`: the organization the caller's session works in from now on, among their memberships. */
+  sessionWorkspace: `${API}/session/workspace`,
+  /** POST: accepts an invitation the caller's verified address was sent; DELETE declines it. */
+  invitation: (id: string) => `${API}/invitations/${id}`,
   /** GET: sends the browser to a way of signing in. `?return=` is the page address to come back to, as `#/…`. */
   signIn: (method: string) => `${API}/sign-in/${method}`,
   /** GET: where a way of signing in sends the browser back to. The answer is a redirect to the page. */
@@ -90,8 +96,10 @@ export type Scope = "read" | "write" | "admin";
 /**
  * Whoever a request acts for, and what it may do. A person signs in; an agent is a program with an account of
  * its own. Every route and every tool is given one of these, whichever way the caller proved who it is.
+ * `workspace` is the organization the request works in, with the caller's role there; it is absent for someone
+ * who signed in and belongs to no organization yet, who can do nothing but accept an invitation.
  */
-export interface Principal { user: User; kind: "person" | "agent"; scopes: Scope[] }
+export interface Principal { user: User; kind: "person" | "agent"; scopes: Scope[]; workspace?: WorkspaceSummary }
 
 /**
  * The ways people can sign in to a workspace. `local` is a workspace on one's own machine: no accounts, one
@@ -120,6 +128,10 @@ export interface Session {
   /** `null` when the caller has to sign in first. */
   principal: Principal | null;
   methods: SignInMethod[];
+  /** The organizations the caller belongs to, to switch among. Absent before signing in. */
+  workspaces?: WorkspaceSummary[];
+  /** Invitations waiting for the caller's verified address. */
+  invitations?: PendingInvitation[];
 }
 
 /**

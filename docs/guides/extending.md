@@ -62,11 +62,15 @@ export const organizationPages: AdminPage[] = [{
   id: "organization.users",   // the address is #/admin/p/organization.users
   section: "directory", name: "Users", order: 10, messages: "organization",
   Page: lazy(() => import("./Users")),   // receives { route }, what follows the id in the address
+}, {
+  id: "organization.organizations", section: "account", name: "Organizations", order: 60, messages: "organization",
+  deployment: true,   // offered to the deployment's administrators alone
+  Page: lazy(() => import("./Organizations")),
 }];
 // and in its package.json: "openWorkspace": { "admin": [{ "export": "organizationPages", "many": true, "order": 10 }] }
 ```
 
-The name is translated under `<messages>.admin.<id>.name`. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
+The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A page calls capabilities with `callCapability` from `@open-workspace/client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
 
 ## An app that makes files
 

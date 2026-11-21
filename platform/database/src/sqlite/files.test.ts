@@ -13,5 +13,7 @@ after(() => { for (const directory of directories) rmSync(directory, { recursive
 filesRepositoryContract("sqlite", () => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-files-"));
   directories.push(directory);
-  return sqliteFiles(openDatabase(directory, workspaceMigrations));
+  const database = openDatabase(directory, workspaceMigrations);
+  database.exec("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return sqliteFiles(database);
 });

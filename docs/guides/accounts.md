@@ -6,7 +6,7 @@ How identity works in the code today, and how to set it up. The target, with org
 
 | `WORKSPACE_AUTH` | Meaning |
 | --- | --- |
-| `local` (the default) | A workspace of one's own. There are no accounts; every request is the same local person and may do everything |
+| `local` (the default) | A workspace of one's own. There are no accounts; every request is the same local person, the owner of the deployment's first organization, and may do everything |
 | `oidc` | Accounts. People sign in with an OpenID Connect provider, and each has their own files |
 
 Every way into the server asks `identify` in [platform/server-core/src/identity.ts](../../platform/server-core/src/identity.ts): the HTTP routes, the Univer SDK's endpoints including WebSocket upgrades, and the MCP endpoint. It turns a request into a `Principal` ([platform/core/src/api.ts](../../platform/core/src/api.ts)): a user, whether it is a person or an agent, and scopes (`read`, `write`). Modules see only the principal and never how someone signed in.
@@ -54,7 +54,10 @@ The rules the server holds to:
 - **A session** is a random token in an `HttpOnly`, `SameSite=Lax` cookie. The database keeps its SHA-256. It lasts 30 days. Over https the cookie is `Secure` and carries the `__Host-` prefix.
 - **Only the workspace's own page counts.** A request that names an `Origin` other than that of `WORKSPACE_URL` is treated as nobody. Since every entry asks `identify`, this holds for routes, the Univer endpoints and MCP alike.
 - **A person** is known by the pair their provider gives: issuer and subject. Name, address and picture are taken from the provider at every sign-in.
-- **The first person to sign in takes over the local workspace.** Their account gets the local user's id, so the files the workspace held before it had accounts are theirs. After that everyone has their own files and sees nobody else's.
+- **The first person to sign in takes over the local workspace.** Their account gets the local user's id, so the files the workspace held before it had accounts are theirs, and so is the local person's place as the first organization's owner. Only a person who signed in counts: the local person's own row does not. After that everyone has their own files and sees nobody else's.
+- **Signing in makes nobody a member** ([decision 0020](../decisions/0020-organizations.md)). Each time someone signs in, the organization module looks up where they belong: an invitation to the address their provider verified, a verified domain of an organization that lets its domains in, or an organization open to everyone the deployment lets sign in, as the deployment's first organization is. A deployment's administrator who signs in while that first organization has no owner becomes its owner. Someone who belongs nowhere can only answer invitations.
+- **A session works in one organization at a time**: the one its person last chose (`PUT /workspace-api/session/workspace`), else the first they belong to. `GET /workspace-api/session` lists their organizations and the invitations waiting for them, which `POST` or `DELETE /workspace-api/invitations/<id>` accept or decline. A suspension or removal holds from the next request. In the page, the account menu names the organization, switches to another and shows an invitation that arrived while one was signed in, with Join and Decline; someone in no organization is told so, with their invitations and Sign out.
+- **Running an organization** is done in Admin, which its owners and administrators see in their launcher: Directory › Users (invite, change a role, suspend, remove), Directory › Groups, Account › Account settings (its name and who joins without an invitation), Admin roles and Domains (add one, put its TXT record into DNS, verify). The deployment's administrators also have Account › Organizations, where they make one and name its first owner by inviting them.
 - **An attempt is used once.** It is kept on the server, tied by a cookie to the browser that started it, and forgotten after ten minutes. The `return` address must be inside the page (`#/…`), so signing in cannot be made to end on another site.
 - **When signing in does not end in a session**, the browser comes back with `?sign-in-error=`: `denied` (the person cancelled at the provider), `not-allowed` (outside the admitted domains), `failed` (anything else; the reason is in the server's log).
 - **Signing out** ends the workspace's own session. It does not sign the person out of the provider.
@@ -77,4 +80,4 @@ Signing in and giving programs access are different things. People sign in with 
 
 ## What is not there
 
-Organizations, memberships, invitations, guests and groups; roles on resources and sharing; managing members or disabling an account; signing out at the provider. These are requirements ID-01 to ID-07 and AUTH-01 to AUTH-13, and work packages W4 and W5.
+Roles on resources and sharing (W5); synchronizing members from a directory by SCIM (P1); signing out at the provider; roles given to a group, and roles of one's own.

@@ -13,16 +13,17 @@ import { token } from "@open-workspace/server-core/module";
 export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string }
 
 export interface FilesRepository {
-  /** One person's catalog. */
-  list(owner: string): Promise<WorkspaceFile[]>;
-  /** Adds an entry or replaces the one with the same id. */
-  put(owner: string, file: WorkspaceFile): Promise<void>;
-  /** Which of these ids already name a file, whoever it belongs to. An id names one file in the whole workspace. */
+  /** One person's files in one organization. */
+  list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
+  /** Adds an entry to an organization or replaces the one with the same id there, when the owner is the same. */
+  put(workspace: string, owner: string, file: WorkspaceFile): Promise<void>;
+  /** Which of these ids already name a file, in any organization. An id names one file in the whole deployment. */
   taken(ids: string[]): Promise<string[]>;
   /** Removes entries and what is stored of their content. */
-  remove(owner: string, ids: string[]): Promise<void>;
-  content(id: string): Promise<StoredContent | undefined>;
-  putContent(id: string, content: StoredContent): Promise<void>;
+  remove(workspace: string, owner: string, ids: string[]): Promise<void>;
+  /** A file's content, when the file is the organization's. */
+  content(workspace: string, id: string): Promise<StoredContent | undefined>;
+  putContent(workspace: string, id: string, content: StoredContent): Promise<void>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

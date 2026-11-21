@@ -78,4 +78,17 @@ export const accountsMigrations: Migration[] = [{
       added_at BIGINT NOT NULL
     );
   `,
+}, {
+  // A session works in one of its person's organizations at a time, chosen by them (W4.1). Whether a person's
+  // address was verified where they signed in decides which invitations and domains admit them.
+  id: 7,
+  name: "sessions in organizations",
+  sqlite: `
+    ALTER TABLE sessions ADD COLUMN workspace_id TEXT;
+    ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;
+  `,
+  postgres: `
+    ALTER TABLE sessions ADD COLUMN workspace_id TEXT;
+    ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;
+  `,
 }];

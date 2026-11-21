@@ -38,6 +38,12 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `office.sheet.reshape` | `office_sheet_reshape` | Inserts or deletes rows and columns; adds, renames or deletes a sheet |
 | `office.doc.read` | `office_doc_read` | Reads a document's text, a paragraph per line, headings marked with `#` |
 | `office.doc.write` | `office_doc_write` | Adds paragraphs at the end, or replaces everything (Markdown for a smart doc) |
+| `organization.organization.get` | `organization_organization_get` | The organization the caller works in, its join policy and the caller's role |
+| `organization.member.list` | `organization_member_list` | The organization's members with their roles and states. Not for guests |
+| `organization.group.list` | `organization_group_list` | The organization's groups. Not for guests |
+| `organization.group.members` | `organization_group_members` | The direct members of a group: people and groups |
+
+A program works in the organization its caller works in, and sees and changes only that organization's files ([decision 0020](../decisions/0020-organizations.md)). Administering an organization (its members, invitations, domains, groups and settings) is offered over HTTP to Admin and not to MCP clients (ADM-06).
 
 The tools had shorter names before W2 (`files_list`, `sheet_write`); a client configured with those needs the new ones.
 

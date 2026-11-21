@@ -36,13 +36,13 @@ test("sqlite: nothing else reaches the database while a transaction is open", as
   const { files } = await repositories(context);
   const seen: string[] = [];
   const transaction = files.atomically(async (store) => {
-    await store.put("me", folder("first"));
+    await store.put("default", "me", folder("first"));
     await wait(20);
-    seen.push(`inside: ${ids(await store.list("me"))}`);
+    seen.push(`inside: ${ids(await store.list("default", "me"))}`);
   });
   // Asked for while the transaction waits; answered after it ended, in the order they were asked.
-  const write = files.put("me", folder("second")).then(() => seen.push("outside: wrote"));
-  const read = files.list("me").then((all) => seen.push(`outside: ${ids(all)}`));
+  const write = files.put("default", "me", folder("second")).then(() => seen.push("outside: wrote"));
+  const read = files.list("default", "me").then((all) => seen.push(`outside: ${ids(all)}`));
   await Promise.all([transaction, write, read]);
   assert.deepEqual(seen, ["inside: first", "outside: wrote", "outside: first,second"]);
 });

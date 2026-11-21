@@ -2,6 +2,7 @@ import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDr
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 import { useSession } from "./account";
+import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, type AppManifest } from "./apps";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
@@ -88,8 +89,11 @@ export function Popover(props: PopoverProps) {
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
   const who = useSession();
-  // An app for those the server lets do more, such as Admin, is offered to them alone.
-  const shown = apps().filter((app) => !app.scope || who?.principal?.scopes.includes(app.scope));
+  // An app for those the server lets do more, such as Admin, is offered to them alone. Administering is also what
+  // an organization's owners and administrators do, for their organization.
+  const principal = who?.principal;
+  const shown = apps().filter((app) => !app.scope || principal?.scopes.includes(app.scope)
+    || (app.scope === "admin" && administers(principal?.workspace?.role)));
   return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}

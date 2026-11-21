@@ -14,6 +14,7 @@
     "./files": "./src/files.ts",
     "./license": "./src/license.ts",
     "./localization": "./src/localization.ts",
+    "./organization": "./src/organization.ts",
     "./resource": "./src/resource.ts"
   }
 }

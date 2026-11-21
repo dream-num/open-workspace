@@ -14,9 +14,9 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
-import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import type { FastifyRequest } from "fastify";
 import { documentsOf } from "./documents.ts";
 import { FILES_REPOSITORY } from "./repository.ts";
 
@@ -69,12 +69,14 @@ export const files: ServerModule = {
     services.provide(DOCUMENTS, documentsOf(repository));
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
-    const mine = async (owner: string, id: string) => (await repository.list(owner)).find((file) => file.id === id);
+    const mine = async ({ workspace, user }: Caller, id: string) => (await repository.list(workspace, user)).find((file) => file.id === id);
+    /** The person a page's request is from, in the organization it works in. */
+    const me = (request: FastifyRequest): Caller => ({ workspace: request.principal!.workspace!.id, user: request.principal!.user.id });
 
     /** Changes one entry by the catalog's rules and stores the outcome. */
-    const change = (owner: string, id: string, patch: FilePatch) => repository.atomically(async (store) => {
-      const entry = planUpdate(await store.list(owner), id, patch, Date.now());
-      await store.put(owner, entry);
+    const change = ({ workspace, user }: Caller, id: string, patch: FilePatch) => repository.atomically(async (store) => {
+      const entry = planUpdate(await store.list(workspace, user), id, patch, Date.now());
+      await store.put(workspace, user, entry);
       return entry;
     });
     // What a program is told of an entry: what it needs to find it again, without the text of its first page.
@@ -86,16 +88,17 @@ export const files: ServerModule = {
     }
 
     /** Stores the entry `plan` gives next to `source`, with a copy of the source's content. */
-    async function derive(owner: string, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
-      const stored = await mine(owner, source) && await repository.content(source);
+    async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
+      const { workspace, user } = caller;
+      const stored = await mine(caller, source) && await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
       const id = randomUUID();
       if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
       try {
         return await repository.atomically(async (store) => {
-          const entry = plan(await store.list(owner), id);
-          await store.put(owner, entry);
-          if (stored) await store.putContent(id, stored);
+          const entry = plan(await store.list(workspace, user), id);
+          await store.put(workspace, user, entry);
+          if (stored) await store.putContent(workspace, id, stored);
           return entry;
         });
       } catch (error) {
@@ -112,7 +115,10 @@ export const files: ServerModule = {
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 
       scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
-        async (request, reply) => reply.header("Cache-Control", "no-store").send(await repository.list(request.principal!.user.id)));
+        async (request, reply) => {
+          const { workspace, user } = me(request);
+          return reply.header("Cache-Control", "no-store").send(await repository.list(workspace, user));
+        });
 
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
         preHandler: allow("write"),
@@ -128,10 +134,10 @@ export const files: ServerModule = {
           },
         },
       }, async (request, reply) => {
-        const owner = request.principal!.user.id;
+        const { workspace, user } = me(request);
         const file = await repository.atomically(async (store) => {
-          const entry = planCreate(await store.list(owner), { ...request.body, id: randomUUID() }, Date.now());
-          await store.put(owner, entry);
+          const entry = planCreate(await store.list(workspace, user), { ...request.body, id: randomUUID() }, Date.now());
+          await store.put(workspace, user, entry);
           return entry;
         });
         return reply.code(201).send(file);
@@ -141,11 +147,12 @@ export const files: ServerModule = {
         preHandler: allow("write"),
         schema: { summary: "Store the bytes of a file", description: "The body is the file, sent as application/octet-stream. It becomes the content of an entry that was added before: an upload, or an editor file waiting to convert an Office file.", tags, params: idParams },
       }, async (request, reply) => {
-        const owner = request.principal!.user.id;
+        const caller = me(request);
+        const { workspace, user } = caller;
         const { id } = request.params;
-        const file = await mine(owner, id);
+        const file = await mine(caller, id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
-        const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(DEFAULT_WORKSPACE, owner)) ?? 1024;
+        const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024;
         const limit = megabytes * 1024 * 1024;
         if (Number(request.headers["content-length"] ?? 0) > limit) {
           return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
@@ -161,8 +168,8 @@ export const files: ServerModule = {
           await rename(arriving, blob(id));
           const entry = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
           await repository.atomically(async (store) => {
-            await store.put(owner, entry);
-            await store.putContent(id, { kind: "bytes", mediaType: file.mediaType });
+            await store.put(workspace, user, entry);
+            await store.putContent(workspace, id, { kind: "bytes", mediaType: file.mediaType });
           });
           return reply.send(entry);
         } finally {
@@ -184,20 +191,19 @@ export const files: ServerModule = {
           },
         },
       }, async (request, reply) => {
-        const owner = request.principal!.user.id;
         // JSON has no way to say "present and empty", so null stands for it; only a parent can really be null.
         const patch = Object.fromEntries(Object.entries(request.body)
           .map(([key, value]) => [key, value === null && key !== "parentId" ? undefined : value])) as FilePatch;
-        return reply.send(await change(owner, request.params.id, patch));
+        return reply.send(await change(me(request), request.params.id, patch));
       });
 
       scope.delete<WithId>(routes.file(":id"), {
         preHandler: allow("write"), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
       }, async (request, reply) => {
-        const owner = request.principal!.user.id;
+        const { workspace, user } = me(request);
         const removed = await repository.atomically(async (store) => {
-          const ids = planRemoval(await store.list(owner), request.params.id);
-          await store.remove(owner, ids);
+          const ids = planRemoval(await store.list(workspace, user), request.params.id);
+          await store.remove(workspace, user, ids);
           return ids;
         });
         await Promise.all(removed.map((id) => rm(blob(id), { force: true })));
@@ -208,9 +214,10 @@ export const files: ServerModule = {
         preHandler: allow("read"),
         schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file. A file with nothing saved yet answers 204.`, tags, params: idParams },
       }, async (request, reply) => {
-        const file = await mine(request.principal!.user.id, request.params.id);
+        const caller = me(request);
+        const file = await mine(caller, request.params.id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
-        const stored = await repository.content(file.id);
+        const stored = await repository.content(caller.workspace, file.id);
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
         reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
         if (!stored) return reply.code(204).send();
@@ -226,12 +233,12 @@ export const files: ServerModule = {
           body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
         },
       }, async (request, reply) => {
-        const owner = request.principal!.user.id;
+        const { workspace, user } = me(request);
         const { id } = request.params;
         const file = await repository.atomically(async (store) => {
-          const entry = planSave(await store.list(owner), id, request.body.preview, Date.now(), request.body.base);
-          await store.put(owner, entry);
-          await store.putContent(id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
+          const entry = planSave(await store.list(workspace, user), id, request.body.preview, Date.now(), request.body.base);
+          await store.put(workspace, user, entry);
+          await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(request.body.content) });
           return entry;
         });
         // An Office file that waited here to be converted has become the snapshot just saved.
@@ -242,7 +249,7 @@ export const files: ServerModule = {
       scope.post<WithId & { Body: { name: string } }>(routes.fileCopy(":id"), {
         preHandler: allow("write"),
         schema: { summary: "Copy a file and its content", tags, params: idParams, body: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1 } } } },
-      }, async (request, reply) => reply.code(201).send(await derive(request.principal!.user.id, request.params.id,
+      }, async (request, reply) => reply.code(201).send(await derive(me(request), request.params.id,
         (all, id) => planCopy(all, request.params.id, id, request.body.name, Date.now()))));
 
       scope.post<WithId & { Body: { kind: string } }>(routes.fileConversion(":id"), {
@@ -251,23 +258,23 @@ export const files: ServerModule = {
           summary: "Open an uploaded file with an editor", description: "Adds an editor file next to the upload. It holds the upload's bytes until its editor converts them.",
           tags, params: idParams, body: { type: "object", required: ["kind"], properties: { kind: { type: "string" } } },
         },
-      }, async (request, reply) => reply.code(201).send(await derive(request.principal!.user.id, request.params.id,
+      }, async (request, reply) => reply.code(201).send(await derive(me(request), request.params.id,
         (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true)));
 
       scope.post<{ Body: { files: WorkspaceFile[] } }>(routes.catalogImport, {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
         schema: { summary: "Take over a browser's catalog", description: "Stores the entries as they are, dates included. An id another file already has is replaced, and the answer maps each such id to its new one. Only an empty catalog accepts them.", tags, body: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "object" } } } } },
       }, async (request, reply) => {
-        const owner = request.principal!.user.id;
+        const { workspace, user } = me(request);
         if (request.body.files.some((file) => !new RegExp(ID).test(String(file.id)))) return reply.code(400).send({ message: "A file has an id that cannot be stored." });
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
         const ids: Record<string, string> = {};
         await repository.atomically(async (store) => {
-          if ((await store.list(owner)).length) throw new CatalogError("This workspace already has files.");
+          if ((await store.list(workspace, user)).length) throw new CatalogError("This workspace already has files.");
           for (const id of await store.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
           for (const file of request.body.files) {
-            await store.put(owner, { ...file, id: ids[file.id] ?? file.id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+            await store.put(workspace, user, { ...file, id: ids[file.id] ?? file.id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
           }
         });
         return reply.send({ ids });
@@ -277,18 +284,19 @@ export const files: ServerModule = {
         preHandler: allow("write"), bodyLimit: WHOLE_FILE,
         schema: { summary: "The snapshot of an imported file", description: "Stores an editor's content for an entry that came with an imported catalog. The entry keeps its dates.", tags, params: idParams },
       }, async (request, reply) => {
-        const file = await mine(request.principal!.user.id, request.params.id);
+        const caller = me(request);
+        const file = await mine(caller, request.params.id);
         if (!file) return reply.code(404).send({ message: "The file is unavailable." });
-        await repository.putContent(file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
+        await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body: JSON.stringify(request.body) });
         return reply.code(204).send();
       });
 
       // The end-to-end tests start each case from an empty workspace. The route exists only when asked for.
       if (config.testing) {
         scope.post(`${API}/testing/reset`, { preHandler: allow("write"), schema: { hide: true } }, async (request, reply) => {
-          const owner = request.principal!.user.id;
-          const ids = (await repository.list(owner)).map((file) => file.id);
-          await repository.atomically((store) => store.remove(owner, ids));
+          const { workspace, user } = me(request);
+          const ids = (await repository.list(workspace, user)).map((file) => file.id);
+          await repository.atomically((store) => store.remove(workspace, user, ids));
           await Promise.all(ids.map((id) => rm(blob(id), { force: true })));
           return reply.code(204).send();
         });
@@ -317,7 +325,8 @@ export const files: ServerModule = {
         input: { type: "object" },
         output: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, modifiedAt: { type: "number" } }, required: ["id", "name", "kind", "parentId", "modifiedAt"] } },
       }, async (_input, context) => {
-        const all = await repository.list(context.actor.id);
+        const { workspace, user } = callerOf(context);
+        const all = await repository.list(workspace, user);
         return all.filter((file) => !isTrashed(all, file)).map(({ id, name, kind, parentId, modifiedAt }) => ({ id, name, kind, parentId, modifiedAt }));
       }),
       capability<{ id: string }>({
@@ -326,9 +335,9 @@ export const files: ServerModule = {
         input: { type: "object", properties: { id }, required: ["id"] },
         output: { type: "string", description: "The snapshot as JSON text, the file's text, or a sentence about the file." },
       }, async ({ id }, context) => {
-        const file = await mine(context.actor.id, id);
+        const file = await mine(callerOf(context), id);
         if (!file) throw unknownFile();
-        const stored = await repository.content(file.id);
+        const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
         if (stored.kind === "snapshot") return stored.body ?? "";
         if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return readFile(blob(file.id), "utf8");
@@ -347,11 +356,11 @@ export const files: ServerModule = {
         },
         output: fileEntrySchema,
       }, async ({ name, folder, project }, context) => {
-        const owner = context.actor.id;
+        const { workspace, user } = callerOf(context);
         return described(await repository.atomically(async (store) => {
-          const entry = planCreate(await store.list(owner),
+          const entry = planCreate(await store.list(workspace, user),
             { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null }, Date.now());
-          await store.put(owner, entry);
+          await store.put(workspace, user, entry);
           return entry;
         }));
       }),
@@ -373,20 +382,20 @@ export const files: ServerModule = {
         if (name !== undefined) patch.name = named(name);
         if (folder !== undefined) patch.parentId = folder;
         if (starred !== undefined) patch.starred = starred || undefined;
-        return described(await change(context.actor.id, id, patch));
+        return described(await change(callerOf(context), id, patch));
       }),
       capability<{ id: string }>({
         ...command, id: "drive.file.trash", idempotent: true,
         description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and drive.file.restore brings it back.",
         input: { type: "object", required: ["id"], properties: { id } },
         output: fileEntrySchema,
-      }, async ({ id }, context) => described(await change(context.actor.id, id, { trashedAt: Date.now() }))),
+      }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: Date.now() }))),
       capability<{ id: string }>({
         ...command, id: "drive.file.restore", idempotent: true,
         description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
         input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
         output: fileEntrySchema,
-      }, async ({ id }, context) => described(await change(context.actor.id, id, { trashedAt: undefined }))),
+      }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: undefined }))),
       capability<{ id: string; name?: string }>({
         ...command, id: "drive.file.copy", idempotent: false,
         description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
@@ -399,10 +408,10 @@ export const files: ServerModule = {
         },
         output: fileEntrySchema,
       }, async ({ id, name }, context) => {
-        const owner = context.actor.id;
-        const source = await mine(owner, id);
+        const caller = callerOf(context);
+        const source = await mine(caller, id);
         if (!source) throw unknownFile();
-        return described(await derive(owner, source.id,
+        return described(await derive(caller, source.id,
           (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now())));
       }),
     ];

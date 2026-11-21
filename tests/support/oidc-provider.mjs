@@ -1,5 +1,5 @@
 // A stand-in OpenID Connect provider for the end-to-end tests: what a company directory is to a real
-// workspace. It knows three people and asks which of them is signing in instead of asking for a password.
+// workspace. It knows five people and asks which of them is signing in instead of asking for a password.
 // It speaks enough of the protocol for the authorization code flow with PKCE, and it is strict about what it
 // is sent, so a workspace that passes here has sent the right things. It is not for any other use.
 import { createHash, createSign, generateKeyPairSync, randomBytes } from "node:crypto";
@@ -11,6 +11,10 @@ const client = { id: process.env.CLIENT_ID ?? "workspace", secret: process.env.C
 const people = {
   ada: { sub: "ada", name: "Ada Lovelace", email: "ada@example.com", email_verified: true },
   grace: { sub: "grace", name: "Grace Hopper", email: "grace@example.com", email_verified: true },
+  // The deployment's administrator in tests/organizations.spec.ts, named by `pnpm admin:first` before the server starts.
+  hedy: { sub: "hedy", name: "Hedy Lamarr", email: "hedy@example.com", email_verified: true },
+  // Someone who is in no organization until one invites her.
+  katherine: { sub: "katherine", name: "Katherine Johnson", email: "katherine@example.com", email_verified: true },
   // Signs in here, and is outside the domains the test workspace admits.
   mallory: { sub: "mallory", name: "Mallory Outside", email: "mallory@elsewhere.test", email_verified: true },
 };

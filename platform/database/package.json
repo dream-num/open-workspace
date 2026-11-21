@@ -10,11 +10,13 @@
     "./postgres/collaboration": "./src/postgres/collaboration.ts",
     "./postgres/database": "./src/postgres/database.ts",
     "./postgres/files": "./src/postgres/files.ts",
+    "./postgres/organization": "./src/postgres/organization.ts",
     "./schema": "./src/schema/index.ts",
     "./sqlite/accounts": "./src/sqlite/accounts.ts",
     "./sqlite/collaboration": "./src/sqlite/collaboration.ts",
     "./sqlite/database": "./src/sqlite/database.ts",
     "./sqlite/files": "./src/sqlite/files.ts",
+    "./sqlite/organization": "./src/sqlite/organization.ts",
     "./testing/postgres": "./src/testing/postgres.ts",
     "./tools/move": "./src/tools/move.ts"
   },
@@ -23,6 +25,7 @@
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
+    "@open-workspace/organization-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   }
 }

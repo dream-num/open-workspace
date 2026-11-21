@@ -28,7 +28,7 @@ async function drive(context: TestContext, options: MemoryOptions = {}, records:
   const app = fastify();
   const configuration = settings ?? await memoryConfiguration(files.manifest.configuration);
   const host = await startModules([files], new Bindings().bind(FILES_REPOSITORY, memoryFiles(options)).bind(CONFIGURATION, configuration),
-    createContext(readConfig({ WORKSPACE_DATA: data }), app, localIdentity));
+    createContext(readConfig({ WORKSPACE_DATA: data }), app, () => localIdentity(async () => ({ id: "default", name: "Test", role: "owner" }))));
   context.after(async () => {
     await host.close();
     await app.close();
@@ -38,7 +38,7 @@ async function drive(context: TestContext, options: MemoryOptions = {}, records:
   registry.register(host.started.flatMap(({ running }) => running.capabilities ?? []));
   return Object.assign(registry, { app });
 }
-const as = (id: string) => contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"] }, "mcp");
+const as = (id: string, workspace = "default") => contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: workspace, name: workspace, role: "member" } }, "mcp");
 const refusal = async (promise: Promise<unknown>) => {
   try { await promise; } catch (error) { if (error instanceof WorkspaceError) return { code: error.code, message: error.message }; throw error; }
   assert.fail("it was not refused");

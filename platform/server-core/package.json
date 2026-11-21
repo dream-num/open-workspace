@@ -20,6 +20,7 @@
     "./host": "./src/host.ts",
     "./identity": "./src/identity.ts",
     "./manifest": "./src/manifest.ts",
+    "./memberships": "./src/memberships.ts",
     "./module": "./src/module.ts"
   },
   "dependencies": {

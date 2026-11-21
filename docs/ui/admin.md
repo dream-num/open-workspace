@@ -1,6 +1,6 @@
 # Admin
 
-The Admin console (`modules/admin/client`), against the Google Admin console. Built 2026-11-20 from the console's structure; not measured yet, because the console asks for the owner's password again before it opens ([references.md](references.md)).
+The Admin console (`modules/admin/client`), against the Google Admin console. Built 2026-11-20 from the console's structure, the organization's pages 2026-11-21; not measured yet, because the console asks for the owner's password again before it opens ([references.md](references.md)).
 
 ## What follows the console
 
@@ -11,14 +11,21 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 | Home | Cards for the areas, each with what is under it | A card per section with its pages, how many settings each has, and the greyed ones |
 | Apps › Overview | The services with their status, on or off for everyone or by unit | The services this server has: on, off on this server (`WORKSPACE_MODULES`), or coming. Turning one on or off for an organization comes with per-organization enablement |
 | A service's settings | Rows of a card: the setting's name and description at the start, its value and whether it is inherited at the end; a row opens to change it, with Save and Cancel, and "Inherit" where it was overridden | The same rows, drawn from each setting's definition: a switch, a number, a list, a choice, an address or a secret. The value in effect, where it comes from, a lock and its reason, "A limit", "Takes effect when the server restarts". Change, Save, Cancel, and "Use the inherited value" |
-| Organizational units | A column to choose which unit the settings are for | Not there: until W4 there is one organization. Installations come with W10 |
+| Organizational units | A column to choose which unit the settings are for | Not there, and not planned: an organization's people are gathered in groups, which is what directories carry ([decision 0020](../decisions/0020-organizations.md)). Installations come with W10 |
+| Directory › Users | A table of users with name, email, status and last sign-in; "Add new user" and "Invite new user"; a user's page with reset, rename, suspend and delete | A table with name, email, role, status and when they joined; "Invite new user" asks for an address and a role. A row changes the role, suspends or reactivates, and removes after asking. Invitations not yet taken up are listed under it, with Revoke. Nobody is added with a password: people sign in with the deployment's provider |
+| Directory › Groups | A table of groups with name, email and member count; "Create group"; a group's page with its members | The same table and button; a group's page lists its people and groups, adds one of either, removes, edits and deletes |
+| Account › Account settings | The organization's profile: name, contact, language, preferences | The organization's name, and who joins it without an invitation: only invited people, also people at its verified domains, or everyone the deployment lets sign in, which only the deployment's administrators can choose |
+| Account › Admin roles | The roles, built-in and custom, with their privileges and who is assigned | The four roles with what each can do and who holds owner and administrator. Roles given to groups and roles of one's own are not there |
+| Account › Domains | Manage domains: the primary domain, secondary domains and aliases, each with its verification state | The organization's domains, each with its state and the TXT record that verifies it; Add, Verify, Remove |
+| Account › Organizations | Not there: a Google account is one organization | For the deployment's administrators only: every organization of the deployment, how many people each has, "Create organization" with an owner to invite, and a way to work in it |
 
 ## What differs
 
 - The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.
 - A save names the version it read. When someone saved in between, the row says so and offers to reload, rather than overwriting.
 - A secret is shown as set or not set, never as its value.
+- The organization's pages are offered to its owners and administrators as well as the deployment's; the deployment's own settings and its organizations stay with the deployment's administrators. The server decides either way ([decision 0020](../decisions/0020-organizations.md)).
 
 ## To measure
 
-Row height and padding, the navigation's widths and the active entry's shape, the card's border and radius, the edit state of a row, the search results page. Captured in the owner's Chrome, with the owner typing the password.
+Row height and padding, the navigation's widths and the active entry's shape, the card's border and radius, the edit state of a row, the search results page, the Users and Groups tables and their dialogs. Captured in the owner's Chrome, with the owner typing the password.

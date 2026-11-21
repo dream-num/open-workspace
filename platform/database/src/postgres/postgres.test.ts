@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { accountsRepositoryContract } from "@open-workspace/identity-server/testing";
+import { organizationRepositoryContract } from "@open-workspace/organization-server/testing";
 import { configRepositoryContract } from "@open-workspace/server-core/config/testing";
 import { openWorkspaceDatabase } from "../open.ts";
 import { workspaceMigrations } from "../schema/index.ts";
@@ -12,6 +13,7 @@ import { postgresCollaboration } from "./collaboration.ts";
 import { postgresConfig } from "./config.ts";
 import { openPostgres, type PostgresDatabase } from "./database.ts";
 import { postgresFiles } from "./files.ts";
+import { postgresOrganization } from "./organization.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -33,7 +35,16 @@ async function fresh() {
   return database;
 }
 
-filesRepositoryContract("postgres", async () => postgresFiles(await fresh()));
+filesRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresFiles(database);
+});
+organizationRepositoryContract("postgres", async (people) => {
+  const database = await fresh();
+  for (const person of people) await database.pool.query("INSERT INTO users (id, name, email, created_at) VALUES ($1, $2, $3, 1)", [person.id, person.name, person.email ?? null]);
+  return postgresOrganization(database);
+});
 accountsRepositoryContract("postgres", async () => postgresAccounts(await fresh()));
 configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
 transactionRules("postgres", async () => {
@@ -54,8 +65,8 @@ test("postgres: the steps run once, also when two servers start on one database 
 test("postgres: times in milliseconds come back as numbers, and an entry as the page keeps it", async () => {
   const files = postgresFiles(await fresh());
   const now = 1_795_178_678_700;
-  await files.put("me", { id: "f", name: "Budget", kind: "sheet", parentId: null, createdAt: now, modifiedAt: now, size: 3_000_000_000 });
-  assert.deepEqual(await files.list("me"), [{
+  await files.put("default", "me", { id: "f", name: "Budget", kind: "sheet", parentId: null, createdAt: now, modifiedAt: now, size: 3_000_000_000 });
+  assert.deepEqual(await files.list("default", "me"), [{
     id: "f", name: "Budget", kind: "sheet", parentId: null, createdAt: now, modifiedAt: now,
     openedAt: undefined, trashedAt: undefined, savedAt: undefined, starred: undefined, templateId: undefined, watermark: undefined,
     importName: undefined, preview: undefined, mediaType: undefined, size: 3_000_000_000,

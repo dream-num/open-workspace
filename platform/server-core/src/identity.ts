@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
-import type { Principal, SignInMethod } from "@open-workspace/core/api";
+import type { Principal, Session, SignInMethod } from "@open-workspace/core/api";
+import type { WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
 /*
@@ -23,6 +24,8 @@ export interface Identity {
   identify(request?: IncomingMessage): Promise<Principal | undefined>;
   /** How people can sign in, for the page that asks them to. */
   methods(): SignInMethod[];
+  /** What the page is told of the caller: who they are, their organizations and the invitations waiting for them. */
+  session(request?: IncomingMessage): Promise<Session>;
 }
 
 /**
@@ -31,13 +34,22 @@ export interface Identity {
  */
 export const LOCAL_USER = "local-user";
 
-/** Every request is the one local person and may do everything. */
-export function localIdentity(): Identity {
+/**
+ * Every request is the one local person and may do everything, in the organization `workspace` names: the
+ * deployment's first, with its name as an administrator set it.
+ */
+export function localIdentity(workspace: () => Promise<WorkspaceSummary>): Identity {
   // A workspace of one's own has one person, who is also the one who administers it.
-  const person: Principal = { user: { id: LOCAL_USER, name: "Local user" }, kind: "person", scopes: ["read", "write", "admin"] };
+  const user = { id: LOCAL_USER, name: "Local user" };
+  const methods: SignInMethod[] = [{ id: "local", kind: "local", name: "Local workspace" }];
+  const identify = async (): Promise<Principal> => ({ user, kind: "person", scopes: ["read", "write", "admin"], workspace: await workspace() });
   return {
-    identify: async () => person,
-    methods: () => [{ id: "local", kind: "local", name: "Local workspace" }],
+    identify,
+    methods: () => methods,
+    async session() {
+      const principal = await identify();
+      return { principal, methods, workspaces: principal.workspace ? [principal.workspace] : [], invitations: [] };
+    },
   };
 }
 

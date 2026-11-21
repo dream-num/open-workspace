@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import { useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections } from "@open-workspace/client-core/admin";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -188,7 +189,10 @@ export default function Admin({ app, route }: AppPageProps) {
     return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, locale]);
-  const pages = useMemo(() => entries(adminPages(), modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules]);
+  // A page for the deployment's administrators is not offered to an organization's.
+  const deployment = Boolean(useSession()?.principal?.scopes.includes("admin"));
+  const contributedPages = useMemo(() => adminPages().filter((entry) => deployment || !entry.deployment), [deployment]);
+  const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
   const words = query.trim().toLowerCase();
   const listed = (settings ?? []).filter((setting) => words
     ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
@@ -196,7 +200,7 @@ export default function Admin({ app, route }: AppPageProps) {
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
-  const contributed = pageId ? adminPages().find((entry) => entry.id === pageId) : undefined;
+  const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
   const here = (entry: { href: string }) => !words && entry.href === `#${route.replace(/\/$/, "")}`;
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 

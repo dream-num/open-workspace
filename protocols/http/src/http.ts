@@ -28,7 +28,12 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
   }, async (request, reply) => {
     const principal = await identify(request.raw);
     if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
-    return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
+    try {
+      return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(statusOf[error.code]).send(refusal(error.code, error.message));
+    }
   });
 
   for (const definition of registry.definitions().filter((entry) => entry.channels.includes("http"))) {

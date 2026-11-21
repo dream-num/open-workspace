@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ID-03, ID-04, ID-07, MCP-03, AG-02 to AG-04 |
 | Read first | [Guide: accounts](../../docs/guides/accounts.md), [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization) |
 | Depends on | `platform/server-core`, `modules/organization` |
-| Today | `modules/identity/server/`, `platform/server-core/src/identity.ts`, and on the page `platform/client-core/src/account.ts`, `SignIn.tsx`, `AccountMenu.tsx`. OpenID Connect sign-in and sessions work. |
+| Today | `modules/identity/server/`, `platform/server-core/src/identity.ts`, and on the page `platform/client-core/src/account.ts`, `SignIn.tsx`, `AccountMenu.tsx`, `NoOrganization.tsx`. OpenID Connect sign-in and sessions work; a session works in one of its person's organizations, and switches and answers invitations through `/workspace-api/session/workspace` and `/workspace-api/invitations/<id>`. |
 
 ## Owns
 

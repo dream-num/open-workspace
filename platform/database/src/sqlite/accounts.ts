@@ -1,5 +1,5 @@
 import type { User } from "@open-workspace/core/api";
-import type { AccountsRepository, SignInAttempt } from "@open-workspace/identity-server/repository";
+import type { AccountsRepository, SessionHolder, SignInAttempt } from "@open-workspace/identity-server/repository";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -7,21 +7,22 @@ const person = (row: UserRow | undefined): User | undefined =>
   row && { id: row.id, name: row.name, email: row.email ?? undefined, picture: row.picture ?? undefined };
 
 export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
-  const count = database.prepare("SELECT COUNT(*) AS users FROM users");
+  const count = database.prepare("SELECT COUNT(DISTINCT user_id) AS users FROM user_identities");
   const userOf = database.prepare(`
     SELECT users.id, users.name, users.email, users.picture FROM user_identities
     JOIN users ON users.id = user_identities.user_id WHERE issuer = ? AND subject = ?
   `);
   const putUser = database.prepare(`
-    INSERT INTO users (id, name, email, picture, created_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture
+    INSERT INTO users (id, name, email, picture, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
   `);
   const link = database.prepare("INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)");
   const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)");
-  const sessionUser = database.prepare(`
-    SELECT users.id, users.name, users.email, users.picture FROM sessions
+  const session = database.prepare(`
+    SELECT users.id, users.name, users.email, users.picture, users.email_verified, sessions.workspace_id FROM sessions
     JOIN users ON users.id = sessions.user_id WHERE sessions.id = ? AND sessions.expires_at > ?
   `);
+  const setSessionWorkspace = database.prepare("UPDATE sessions SET workspace_id = ? WHERE id = ?");
   const removeSession = database.prepare("DELETE FROM sessions WHERE id = ?");
   const putAttempt = database.prepare("INSERT INTO sign_in_attempts (state, method, memo, return_to, created_at) VALUES (?, ?, ?, ?, ?)");
   const attempt = database.prepare("SELECT state, method, memo, return_to, created_at FROM sign_in_attempts WHERE state = ?");
@@ -34,12 +35,16 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const staleAttempts = database.prepare("DELETE FROM sign_in_attempts WHERE created_at < ?");
 
   return repositoryOf<AccountsRepository>(database, {
-    countUsers: () => (count.get() as { users: number }).users,
+    countSignedIn: () => (count.get() as { users: number }).users,
     userOf: (issuer, subject) => person(userOf.get(issuer, subject) as UserRow | undefined),
-    putUser: (user, now) => void putUser.run(user.id, user.name, user.email ?? null, user.picture ?? null, now),
+    putUser: (user, now, emailVerified = false) => void putUser.run(user.id, user.name, user.email ?? null, user.picture ?? null, now, emailVerified ? 1 : 0),
     link: (issuer, subject, userId) => void link.run(issuer, subject, userId),
     putSession: (id, userId, now, expiresAt) => void putSession.run(id, userId, now, expiresAt),
-    sessionUser: (id, now) => person(sessionUser.get(id, now) as UserRow | undefined),
+    session(id, now): SessionHolder | undefined {
+      const row = session.get(id, now) as (UserRow & { email_verified: number; workspace_id: string | null }) | undefined;
+      return row && { user: person(row)!, emailVerified: Boolean(row.email_verified), ...(row.workspace_id ? { workspace: row.workspace_id } : {}) };
+    },
+    setSessionWorkspace: (id, workspace) => void setSessionWorkspace.run(workspace, id),
     removeSession: (id) => void removeSession.run(id),
     putAttempt: (entry) => void putAttempt.run(entry.state, entry.method, entry.memo, entry.returnTo, entry.createdAt),
     // Read and removed within one turn, so the attempt cannot be handed out a second time in between.

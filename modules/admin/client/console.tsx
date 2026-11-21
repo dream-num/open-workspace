@@ -29,7 +29,8 @@ export interface Entry {
 const placeholders: Omit<Entry, "href" | "messages">[] = [
   { id: "organization.users", section: "directory", name: "Users", order: 10, planned: "W4" },
   { id: "organization.groups", section: "directory", name: "Groups", order: 20, planned: "W4" },
-  { id: "organization.units", section: "directory", name: "Organizational units", order: 30, planned: "W4" },
+  // Groups are what directories carry, so the organization has no tree of departments (modules/organization).
+  { id: "organization.units", section: "directory", name: "Organizational units", order: 30, planned: "" },
   { id: "calendar.resources", section: "directory", name: "Buildings and resources", order: 40, planned: "P1" },
   { id: "devices.endpoints", section: "devices", name: "Mobile and endpoints", order: 10, planned: "" },
   { id: "identity.authentication", section: "security", name: "Authentication", order: 10, planned: "W9" },

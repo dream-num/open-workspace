@@ -10,6 +10,7 @@ import { listFiles, subscribe } from "./storage";
 // The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
 const EditorShell = lazy(() => import("./editor/Editor"));
 const SignIn = lazy(() => import("./SignIn"));
+const NoOrganization = lazy(() => import("./NoOrganization"));
 const getRoute = () => window.location.hash.slice(1) || "/";
 
 /**
@@ -26,8 +27,10 @@ export function Workspace() {
   const [error, setError] = useState("");
   const who = useSession();
   const mustSignIn = Boolean(who && !who.principal);
+  // Someone signed in to no organization has nothing of the workspace to see yet.
+  const outside = Boolean(who?.principal && !who.principal.workspace);
   // Whose files to list is known once the server has said who this is, or that there is no server.
-  const known = who !== undefined && !mustSignIn;
+  const known = who !== undefined && !mustSignIn && !outside;
 
   useEffect(() => {
     if (!known) return;
@@ -58,10 +61,15 @@ export function Workspace() {
   const app = opening ? file && appOfKind(file.kind) : appById(first) ?? homeApp();
   // The tab names the app, and before it what the app shows: the open file, or the page the app says it is on.
   const subject = opening ? file?.name ?? t("workspace.fileUnavailable") : app?.title?.(route, all, t);
-  const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
+  const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
   if (mustSignIn) return <Suspense fallback={<main className="message" role="status"/>}><SignIn methods={who!.methods}/></Suspense>;
+  if (outside) {
+    return <Suspense fallback={<main className="message" role="status"/>}>
+      <NoOrganization user={who!.principal!.user} invitations={who!.invitations ?? []}/>
+    </Suspense>;
+  }
 
   if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
   if (first === "open") {

@@ -2,6 +2,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import { envName, type ConfigDefinition, type EffectiveSetting, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -12,9 +13,9 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
  * are not changed here (ENV-03); an organization's are changed with the version they were read at (ADM-05). A
  * module's settings appear here by being declared in its manifest, with nothing to add to Admin (ADM-02, AT-39).
  *
- * These capabilities are served over HTTP to the Admin page and never to MCP clients (ADM-06), and only to
- * callers with the `admin` scope: the deployment's administrators, or the person of a workspace of one's own.
- * What an organization's own administrators may do comes with organizations (W4).
+ * These capabilities are served over HTTP to the Admin page and never to MCP clients (ADM-06). The deployment's
+ * settings are shown to the deployment's administrators (the `admin` scope), and an organization's to its owners and
+ * administrators as well, who change them for their organization alone (ADM-03).
  */
 
 /** A setting as Admin shows it: its definition, the value in effect, and what the organization keeps of its own. */
@@ -29,7 +30,7 @@ export interface AdminSetting extends Omit<ConfigDefinition, "default"> {
   own?: StoredSettingState;
 }
 
-const query = { version: 1, module: "admin", channels: ["http"], requires: { scopes: ["admin"] }, execution: "inline" } as const;
+const query = { version: 1, module: "admin", channels: ["http"], requires: { scopes: ["read"] }, execution: "inline" } as const;
 const anything: JsonSchema = {};
 const effectiveSchema: JsonSchema = {
   type: "object", required: ["key", "source"],
@@ -87,8 +88,18 @@ function describe(configuration: ConfigurationService, definition: ConfigDefinit
   };
 }
 
+/** Who may look at and change which settings: the deployment's administrators all, an organization's its own. */
+function allowed(context: ExecutionContext, scope: "deployment" | "organization") {
+  if (context.scopes.includes("admin")) return;
+  if (scope === "organization" && administers(context.role)) return;
+  throw new WorkspaceError("forbidden", scope === "deployment" ? "Only the deployment's administrators see its settings." : "Only the organization's administrators change its settings.");
+}
+
 export function adminCapabilities(configuration: ConfigurationService): Capability[] {
-  const organization = (context: ExecutionContext) => placesOf(context.workspace);
+  const organization = (context: ExecutionContext) => {
+    allowed(context, "organization");
+    return placesOf(context.workspace);
+  };
   const request = (input: { value?: unknown; lock?: string | null; expectedVersion: number }, context: ExecutionContext): ChangeRequest =>
     ({ value: input.value, lock: input.lock, expectedVersion: input.expectedVersion, actor: context.actor.id });
   const settable = (key: string) => {
@@ -99,8 +110,12 @@ export function adminCapabilities(configuration: ConfigurationService): Capabili
   type Change = { key: string; value?: unknown; lock?: string | null; expectedVersion: number };
   const run: Record<string, (input: never, context: ExecutionContext) => unknown> = {
     "admin.setting.list": async ({ scope }: { scope: "deployment" | "organization" }, context: ExecutionContext) => {
+      if (scope === "deployment") allowed(context, "deployment");
       const at = scope === "organization" ? organization(context) : {};
-      return Promise.all(configuration.definitions().map(async (definition) => describe(configuration, definition,
+      // An organization's administrators see what their organization may set, and nothing of how the deployment
+      // is run: in a deployment of several organizations that is not theirs to read.
+      const shown = configuration.definitions().filter((definition) => context.scopes.includes("admin") || definition.scopes.includes("organization"));
+      return Promise.all(shown.map(async (definition) => describe(configuration, definition,
         await configuration.resolve(definition.key, at),
         scope === "organization" && definition.scopes.includes("organization") ? await configuration.stored(definition.key, "organization", at) : undefined)));
     },

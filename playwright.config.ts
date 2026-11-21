@@ -37,7 +37,8 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
     },
     {
-      command: "pnpm serve",
+      // Hedy administers this deployment (tests/organizations.spec.ts). Naming her is refused once she is, which is fine.
+      command: "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
       env: {
         PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
         ...accountsDatabase,

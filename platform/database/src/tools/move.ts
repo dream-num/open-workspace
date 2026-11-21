@@ -52,10 +52,14 @@ export async function moveToPostgres(options: { directory: string; url: string }
       const client = await target.pool.connect();
       try {
         await client.query("BEGIN");
-        for (const table of workspaceTables) {
+        // The schema's steps make the first organization in every new database, and the one moved in takes its place.
+        for (const table of workspaceTables.filter((name) => name !== "workspaces")) {
           const { rows } = await client.query<{ any: boolean }>(`SELECT EXISTS (SELECT 1 FROM ${quote(table)}) AS any`);
           if (rows[0].any) throw new MoveRefused(`The PostgreSQL database already holds workspace data (in ${table}). Move into an empty database.`);
         }
+        const seeded = (await client.query<{ id: string }>("SELECT id FROM workspaces")).rows.map((row) => row.id);
+        if (seeded.some((id) => id !== "default")) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
+        await client.query("DELETE FROM workspaces");
         for (const table of workspaceTables) {
           const columns = (source.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string }[]).map((column) => column.name);
           const rows = source.prepare(`SELECT ${columns.map(quote).join(", ")} FROM ${quote(table)}`).raw(true).all() as unknown[][];

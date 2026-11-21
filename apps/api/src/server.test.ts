@@ -34,7 +34,7 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
     ["workspace.status.get ready", "workspace.module.list ready"]);
   const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
   assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
-    ["exchange not_loaded", "covers not_loaded", "files not_loaded", "office not_loaded", "admin not_loaded", ...planned.map((id) => `${id} planned`)]);
+    ["exchange not_loaded", "covers not_loaded", "files not_loaded", "office not_loaded", "admin not_loaded", "organization not_loaded", ...planned.map((id) => `${id} planned`)]);
   // What a module would have offered is not there at all.
   assert.equal((await call("POST", "/workspace-api/capabilities/drive.file.list", {})).status, 404);
   assert.equal((await call("GET", "/workspace-api/files")).status, 404);
@@ -56,7 +56,7 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
   });
   await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, or none.");
+    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, organization, or none.");
     return true;
   });
 });
@@ -102,6 +102,10 @@ test("Admin shows every module's settings to an administrator, changes the organ
   };
   const listed = await call("admin.setting.list", { scope: "organization" });
   assert.equal(listed.status, 200);
+  // A workspace of one's own has one person, the owner of its organization, as the organization's pages show.
+  const members = await call("organization.member.list", {});
+  assert.deepEqual(members.body.map(({ userId, role, state }: { userId: string; role: string; state: string }) => ({ userId, role, state })),
+    [{ userId: "local-user", role: "owner", state: "active" }]);
   const uploads = listed.body.find((setting: { key: string }) => setting.key === "files.maxUploadMegabytes");
   // The files module declared it; Admin found it without being told.
   assert.deepEqual({ module: uploads.module, variable: uploads.variable, effective: uploads.effective, own: uploads.own },

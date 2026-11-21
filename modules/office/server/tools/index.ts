@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CHANGED_ELSEWHERE, fileEntrySchema } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { appendText, DocError, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
@@ -88,7 +88,7 @@ export const office: ServerModule = {
 
     /** The file a call was pointed at, if it is the caller's and of a kind the capability works on. */
     async function fileOf(context: ExecutionContext, given: string, ...wanted: OfficeKind[]) {
-      const file = await documents.find(context.actor.id, given);
+      const file = await documents.find(callerOf(context), given);
       if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
       if (!wanted.includes(file.kind as OfficeKind)) throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. This works on ${wanted.join(" and ")} files.`);
       return file;
@@ -109,7 +109,7 @@ export const office: ServerModule = {
 
     /** Opens a spreadsheet without a page, lets `work` use it, and saves it when `work` changed it. */
     async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
-      const owner = context.actor.id;
+      const owner = callerOf(context);
       const file = await fileOf(context, given, "sheet");
       return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
         // Read here, once it is this call's turn, so that it sees what the call before it saved.
@@ -142,7 +142,7 @@ export const office: ServerModule = {
         if (rows !== undefined && kind !== "sheet") throw new WorkspaceError("invalid_input", "Only a sheet starts with rows.");
         if (text !== undefined && kind !== "doc" && kind !== "smartdoc") throw new WorkspaceError("invalid_input", "Only a doc or a smart doc starts with text.");
         const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
-        const owner = context.actor.id;
+        const owner = callerOf(context);
         // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
         if (rows === undefined && present(text) === undefined) return documents.create(owner, file);
         return withUniver(license, { id: file.id, type: kinds[kind] }, async (api) => {
@@ -199,7 +199,7 @@ export const office: ServerModule = {
         output: { type: "string" },
       }, async ({ id: given }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
-        const { snapshot } = await documents.read(context.actor.id, file.id);
+        const { snapshot } = await documents.read(callerOf(context), file.id);
         return snapshot === undefined ? `${file.name} is empty: nothing has been written in it yet.` : textOf(snapshot) || `${file.name} is empty.`;
       }),
       capability<{ id: string; text: string; mode?: "append" | "replace" }>({
@@ -213,7 +213,7 @@ export const office: ServerModule = {
       }, async ({ id: given, text: content, mode = "append" }, context) => {
         const written = present(content);
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
-        const owner = context.actor.id;
+        const owner = callerOf(context);
         const file = await fileOf(context, given, "doc", "smartdoc");
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
           const { snapshot: before, revision } = await documents.read(owner, file.id);

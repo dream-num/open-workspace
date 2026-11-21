@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { api, call, make, openTheOrganization, remove, signInAs, visit, workIn } from "./support/accounts";
 import { menuItem, row, side } from "./support/workspace";
 
 /*
@@ -7,42 +8,6 @@ import { menuItem, row, side } from "./support/workspace";
  * her under Shared with me, and nothing next to it; what she may do is what her role and the file's settings say,
  * on the page and when she asks the server herself, and a grant taken away is gone with her next call.
  */
-const PAGE = "http://127.0.0.1:4383";
-const api = (path: string) => `${PAGE}/workspace-api/${path}`;
-
-async function signInAs(page: Page, person: string) {
-  await page.request.post(api("sign-out"));
-  await page.goto("about:blank");
-  await visit(page, `#/files`);
-  await page.getByRole("link", { name: "Continue with Test directory" }).click();
-  await expect(page.getByRole("heading", { name: "Who is signing in?" })).toBeVisible();
-  await page.getByRole("link", { name: person, exact: true }).click();
-  await expect(page.getByRole("button", { name: new RegExp(`^Account: ${person}`) })).toBeVisible();
-}
-
-async function call<T>(page: Page, id: string, input: object = {}): Promise<T> {
-  const response = await page.request.post(api(`capabilities/${id}`), { data: input });
-  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
-  return response.json() as Promise<T>;
-}
-
-/** Opens a page of the workspace afresh, so that it reads the files as they are now. */
-async function visit(page: Page, route: string) {
-  await page.goto("about:blank");
-  await page.goto(`${PAGE}/${route}`);
-}
-
-/** Works in the deployment's first organization, whichever an earlier test left the person in. */
-async function workIn(page: Page) {
-  expect((await page.request.put(api("session/workspace"), { data: { workspace: "default" } })).ok()).toBe(true);
-}
-
-async function make(page: Page, kind: string, name: string, parentId: string | null = null) {
-  const response = await page.request.post(api("files"), { data: { kind, name, parentId } });
-  expect(response.status(), await response.text()).toBe(201);
-  return (await response.json() as { id: string }).id;
-}
-
 async function shareDialog(page: Page, name: string) {
   await page.getByRole("gridcell", { name, exact: true }).or(page.getByRole("row", { name, exact: true })).click({ button: "right" });
   await menuItem(page, "Share").hover();
@@ -60,9 +25,7 @@ test("Ada shares a file and a folder with Grace, who may do what her role says a
   const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
 
   // Everyone with an address of the deployment's domain joins its first organization.
-  await signInAs(hedy, "Hedy Lamarr");
-  await workIn(hedy);
-  await call(hedy, "organization.organization.update", { joinPolicy: "domain" });
+  await openTheOrganization(hedy);
   await signInAs(ada, "Ada Lovelace");
   await signInAs(grace, "Grace Hopper");
   await Promise.all([ada, grace].map(workIn));
@@ -170,9 +133,6 @@ test("Ada shares a file and a folder with Grace, who may do what her role says a
   expect((await (await grace.request.get(api("files"))).json() as { id: string }[]).map((file) => file.id)).not.toContain(folder);
 
   // Ada's files go, so that the next run, and the other tests on this server, find the workspace as it was.
-  for (const id of [folder, diary]) {
-    expect((await ada.request.patch(api(`files/${id}`), { data: { trashedAt: Date.now() } })).ok()).toBe(true);
-    expect((await ada.request.delete(api(`files/${id}`))).ok()).toBe(true);
-  }
+  await remove(ada, folder, diary);
   expect((await (await grace.request.get(api("files"))).json() as { id: string }[]).map((file) => file.id)).not.toContain(budget);
 });

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { Picture } from "@open-workspace/server-core/capabilities";
-import { BadCursor, contentOf, pageOf, toolsOf, type OfferedTool } from "./tools.ts";
+import { annotationsOf, BadCursor, contentOf, pageOf, toolsOf, type OfferedTool } from "./tools.ts";
 
 const entry = (id: string, overrides: Partial<CatalogEntry> = {}): CatalogEntry => ({
   id, version: 1, module: id.split(".")[0], kind: "query", description: `About ${id}.`, input: { type: "object" }, output: {},
-  channels: ["http", "mcp"], requires: { scopes: ["read"] }, effect: "none", execution: "inline", idempotent: true,
+  channels: ["http", "mcp"], requires: { scopes: ["read"] }, effect: "none", execution: "inline", idempotent: true, openWorld: false,
   availability: { state: "ready" }, ...overrides,
 });
 
@@ -16,7 +16,23 @@ test("a tool is offered only for a capability that is served over MCP and can ru
     entry("office.page.render", { availability: { state: "not_configured", reason: "Run pnpm build:render." } }),
     entry("admin.setting.write", { channels: ["http"] }),
   ]);
-  assert.deepEqual(tools, [{ name: "drive_file_list", id: "drive.file.list", description: "About drive.file.list.", inputSchema: { type: "object" } }]);
+  assert.deepEqual(tools, [{
+    name: "drive_file_list", id: "drive.file.list", description: "About drive.file.list.", inputSchema: { type: "object" },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }]);
+});
+
+test("every tool is annotated from its capability's effect, idempotency and reach (AGF-002)", () => {
+  const hints = (overrides: Partial<CatalogEntry>) => annotationsOf(entry("notes.note.do", overrides));
+  // A read changes nothing; asking twice is asking once.
+  assert.deepEqual(hints({}), { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.deepEqual(hints({ kind: "command", effect: "write", idempotent: false }), { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+  assert.deepEqual(hints({ kind: "command", effect: "destructive", idempotent: true }), { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+  // What reaches beyond the workspace says so, whether it reads there or changes something there.
+  assert.deepEqual(hints({ openWorld: true }), { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+  assert.deepEqual(hints({ kind: "command", effect: "external", idempotent: false, openWorld: undefined }), { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+  // A capability that does not say is taken to reach outside, as MCP's own default has it.
+  assert.equal(hints({ openWorld: undefined }).openWorldHint, true);
 });
 
 test("an output becomes text, JSON or an image", () => {

@@ -57,7 +57,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
       try {
         const page = pageOf(offered, params?.cursor);
-        return { tools: page.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+        return { tools: page.tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
       } catch (error) {
         if (error instanceof BadCursor) throw new McpError(ErrorCode.InvalidParams, error.message);
         throw error;
@@ -66,9 +66,10 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const tool = offered.find((candidate) => candidate.name === params.name);
       if (!tool) {
-        // A tool a client listed before: why it is not there now, when the catalog knows.
+        // A tool a client listed before, or one it guessed: why it is not there now, when the catalog knows.
         const known = catalog.find((entry) => toolName(entry.id) === params.name);
-        const why = known && known.availability.state !== "ready" ? known.availability.reason ?? `${params.name} cannot run now.`
+        const why = known && !known.channels.includes("mcp") ? `${params.name} is not offered to MCP clients here.${known.leftOut?.mcp ? ` ${known.leftOut.mcp}` : ""}`
+          : known && known.availability.state !== "ready" ? known.availability.reason ?? `${params.name} cannot run now.`
           : known ? `${params.name} is not offered to MCP clients here.` : `There is no tool called ${params.name}.`;
         return { isError: true, content: [text(why)] };
       }

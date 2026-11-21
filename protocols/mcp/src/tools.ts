@@ -1,4 +1,4 @@
-import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
+import { toolName, type CapabilityDefinition, type CatalogEntry } from "@open-workspace/core/capability";
 import { Picture } from "@open-workspace/server-core/capabilities";
 
 /*
@@ -7,11 +7,27 @@ import { Picture } from "@open-workspace/server-core/capabilities";
  * HTTP, still lists the others with their reasons.
  */
 
-export interface OfferedTool { name: string; id: string; description: string; inputSchema: CatalogEntry["input"] }
+export interface OfferedTool { name: string; id: string; description: string; inputSchema: CatalogEntry["input"]; annotations: ToolAnnotations }
+
+/**
+ * What a client is told about a tool before it calls it (MCP's tool annotations, since the 2025-03-26 revision), so
+ * that it can ask the person first: whether it only reads, whether it may remove what cannot be brought back, whether
+ * calling it again with the same arguments does more, and whether it reaches beyond the workspace (AGF-002).
+ */
+export interface ToolAnnotations { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }
+
+/** A tool's annotations, from its capability's effect, idempotency and reach; all four on every tool. */
+export const annotationsOf = (definition: CapabilityDefinition): ToolAnnotations => ({
+  readOnlyHint: definition.effect === "none",
+  destructiveHint: definition.effect === "destructive",
+  idempotentHint: definition.idempotent,
+  // `pnpm check` has every capability here say; one that does not is taken to reach outside, as MCP's own default has it.
+  openWorldHint: definition.effect === "external" || (definition.openWorld ?? true),
+});
 
 export const toolsOf = (catalog: CatalogEntry[]): OfferedTool[] => catalog
   .filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready")
-  .map((entry) => ({ name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: entry.input }));
+  .map((entry) => ({ name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: entry.input, annotations: annotationsOf(entry) }));
 
 /** How many tools one answer to tools/list carries. */
 export const TOOLS_PAGE = 50;

@@ -135,17 +135,18 @@ A piece of work is done when all of these hold:
 
 Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A package has an area, dependencies, contracts and acceptance scenarios.
 
-- **Claim before you start.** Write `in progress`, the branch and the date into the package's row in [docs/roadmap.md](docs/roadmap.md), and commit that alone to the main line. A package that is claimed is not started by anyone else. A claim that sees no commit for a week is asked about and then released.
+- **One issue per package.** Every package of the roadmap has a GitHub issue made from the work package form, which carries the brief below, labeled `wp` and with its parts. It is claimed by assigning it, to the agent's account or to the person who runs the agent; a package that is assigned is not started by anyone else, and one that sees no commit for a week is asked about on its issue and then released. A bug gets an issue first, with how to see it; a small fix outside any package needs none.
+- **One pull request per step, opened early.** The agent opens a draft pull request from its branch as soon as it has a first commit, `Part of #<issue>` until the step that finishes the package, which says `Closes #<issue>`. A large package lands in several pull requests, each one a reviewer can read at one sitting. The package's status in the roadmap changes in its pull requests: `in progress` with the branch in the first, `done` with the evidence in the last.
 - **One package, one branch, one working tree**, named `wp/<id>-<short-name>` and made with `git worktree add ../open-workspace-<id> -b wp/<id>-<short-name>`. Two agents never change the same working tree.
 - **Change only your package's parts.** A package names the parts it works in, and a part's README says what it owns. The boundary check keeps apps and modules independent, which is what lets packages run in parallel.
 - **Contracts first.** When page and server must meet, settle the routes and types in `platform/core/src/` first, commit and merge that alone, then build both sides. Contracts change by addition; changing an existing field puts page and server into one package.
 - **To touch the platform or the core**, make that part a small commit of its own that says who needs it and why it cannot live in an app or a module. It affects everyone, so run the full `pnpm verify` before merging.
 - **Leave files another package is changing alone.** A problem found elsewhere goes into the handover or becomes a new package.
-- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, `apps/api/src/server.ts`, `platform/core/src/api.ts`, the message catalogs, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
+- **Shared files are where agents collide**: `package.json` and the lockfile, the configuration files at the root, `apps/api/src/server.ts`, `platform/core/src/api.ts`, the message catalogs, `docs/roadmap.md`, `docs/architecture.md` and this file. Change one in a small commit of its own, after bringing your branch up to date and right before merging, and never reformat it; in the roadmap, change only your package's row. A new module registers itself; if adding one means editing a central list, report that as a defect of the platform.
 - **Stay close to the main line.** Bring your branch up to date at least once a day and merge in small pieces. `pnpm verify` is the judge: nothing red is merged, and whoever breaks the main line repairs it before anything else.
 - **Keep the part's plan true.** When a step is merged, tick it in the part's README and correct its "Today" line, in the same merge.
-- **A question goes to a person, not into the code.** A choice the documents do not settle is written under "Open" in the design or asked of the owner. It is not decided silently in an implementation.
-- **Someone else checks.** The agent that built it runs `pnpm verify`; before merging, an agent that did not build it reads the result against the acceptance scenarios.
+- **A question goes to a person, not into the code.** A choice the documents do not settle is asked on the package's issue, labeled `question`, or written under "Open" in the design. It is not decided silently in an implementation; work that does not depend on it goes on.
+- **The pull request is the handover.** Its description is the handover below, with the requirement ids and the acceptance scenarios it passes. CI must pass. It is reviewed, before it is merged, by someone who did not build it, an agent or a person, against the scenarios; the reviewer runs what CI cannot, such as a look at the screen against the Google product. It is merged without squashing, so its commits, each doing one thing, stay as they are.
 
 Brief for handing a package to an agent:
 
@@ -157,7 +158,8 @@ Requirements: <ids from docs/requirements.md>
 Contracts: <what is settled in platform/core/src/, or "this package defines them">
 Must pass: <acceptance scenarios from the roadmap>
 Do not: <what is excluded>
-Deliver: commits on wp/<id>-<short-name>, with a handover
+Needs: <the packages that must be done first>
+Deliver: pull requests from wp/<id>-<short-name>, linked to this issue, each described by its handover
 ```
 
 A handover has four parts and states facts:
@@ -173,4 +175,5 @@ The next person should know: <traps, temporary arrangements, the next step>
 
 - Messages are in English: an imperative first line of at most 72 characters, then why the change was made and what it means for whoever uses the thing.
 - One commit does one thing. Restructuring and a change of behavior are separate commits.
-- Commits stay on the local branch. The owner of the repository decides when to push.
+- An agent pushes only its own `wp/` branch. The main line changes only by merging a reviewed pull request, and the owner of the repository decides what is merged.
+- A commit is authored by the person responsible for the work, the one who runs the agent; it carries no trailers naming tools.

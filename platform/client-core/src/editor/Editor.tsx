@@ -90,6 +90,8 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [title, setTitle] = useState(file.name);
   const [attempt, setAttempt] = useState(0);
+  /** How often the document was opened again by itself after a conflict with the server. */
+  const reopened = useRef(0);
   const [server, setServer] = useState(false);
   const [busy, setBusy] = useState("");
   // The move and details dialogs read the file catalog when they open.
@@ -272,7 +274,16 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       if (!writable && !session.collaboration) void session.readOnly?.(true);
       // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.
       const following = session.collaboration?.watch((state) => {
-        if (alive) setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : state === "offline" ? "connecting" : "error");
+        if (!alive) return;
+        // A document out of step with the server (the SDK's conflict: a change it could not apply, as one a closing
+        // tab sent arriving after the new tab read the document) opens again from the server's copy, when nothing
+        // of the person's waits to be sent. Twice at most, so that a document that cannot be opened says so.
+        if (state === "conflict" && !session.collaboration!.pending() && reopened.current < 2) {
+          reopened.current += 1;
+          setAttempt((count) => count + 1);
+          return;
+        }
+        setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : state === "offline" ? "connecting" : "error");
       });
       if (session.collaboration) flushRef.current = () => {
         session.prepareSave?.();

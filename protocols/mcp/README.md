@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W2, W9, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W2, W9, X7 (toolsets, server instructions and skills, errors with a hint, [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md)), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | MCP-01 to MCP-07 |
 | Read first | [Guide: MCP](../../docs/guides/mcp.md), [Architecture, section 15](../../docs/architecture.md#15-agents-mcp-and-automation) |
 | Depends on | `platform/server-core`, `modules/identity` |

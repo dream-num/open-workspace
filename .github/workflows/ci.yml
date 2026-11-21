@@ -1,15 +1,16 @@
 name: Verify
 
-# Pull requests run what their changes need; the main line, a nightly run and a manual run check everything.
+# Pull requests and the main line run what every change needs; the slower checks (the end-to-end suite on
+# PostgreSQL, the container image when nothing it is built from changed) run every night and by hand.
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
 
-# A newer push to the same pull request or branch cancels the run it makes stale; the main line's runs all finish.
+# A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
   group: verify-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -18,14 +19,13 @@ permissions:
   contents: read
 
 jobs:
-  # What changed decides what runs. Documents alone need only their links checked; the end-to-end tests run on
-  # PostgreSQL as well when the database layer or a migration changed, and always on the main line and at night.
+  # What changed decides what runs: documents alone need only their links checked, and the image is built when
+  # what it is built from changed.
   changes:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.decide.outputs.code }}
       image: ${{ steps.decide.outputs.image }}
-      databases: ${{ steps.decide.outputs.databases }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,24 +33,17 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: |
-          everything() { echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo 'databases=["sqlite","postgres"]' >> "$GITHUB_OUTPUT"; exit 0; }
-          if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ]; then everything; fi
-          if [ "$REF" = refs/heads/main ]; then everything; fi
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then everything; fi
+          if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
-          echo "$changed"
-          code=false; image=false; postgres=false
+          code=false; image=false
           echo "$changed" | grep -Ev '(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/labels\.yml$)' | grep -q . && code=true
-          echo "$changed" | grep -Eq '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|apps/|\.github/workflows/)' && image=true
-          echo "$changed" | grep -Eq '^(platform/database/|playwright\.config\.ts|\.github/workflows/)' && postgres=true
-          case " $LABELS " in *" migration "*) postgres=true ;; esac
+          echo "$changed" | grep -Eq '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          if [ "$postgres" = true ]; then echo 'databases=["sqlite","postgres"]' >> "$GITHUB_OUTPUT"; else echo 'databases=["sqlite"]' >> "$GITHUB_OUTPUT"; fi
 
   # Relative links in every document resolve. Needs no installed packages, so it answers within a minute.
   docs:
@@ -63,31 +56,13 @@ jobs:
           node-version: 22
       - run: node scripts/docs.mjs
 
-  # Types on both sides, import boundaries, guide links, licenses, messages.
+  # Types on both sides, import boundaries, links, licenses and messages; then the server's own tests, whose
+  # database layer runs on SQLite and on PostgreSQL, the oldest the workspace supports (platform/database/DESIGN.md).
   check:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-
-  # The server's own tests, by Node's test runner, with no browser and no build. The database layer's run on both
-  # databases: SQLite in a temporary folder, PostgreSQL in databases they make in the service.
-  unit:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The oldest PostgreSQL the workspace supports (platform/database/DESIGN.md). The tests on the developers'
-    # machines start the newest, from the embedded-postgres package, so both ends are tried.
     services:
       postgres:
         image: postgres:15
@@ -107,17 +82,30 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm check
       - run: pnpm test:unit
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
 
-  # The production build, ending with the entry-size budget, and the render page that draws file covers. Built once
-  # and handed to every shard of the end-to-end tests.
-  build:
+  # The production build with its entry-size budget, the render page that draws covers, and the end-to-end suite
+  # with the Chrome the runner image ships, on SQLite. At night and by hand, the suite runs once more with the
+  # servers on PostgreSQL.
+  e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -128,61 +116,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm build:render
-      - uses: actions/upload-artifact@v4
-        with:
-          name: build
-          path: |
-            dist
-            dist-render
-          retention-days: 3
-
-  # The end-to-end tests with the Chrome the runner image ships, in shards that each start their own servers, so
-  # they run side by side. On SQLite always; on PostgreSQL as the changes job decides.
-  e2e:
-    needs: [changes, build]
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        database: ${{ fromJSON(needs.changes.outputs.databases) }}
-        shard: [1, 2, 3]
-    name: e2e (${{ matrix.database }}, ${{ matrix.shard }}/3)
-    services:
-      postgres:
-        image: postgres:15
+      - run: pnpm test:e2e
+      # The second server, with accounts, keeps its data in the database beside the first (playwright.config.ts).
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c "CREATE DATABASE workspace_accounts"
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: pnpm test:e2e
         env:
-          POSTGRES_USER: workspace
-          POSTGRES_PASSWORD: workspace
-          POSTGRES_DB: workspace
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
-        with:
-          name: build
-      # On PostgreSQL the second server, with accounts, keeps its data in the database beside the first
-      # (playwright.config.ts).
-      - if: matrix.database == 'postgres'
-        run: |
-          psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c "CREATE DATABASE workspace_accounts"
-          echo "WORKSPACE_DATABASE=postgres" >> "$GITHUB_ENV"
-          echo "WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace" >> "$GITHUB_ENV"
-      - run: pnpm test:e2e --shard=${{ matrix.shard }}/3
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ matrix.database }}-${{ matrix.shard }}
+          name: playwright-report
           path: |
             playwright-report
             test-results

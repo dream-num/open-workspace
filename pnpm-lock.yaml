@@ -631,6 +631,12 @@ importers:
         specifier: workspace:*
         version: link:../../modules/sites/server
 
+  apps/cli:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+
   apps/web:
     dependencies:
       '@open-workspace/admin-client':

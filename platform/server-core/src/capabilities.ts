@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import type { Principal } from "@open-workspace/core/api";
 import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -8,7 +7,8 @@ import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
-import { token, turnedOffReason } from "./module.ts";
+import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
+import { subjectOf, type LocalizationResolver } from "./localization.ts";
 
 /*
  * The capability registry and the pipeline every call goes through, whichever way it came in (architecture.md,
@@ -75,6 +75,7 @@ export interface CapabilityRegistry {
 export const CAPABILITIES = token<CapabilityRegistry>("workspace.capabilities", "the catalog of capabilities and its pipeline");
 
 export interface RegistryOptions {
+  localize?: LocalizationResolver;
   /** Checks every output against its schema. On in the tests; a mismatch is then an error. */
   checkOutputs?: boolean;
   /**
@@ -121,10 +122,12 @@ export interface ExecutionRecord {
  * The context of one call from a principal, as an adapter builds it. A principal that works in no organization
  * has none: an adapter answers it as refused (`NO_ORGANIZATION` in module.ts).
  */
-export function contextFor(principal: Principal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
+export function contextFor(principal: RequestPrincipal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
   const { user, kind, scopes, workspace, via } = principal;
   if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.");
-  return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId, ...(via ? { delegation: via } : {}) };
+  const localization = principal[principalLocalization];
+  return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
+    ...(via ? { delegation: via } : {}), ...(localization ? { localization } : {}) };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */
@@ -233,11 +236,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     },
   };
 
-  async function run(id: string, input: unknown, context: ExecutionContext): Promise<unknown> {
+  async function run(id: string, input: unknown, caller: ExecutionContext): Promise<unknown> {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, input: validInput, output: validOutput } = entry;
     const { definition } = capability;
+    const context = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }

@@ -3,10 +3,12 @@ import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
 import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
-import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
+import type { LocalizationContext } from "@open-workspace/core/localization";
 import type { Config } from "./config.ts";
+import type { ServerConfigDefinition } from "./config/values.ts";
 import type { Identity } from "./identity.ts";
+import type { LocalizationResolver } from "./localization.ts";
 import type { Capability } from "./capabilities.ts";
 
 /*
@@ -122,7 +124,7 @@ export interface ModuleManifest {
    * Its settings, each under a key that starts with its id (CFG-01). The deployment's variables are read for them
    * when the server starts, and Admin shows them as forms; the module reads them through `CONFIGURATION`.
    */
-  configuration?: ConfigDefinition[];
+  configuration?: ServerConfigDefinition[];
   /**
    * The kinds of event it publishes, each with a type that starts with its id (EVT-05). Checked when the server
    * starts and listed with the module; publishing them is W7's (platform/core/src/event.ts).
@@ -168,13 +170,21 @@ export const NO_ORGANIZATION = "You are not a member of an organization in this 
 /** The size up to which a route that takes a whole file's content accepts a body. */
 export const WHOLE_FILE = 64 * 1024 * 1024;
 
+export const principalLocalization = Symbol("principal localization");
+export type RequestPrincipal = Principal & { [principalLocalization]?: LocalizationContext };
+
 /**
  * The context the modules share. `identity` is asked for at each request: the service that answers it may be
  * provided by a module that starts after the others.
  */
 export function createContext(config: Config, app: FastifyInstance, identity: () => Identity,
-  modulesOff?: (workspace: string) => Promise<ReadonlySet<string>>): HostContext {
+  modulesOff?: (workspace: string) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver): HostContext {
   app.decorateRequest("principal", null);
+  async function localized(principal: Principal): Promise<RequestPrincipal> {
+    if (!principal.workspace || !localize) return principal;
+    const localization = await localize({ workspace: principal.workspace.id, user: principal.user.id });
+    return { ...principal, [principalLocalization]: localization };
+  }
   const isOn = async (module: string | undefined, workspace: string) => !module || !(await modulesOff?.(workspace))?.has(module);
   const allow = (module?: string) => (scope: Scope): preHandlerAsyncHookHandler => async (request, reply) => {
     const principal = await identity().identify(request.raw);
@@ -182,18 +192,21 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
     if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
     if (!await isOn(module, principal.workspace.id)) return reply.code(403).send({ code: "not_enabled", message: turnedOffReason(module!) });
-    request.principal = principal;
+    request.principal = await localized(principal);
   };
   const context: HostContext = {
     config, app, http: app.server,
-    identify: (request) => identity().identify(request),
+    async identify(request) {
+      const principal = await identity().identify(request);
+      return principal && localized(principal);
+    },
     allow: allow(),
     isOn: async () => true,
     of: (module) => ({ ...context, allow: allow(module), isOn: (workspace) => isOn(module, workspace) }),
     signedIn: () => async (request, reply) => {
       const principal = await identity().identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
-      request.principal = principal;
+      request.principal = await localized(principal);
     },
     async directory(name) {
       const path = resolve(config.data, name);

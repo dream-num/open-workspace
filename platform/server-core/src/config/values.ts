@@ -9,15 +9,23 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 
 const truths = new Map([["true", true], ["1", true], ["yes", true], ["on", true], ["false", false], ["0", false], ["no", false], ["off", false]]);
 
+export interface ServerConfigDefinition extends ConfigDefinition {
+  /** A module's runtime validation and canonicalization after checking the declared type. */
+  normalize?(value: ConfigValue): ConfigValue;
+  minimumItems?: number;
+  /** Keep the last version when a place clears its value. */
+  retainResetVersion?: boolean;
+}
+
 /** A variable's text as the setting's value. An empty text means the variable is not set. */
-export function fromText(definition: ConfigDefinition, raw: string): ConfigValue | undefined {
+export function fromText(definition: ServerConfigDefinition, raw: string): ConfigValue | undefined {
   const text = raw.trim();
-  if (!text) return undefined;
+  if (!text) return definition.type === "list" && definition.minimumItems ? check(definition, []) : undefined;
   switch (definition.type) {
     case "boolean": {
       const value = truths.get(text.toLowerCase());
       if (value === undefined) throw new WorkspaceError("invalid_input", `${definition.key} is a switch: write true or false, not "${text}".`);
-      return value;
+      return check(definition, value);
     }
     case "integer":
     case "number": {
@@ -33,7 +41,12 @@ export function fromText(definition: ConfigDefinition, raw: string): ConfigValue
 }
 
 /** A value given through Admin or the deployment file, checked against its definition. */
-export function check(definition: ConfigDefinition, value: unknown): ConfigValue {
+export function check(definition: ServerConfigDefinition, raw: unknown): ConfigValue {
+  const value = checkType(definition, raw);
+  return definition.normalize?.(value) ?? value;
+}
+
+function checkType(definition: ServerConfigDefinition, value: unknown): ConfigValue {
   const refuse = (what: string): never => { throw new WorkspaceError("invalid_input", `${definition.key} ${what}.`); };
   switch (definition.type) {
     case "boolean":
@@ -48,9 +61,12 @@ export function check(definition: ConfigDefinition, value: unknown): ConfigValue
       if (definition.maximum !== undefined && number > definition.maximum) refuse(`is at most ${definition.maximum}`);
       return number;
     }
-    case "list":
+    case "list": {
       if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !item.trim())) refuse("is a list of names");
-      return [...new Set((value as string[]).map((item) => item.trim()))];
+      const list = [...new Set((value as string[]).map((item) => item.trim()))];
+      if (definition.minimumItems !== undefined && list.length < definition.minimumItems) refuse(`needs at least ${definition.minimumItems} list entries`);
+      return list;
+    }
     case "enum":
       if (typeof value !== "string" || !definition.options?.includes(value)) refuse(`is one of ${definition.options?.join(", ")}`);
       return value as string;

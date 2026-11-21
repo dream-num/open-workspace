@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { productLocalization } from "../localization.ts";
 import type { TaskRecord, TaskRepository } from "./repository.ts";
 
 /* What every task repository does, run against each (memory here, both databases in platform/database). */
@@ -13,7 +14,8 @@ const base = (id: string, change: Partial<TaskRecord> = {}): TaskRecord => ({
 export function taskRepositoryContract(name: string, make: () => TaskRepository | Promise<TaskRepository>) {
   test(`${name}: tasks are added once per key, listed newest first, and kept as they were given`, async () => {
     const store = await make();
-    const first = await store.add(base("t1", { idempotencyKey: "k", input: { nested: [1, "two"] } }));
+    const localization = { ...productLocalization, timeZone: "Asia/Tokyo" };
+    const first = await store.add(base("t1", { idempotencyKey: "k", input: { nested: [1, "two"] }, localization }));
     assert.equal(first.id, "t1");
     assert.equal((await store.add(base("t2", { idempotencyKey: "k", createdAt: 101 }))).id, "t1");
     // The same key in another organization, or for another kind, is another task.
@@ -21,9 +23,11 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.equal((await store.add(base("t4", { idempotencyKey: "k", kind: "test.other.do", createdAt: 103 }))).id, "t4");
     assert.deepEqual((await store.get("t1"))?.input, { nested: [1, "two"] });
     assert.deepEqual((await store.get("t1"))?.actor, { id: "ada", name: "Ada", kind: "person" });
+    assert.deepEqual((await store.get("t1"))?.localization, localization);
     // The grant of the app that asked is kept, for the worker to ask about before each attempt (AT-13).
     await store.add(base("t5", { grantId: "g-1", createdAt: 99 }));
     assert.equal((await store.get("t5"))?.grantId, "g-1");
+    assert.equal((await store.get("t5"))?.localization, undefined);
     assert.equal((await store.get("t1"))?.grantId, undefined);
     assert.deepEqual((await store.list({ limit: 10 })).map((task) => task.id), ["t4", "t3", "t1", "t5"]);
     assert.deepEqual((await store.list({ workspace: "default", limit: 10, before: 103 })).map((task) => task.id), ["t1", "t5"]);

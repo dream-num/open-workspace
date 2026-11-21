@@ -42,14 +42,16 @@ export function tokenValue(tokens, name, visited = new Set()) {
 }
 
 const dimension = ({ value, unit }) => `${value}${unit}`;
+const bytes = (components) => components.map((channel) => Math.round(channel * 255));
 
 function cssValue({ type, value }, name) {
   const target = typeof value === "string" && reference.exec(value)?.[1];
   if (target) return `var(${property(target)})`;
   if (type === "color") {
-    if (value.alpha === undefined) return value.hex;
-    const rgb = value.components.map((channel) => Math.round(channel * 255)).join(" ");
-    return `rgb(${rgb} / ${value.alpha})`;
+    const rgb = bytes(value.components);
+    const hex = "#" + rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("");
+    if (value.hex !== undefined && value.hex !== hex) throw new Error(`The hex fallback for "${name}" differs from its sRGB value.`);
+    return value.alpha === undefined ? hex : `rgb(${rgb.join(" ")} / ${value.alpha})`;
   }
   if (type === "dimension") return dimension(value);
   if (type === "fontFamily") return value.map((family) => family.includes(" ") ? JSON.stringify(family) : family).join(", ");
@@ -69,9 +71,9 @@ export function contrast(foreground, background) {
     const linear = (channel) => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
     return .2126 * linear(red) + .7152 * linear(green) + .0722 * linear(blue);
   };
-  const back = background.components;
+  const back = bytes(background.components).map((channel) => channel / 255);
   const alpha = foreground.alpha ?? 1;
-  const blended = foreground.components.map((channel, index) => channel * alpha + back[index] * (1 - alpha));
+  const blended = bytes(foreground.components).map((channel, index) => channel / 255 * alpha + back[index] * (1 - alpha));
   const light = luminance(blended);
   const dark = luminance(back);
   return (Math.max(light, dark) + .05) / (Math.min(light, dark) + .05);
@@ -99,8 +101,13 @@ export function styleProblems(css, tokens = readTokens()) {
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const missing = [...new Set([...source.matchAll(/var\((--ow-[\w-]+)/g)].map(([, name]) => name))]
     .filter((name) => !available.has(name)).map((name) => `unknown token ${name}`);
-  const literal = source.match(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(|\bborder-radius:\s*(?:0\s+)*\d+(?:px|rem|%)|\bfont-(?:family|weight):\s*(?!\s|var\(|inherit|normal)[^;]+|\bfont-size:\s*\d+(?:px|rem)/gi);
-  return [...missing, ...new Set(literal?.map((value) => `use a token for "${value}"`))];
+  const colors = source.match(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi) ?? [];
+  const radii = source.match(/\bborder-radius:\s*(?:0\s+)*\d+(?:px|rem|%)/gi) ?? [];
+  const fonts = source.match(/\bfont-(?:family|weight):\s*(?!\s|var\(|inherit|normal)[^;]+|\bfont(?:-size)?:\s*(?:\d+\s+)?\d+(?:px|rem)/gi) ?? [];
+  const heights = [...source.matchAll(/\b(?:min-)?height:\s*(\d+)px\b/g)]
+    .filter(([, size]) => available.has(`--ow-control-height-${size}`)).map(([declaration]) => declaration);
+  const literal = new Set([...colors, ...radii, ...fonts, ...heights]);
+  return [...missing, ...[...literal].map((value) => `use a token for "${value}"`)];
 }
 
 export function stylesheet(light = readTokens("light"), dark = readTokens("dark")) {

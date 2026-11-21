@@ -14,6 +14,12 @@ test("a token alias resolves in the chosen context", () => {
   assert.equal(tokenValue(readTokens("dark"), "color.primary").hex, "#a8c7fa");
 });
 
+test("color rendering and contrast use the same sRGB value", () => {
+  const tokens = readTokens("light");
+  tokens.set("palette.primary.600", { type: "color", value: { components: [0, 0, 0], hex: "#ffffff" } });
+  assert.throws(() => stylesheet(tokens), /hex fallback.*differs from its sRGB value/);
+});
+
 test("insufficient text contrast identifies the semantic pair", () => {
   const tokens = readTokens("light");
   tokens.set("color.on-primary", { type: "color", value: "{color.primary}" });
@@ -26,5 +32,9 @@ test("migrated styles must use known tokens", () => {
   assert.deepEqual(styleProblems(".example { color: #fff; background: var(--ow-color-missing); }"), [
     "unknown token --ow-color-missing",
     'use a token for "#fff"',
+  ]);
+  assert.deepEqual(styleProblems(".example { font: 400 16px system-ui; height: 40px; }"), [
+    'use a token for "font: 400 16px"',
+    'use a token for "height: 40px"',
   ]);
 });

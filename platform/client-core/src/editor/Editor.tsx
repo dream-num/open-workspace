@@ -18,7 +18,8 @@ import { serverStatus } from "../server";
 import type { AppActions, EditorContext, EditorModule, EditorSession, SelectionFormat } from "./session";
 
 type Control = () => unknown;
-type SaveState = "saved" | "saving" | "error";
+/** `connecting`: a collaborated document waits for its connection to the server, as after a reload. */
+type SaveState = "saved" | "saving" | "connecting" | "error";
 interface Loaded { session: EditorSession; product: EditorModule }
 
 /** Finds a menu entry by ID, so a title bar button can run the same action as its menu entry. */
@@ -271,7 +272,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       if (!writable && !session.collaboration) void session.readOnly?.(true);
       // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.
       const following = session.collaboration?.watch((state) => {
-        if (alive) setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : "error");
+        if (alive) setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : state === "offline" ? "connecting" : "error");
       });
       if (session.collaboration) flushRef.current = () => {
         session.prepareSave?.();
@@ -432,7 +433,8 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const kindLabel = t(describe(kind).label);
   // The comments button of the title bar runs the product's own View › Comments entry, where it has one.
   const comments = context && view ? findEntry(view.menus.flatMap((group) => group.entries), "view.comments") : undefined;
-  const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving") : t("workspace.retrySave");
+  const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving")
+    : saveState === "connecting" ? t("workspace.connecting") : t("workspace.retrySave");
   const home = `#/${kind}`;
   const owner = appOfKind(kind);
   const messages = owner ? messagesOf(owner) : "workspace";
@@ -472,6 +474,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
+              : saveState === "connecting" ? <><CloudUpload size={18}/>{t("workspace.connecting")}</>
                 : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("workspace.retrySave")}</button>}
           </span>}
         </div>

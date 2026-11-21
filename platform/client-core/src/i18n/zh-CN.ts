@@ -29,6 +29,7 @@ export default {
   "workspace.commentOnlyMeans": "你可以查看和评论此文件，但不能修改。如需编辑权限，请联系所有者。",
   "workspace.comments": "评论",
   "workspace.connectADevice": "连接设备",
+  "workspace.connecting": "正在尝试连接…",
   "workspace.consentAdminister": "以您的权限管理 {name}",
   "workspace.consentAsks": "{app} 想要访问您的 Open Workspace 账号",
   "workspace.consentBackToDevice": "现在可以回到您的设备了。",

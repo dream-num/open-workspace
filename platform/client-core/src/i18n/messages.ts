@@ -29,6 +29,7 @@ export default {
   "workspace.commentOnlyMeans": "You can view and comment on this file but not change it. Ask the owner for edit access.",
   "workspace.comments": "Comments",
   "workspace.connectADevice": "Connect a device",
+  "workspace.connecting": "Trying to connect…",
   "workspace.consentAdminister": "Administer {name} as you can",
   "workspace.consentAsks": "{app} wants to access your Open Workspace account",
   "workspace.consentBackToDevice": "You can go back to your device now.",

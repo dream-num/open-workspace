@@ -730,8 +730,17 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/automation/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/automation/server:
     dependencies:
+      '@open-workspace/automation-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core

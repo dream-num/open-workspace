@@ -3,12 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Drive in the page",
+  "description": "Drive in the page, and its files page in Admin",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
     "@open-workspace/intl": "workspace:*"
   },
   "openWorkspace": {
@@ -16,6 +18,14 @@
       {
         "export": "drive",
         "order": 10
+      }
+    ],
+    "admin": [
+      {
+        "export": "drivePages",
+        "from": "./admin",
+        "many": true,
+        "order": 20
       }
     ]
   }

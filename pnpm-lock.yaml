@@ -792,6 +792,9 @@ importers:
       '@open-workspace/client-core':
         specifier: workspace:*
         version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl

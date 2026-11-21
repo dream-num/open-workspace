@@ -223,9 +223,37 @@ From [the requirements on the calendar and to-dos](requirements-calendar-todos.m
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | L1 | The calendar on its own store: calendars and events in the workspace database, the week, day and month grid following Google Calendar, creating and changing events, free and busy, the `calendar.*` capabilities and events (COM-07) | `modules/calendar`, `platform/database` | W5, W7, G4 | AT-36, GAT-14 to GAT-17 | planned |
-| L2 | To-dos: the module `todos` and its place, lists, to-dos with a source, a due date and a planned time; the Calendar and Tasks switch; the Due mark and the planned block in the grid; done in one view done in the other through the live channel; the port for busy time; the capabilities, events and commands (CAL-001 to CAL-004, CAL-020 to CAL-032) | `modules/todos`, `modules/calendar`, `platform/server-core` for the port | L1, K2 | LAT-01 with a to-do made by hand, LAT-02 to LAT-06, LAT-09 to LAT-13 | planned |
+| L2 | To-dos: the module `todos` and its place, lists, to-dos with a source, a due date with or without a time and a planned time, repeating to-dos, steps, related members and assigning with @; the Calendar and Tasks switch; the Due mark and the planned block in the grid; done in one view done in the other through the live channel; the port for busy time; the capabilities, events and commands (CAL-001 to CAL-007, CAL-020 to CAL-032) | `modules/todos`, `modules/calendar`, `platform/server-core` for the port | L1, K2, PE1 | LAT-01 with a to-do made by hand, LAT-02 to LAT-06, LAT-09 to LAT-17 | planned |
 | L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item (CAL-010 to CAL-013) | `modules/todos`, minutes | L2, R7 | LAT-01 from minutes, LAT-07, LAT-08 | planned |
-| L4 | Agents take over: doing a to-do as an agent task, managing the list within the person's rules, confirming by rule; each turned on by the person and allowed by the organization (CAL-040 to CAL-042) | `modules/todos`, copilot | L2, C1, X1 | LAT-20 to LAT-22 | later |
+| L4 | The Workspace Agent takes the to-dos over: doing a to-do as an agent task, managing the list within its autonomy, confirming by rule (CAL-040 to CAL-042) | `modules/todos`, `modules/copilot` | L2, WA2 | LAT-20 to LAT-22 | later |
+
+## People and mentions
+
+From [the requirements on people and mentions](requirements-people-and-mentions.md) and [decision 0030](decisions/0030-people-and-mentions.md): one directory, one person card and one @ picker that every app uses, as it uses authorization.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| PE1 | The directory as capabilities, with who may find whom and search by readings; `MentionRef` in the core; `PeoplePicker`, the @ behavior and `PersonCard` in the client core; mention events told once through notifications; Chat, to-dos, comments and Mail's compose as its first users | `modules/organization`, `platform/core`, `platform/client-core` | W4, W5, G5; K3 for notifications | PAT-01 to PAT-09 | planned |
+
+## Knowledge
+
+From [the requirements on the organization's knowledge](requirements-knowledge.md) and [decision 0031](decisions/0031-knowledge.md): one index of the workspace's content, a knowledge graph with provenance on a core ontology the modules extend, both in the workspace's database and cut to the caller's access at every query; agents explore it over MCP like any capability. KG1 makes the place of the module `knowledge`.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| KG1 | The content index: the module and its place, passages from every module through a port in the core and their events, words cut by `Intl.Segmenter`, full text and vectors on both databases (FTS5 and sqlite-vec, `tsvector` and pgvector), access checked at query time, removal and the organization's switches, `knowledge.search` and `knowledge.passage.get` on every channel, the use `knowledge.embedding` | `modules/knowledge`, `platform/database`, `platform/core` for the port | W5, W7, W14, A1 | KAT-01 to KAT-05, KAT-08 to KAT-10 | planned |
+| KG2 | The graph and the ontology: the core ontology in the core, modules' declarations in their manifests, entities and relations from modules' facts with provenance and their access rule, `knowledge.entity.*` and `knowledge.ontology.describe`, answers with sources through `knowledge.answer` | `modules/knowledge`, `platform/core` | KG1 | KAT-03, KAT-06 | planned |
+| KG3 | Drawn by a model: `knowledge.extract` into declared types, topics, the organization's own types, people and what they know with their controls; an optional outside search engine under `services/` | `modules/knowledge`, admin | KG2, A2 | KAT-07; scenarios of its own for KNO-012 and KNO-023 | later |
+
+## The Workspace Agent
+
+From [the requirements on the Workspace Agent](requirements-workspace-agent.md) and [decision 0032](decisions/0032-workspace-agent.md): each person's own agent, named and with a face, the one they talk to in Copilot and the one that works on its own, with an account bound to them, proactive by default, acting directly on what affects only its person and asking about the rest, within levels the organization can override.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| WA1 | The agent's identity: the principal kind `agent` bound to its member, its access as the intersection with its person's; name, persona and picture from the shipped sets or uploaded; memory; the autonomy levels with the organization's ceiling or fixed level; Admin › Apps › Workspace Agent | `modules/copilot`, `modules/identity`, `modules/authorization`, admin | C1, W4, W5, W6 | WAT-01, WAT-05, WAT-09 | planned |
+| WA2 | Proactive runs: wakes by schedule in working hours and by events, rules before the model, the use `copilot.autonomous`, proposals, the activity list with undo, the daily budget, the stop; conversation and background at once; capabilities and events | `modules/copilot` | WA1, W14, A2, K2 | WAT-02, WAT-10 to WAT-13 | planned |
+| WA3 | The routines: reminders, the calendar, a context document before meetings and to-dos, after meetings, daily and weekly reports, following up from chat and mail | `modules/copilot` | WA2, L2, L3, M1, E2, KG1 | WAT-03, WAT-04, WAT-06 to WAT-08 | planned |
 
 ## Phase P1: connecting a company
 

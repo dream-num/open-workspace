@@ -102,14 +102,15 @@ From the [globalization requirements](requirements-globalization.md) and [decisi
 
 ## After the platform: Copilot, Sites and Chat
 
-From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 and S1 to S3. Where they fall is decided by what they need; the supplement does not move the packages above. Chat comes from [decision 0006](decisions/0006-chat-and-meet-built-here.md); its calls, and Meet, are in the next section.
+From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 and S1 to S4. Where they fall is decided by what they need; the supplement does not move the packages above. Chat comes from [decision 0006](decisions/0006-chat-and-meet-built-here.md); its calls, and Meet, are in the next section.
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
 | C1 | Copilot ([design/copilot.md](design/copilot.md)): the module and its contracts, one agent provider, the context protocol with a provider for sheets, profiles (`agent.md`) for the organization and the person, the AG-UI adapter; its models through A1 | W5, W6, W9, A1 | SAT-01 to SAT-05 | planned |
-| S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files | W5, W6 | SAT-06, SAT-12 | planned |
-| S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; a context provider for sites | S1 | SAT-08, SAT-10, SAT-11 | planned |
+| S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files; drafts from programs over MCP and the command line, proposals, publishing and restoring, publishing by programs only where allowed | W5, W6, W9 | SAT-06, SAT-12, SAT-14, SAT-18 | planned |
+| S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; the list and the form that adds one record; a context provider for sites | S1, W8 | SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17 | planned |
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
+| S4 | The company home: Admin › Sites, a Site owned by the organization in the workspace's own header and navigation, its audience and publishers, landing after sign-in | S1, W13 | SAT-13 | planned |
 | M1 | Chat ([plan](../modules/chat/PLAN.md)): verify Matrix with Tuwunel, then build the provider. Release threads, unread, Drive cards and uploads into Drive with a return from a file to its thread, and the organization's guests, first. Search, retention and meeting cards follow | W4, W5, W7 after the verification | AT-20; CAT-01 to CAT-33 of [the Chat requirements](requirements-chat.md) | planned |
 
 [Optional Chat integration pilots](../modules/chat/PLAN.md#optional-integration-pilots-after-the-first-release) follow the first release (CAT-50 to CAT-66). They use app and user grants and the existing worker for GitHub notifications, subscriptions and agent tasks from a thread.

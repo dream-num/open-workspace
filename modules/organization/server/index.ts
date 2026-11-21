@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 import type { User } from "@open-workspace/core/api";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
@@ -30,13 +30,14 @@ import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./reposito
 const INVITATION_LIFE = 30 * 24 * 60 * 60 * 1000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const base = { version: 1, module: "organization", execution: "inline" } as const;
+// Nothing here reaches beyond the workspace, but verifying a domain, which asks DNS.
+const base = { version: 1, module: "organization", execution: "inline", openWorld: false } as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true } as const;
 const command = { ...base, kind: "command", effect: "write" } as const;
 // Administration goes over HTTP to Admin only, never to MCP clients (ADM-06). The directory is offered to programs.
 // Administration: over HTTP to the page, and to apps over MCP only where the organization opened it (ADM-06).
-const admin = { channels: ["http"], requires: { scopes: ["read"] }, administrative: true } as const;
-const directory = { channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] } } as const;
+const admin = { channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["read"] }, administrative: true } as const;
+const directory = { channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] } } as const;
 
 const role: JsonSchema = { enum: [...workspaceRoles] };
 const organizationSchema: JsonSchema = {
@@ -68,7 +69,7 @@ const groupMemberSchema: JsonSchema = {
 };
 const userId: JsonSchema = { type: "string", description: "The member's user id, as organization.member.list gives it." };
 const groupId: JsonSchema = { type: "string", description: "The group's id, as organization.group.list gives it." };
-const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false };
+const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false, properties: {} };
 
 /** The rules of one organization's members, written once for the capabilities and for admitting people. */
 function rules(repository: OrganizationRepository) {
@@ -301,7 +302,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string }>({
       ...command, ...admin, id: "organization.invitation.revoke", idempotent: true,
-      description: "Withdraws an invitation that has not been taken up.",
+      description: "Withdraws an invitation that has not been taken up, by the id organization.invitation.list gives: its address can no longer join through it. Answers with that id.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
       output: { type: "object", required: ["revoked"], properties: { revoked: { type: "string" } } },
     }, async ({ id }, context) => {
@@ -336,7 +337,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       return { ...entry, record: verificationRecord(entry.verification) };
     }),
     capability<{ domain: string }>({
-      ...command, ...admin, id: "organization.domain.verify", idempotent: true,
+      ...command, ...admin, id: "organization.domain.verify", idempotent: true, openWorld: true,
       description: "Verifies a domain: looks for its TXT record in DNS, or, for the deployment's administrators, takes their word for it. A verified domain lets in people with a verified address there when the organization's join policy allows it.",
       input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
       output: domainSchema,
@@ -356,7 +357,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ domain: string }>({
       ...command, ...admin, id: "organization.domain.remove", idempotent: true,
-      description: "Gives up a domain. Members who joined through it stay members.",
+      description: "Gives up a domain the organization holds, so that nobody joins through it from now on. Members who joined through it stay members. Answers with the domain.",
       input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
     }, async ({ domain }, context) => {
@@ -404,7 +405,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string }>({
       ...query, ...directory, id: "organization.group.members",
-      description: "The direct members of a group: people and the groups it holds.",
+      description: "The direct members of a group, by the id organization.group.list gives: the people and the groups it holds, without the members of those groups.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id }, context) => {
@@ -430,7 +431,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
-      description: "Takes a person or a group out of a group.",
+      description: "Takes a person or a group out of a group, named by their kind and id. Answers with the group's direct members afterwards, as organization.group.members does.",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string" } } },
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {

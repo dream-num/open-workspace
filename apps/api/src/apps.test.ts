@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { openWorkspaceDatabase } from "@open-workspace/database/open";
-import { readConfig } from "@open-workspace/server-core/config";
-import { compose } from "./server.ts";
+import { accountsServer, PAGE } from "./testing.ts";
 
 /*
  * Apps and programs signing in (K1): the workspace as an OAuth 2.1 authorization server, on a server with
@@ -14,40 +9,7 @@ import { compose } from "./server.ts";
  * its token, as the person and no more than the grant lets it, until the grant is taken back.
  */
 
-const PAGE = "http://127.0.0.1:4999";
-const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-
-async function workspace(context: TestContext) {
-  const data = mkdtempSync(join(tmpdir(), "workspace-apps-"));
-  const config = readConfig({
-    WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
-    WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
-  });
-  const server = await compose(config);
-  const database = await openWorkspaceDatabase("sqlite", { directory: data });
-  context.after(async () => {
-    await server.close();
-    await database.close();
-    rmSync(data, { recursive: true, force: true });
-  });
-  // People who signed in: a session each, kept as its hash, as signing in leaves it.
-  async function person(id: string, role: "member" | "admin") {
-    const now = Date.now();
-    await database.accounts.putUser({ id, name: id, email: `${id}@example.com` }, now, true);
-    await database.organization.putMember("default", id, role, "active", "test", now);
-    const token = randomBytes(16).toString("hex");
-    await database.accounts.putSession(hash(token), id, now, now + 60_000);
-    return { cookie: `ow_session=${token}`, origin: PAGE };
-  }
-  type Headers = Record<string, string>;
-  const call = async (method: "GET" | "POST", url: string, payload?: object | string, headers: Headers = {}) => {
-    const response = await server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...headers } });
-    return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") ? JSON.parse(response.body) : response.body };
-  };
-  const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
-  const token = (values: Record<string, string>) => call("POST", "/workspace-api/oauth/token", form(values), { "content-type": "application/x-www-form-urlencoded" });
-  return { call, token, person, database };
-}
+const workspace = (context: TestContext) => accountsServer(context);
 
 test("an app signs in for a person with PKCE, calls the API and MCP as them, and stops when its grant is taken back (K1, AT-13)", async (context) => {
   const { call, token, person } = await workspace(context);

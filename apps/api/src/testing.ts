@@ -1,0 +1,67 @@
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import type { WorkspaceRole } from "@open-workspace/core/organization";
+import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { readConfig } from "@open-workspace/server-core/config";
+import { compose } from "./server.ts";
+
+/*
+ * What the server's tests with accounts share: a server that signs people in with OpenID Connect at a page address,
+ * people with sessions in organizations, and apps signed in for them with the device flow, as a program would be.
+ */
+
+export const PAGE = "http://127.0.0.1:4999";
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+
+export type Headers = Record<string, string>;
+export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
+
+export async function accountsServer(context: TestContext, variables: Record<string, string> = {}) {
+  const data = mkdtempSync(join(tmpdir(), "workspace-accounts-"));
+  const config = readConfig({
+    WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
+    WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
+  });
+  const server = await compose(config);
+  const database = await openWorkspaceDatabase("sqlite", { directory: data });
+  context.after(async () => {
+    await server.close();
+    await database.close();
+    rmSync(data, { recursive: true, force: true });
+  });
+  /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
+  async function person(id: string, role: WorkspaceRole, workspace = "default") {
+    const now = Date.now();
+    await database.accounts.putUser({ id, name: id, email: `${id}@example.com` }, now, true);
+    await database.organization.putMember(workspace, id, role, "active", "test", now);
+    const token = randomBytes(16).toString("hex");
+    await database.accounts.putSession(hash(token), id, now, now + 60_000);
+    return { cookie: `ow_session=${token}`, origin: PAGE };
+  }
+  async function organization(id: string, name: string) {
+    await database.organization.putOrganization({ id, name, joinPolicy: "invitation", createdAt: Date.now(), createdBy: "test" });
+  }
+  const call = async (method: "GET" | "POST" | "PUT", url: string, payload?: object | string, headers: Headers = {}) => {
+    const response = await server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...headers } });
+    return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") ? JSON.parse(response.body) : response.body };
+  };
+  const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
+  const token = (values: Record<string, string>) => call("POST", "/workspace-api/oauth/token", form(values), { "content-type": "application/x-www-form-urlencoded" });
+  const capability = (id: string, input: object, headers: Headers) => call("POST", `/workspace-api/capabilities/${id}`, input, headers);
+  const mcp = (method: string, params: object, headers: Headers) =>
+    call("POST", "/workspace-api/mcp", { jsonrpc: "2.0", id: 1, method, params }, { ...headers, accept: "application/json, text/event-stream" });
+
+  /** An app signed in for someone with the device flow, approved by them on the page. */
+  async function app(name: string, who: Headers, scope = "read write") {
+    const client = (await call("POST", "/workspace-api/oauth/register", { client_name: name, grant_types: [DEVICE_GRANT, "refresh_token"] })).body.client_id as string;
+    const started = (await call("POST", "/workspace-api/oauth/device", form({ client_id: client, scope }), { "content-type": "application/x-www-form-urlencoded" })).body;
+    await call("POST", "/workspace-api/oauth/consent", { userCode: started.user_code, approve: true }, who);
+    const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
+    return { client, tokens, headers: bearer(tokens.access_token) };
+  }
+  return { server, database, call, token, form, capability, mcp, person, organization, app };
+}

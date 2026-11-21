@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: the Workspace Agent
 
-Version: 1.1
+Version: 1.2
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, the Copilot module, identity and organizations, models, knowledge, every module the agent acts in, Admin, testing
 
-Written in English from the owner's statement of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day. Each person has a Workspace Agent of their own, which they name and give a face. It is the one the person talks to in Copilot, and it also works on its own: with its proactive mode on, which it is by default, and a model for it configured, it looks at the person's work on a schedule and when things happen, and helps: reminders, calendar entries, meeting summaries and to-dos, daily and weekly reports, a context document before a task or a meeting, reminders of to-dos' times, reminders and reports drawn from chat and mail. What affects only the person it does; what affects others it asks about first. The person sets how far it goes, and an administrator can set it for everyone, over the person's choice. The agent has an account of its own and speaks as itself, saying whose agent it is. Copilot is the person asking; the Workspace Agent is the same agent, also acting. Version 1.1, of the same day, adds the owner's statement that the agent works with the workspace's automation, for instance deciding when a flow that was set up should run, and the question of the load when everyone's agent runs at once: section 2.5 and the requirements on load in section 3. The choices are in [decision 0032](decisions/0032-workspace-agent.md) and [decision 0033](decisions/0033-flows-and-the-agent.md).
+Written in English from the owner's statement of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day. Each person has a Workspace Agent of their own, which they name and give a face. It is the one the person talks to in Copilot, and it also works on its own: with its proactive mode on, which it is by default, and a model for it configured, it looks at the person's work on a schedule and when things happen, and helps: reminders, calendar entries, meeting summaries and to-dos, daily and weekly reports, a context document before a task or a meeting, reminders of to-dos' times, reminders and reports drawn from chat and mail. What affects only the person it does; what affects others it asks about first. The person sets how far it goes, and an administrator can set it for everyone, over the person's choice. The agent has an account of its own and speaks as itself, saying whose agent it is. Copilot is the person asking; the Workspace Agent is the same agent, also acting. Version 1.1, of the same day, adds the owner's statement that the agent works with the workspace's automation, for instance deciding when a flow that was set up should run, and the question of the load when everyone's agent runs at once: section 2.5 and the requirements on load in section 3. Version 1.2 adds the Agent page a person gets when proactive mode is on, and what happens when the agent's work fails (WSA-016, WSA-017). The choices are in [decision 0032](decisions/0032-workspace-agent.md) and [decision 0033](decisions/0033-flows-and-the-agent.md).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -65,6 +65,12 @@ The agent wakes on a schedule within its person's working hours, in their time z
 
 **WSA-015 P0 Its budget**
 Each agent spends within a budget per day set by the organization through the models module (A2), shown to the person. When it is spent, the agent stops acting on its own until the next day, says so, and still answers in conversation within Copilot's budget.
+
+**WSA-016 P0 The Agent page**
+With proactive mode on, the person has an Agent entry in the launcher, with their agent's name and picture, and the Copilot panel links to it. The page shows: whether the agent is working, paused, out of budget or stopped, and why; what it is doing now; the proposals waiting for the person (WSA-012); what it did, as the activity list (WSA-013); what it made, documents, reports, summaries, to-dos and drafts, as a list of outputs that open where they live; the flows it decides for or works in (WSA-027, WSA-028); what failed and what to do about it (WSA-017); today's spending against the budget; and its settings, routines and rules. The entry is not shown while proactive mode is off.
+
+**WSA-017 P0 When its work fails**
+A failure is said in words the person can act on, with the action as a button where there is one: access it no longer has (ask for it again), a module or a connection off or down, the organization's model not configured (the administrator is told), the budget spent, a source it could not read. Transient failures are retried with backoff before they are shown; the same failure is shown once with a count, not once per wake; a routine that keeps failing is paused with the reason, and resumes when the cause is fixed. Errors carry the same codes programs read (AGF-019).
 
 ### 2.3 Routines
 
@@ -158,6 +164,9 @@ Admin › Apps › Workspace Agent: whether proactive mode is on, the level for 
 | WAT-16 | Ada posts the same numbers to a space three Fridays running | Mochi proposes a flow that does it; nothing runs until Ada turns it on |
 | WAT-17 | Thirty people were in a meeting, each with an agent | The minutes are made once; each agent reads them and adds only its person's to-dos and summary |
 | WAT-18 | The load test of WSA-054, with a burst of meetings ending at the same minute | Conversations answer as fast as without the load; background work catches up within the hour, and nobody's agent spends past its budget |
+| WAT-19 | Ada turns proactive mode on | An Agent entry with Mochi's name and picture appears in the launcher; its page shows state, current work, proposals, activity, outputs, failures, budget and settings; turning the mode off removes the entry |
+| WAT-20 | Mochi's weekly report routine loses access to a sheet it reads | The Agent page shows one failure, "Mochi can no longer read Sales 2026; ask for access", with a button; after five failing weeks it is paused; access given back resumes it |
+| WAT-21 | The organization's model connection is down for an hour | Wakes are retried with backoff; Ada sees one notice, not one per wake; nothing is lost when the connection returns |
 
 ## 5. Relation to the main requirements
 

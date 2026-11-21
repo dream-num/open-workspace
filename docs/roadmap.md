@@ -123,6 +123,18 @@ From [design/models.md](design/models.md) and [decision 0018](decisions/0018-mod
 | A3 | Translation: the `translation` module and its uses, documents through Univer's content, chat messages, glossaries, the machine translation services | `modules/translation` (its place is made), office | A1, T1 | AI-07 | planned |
 | A4 | Private models: the preset for model servers of the company's own, and the optional service `services/llm` on node-llama-cpp with its catalog | `modules/models`, `services/llm` | A1, N0 | AI-08 | planned |
 
+## Voice input
+
+From [the requirements on voice input](requirements-voice-input.md), a draft for the owner's review, [design/voice-input.md](design/voice-input.md) and [decision 0025](decisions/0025-voice-input.md) (proposed): one voice input in client-core for every composer, speech recognition as uses of the models module streamed through the server, speaking that ends in sending, engines on the device where an administrator allows them.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| V1 | The shared voice input: the protocol, the models module's voice endpoint (sessions, the WebSocket, whole recordings), `streamTranscribe`, the OpenAI realtime and OpenAI-compatible engines, the voice settings, usage in seconds, the audit; `VoiceInput` with Send, Stop, Cancel, live text, the silence rule, the states and the shortcut | `platform/core`, `platform/client-core`, `modules/models` | A1, W14 | VAT-03, VAT-05 to VAT-08, VAT-10, VAT-12 to VAT-14, VAT-16, VAT-18 | planned |
+| V2 | Copilot's voice input: the composer, spoken prompts marked, speaking during a run | `modules/copilot` | V1, C1 | VAT-01, VAT-02 | planned |
+| V3 | Chat's voice input: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only | `modules/chat` | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15 | planned |
+| V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the protocol described for the native apps | `platform/client-core`, `modules/models` | V1 | VAT-11 with a device engine | planned |
+| V5 | P1: voice messages in Chat with transcripts, tidying transcripts, Copilot's answers read aloud | `modules/chat`, `modules/copilot`, `modules/models` | V3, A1; R6's queue | VAT-17 | planned |
+
 ## Calls, Meet and meeting records
 
 From [the requirements on calls, Meet and meeting records](requirements-rtc-meet.md) and [decision 0015](decisions/0015-calls-meetings-and-minutes.md), which replace package M2. By [decision 0016](decisions/0016-heavy-work-optional-and-queued.md), what is heavy is a service reached by URL: the media service (mediasoup) and the recorder (FFmpeg) are optional services under `services/`, speech recognition and minutes are uses of the models module (A1), outside services first, sherpa-onnx is the optional local speech service, and all heavy work waits in W14's queues. The native apps call on the published protocol. R1 makes the places of the four modules it adds: `rtc`, `recording`, `transcription` and `minutes`.

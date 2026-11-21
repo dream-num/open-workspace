@@ -1,0 +1,453 @@
+import { ArrangeTypeEnum, HorizontalAlign, IAuthzIoService, IImageIoService, IMentionIOService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
+import { FUniver } from "@univerjs/core/facade";
+import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
+import { UniverLicensePlugin } from "@univerjs-pro/license";
+import {
+  AddSlidePageCommand, createSlideByLayout, RemoveSlidePageCommand, SetSlideZoomRatioOperation,
+  SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData,
+} from "@univerjs-pro/slides";
+import type { FSlide } from "@univerjs-pro/slides/facade";
+import { UniverSlidesChartPlugin } from "@univerjs-pro/slides-chart";
+import { UniverSlidesChartUIPlugin } from "@univerjs-pro/slides-chart-ui";
+import { UniverSlidesPrintPlugin } from "@univerjs-pro/slides-print";
+import { UniverSlidesTablePlugin } from "@univerjs-pro/slides-table";
+import { UniverSlidesTableUIPlugin } from "@univerjs-pro/slides-table-ui";
+import { UniverSlidesThreadCommentUIPlugin } from "@univerjs-pro/slides-thread-comment-ui";
+import { EndSlideTextEditingCommand, hasActiveSlideTextEditor, ISlideDrawingStateService, ISlidePlaybackService, UniverSlidesUIPlugin } from "@univerjs-pro/slides-ui";
+import { UniverDocsPlugin } from "@univerjs/docs";
+import { UniverDocsUIPlugin } from "@univerjs/docs-ui";
+import { UniverDrawingPlugin } from "@univerjs/drawing";
+import { UniverDrawingUIPlugin } from "@univerjs/drawing-ui";
+import { UniverRenderEnginePlugin } from "@univerjs/engine-render";
+import { UniverUIPlugin } from "@univerjs/ui";
+import { UniverWatermarkPlugin } from "@univerjs/watermark";
+import "@univerjs/design/lib/index.css";
+import "@univerjs/ui/lib/index.css";
+import "@univerjs/docs-ui/lib/index.css";
+import "@univerjs/drawing-ui/lib/index.css";
+import "@univerjs/thread-comment-ui/lib/index.css";
+import "@univerjs-pro/chart-ui/lib/index.css";
+import "@univerjs-pro/shape-editor-ui/lib/index.css";
+import "@univerjs-pro/slides-ui/lib/index.css";
+import "@univerjs-pro/slides-chart-ui/lib/index.css";
+import "@univerjs-pro/slides-table-ui/lib/index.css";
+import "@univerjs-pro/slides-thread-comment-ui/lib/index.css";
+import "@univerjs-pro/slides-print/lib/index.css";
+import "@univerjs/ui/facade";
+import "@univerjs/watermark/facade";
+import "@univerjs-pro/engine-chart/facade";
+import "@univerjs-pro/slides/facade";
+import "@univerjs-pro/slides-chart/facade";
+import "@univerjs-pro/slides-table/facade";
+import "@univerjs-pro/slides-print/facade";
+import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
+import "@univerjs-pro/slides-exchange-client/facade";
+import { localTemplate, templateStyles } from "./templates";
+import { license } from "./license";
+import { registerExchangeClient } from "./pro";
+import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { googleTheme } from "./theme";
+import type { EditorSession, MountEditor } from "./session";
+import { phoneFor, registerForPhone } from "./phone";
+
+export { actions, menus, toolbar } from "./slide.menus";
+
+// Each plugin that renders UI text ships its own locale pack; only the active language is loaded.
+const localePacks = {
+  "en-US": () => Promise.all([
+    import("@univerjs/design/locale/en-US"), import("@univerjs/ui/locale/en-US"), import("@univerjs/docs-ui/locale/en-US"),
+    import("@univerjs/drawing-ui/locale/en-US"), import("@univerjs/thread-comment-ui/locale/en-US"),
+    import("@univerjs-pro/slides/locale/en-US"), import("@univerjs-pro/slides-ui/locale/en-US"),
+    import("@univerjs-pro/chart-ui/locale/en-US"), import("@univerjs-pro/engine-chart/locale/en-US"),
+    import("@univerjs-pro/shape-editor-ui/locale/en-US"), import("@univerjs-pro/slides-chart-ui/locale/en-US"),
+    import("@univerjs-pro/slides-table-ui/locale/en-US"), import("@univerjs-pro/slides-thread-comment-ui/locale/en-US"),
+    import("@univerjs-pro/slides-print/locale/en-US"),
+  ]),
+  "zh-CN": () => Promise.all([
+    import("@univerjs/design/locale/zh-CN"), import("@univerjs/ui/locale/zh-CN"), import("@univerjs/docs-ui/locale/zh-CN"),
+    import("@univerjs/drawing-ui/locale/zh-CN"), import("@univerjs/thread-comment-ui/locale/zh-CN"),
+    import("@univerjs-pro/slides/locale/zh-CN"), import("@univerjs-pro/slides-ui/locale/zh-CN"),
+    import("@univerjs-pro/chart-ui/locale/zh-CN"), import("@univerjs-pro/engine-chart/locale/zh-CN"),
+    import("@univerjs-pro/shape-editor-ui/locale/zh-CN"), import("@univerjs-pro/slides-chart-ui/locale/zh-CN"),
+    import("@univerjs-pro/slides-table-ui/locale/zh-CN"), import("@univerjs-pro/slides-thread-comment-ui/locale/zh-CN"),
+    import("@univerjs-pro/slides-print/locale/zh-CN"),
+  ]),
+};
+
+export { SlidePageLayoutTypeEnum };
+
+export interface SlideSession extends EditorSession {
+  /** The text of every slide, a blank line between slides. */
+  text: () => string;
+  /** Appends a slide, optionally built from one of the SDK's preset layouts, and makes it active. */
+  addSlide: (layout?: SlidePageLayoutTypeEnum) => unknown;
+  /** Inserts a copy of the active slide after it and makes the copy active. */
+  duplicateSlide: () => unknown;
+  /** Removes the active slide. The last remaining slide is kept. */
+  deleteSlide: () => unknown;
+  moveSlide: (to: "up" | "down" | "start" | "end") => unknown;
+  setBackground: (color: string) => unknown;
+  setTheme: (themeId: string) => unknown;
+  addText: () => unknown;
+  addShape: (type?: ShapeTypeEnum) => unknown;
+  addTable: (rows: number, columns: number) => unknown;
+  /** Inserts an image from a URL or data URL into the active slide. */
+  addImage: (source: string) => Promise<unknown>;
+  present: () => unknown;
+  /** Runs an SDK operation that takes the active slide as its target, such as opening one of its panels. */
+  onSlide: (operation: string) => unknown;
+  // The methods below act on the elements selected on the active slide and return false when nothing is selected.
+  selectAll: () => unknown;
+  deleteSelected: () => unknown;
+  duplicateSelected: () => unknown;
+  formatText: (style: TextFormat) => unknown;
+  alignOnPage: (edge: PageEdge) => unknown;
+  /** Spreads three or more selected elements so the gaps between them are equal. */
+  distribute: (axis: "horizontal" | "vertical") => unknown;
+  rotate: (degrees: number) => unknown;
+  flip: (axis: "horizontal" | "vertical") => unknown;
+  reorder: (to: "front" | "back" | "forward" | "backward") => unknown;
+  group: () => unknown;
+  ungroup: () => unknown;
+}
+
+export interface TextFormat {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  color?: string;
+  size?: number;
+  font?: string;
+  align?: "left" | "center" | "right";
+  valign?: "top" | "middle" | "bottom";
+}
+export type PageEdge = "left" | "center" | "right" | "top" | "middle" | "bottom";
+
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const mount: MountEditor<SlideSession> = async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const type = univerLocale(locale);
+  const packs = await localePacks[packLanguage(locale)]();
+  const phone = await phoneFor(formFactor, () => import("./phone.slide"));
+  const joined = together && await together.collaborationPlugins("slide", container, true);
+  const univer = new Univer({
+    theme: googleTheme,
+    locale: type,
+    locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
+    // Undo across people, permissions and mentions are the collaboration client's.
+    ...(together ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),
+  });
+  if (phone) registerForPhone(univer, phone);
+
+  try {
+    // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
+    univer.registerPlugin(UniverLicensePlugin, { license });
+    univer.registerPlugin(UniverRenderEnginePlugin);
+    univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
+    univer.registerPlugin(UniverDocsPlugin);
+    univer.registerPlugin(UniverDocsUIPlugin, { toc: false });
+    // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.
+    univer.registerPlugin(UniverDrawingPlugin, { override: together ? [[IImageIoService, null]] : [] });
+    univer.registerPlugin(UniverDrawingUIPlugin);
+    univer.registerPlugin(UniverSlidesPlugin);
+    univer.registerPlugin(UniverSlidesUIPlugin, { editor: { enabled: true } });
+    // The rest follows the Univer `all-unit` example: charts and tables, comments, then print.
+    univer.registerPlugin(UniverSlidesChartPlugin);
+    univer.registerPlugin(UniverSlidesChartUIPlugin);
+    univer.registerPlugin(UniverSlidesTablePlugin);
+    univer.registerPlugin(UniverSlidesTableUIPlugin);
+    univer.registerPlugin(UniverSlidesThreadCommentUIPlugin);
+    univer.registerPlugin(UniverSlidesPrintPlugin);
+    univer.registerPlugin(UniverWatermarkPlugin);
+    registerExchangeClient(univer);
+    univer.registerPlugin(UniverSlidesExchangeClientPlugin);
+    if (joined) together!.register(univer, joined.plugins);
+
+    const api = FUniver.newAPI(univer);
+    if (together) await together.prepare(univer, "slide", options);
+    const loaded = together && await together.loadUnit(univer, "slide", file.id) ? api.getPresentation(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
+    const template = localTemplate(file.templateId, locale);
+    const templatePages = !data ? template?.slides?.map(({ title }) =>
+      createSlideByLayout({ layoutType: SlidePageLayoutTypeEnum.Blank, name: title })) : undefined;
+    const deck = loaded || api.createPresentation({
+      ...data as ISlideData | undefined,
+      ...(templatePages && {
+        slides: Object.fromEntries(templatePages.map((page) => [page.id, page])),
+        slideOrder: templatePages.map((page) => page.id),
+      }),
+      id: file.id,
+      name: file.name,
+    });
+    const injector = univer.__getInjector();
+
+    function textBox(slide: FSlide, content: string, left: number, top: number, width: number, size: number, color = "#000000") {
+      const shape = slide.insertShape({
+        shapeType: api.Enum.ShapeTypeEnum.Rect,
+        transform: { left, top, width, height: size * 2 },
+        shapeData: {
+          fill: { fillType: api.Enum.ShapeFillEnum.NoFill },
+          stroke: { lineStrokeType: api.Enum.ShapeLineTypeEnum.NoLine },
+        },
+      });
+      if (shape && "getText" in shape) shape.getText().setText(content).setFontSize(size).setColor(color);
+      return shape;
+    }
+
+    // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
+    if (!together && !data && template?.slides) {
+      const { accent, tint } = templateStyles[template.style];
+      template.slides.forEach((entry, index) => {
+        const slide = deck.getSlideByIndex(index);
+        if (!slide) return;
+        const { width, height } = slide.getPageSize();
+        slide.setBackground({ type: api.Enum.SlideBackgroundTypeEnum.Solid, color: tint });
+        textBox(slide, entry.title, width * .1, height * .3, width * .8, 46, accent);
+        textBox(slide, entry.subtitle, width * .1, height * .55, width * .8, 24, accent);
+      });
+    }
+
+    function activeIndex() {
+      const active = deck.getActiveSlide();
+      return active ? deck.getSlides().findIndex((slide) => slide.getId() === active.getId()) : -1;
+    }
+
+    // The bridge between the SDK's selection on the canvas and the application's menus.
+    const drawings = injector.get(ISlideDrawingStateService);
+    const selectedIds = () => drawings.getSnapshot().selectedIds;
+    function selectedElements() {
+      const slide = deck.getActiveSlide();
+      return slide ? selectedIds().flatMap((id) => slide.getElementById(id) ?? []) : [];
+    }
+    function selectedTexts() {
+      const slide = deck.getActiveSlide();
+      return slide ? selectedIds().flatMap((id) => {
+        const shape = slide.getShape(id);
+        return shape && "getText" in shape ? [shape.getText()] : [];
+      }) : [];
+    }
+    type SelectedElement = ReturnType<typeof selectedElements>[number];
+    // Shapes and other page elements expose position through differently named Facade methods.
+    function box(element: SelectedElement) {
+      const transform = element.getTransform();
+      return { left: transform?.left ?? 0, top: transform?.top ?? 0, width: transform?.width ?? 0, height: transform?.height ?? 0 };
+    }
+    function moveTo(element: SelectedElement, left: number, top: number) {
+      if ("setAbsolutePosition" in element) element.setAbsolutePosition(left, top);
+      else element.setPosition(left, top);
+    }
+    const horizontal = { left: HorizontalAlign.LEFT, center: HorizontalAlign.CENTER, right: HorizontalAlign.RIGHT };
+    const vertical = { top: VerticalAlign.TOP, middle: VerticalAlign.MIDDLE, bottom: VerticalAlign.BOTTOM };
+
+    function prepareSave() {
+      if (hasActiveSlideTextEditor(injector, file.id)) api.syncExecuteCommand(EndSlideTextEditingCommand.id, { unitId: file.id });
+    }
+
+    const fresh = () => crypto.randomUUID().slice(0, 8);
+    const arrange = {
+      front: ArrangeTypeEnum.front, back: ArrangeTypeEnum.back, forward: ArrangeTypeEnum.forward, backward: ArrangeTypeEnum.backward,
+    };
+
+    return {
+      api, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
+      exchange: {
+        imports: ["pptx", "ppt"],
+        importFile: (source) => api.importSlideToSnapshotAsync(source),
+        exports: { pptx: () => { prepareSave(); return api.exportSlideBySnapshotAsync(deck.save()); } },
+      },
+      text: () => deck.getSlides().map((slide) => slide.getElements().flatMap((element) =>
+        "getText" in element ? [element.getText().getPlainText() ?? ""] : []).filter(Boolean).join("\n")).join("\n\n") + "\n",
+      watermark: watermarkControl(api),
+      preview: () => (deck.getSlideByIndex(0)?.getElements().flatMap((element) =>
+        "getText" in element ? [element.getText().getPlainText() ?? ""] : []) ?? []).filter(Boolean).join("\n").slice(0, 300),
+      zoom: (ratio) => api.executeCommand(SetSlideZoomRatioOperation.id, { unitId: file.id, zoomRatio: ratio }),
+      addSlide: (layout) => {
+        prepareSave();
+        return deck.setActiveSlide(layout === undefined ? deck.appendSlide()
+          : deck.appendSlide(createSlideByLayout({ layoutType: layout, name: "" })));
+      },
+      // Adding and removing slides go through the SDK's commands so that Undo restores them.
+      duplicateSlide: () => {
+        prepareSave();
+        const active = deck.getActiveSlide();
+        if (!active) return false;
+        // Element IDs are scoped to their slide, so the copy keeps them and only the slide gets a new ID.
+        return api.executeCommand(AddSlidePageCommand.id, {
+          unitId: file.id, insertIndex: activeIndex() + 1, setActive: true,
+          slide: { ...structuredClone(active.getData()), id: fresh() },
+        });
+      },
+      deleteSlide: () => {
+        prepareSave();
+        const active = deck.getActiveSlide();
+        if (!active || deck.getSlides().length < 2) return false;
+        return api.executeCommand(RemoveSlidePageCommand.id, { unitId: file.id, subUnitId: active.getId() });
+      },
+      moveSlide: (to) => {
+        prepareSave();
+        const active = deck.getActiveSlide();
+        const index = activeIndex();
+        const last = deck.getSlides().length - 1;
+        const target = to === "start" ? 0 : to === "end" ? last : to === "up" ? index - 1 : index + 1;
+        if (!active || index < 0 || target < 0 || target > last || target === index) return false;
+        return deck.moveSlide(active, target);
+      },
+      setBackground: (color) =>
+        deck.getActiveSlide()?.setBackground({ type: api.Enum.SlideBackgroundTypeEnum.Solid, color }) ?? false,
+      setTheme: (themeId) => api.executeCommand("slide.operation.change-theme", { unitId: file.id, themeId }),
+      onSlide: (operation) => {
+        prepareSave();
+        const slide = deck.getActiveSlide();
+        return slide ? api.executeCommand(operation, { unitId: file.id, subUnitId: slide.getId() }) : false;
+      },
+      addImage: async (source) => {
+        prepareSave();
+        return await deck.getActiveSlide()?.insertImageAsync(source) ?? false;
+      },
+      addText: () => {
+        prepareSave();
+        const slide = deck.getActiveSlide();
+        return slide ? textBox(slide, "Add your text", 90, 95, 320, 25) : false;
+      },
+      addShape: (type = ShapeTypeEnum.RoundRect) => {
+        prepareSave();
+        const line = type === ShapeTypeEnum.Line;
+        return deck.getActiveSlide()?.insertShape({
+          shapeType: type, transform: { left: 130, top: 170, width: 225, height: line ? 0 : 115 },
+          // A line has no interior to fill.
+          ...(!line && { shapeData: { fill: { fillType: api.Enum.ShapeFillEnum.SolidFill, color: "#b7d9c7" } } }),
+        }) ?? false;
+      },
+      addTable: (rows, columns) => {
+        prepareSave();
+        const empty = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ""));
+        return deck.getActiveSlide()?.insertTableFromData(empty, { rows, columns }) ?? false;
+      },
+      present: () => { prepareSave(); return injector.get(ISlidePlaybackService).start({ unitId: file.id }); },
+      selectionFormat: () => {
+        const run = selectedTexts()[0]?.getRichText()?.getData().body?.textRuns?.[0]?.ts;
+        return {
+          bold: Boolean(run?.bl), italic: Boolean(run?.it), underline: Boolean(run?.ul?.s),
+          strikethrough: Boolean(run?.st?.s), size: run?.fs ?? undefined, font: run?.ff ?? undefined,
+        };
+      },
+      selectAll: () => {
+        const slide = deck.getActiveSlide();
+        if (!slide) return false;
+        return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, slide.getElements().map((element) => element.getId()));
+      },
+      deleteSelected: () => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        if (!slide || !elements.length) return false;
+        drawings.clearSelection();
+        return elements.every((element) => slide.deleteElement(element));
+      },
+      duplicateSelected: () => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        if (!slide || !elements.length) return false;
+        const stored = slide.getData().elements;
+        const copies = elements.flatMap((element) => {
+          const data = stored[element.getId()];
+          if (!data) return [];
+          const { left, top } = box(element);
+          const copy = slide.insertElement({ ...structuredClone(data), id: crypto.randomUUID().slice(0, 8) });
+          moveTo(copy, left + 20, top + 20);
+          return [copy.getId()];
+        });
+        if (!copies.length) return false;
+        return drawings.selectDrawings({ unitId: file.id, subUnitId: slide.getId() }, copies);
+      },
+      formatText: (style) => {
+        const texts = selectedTexts();
+        if (!texts.length) return false;
+        for (const text of texts) {
+          if (style.bold !== undefined) text.setBold(style.bold);
+          if (style.italic !== undefined) text.setItalic(style.italic);
+          if (style.underline !== undefined) text.setUnderline(style.underline);
+          if (style.strikethrough !== undefined) text.setStrikethrough(style.strikethrough);
+          if (style.color) text.setColor(style.color);
+          if (style.size) text.setFontSize(style.size);
+          if (style.font) text.setFontFamily(style.font);
+          if (style.align) text.setHorizontalAlign(horizontal[style.align]);
+          if (style.valign) text.setVerticalAlign(vertical[style.valign]);
+        }
+        return true;
+      },
+      alignOnPage: (edge) => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        if (!slide || !elements.length) return false;
+        const page = slide.getPageSize();
+        for (const element of elements) {
+          const { left, top, width, height } = box(element);
+          moveTo(element,
+            edge === "left" ? 0 : edge === "center" ? (page.width - width) / 2 : edge === "right" ? page.width - width : left,
+            edge === "top" ? 0 : edge === "middle" ? (page.height - height) / 2 : edge === "bottom" ? page.height - height : top,
+          );
+        }
+        return true;
+      },
+      distribute: (axis) => {
+        const elements = selectedElements();
+        if (elements.length < 3) return false;
+        const [start, size] = axis === "horizontal" ? ["left", "width"] as const : ["top", "height"] as const;
+        const sorted = elements.map((element) => ({ element, box: box(element) })).sort((a, b) => a.box[start] - b.box[start]);
+        const first = sorted[0].box;
+        const last = sorted[sorted.length - 1].box;
+        const occupied = sorted.reduce((total, { box }) => total + box[size], 0);
+        const gap = (last[start] + last[size] - first[start] - occupied) / (sorted.length - 1);
+        let position = first[start];
+        for (const { element, box } of sorted) {
+          moveTo(element, axis === "horizontal" ? position : box.left, axis === "horizontal" ? box.top : position);
+          position += box[size] + gap;
+        }
+        return true;
+      },
+      rotate: (degrees) => {
+        const elements = selectedElements();
+        for (const element of elements) element.setTransform({ rotation: ((element.getTransform()?.rotation ?? 0) + degrees + 360) % 360 });
+        return elements.length > 0;
+      },
+      flip: (axis) => {
+        const elements = selectedElements();
+        for (const element of elements) {
+          const transform = element.getTransform();
+          element.setTransform(axis === "horizontal" ? { flipX: !transform?.flipX } : { flipY: !transform?.flipY });
+        }
+        return elements.length > 0;
+      },
+      reorder: (to) => {
+        const slide = deck.getActiveSlide();
+        const ids = selectedIds();
+        if (!slide || !ids.length) return false;
+        return api.executeCommand("slide.operation.arrange-drawing", {
+          unitId: file.id, subUnitId: slide.getId(), drawingIds: ids, arrangeType: arrange[to],
+        });
+      },
+      group: () => {
+        const slide = deck.getActiveSlide();
+        const elements = selectedElements();
+        return slide && elements.length > 1 ? slide.group(elements) : false;
+      },
+      ungroup: () => {
+        const slide = deck.getActiveSlide();
+        const groups = slide?.getGroups().filter((group) => selectedIds().includes(group.getId())) ?? [];
+        if (!slide || !groups.length) return false;
+        groups.forEach((group) => slide.ungroup(group));
+        return true;
+      },
+    };
+  } catch (error) {
+    univer.dispose();
+    throw error;
+  }
+};

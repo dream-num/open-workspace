@@ -1,0 +1,3 @@
+/* A collaborated file has one save status, the shell's, as a Google editor has one. The collaboration client draws
+   its own beside the product's menus; it would say the same thing a second time. */
+.univer-host [role="status"][aria-live="polite"][aria-atomic="true"] { display: none; }

@@ -1,0 +1,26 @@
+{
+  "name": "@open-workspace/authorization-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Authorization on the server: roles, grants, settings and policy, for every module's resources",
+  "exports": {
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./service": "./service.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "authorization",
+        "order": 105
+      }
+    ]
+  }
+}

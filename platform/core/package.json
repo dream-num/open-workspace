@@ -1,0 +1,22 @@
+{
+  "name": "@open-workspace/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What page and server both need: routes, wire types, the contracts of capabilities, events, settings and localization, the file catalog's rules",
+  "exports": {
+    "./access": "./src/access.ts",
+    "./api": "./src/api.ts",
+    "./capability": "./src/capability.ts",
+    "./configuration": "./src/configuration.ts",
+    "./context": "./src/context.ts",
+    "./errors": "./src/errors.ts",
+    "./event": "./src/event.ts",
+    "./files": "./src/files.ts",
+    "./license": "./src/license.ts",
+    "./localization": "./src/localization.ts",
+    "./organization": "./src/organization.ts",
+    "./resource": "./src/resource.ts",
+    "./task": "./src/task.ts"
+  }
+}

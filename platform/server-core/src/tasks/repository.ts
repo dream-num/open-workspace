@@ -1,0 +1,90 @@
+import type { Scope } from "@open-workspace/core/api";
+import type { Actor } from "@open-workspace/core/context";
+import type { TaskPriority, TaskState } from "@open-workspace/core/task";
+
+/*
+ * Where tasks are kept (decision 0021): in the workspace database, both kinds, so the light tier needs no queue
+ * service. Several processes share the queues by leases: a process takes a task until a time, renews the lease
+ * while it works, and a task whose lease ran out is taken again by whoever comes next, so a restart loses nothing.
+ *
+ * The repository joins a transaction it is called in, whichever repository began it: a module that enqueues a
+ * task while it changes its own data commits both or neither.
+ */
+
+export interface TaskRecord {
+  id: string;
+  workspace: string;
+  kind: string;
+  queue: string;
+  priority: TaskPriority;
+  state: TaskState;
+  input: unknown;
+  output?: unknown;
+  error?: { code: string; message: string };
+  attempts: number;
+  maxAttempts: number;
+  /** Not to be taken before this time. */
+  runAfter: number;
+  leaseUntil?: number;
+  leaseOwner?: string;
+  /** Unique for the kind in the organization: asking again with it answers the task asked for first. */
+  idempotencyKey?: string;
+  actor: Actor;
+  /** What the actor could do when they asked; the worker asks again whether they still belong before it runs. */
+  scopes: Scope[];
+  requestId: string;
+  correlationId: string;
+  waitingFor?: string;
+  cancelRequested: boolean;
+  createdAt: number;
+  startedAt?: number;
+  endedAt?: number;
+  /** The grant of the app that asked for it for the actor: taken back, the task stops at its next attempt (AT-13). */
+  grantId?: string;
+}
+
+export interface TaskFilter {
+  workspace?: string;
+  actor?: string;
+  queue?: string;
+  states?: TaskState[];
+  /** Only tasks made before this time, for the next page. */
+  before?: number;
+  limit: number;
+}
+
+export interface TaskRepository {
+  /** Adds a task. When the organization has one of its kind with its idempotency key, answers that one instead. */
+  add(task: TaskRecord): Promise<TaskRecord>;
+  get(id: string): Promise<TaskRecord | undefined>;
+  /** Newest first. */
+  list(filter: TaskFilter): Promise<TaskRecord[]>;
+  /** How many of a queue's tasks wait their turn (queued, waiting or retrying), in all or of one organization. */
+  waiting(queue: string, workspace?: string): Promise<number>;
+  /** How many queued tasks of its queue go before this one: due no later, and before it in the order of `due`. */
+  ahead(task: TaskRecord): Promise<number>;
+  /**
+   * Tasks of a queue that may be taken at `now`, in the order they are due: interactive before batch, then oldest
+   * first. That is a task waiting its turn whose time has come, and a running one whose lease ran out.
+   */
+  due(queue: string, now: number, limit: number): Promise<TaskRecord[]>;
+  /** How many of a queue's tasks run now, under a lease that holds, by organization. */
+  running(queue: string, now: number): Promise<Record<string, number>>;
+  /** Takes a task for `owner`: running, one more attempt, the lease until `leaseUntil`. */
+  take(id: string, owner: string, now: number, leaseUntil: number): Promise<void>;
+  /** Extends a lease the owner still holds. Answers whether it holds, and whether someone asked the task to stop. */
+  renew(id: string, owner: string, leaseUntil: number): Promise<{ held: boolean; cancelRequested: boolean }>;
+  /** Ends a task its owner holds. */
+  finish(id: string, owner: string, end: { state: "done" | "failed" | "cancelled"; output?: unknown; error?: TaskRecord["error"]; at: number }): Promise<boolean>;
+  /** Gives a task its owner holds back to the queue, for later. */
+  reschedule(id: string, owner: string, next: { state: "queued" | "waiting" | "retrying"; runAfter: number; error?: TaskRecord["error"]; waitingFor?: string }): Promise<boolean>;
+  /** Cancels a task that is not running, at once; asks a running one to stop. Answers the task as it is after. */
+  cancel(id: string, at: number): Promise<TaskRecord | undefined>;
+  /** Puts a failed or cancelled task back in its queue, with its attempts counted afresh. */
+  retry(id: string, at: number): Promise<TaskRecord | undefined>;
+  /** Forgets tasks that ended before a time. */
+  purge(endedBefore: number): Promise<void>;
+  /** How many tasks each queue has in each state. */
+  counts(): Promise<{ queue: string; state: TaskState; count: number }[]>;
+  atomically<T>(change: (store: TaskRepository) => Promise<T>): Promise<T>;
+}

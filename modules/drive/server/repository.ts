@@ -1,0 +1,57 @@
+import type { ContentKind } from "@open-workspace/core/api";
+import type { WorkspaceFile } from "@open-workspace/core/files";
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * What the files module asks of a database. The module's rules and routes use only this; the SQL that answers
+ * it lives with each database (platform/database/src/sqlite/files.ts), so another database is another implementation of
+ * this interface and nothing else changes. Every answer is a promise: SQLite could answer at once, and a
+ * database across a network cannot.
+ */
+
+/** What is stored for a file's content. A snapshot is kept as text; bytes are kept on disk, by the module. */
+export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string }
+
+/** An entry of an organization's catalog with whose it is. */
+export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
+
+/** One person's own marks on a file, which nobody else sees (W5). */
+export interface FileMark { starred?: boolean; openedAt?: number }
+
+export interface FilesRepository {
+  /** One person's own files in one organization. */
+  list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
+  /** Every file of an organization, whoever's it is, with its owner and the owner's name. */
+  catalog(workspace: string): Promise<OwnedFile[]>;
+  /**
+   * Adds an entry, as `owner`'s, or replaces the one with the same id in the organization, which keeps its owner.
+   * Another organization's entry is never replaced. Stars and openings are not the entry's: they are marks.
+   */
+  put(workspace: string, owner: string, file: WorkspaceFile): Promise<void>;
+  /** Hands a file of the organization to another owner (W13); answers whether the organization has the file. */
+  setOwner(workspace: string, id: string, owner: string): Promise<boolean>;
+  /** Which of these ids already name a file, in any organization. An id names one file in the whole deployment. */
+  taken(ids: string[]): Promise<string[]>;
+  /** Removes an organization's entries, what is stored of their content and everyone's marks on them. */
+  remove(workspace: string, ids: string[]): Promise<void>;
+  /** A person's marks on the files of an organization, by file. */
+  marks(workspace: string, user: string): Promise<Record<string, FileMark>>;
+  /** Sets what is given of a person's mark on a file, which must be the organization's. */
+  putMark(workspace: string, user: string, file: string, mark: FileMark): Promise<void>;
+  /** A file's content, when the file is the organization's. */
+  content(workspace: string, id: string): Promise<StoredContent | undefined>;
+  putContent(workspace: string, id: string, content: StoredContent): Promise<void>;
+  /**
+   * Set by a store that only reads, such as an outside drive shared without write permission. What would
+   * change it is then not offered: the capabilities that write say they are unsupported (AT-32).
+   */
+  readonly readOnly?: boolean;
+  /**
+   * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes
+   * through the repository it is handed, which works inside the transaction. The one outside does not.
+   */
+  atomically<T>(change: (store: FilesRepository) => Promise<T>): Promise<T>;
+}
+
+/** The file catalog's store. The server entry binds the database layer's answer to it. */
+export const FILES_REPOSITORY = token<FilesRepository>("drive.files-repository", "the store of the file catalog");

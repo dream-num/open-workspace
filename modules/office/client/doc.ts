@@ -1,0 +1,115 @@
+import {
+  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+} from "@univerjs/core";
+import { DocSelectionManagerService, DocStateChangeManagerService } from "@univerjs/docs";
+import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
+import { ExchangeDocType } from "@univerjs-pro/exchange-client";
+import { createUniver } from "@univerjs/presets";
+import { localTemplate } from "./templates";
+import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
+import { docLocales, docPlugins, docPresets } from "./doc.plugins";
+import { googleTheme } from "./theme";
+import type { EditorSession, MountEditor } from "./session";
+import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
+
+export { menus, toolbar } from "./doc.menus";
+/** Documents have the switch between editing, suggesting and viewing at the end of the toolbar. */
+export const modes = true;
+
+type Document = ReturnType<ReturnType<typeof createUniver>["univerAPI"]["createDocument"]>;
+
+export interface DocSession extends EditorSession {
+  document: Document;
+  /** Whether the document flows without page boundaries. Page features such as footnotes and breaks need pages. */
+  pageless: () => boolean;
+}
+
+/**
+ * Docs and Smart Docs share this editor. Docs are paged, like Google Docs and Word; Smart Docs use the SDK's
+ * modern format, one flowing page of blocks. A document keeps the format it was created in.
+ */
+/** On a phone the SDK's mobile interface draws the controls (phone.ts). */
+export const phone = true;
+
+export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
+  const joined = together && await together.collaborationPlugins(kind, container, true);
+  const type = univerLocale(locale);
+  const packs = await docLocales[packLanguage(locale)]();
+  const phone = await phoneFor(formFactor, () => import("./phone.doc"));
+  const { univer, univerAPI } = createUniver({
+    theme: googleTheme,
+    locale: type,
+    locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
+    presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),
+    plugins: [...phone ? pluginsForPhone(phone, docPlugins) : docPlugins, ...joined?.plugins ?? []],
+    ...(together ? { collaboration: true as const } : {}),
+  });
+
+  try {
+    if (together) await together.prepare(univer, kind, options);
+    const loaded = together && await together.loadUnit(univer, kind, file.id) ? univerAPI.getDocument(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this document.");
+    const document = loaded || univerAPI.createDocument({
+      ...(data as IDocumentData | undefined ?? getDocsEmptySnapshot(file.id, type, file.name, flavor)),
+      id: file.id, title: file.name,
+    });
+    const model = univer.__getInjector().get(IUniverInstanceService).getUnit<DocumentDataModel>(file.id);
+    // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
+    if (!together && !data) {
+      const [title, ...lines] = localTemplate(file.templateId, locale)?.lines ?? [];
+      if (title) {
+        document.insertText(0, title);
+        document.findParagraphByText(title)?.setStyle({ namedStyleType: NamedStyleType.TITLE, textStyle: { fs: 28 } });
+        for (const line of lines) document.appendParagraph(line);
+      }
+    }
+
+    const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
+    const selections = univer.__getInjector().get(DocSelectionManagerService);
+    return {
+      api: univerAPI, document, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
+      // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
+      selectionFormat() {
+        const range = selections.getActiveTextRange();
+        const body = model?.getBody();
+        if (!range || !body) return {};
+        const text = getStyleInTextRange(body, range, { ff: "Arial", fs: 11, ...model?.getDocumentStyle().textStyle });
+        const paragraph = body.paragraphs?.find((entry) => entry.startIndex >= range.startOffset)?.paragraphStyle;
+        return {
+          bold: text.bl === BooleanNumber.TRUE, italic: text.it === BooleanNumber.TRUE, underline: text.ul?.s === BooleanNumber.TRUE,
+          strikethrough: text.st?.s === BooleanNumber.TRUE, font: text.ff ?? undefined, size: text.fs ?? undefined,
+          paragraphStyle: paragraph?.namedStyleType ?? NamedStyleType.NORMAL_TEXT,
+        };
+      },
+      save: () => document.save(), dispose: () => univer.dispose(),
+      // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
+      prepareSave: () => univer.__getInjector().get(DocStateChangeManagerService).flushPendingChanges(file.id),
+      exchange: {
+        imports: ["docx", "doc"],
+        // A Word file becomes a document of this product's format.
+        importFile: (source) => univerAPI.importDocToSnapshotAsync(source, {
+          docType: flavor === DocumentFlavor.MODERN ? ExchangeDocType.MODERN : ExchangeDocType.TRADITIONAL,
+        }),
+        exports: { docx: () => univerAPI.exportDocBySnapshotAsync(document.save()) },
+      },
+      // The marks around tables and blocks are control characters; a file list shows the words only.
+      preview: () => document.getBody().dataStream.slice(0, 500).replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").split("\n")
+        .map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n"),
+      zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
+      watermark: watermarkControl(univerAPI),
+      pageless,
+      // A stored document may be in the other format, from the time one product offered both.
+      belongsTo: pageless() === (flavor === DocumentFlavor.MODERN) ? undefined : pageless() ? "smartdoc" : "doc",
+    };
+  } catch (error) {
+    univer.dispose();
+    throw error;
+  }
+};
+
+export const mount = createMount(DocumentFlavor.TRADITIONAL);

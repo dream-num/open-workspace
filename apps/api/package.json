@@ -1,0 +1,31 @@
+{
+  "name": "@open-workspace/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The workspace server: its entry, put together from the server packages",
+  "dependencies": {
+    "@open-workspace/admin-server": "workspace:*",
+    "@open-workspace/authorization-server": "workspace:*",
+    "@open-workspace/automation-server": "workspace:*",
+    "@open-workspace/calendar-server": "workspace:*",
+    "@open-workspace/chat-server": "workspace:*",
+    "@open-workspace/contacts-server": "workspace:*",
+    "@open-workspace/copilot-server": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/database": "workspace:*",
+    "@open-workspace/drive-server": "workspace:*",
+    "@open-workspace/identity-server": "workspace:*",
+    "@open-workspace/localization-server": "workspace:*",
+    "@open-workspace/mail-server": "workspace:*",
+    "@open-workspace/media-server": "workspace:*",
+    "@open-workspace/meet-server": "workspace:*",
+    "@open-workspace/office-server": "workspace:*",
+    "@open-workspace/organization-server": "workspace:*",
+    "@open-workspace/protocol-http": "workspace:*",
+    "@open-workspace/protocol-mcp": "workspace:*",
+    "@open-workspace/region-server": "workspace:*",
+    "@open-workspace/server-core": "workspace:*",
+    "@open-workspace/sites-server": "workspace:*"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "@open-workspace/organization-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The organization's pages in Admin: users, groups, roles, domains, the organization's settings and, for the deployment, its organizations",
+  "exports": {
+    ".": "./admin.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "admin": [
+      {
+        "export": "organizationPages",
+        "many": true,
+        "order": 10
+      }
+    ]
+  }
+}

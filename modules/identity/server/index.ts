@@ -1,0 +1,290 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { isWorkspaceError } from "@open-workspace/core/errors";
+import type { Config } from "@open-workspace/server-core/config";
+import { cookie, readCookie } from "@open-workspace/server-core/cookies";
+import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
+import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
+import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
+import { oidcProvider } from "./oidc.ts";
+import type { SignInProvider } from "./provider.ts";
+import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder } from "./repository.ts";
+
+/*
+ * Accounts: who the people of a shared workspace are, and the sessions that say a browser is one of them.
+ *
+ * Signing in goes away and comes back. The browser is sent to a provider with an attempt remembered here,
+ * the provider sends it back with an answer, and when the answer checks out the person gets a session: a
+ * random token in a cookie, of which the database keeps only the hash. From then on `identify` reads that
+ * cookie for every route, tool and collaboration call alike.
+ *
+ * A person is known by the pair their provider gives, issuer and subject. The name, address and picture are
+ * taken from the provider at every sign-in, so a change there shows here.
+ */
+
+const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
+/** How long someone may take at the provider before the attempt is forgotten. */
+const ATTEMPT_LIFE = 10 * 60 * 1000;
+
+const planned = ["password", "oauth2", "saml"];
+const hash = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** Why a sign-in that the provider accepted does not become a session. */
+class Refused extends Error {
+  readonly reason: SignInError;
+  constructor(reason: SignInError) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+/**
+ * Accounts as a module: it needs the store of accounts and provides who is asking. The server entry loads it
+ * when WORKSPACE_AUTH asks for accounts, and binds the local person otherwise. Which organizations someone belongs
+ * to is the organization module's to say (MEMBERSHIPS); a server started without it puts everyone in its first
+ * organization as a member, as a deployment was before it had organizations.
+ */
+export const identity: ServerModule = {
+  manifest: {
+    id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION], provides: [IDENTITY],
+    configuration: appSettings,
+  },
+  start(context, services) {
+    const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
+      apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION),
+    });
+    services.provide(IDENTITY, signIn.identity);
+    return signIn.serve(context);
+  },
+};
+
+/** Everyone in the first organization, for a server started without the organization module. */
+const everyoneInFirst: Memberships = {
+  of: async () => [{ id: DEFAULT_WORKSPACE, name: "My organization", role: "member" }],
+  admit: async () => {},
+  invitations: async () => [],
+  answer: async () => undefined,
+  local: async () => ({ id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" }),
+  groupsOf: async () => [],
+  people: async (_workspace, userIds) => userIds.map((id) => ({ id, name: id === LOCAL_USER ? "Local user" : id })),
+};
+
+/**
+ * The identity of a workspace with accounts, and its sign-in routes. It throws, with words for the person who
+ * started the server, when the settings do not add up to a way of signing in.
+ */
+export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
+  extra: { apps?: AppsRepository; configuration?: ConfigurationService } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
+  if (config.auth !== "oidc") {
+    throw new SettingError(planned.includes(config.auth)
+      ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
+      : `WORKSPACE_AUTH=${config.auth} is not a way of signing in. Use "local" or "oidc".`);
+  }
+  if (!config.url || !URL.canParse(config.url)) {
+    throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_URL, the address people open the workspace at, such as http://localhost:5173.");
+  }
+  const { issuer, clientId, clientSecret, name, domains } = config.oidc;
+  if (!issuer || !URL.canParse(issuer) || !clientId) {
+    throw new SettingError("WORKSPACE_AUTH=oidc needs WORKSPACE_OIDC_ISSUER, the provider's address, and WORKSPACE_OIDC_CLIENT_ID, the id it gave this workspace.");
+  }
+  const page = new URL(config.url);
+  const providers: SignInProvider[] = [oidcProvider({ issuer, clientId, clientSecret, name })];
+
+  // Over HTTPS the names carry `__Host-`: the browser then takes such a cookie only from this very host, so a
+  // neighboring site cannot plant one.
+  const secure = page.protocol === "https:";
+  const sessionCookie = secure ? "__Host-ow_session" : "ow_session";
+  const attemptCookie = secure ? "__Host-ow_sign_in" : "ow_sign_in";
+
+  /**
+   * A browser names the page a request comes from when that matters. A session is the person's only for
+   * requests their own workspace page makes: a page elsewhere that reaches for it is nobody.
+   */
+  const foreign = (request: IncomingMessage) => Boolean(request.headers.origin && request.headers.origin !== page.origin);
+  /** The page, at the address a person was on, or with the reason signing in did not work. */
+  function pageAt(returnTo: string, error?: SignInError) {
+    const address = new URL(page);
+    if (error) address.searchParams.set(SIGN_IN_ERROR, error);
+    address.hash = returnTo;
+    return address.href;
+  }
+  // Only an address inside the page is taken, so signing in cannot be made to end on another site.
+  // An app's request comes back with its parameters, after a `?`.
+  const inside = (value: unknown) => typeof value === "string" && value.length < 2048 && /^#\/[\w\-./~%]*(\?[\w\-.~%=&+]*)?$/.test(value) ? value : "";
+
+  /** Lets a person in: finds their account or opens one. */
+  async function admit(who: ExternalIdentity, now: number): Promise<User> {
+    if (domains.length) {
+      const domain = who.emailVerified ? who.email?.split("@").pop()?.toLowerCase() : undefined;
+      if (!domain || !domains.includes(domain)) throw new Refused("not-allowed");
+    }
+    return repository.atomically(async (store) => {
+      const known = await store.userOf(who.issuer, who.subject);
+      // The first account takes over the local person's id, and with it the files of the workspace as it
+      // was before it had accounts.
+      const id = known?.id ?? (await store.countSignedIn() ? randomUUID() : LOCAL_USER);
+      const user: User = { id, name: who.name, email: who.email, picture: who.picture };
+      await store.putUser(user, now, who.emailVerified);
+      if (!known) await store.link(who.issuer, who.subject, id);
+      // An administrator named by address becomes this person once they sign in with it, verified.
+      if (who.emailVerified && who.email) await store.claimAdministrator(who.email, id);
+      return user;
+    }).then(async (user) => {
+      // Which organizations they belong to is looked up once they are known (ID-03): invitations to their verified
+      // address, their domain, the organizations open to everyone.
+      await memberships.admit({ user, emailVerified: who.emailVerified, administrator: await repository.isAdministrator(user.id) }, now);
+      return user;
+    });
+  }
+
+  /** The person a request's session is, with the organization it works in. */
+  async function holderOf(request: IncomingMessage | undefined): Promise<(SessionHolder & { token: string }) | undefined> {
+    if (!request || foreign(request)) return undefined;
+    const token = readCookie(request.headers.cookie, sessionCookie);
+    const holder = token ? await repository.session(hash(token), Date.now()) : undefined;
+    return holder && token ? { ...holder, token } : undefined;
+  }
+  async function principalOf(holder: SessionHolder) {
+    const { user } = holder;
+    const workspaces = await memberships.of(user.id);
+    // The deployment's administrators administer it as well (ENV-05).
+    const principal: Principal = {
+      user, kind: "person", scopes: await repository.isAdministrator(user.id) ? ["read", "write", "admin"] : ["read", "write"],
+    };
+    const workspace = chosen(workspaces, holder.workspace);
+    return { principal: workspace ? { ...principal, workspace } : principal, workspaces };
+  }
+
+  // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
+  const apps = extra.apps && appsServer({ page, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, holderOf });
+
+  const methods = () => providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) }));
+  const identity: Identity = {
+    async identify(request) {
+      if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
+      const holder = await holderOf(request);
+      return holder && (await principalOf(holder)).principal;
+    },
+    methods,
+    async session(request): Promise<Session> {
+      const holder = await holderOf(request);
+      if (!holder) return { principal: null, methods: methods() };
+      const { principal, workspaces } = await principalOf(holder);
+      return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
+    },
+    ...(apps ? { delegation: (grant: string, user: User) => apps.delegation(grant, user) } : {}),
+  };
+
+  const signIn = {
+    serve({ app }: ServerContext): RunningModule {
+      const method = { type: "object", properties: { method: { type: "string" } }, required: ["method"] } as const;
+      const provider = (id: string) => providers.find((entry) => entry.id === id);
+
+      app.get<{ Params: { method: string }; Querystring: { return?: string } }>(routes.signIn(":method"), {
+        schema: {
+          summary: "Start signing in",
+          description: "Sends the browser to the provider. `return` is the page address to end on, as `#/…`.",
+          tags: ["identity"], params: method, querystring: { type: "object", properties: { return: { type: "string" } } },
+        },
+      }, async (request, reply) => {
+        const way = provider(request.params.method);
+        if (!way) return reply.code(404).send({ message: "There is no such way of signing in." });
+        const returnTo = inside(request.query.return);
+        reply.header("Cache-Control", "no-store");
+        try {
+          const now = Date.now();
+          const { url, state, memo } = await way.begin(page.origin + routes.signInReturn(way.id));
+          await repository.sweep(now, now - ATTEMPT_LIFE);
+          await repository.putAttempt({ state, method: way.id, memo, returnTo, createdAt: now });
+          // The cookie ties the attempt to this browser: an answer that arrives in another one is not taken.
+          return reply.header("Set-Cookie", cookie(attemptCookie, state, { seconds: ATTEMPT_LIFE / 1000, secure })).redirect(url);
+        } catch (error) {
+          console.warn(`Signing in with ${way.id} could not start: ${error instanceof Error ? error.message : String(error)}`);
+          return reply.redirect(pageAt(returnTo, "failed"));
+        }
+      });
+
+      app.get<{ Params: { method: string } }>(routes.signInReturn(":method"), {
+        schema: { summary: "Finish signing in", description: "Where the provider sends the browser back to. Answers with a redirect to the page.", tags: ["identity"], params: method },
+      }, async (request, reply) => {
+        const way = provider(request.params.method);
+        if (!way) return reply.code(404).send({ message: "There is no such way of signing in." });
+        const now = Date.now();
+        // The address as the provider was given it, whatever stands between the browser and this server.
+        const answer = new URL(request.url, page.origin);
+        const state = readCookie(request.headers.cookie, attemptCookie);
+        const attempt = state && answer.searchParams.get("state") === state ? await repository.takeAttempt(state) : undefined;
+        const forget = cookie(attemptCookie, "", { seconds: 0, secure });
+        reply.header("Cache-Control", "no-store");
+        if (!state || !attempt || attempt.method !== way.id || now - attempt.createdAt > ATTEMPT_LIFE) {
+          return reply.header("Set-Cookie", forget).redirect(pageAt("", "failed"));
+        }
+        try {
+          if (answer.searchParams.get("error") === "access_denied") throw new Refused("denied");
+          const user = await admit(await way.complete(answer, state, attempt.memo), now);
+          const token = randomBytes(32).toString("base64url");
+          await repository.putSession(hash(token), user.id, now, now + SESSION_LIFE);
+          return reply.header("Set-Cookie", [forget, cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure })])
+            .redirect(pageAt(attempt.returnTo));
+        } catch (error) {
+          if (!(error instanceof Refused)) console.warn(`Signing in with ${way.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+          return reply.header("Set-Cookie", forget).redirect(pageAt(attempt.returnTo, error instanceof Refused ? error.reason : "failed"));
+        }
+      });
+
+      app.put<{ Body: { workspace: string } }>(routes.sessionWorkspace, {
+        schema: {
+          summary: "Work in another organization", description: "Chooses, among the caller's organizations, the one their session works in from now on.",
+          tags: ["identity"], body: { type: "object", required: ["workspace"], properties: { workspace: { type: "string" } } },
+        },
+      }, async (request, reply) => {
+        const holder = await holderOf(request.raw);
+        if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
+        const workspace = (await memberships.of(holder.user.id)).find((entry) => entry.id === request.body.workspace);
+        if (!workspace) return reply.code(403).send({ message: "You are not an active member of that organization." });
+        await repository.setSessionWorkspace(hash(holder.token), workspace.id);
+        return reply.send(workspace);
+      });
+
+      const answer = (accept: boolean) => async (request: { raw: IncomingMessage; params: { id: string } }, reply: import("fastify").FastifyReply) => {
+        const holder = await holderOf(request.raw);
+        if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
+        try {
+          const joined = await memberships.answer(holder, request.params.id, accept, Date.now());
+          // Someone who accepts goes to work in the organization they joined.
+          if (joined) await repository.setSessionWorkspace(hash(holder.token), joined.id);
+          return reply.send({ workspace: joined ?? null });
+        } catch (error) {
+          if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : 403).send({ message: error.message });
+          throw error;
+        }
+      };
+      const invitation = { type: "object", properties: { id: { type: "string" } }, required: ["id"] } as const;
+      app.post<{ Params: { id: string } }>(routes.invitation(":id"), {
+        schema: { summary: "Accept an invitation", description: "Joins the organization an invitation to the caller's verified address is from.", tags: ["identity"], params: invitation },
+      }, answer(true));
+      app.delete<{ Params: { id: string } }>(routes.invitation(":id"), {
+        schema: { summary: "Decline an invitation", tags: ["identity"], params: invitation },
+      }, answer(false));
+
+      app.post(routes.signOut, { schema: { summary: "Sign out", description: "Ends the caller's session.", tags: ["identity"] } }, async (request, reply) => {
+        if (foreign(request.raw)) return reply.code(403).send({ message: "Only the workspace's own page can sign someone out." });
+        const token = readCookie(request.headers.cookie, sessionCookie);
+        if (token) await repository.removeSession(hash(token));
+        return reply.header("Set-Cookie", cookie(sessionCookie, "", { seconds: 0, secure })).code(204).send();
+      });
+
+      apps?.serve(app);
+      return {
+        capabilities: extra.apps ? appCapabilities(extra.apps) : [],
+        notes: () => [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
+      };
+    },
+  };
+  return { identity, serve: signIn.serve };
+}

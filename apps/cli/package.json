@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The workspace from a terminal: signs in with a device code and calls the capabilities over the HTTP API",
+  "bin": {
+    "open-workspace": "./src/main.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { complete, loadFeatures, readSelection, resolveSelection, without, writeSelection } from "./features.mjs";
+import { moduleLists } from "./modules.mjs";
+
+/* scripts/features.mjs: what can be installed, and what one copy installs. */
+
+const write = (root, file, value) => {
+  mkdirSync(join(root, file, ".."), { recursive: true });
+  writeFileSync(join(root, file), typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`);
+};
+
+/** A workspace of four modules: accounts and files are core, the editors need files, chat is planned. */
+function workspace(context) {
+  const root = mkdtempSync(join(tmpdir(), "features-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  write(root, "pnpm-workspace.yaml", "packages:\n  - modules/*/server\n  - modules/*/client\n  - apps/*\n");
+  write(root, "apps/api/package.json", { name: "api", dependencies: {} });
+  write(root, "apps/web/package.json", { name: "web", dependencies: {} });
+  const side = (id, which, exported, planned = false) => {
+    const entry = which === "server" ? "index.ts" : "manifest.tsx";
+    write(root, `modules/${id}/${which}/package.json`, { name: `@x/${id}-${which}`, exports: { ".": `./${entry}` }, openWorkspace: { [which]: [{ export: exported, order: 1 }] } });
+    write(root, `modules/${id}/${which}/${entry}`, planned ? `export const ${exported} = { state: "planned" };\n` : `export const ${exported} = {};\n`);
+  };
+  write(root, "modules/identity/module.json", { name: "Accounts", description: "Signing in.", order: 1, core: true });
+  side("identity", "server", "accounts");
+  write(root, "modules/drive/module.json", { name: "Drive", description: "Files.", order: 2, core: true, translations: { "zh-CN": { name: "云端硬盘" } } });
+  side("drive", "server", "files");
+  side("drive", "client", "drive");
+  write(root, "modules/office/module.json", { name: "Office", description: "Editors.", order: 3, requires: ["drive"] });
+  side("office", "server", "office");
+  side("office", "client", "editors");
+  write(root, "modules/chat/module.json", { name: "Chat", description: "Messages.", order: 4 });
+  side("chat", "server", "chat", true);
+  side("chat", "client", "chatApp", true);
+  return root;
+}
+
+test("each module is a feature: core ones always installed, the others unless left out, planned ones marked", (context) => {
+  const root = workspace(context);
+  const features = loadFeatures(root);
+  assert.deepEqual(features.map(({ id, core, planned }) => ({ id, core, planned })), [
+    { id: "identity", core: true, planned: false }, { id: "drive", core: true, planned: false },
+    { id: "office", core: false, planned: false }, { id: "chat", core: false, planned: true },
+  ]);
+  // Nobody asked yet: everything, and everything optional is still to be asked about.
+  const first = resolveSelection(features, {});
+  assert.deepEqual([...first.selected].sort(), ["chat", "drive", "identity", "office"]);
+  assert.deepEqual(first.undecided, ["office", "chat"]);
+  // The core cannot be left out, and leaving out what another needs leaves that out too.
+  assert.deepEqual([...without(features, first.selected, "drive")].sort(), ["chat", "drive", "identity", "office"]);
+  assert.deepEqual([...complete(features, ["office"])].sort(), ["drive", "identity", "office"]);
+});
+
+test("the choice is kept in the copy, a feature added later is installed and asked about, and the variable wins", (context) => {
+  const root = workspace(context);
+  const features = loadFeatures(root);
+  writeSelection(root, features, complete(features, ["office"]));
+  assert.deepEqual(readSelection(root), { chosen: ["office"], offered: ["office", "chat"] });
+  assert.deepEqual([...resolveSelection(features, { stored: readSelection(root) }).selected].sort(), ["drive", "identity", "office"]);
+  // A module that came with a later pull.
+  write(root, "modules/mail/module.json", { name: "Mail", description: "Mail.", order: 5 });
+  const later = resolveSelection(loadFeatures(root), { stored: readSelection(root) });
+  assert.deepEqual([...later.selected].sort(), ["drive", "identity", "mail", "office"]);
+  assert.deepEqual(later.undecided, ["mail"]);
+  assert.deepEqual([...resolveSelection(features, { stored: readSelection(root), variable: "chat" }).selected].sort(), ["chat", "drive", "identity"]);
+  assert.deepEqual([...resolveSelection(features, { variable: "all" }).selected].sort(), ["chat", "drive", "identity", "office"]);
+  assert.throws(() => resolveSelection(features, { variable: "drive,video" }), /WORKSPACE_FEATURES names video, which is no feature/);
+});
+
+test("the lists hold the chosen features only, and the entries still depend on every module", (context) => {
+  const root = workspace(context);
+  const { written } = moduleLists(root, complete(loadFeatures(root), []));
+  const text = (file) => written.find((entry) => entry.file === file).text;
+  assert.match(text("apps/api/src/modules.ts"), /export const installed: ServerModule\[\] = \[accounts, files\];/);
+  assert.match(text("apps/web/src/apps/modules.ts"), /export const installedApps: AppManifest\[\] = \[drive\];/);
+  assert.deepEqual(Object.keys(JSON.parse(text("apps/web/package.json")).dependencies), ["@x/chat-client", "@x/drive-client", "@x/office-client"]);
+  assert.doesNotMatch(readFileSync(join(root, "apps/api/package.json"), "utf8"), /office/);
+});
+
+test("a description that is wrong stops everything with every reason", (context) => {
+  const root = workspace(context);
+  write(root, "modules/drive/module.json", { name: "Drive", description: "Files.", order: 2, core: true, requires: ["office", "video"] });
+  assert.throws(() => loadFeatures(root), (error) => {
+    assert.match(error.message, /drive is core and requires office, which is not/);
+    assert.match(error.message, /requires "video", which is no module/);
+    return true;
+  });
+});

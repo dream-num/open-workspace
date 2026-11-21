@@ -1,0 +1,15 @@
+{
+  "name": "Organizations",
+  "description": "Workspaces and who belongs to them: members, groups, invitations and guests.",
+  "order": 2,
+  "core": true,
+  "requires": [
+    "identity"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "组织",
+      "description": "工作区及其成员：成员、群组、邀请和访客。"
+    }
+  }
+}

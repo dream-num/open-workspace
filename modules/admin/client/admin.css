@@ -1,0 +1,79 @@
+/*
+ * The Admin console, following the Google Admin console's structure: the product bar of the other home pages,
+ * a navigation column, and settings as rows of a card, with the setting's name and description at the start and
+ * its value at the end. Not measured against the console yet (docs/ui/admin.md).
+ */
+.ad-shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+.ad-body { display: flex; flex: 1; min-height: 0; }
+.ad-nav { width: 256px; flex: none; padding: 8px 12px 24px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.ad-nav h2 { margin: 16px 0 6px 24px; font: 500 12px/16px var(--ph-heading); letter-spacing: .3px; color: #444746; text-transform: uppercase; }
+.ph .ad-nav a { display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 24px; border-radius: 0 20px 20px 0; color: #1f1f1f;
+  text-decoration: none; font: 500 14px/20px var(--ph-heading); }
+.ph .ad-nav a:hover { background: #f1f3f4; }
+.ph .ad-nav a[aria-current="page"] { background: #e8f0fe; color: #0b57d0; }
+.ad-main { flex: 1; min-width: 0; overflow-y: auto; padding: 24px 32px 48px; background: #f8fafd; }
+.ad-main h1 { margin: 0 0 8px; font: 400 24px/32px var(--ph-heading); }
+.ad-lead { margin: 0 0 24px; max-width: 720px; color: #444746; font-size: 14px; line-height: 20px; }
+.ad-message { color: #444746; font-size: 14px; }
+/* The home page: a card per section, as Google's console has one per area, listing its pages. */
+.ad-cards { margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; max-width: 1040px; align-items: start; }
+.ad-card { display: flex; flex-direction: column; gap: 8px; padding: 20px 24px; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+.ad-card h2 { margin: 0; font: 500 16px/24px var(--ph-heading); color: #1f1f1f; }
+.ad-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ad-card li { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px; }
+.ph .ad-card a { color: #0b57d0; text-decoration: none; }
+.ph .ad-card a:hover { text-decoration: underline; }
+.ad-card li span { color: #5f6368; font-size: 12px; }
+/* What nothing has built yet keeps its place, greyed, as the launcher shows an app that is not there. */
+.ph .ad-nav a.planned, .ph .ad-card a.planned { color: #80868b; }
+.ad-nav-section { display: flex; flex-direction: column; gap: 2px; }
+/* The column scrolls; its entries keep their height instead of shrinking to fit. */
+.ad-nav > * { flex: none; }
+/* Apps › Overview: the services and their status. */
+.ad-table { margin-top: 16px; width: 100%; max-width: 1040px; border-collapse: separate; border-spacing: 0; background: #fff; border: 1px solid #dadce0; border-radius: 8px; font-size: 14px; }
+.ad-table th { padding: 12px 24px; text-align: left; font: 500 12px/16px var(--ph-heading); color: #444746; border-bottom: 1px solid #dadce0; }
+.ad-table td { padding: 12px 24px; border-bottom: 1px solid #f1f3f4; }
+.ad-table tr:last-child td { border-bottom: 0; }
+.ad-table tr.planned td:first-child { color: #80868b; }
+.ad-status { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; line-height: 16px; background: #e6f4ea; color: #137333; }
+.ad-status.not_loaded { background: #f1f3f4; color: #444746; }
+.ad-status.planned { background: #fef7e0; color: #b06000; }
+.ad-setting { display: grid; grid-template-columns: minmax(200px, 2fr) 3fr; gap: 24px; max-width: 1040px; padding: 20px 24px; background: #fff;
+  border: 1px solid #dadce0; border-bottom-width: 0; }
+.ad-setting:first-of-type { border-radius: 8px 8px 0 0; }
+.ad-setting:last-of-type { border-bottom-width: 1px; border-radius: 0 0 8px 8px; }
+.ad-setting:only-of-type { border-radius: 8px; }
+.ad-setting-head h3 { margin: 0 0 4px; font: 500 14px/20px var(--ph-heading); }
+.ad-setting-head p { margin: 0; color: #444746; font-size: 12px; line-height: 16px; }
+.ad-setting-body { display: flex; flex-direction: column; gap: 6px; }
+.ad-value { font-size: 14px; line-height: 20px; word-break: break-word; }
+.ad-source { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #5f6368; font-size: 12px; line-height: 16px; }
+.ad-locked { display: inline-flex; align-items: center; gap: 4px; }
+.ad-pending { color: #b06000; }
+.ad-actions { display: flex; gap: 8px; margin-top: 4px; }
+.ad-button { height: 36px; padding: 0 16px; border: 1px solid #747775; border-radius: 18px; background: #fff; color: #0b57d0;
+  font: 500 14px/20px var(--ph-heading); cursor: pointer; }
+.ad-button:hover { background: #f1f6fe; }
+.ad-button.primary { border-color: #0b57d0; background: #0b57d0; color: #fff; }
+.ad-button.primary:hover { background: #0a4ebc; }
+.ad-button:disabled { opacity: .5; cursor: default; }
+.ad-edit { display: flex; flex-direction: column; gap: 8px; }
+.ad-input { height: 40px; max-width: 360px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading); }
+.ad-input:focus { outline: 2px solid #0b57d0; outline-offset: -1px; border-color: transparent; }
+.ad-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.ad-hint { margin: 0; color: #5f6368; font-size: 12px; }
+.ad-error { display: flex; align-items: center; gap: 12px; color: #b3261e; font-size: 13px; }
+/* Reporting: the audit log and the tasks, as tables with filters above them. */
+.ad-filters { display: flex; gap: 8px; max-width: 1040px; }
+.ad-filters .ad-input { flex: 1; max-width: 320px; }
+.ad-code { font: 400 12px/16px "Roboto Mono", ui-monospace, monospace; color: #1f1f1f; }
+.ad-status.refused, .ad-status.task-failed { background: #fce8e6; color: #b3261e; }
+.ad-status.task-queued, .ad-status.task-waiting, .ad-status.task-retrying { background: #fef7e0; color: #b06000; }
+.ad-status.task-running { background: #e8f0fe; color: #0b57d0; }
+.ad-status.task-cancelled { background: #f1f3f4; color: #444746; }
+.ad-table td .ad-status + .ad-status, .ad-table td code + .ad-status { margin-left: 8px; }
+.ad-section { margin-bottom: 32px; }
+.ad-section h2 { margin: 0 0 8px; font: 400 18px/24px var(--ph-heading); }
+.ad-row-actions { text-align: right; white-space: nowrap; }
+.ad-more { margin-top: 16px; }
+.ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

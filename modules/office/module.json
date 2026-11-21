@@ -1,0 +1,14 @@
+{
+  "name": "Docs, Sheets, Slides and more",
+  "description": "The editors on Univer: documents, spreadsheets, presentations, smart documents, smart tables, whiteboards and PDF, with Office import and export.",
+  "order": 20,
+  "requires": [
+    "drive"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "文档、表格、幻灯片等",
+      "description": "基于 Univer 的编辑器：文档、表格、幻灯片、智能文档、多维表、白板和 PDF，支持 Office 导入导出。"
+    }
+  }
+}

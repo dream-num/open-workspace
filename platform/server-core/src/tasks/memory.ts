@@ -1,0 +1,98 @@
+import type { TaskState } from "@open-workspace/core/task";
+import type { TaskRecord, TaskRepository } from "./repository.ts";
+
+/* Tasks kept in memory: the repository's second implementation, for tests and for trying the server without a database. */
+export function memoryTasks(): TaskRepository {
+  let tasks = new Map<string, TaskRecord>();
+  const copy = (task: TaskRecord): TaskRecord => structuredClone(task);
+  const waitingStates: TaskState[] = ["queued", "waiting", "retrying"];
+  const order = (left: TaskRecord, right: TaskRecord) =>
+    (left.priority === right.priority ? 0 : left.priority === "interactive" ? -1 : 1) || left.createdAt - right.createdAt || left.id.localeCompare(right.id);
+  const store: TaskRepository = {
+    async add(task) {
+      const there = task.idempotencyKey === undefined ? undefined
+        : [...tasks.values()].find((entry) => entry.workspace === task.workspace && entry.kind === task.kind && entry.idempotencyKey === task.idempotencyKey);
+      if (there) return copy(there);
+      tasks.set(task.id, copy(task));
+      return copy(task);
+    },
+    async get(id) { const found = tasks.get(id); return found && copy(found); },
+    async list({ workspace, actor, queue, states, before, limit }) {
+      return [...tasks.values()].filter((task) => (!workspace || task.workspace === workspace) && (!actor || task.actor.id === actor)
+        && (!queue || task.queue === queue) && (!states || states.includes(task.state)) && (before === undefined || task.createdAt < before))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    },
+    async waiting(queue, workspace) {
+      return [...tasks.values()].filter((task) => task.queue === queue && waitingStates.includes(task.state) && (!workspace || task.workspace === workspace)).length;
+    },
+    async ahead(task) {
+      return [...tasks.values()].filter((entry) => entry.queue === task.queue && entry.state === "queued" && entry.runAfter <= task.runAfter && order(entry, task) < 0).length;
+    },
+    async due(queue, now, limit) {
+      return [...tasks.values()].filter((task) => task.queue === queue
+        && ((waitingStates.includes(task.state) && task.runAfter <= now) || (task.state === "running" && (task.leaseUntil ?? 0) < now)))
+        .sort(order).slice(0, limit).map(copy);
+    },
+    async running(queue, now) {
+      const counts: Record<string, number> = {};
+      for (const task of tasks.values()) {
+        if (task.queue === queue && task.state === "running" && (task.leaseUntil ?? 0) >= now) counts[task.workspace] = (counts[task.workspace] ?? 0) + 1;
+      }
+      return counts;
+    },
+    async take(id, owner, now, leaseUntil) {
+      const task = tasks.get(id);
+      if (!task) return;
+      Object.assign(task, { state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil, startedAt: task.startedAt ?? now, waitingFor: undefined });
+    },
+    async renew(id, owner, leaseUntil) {
+      const task = tasks.get(id);
+      if (!task || task.state !== "running" || task.leaseOwner !== owner) return { held: false, cancelRequested: Boolean(task?.cancelRequested) };
+      task.leaseUntil = leaseUntil;
+      return { held: true, cancelRequested: task.cancelRequested };
+    },
+    async finish(id, owner, { state, output, error, at }) {
+      const task = tasks.get(id);
+      if (!task || task.state !== "running" || task.leaseOwner !== owner) return false;
+      Object.assign(task, { state, output, error, endedAt: at, leaseOwner: undefined, leaseUntil: undefined, waitingFor: undefined });
+      return true;
+    },
+    async reschedule(id, owner, { state, runAfter, error, waitingFor }) {
+      const task = tasks.get(id);
+      if (!task || task.state !== "running" || task.leaseOwner !== owner) return false;
+      Object.assign(task, { state, runAfter, error, waitingFor, leaseOwner: undefined, leaseUntil: undefined });
+      return true;
+    },
+    async cancel(id, at) {
+      const task = tasks.get(id);
+      if (!task) return undefined;
+      if (waitingStates.includes(task.state)) Object.assign(task, { state: "cancelled", endedAt: at, waitingFor: undefined });
+      else if (task.state === "running") task.cancelRequested = true;
+      return copy(task);
+    },
+    async retry(id, at) {
+      const task = tasks.get(id);
+      if (!task) return undefined;
+      if (task.state === "failed" || task.state === "cancelled") {
+        Object.assign(task, { state: "queued", attempts: 0, runAfter: at, error: undefined, endedAt: undefined, cancelRequested: false });
+      }
+      return copy(task);
+    },
+    async purge(endedBefore) {
+      for (const [id, task] of tasks) if (task.endedAt !== undefined && task.endedAt < endedBefore) tasks.delete(id);
+    },
+    async counts() {
+      const counts = new Map<string, { queue: string; state: TaskState; count: number }>();
+      for (const task of tasks.values()) {
+        const key = `${task.queue}\u0000${task.state}`;
+        counts.set(key, { queue: task.queue, state: task.state, count: (counts.get(key)?.count ?? 0) + 1 });
+      }
+      return [...counts.values()].sort((left, right) => left.queue.localeCompare(right.queue) || left.state.localeCompare(right.state));
+    },
+    async atomically(change) {
+      const before = structuredClone(tasks);
+      try { return await change(store); } catch (error) { tasks = before; throw error; }
+    },
+  };
+  return store;
+}

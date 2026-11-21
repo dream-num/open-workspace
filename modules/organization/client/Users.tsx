@@ -1,0 +1,113 @@
+import { useState } from "react";
+import { Avatar } from "@open-workspace/client-core/AccountMenu";
+import { useT } from "@open-workspace/client-core/i18n";
+import { MailPlus, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
+import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
+
+/**
+ * Directory › Users: the organization's members, with their role and whether they are active, and the addresses
+ * invited who have not signed in yet. Administrators invite, change roles, suspend and remove; owners alone make
+ * owners. Everyone else in the organization sees the list.
+ */
+export default function Users() {
+  const t = useT();
+  const date = useDate();
+  const roleName = useRoleName();
+  const reader = useReader();
+  const refusal = useRefusal();
+  const members = useAnswer<Member[]>("organization.member.list");
+  const invitations = useAnswer<Invitation[]>(reader.administers ? "organization.invitation.list" : undefined);
+  const [inviting, setInviting] = useState(false);
+  const [removing, setRemoving] = useState<Member>();
+  const [failure, setFailure] = useState("");
+  const pending = invitations.answer ?? [];
+  // Owners make owners; an administrator offers the roles below it.
+  const offered = workspaceRoles.filter((role) => reader.owner || role !== "owner");
+
+  const change = (member: Member, change: { role?: WorkspaceRole; state?: "active" | "suspended" }) => {
+    setFailure("");
+    capability<Member>("organization.member.update", { userId: member.userId, ...change })
+      .then(members.reload).catch((error: unknown) => setFailure(refusal(error)));
+  };
+  const revoke = (invitation: Invitation) => {
+    setFailure("");
+    capability<{ revoked: string }>("organization.invitation.revoke", { id: invitation.id })
+      .then(invitations.reload).catch((error: unknown) => setFailure(refusal(error)));
+  };
+
+  return <>
+    <Heading title={t("organization.users.title")} lead={t("organization.users.lead")}>
+      {reader.administers && <button type="button" className="ad-button primary" onClick={() => setInviting(true)}><MailPlus size={18}/>{t("organization.users.invite")}</button>}
+    </Heading>
+    <Failure text={members.failure || failure}/>
+    {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
+    {members.answer && <table className="ad-table og-table" aria-label={t("organization.users.title")}>
+      <thead><tr>
+        <th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.role")}</th>
+        <th>{t("organization.status")}</th><th>{t("organization.joined")}</th>{reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
+      </tr></thead>
+      <tbody>{members.answer.map((member) => {
+        const self = member.userId === reader.id;
+        // An administrator leaves owners to the owners.
+        const locked = !reader.owner && member.role === "owner";
+        return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
+          <td><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
+            <span>{member.name}{self && <em>{t("organization.you")}</em>}</span></span></td>
+          <td>{member.email ?? "—"}</td>
+          <td>{reader.administers && !locked
+            ? <select className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}
+              onChange={(event) => change(member, { role: event.target.value as WorkspaceRole })}>
+              {offered.map((role) => <option key={role} value={role}>{roleName(role)}</option>)}
+            </select>
+            : roleName(member.role)}</td>
+          <td><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
+          <td>{date(member.joinedAt)}</td>
+          {reader.administers && <td className="og-row-actions">{!locked && !self && <>
+            <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
+              {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
+            <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
+              title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={18}/></button>
+          </>}</td>}
+        </tr>;
+      })}</tbody>
+    </table>}
+
+    {reader.administers && <section className="og-section">
+      <h2>{t("organization.invitations.title")}</h2>
+      <Failure text={invitations.failure}/>
+      {pending.length === 0 ? <p className="ad-message">{t("organization.invitations.none")}</p>
+        : <table className="ad-table og-table" aria-label={t("organization.invitations.title")}>
+          <thead><tr><th>{t("organization.email")}</th><th>{t("organization.role")}</th><th>{t("organization.invitations.sent")}</th>
+            <th>{t("organization.invitations.ends")}</th><th><span className="og-hidden">{t("organization.actions")}</span></th></tr></thead>
+          <tbody>{pending.map((invitation) => <tr key={invitation.id}>
+            <td>{invitation.email}</td><td>{roleName(invitation.role)}</td><td>{date(invitation.createdAt)}</td><td>{date(invitation.expiresAt)}</td>
+            <td className="og-row-actions"><button type="button" className="ad-button" onClick={() => revoke(invitation)}>{t("organization.invitations.revoke")}</button></td>
+          </tr>)}</tbody>
+        </table>}
+    </section>}
+
+    {inviting && <Invite roles={offered} onClose={() => setInviting(false)} onDone={invitations.reload}/>}
+    {removing && <FormDialog title={t("organization.users.removeTitle", { name: removing.name })} action={t("organization.users.remove")} destructive
+      onClose={() => setRemoving(undefined)} onSubmit={() => capability("organization.member.remove", { userId: removing.userId }).then(members.reload)}>
+      <p>{t("organization.users.removeLead")}</p>
+    </FormDialog>}
+  </>;
+}
+
+function Invite({ roles, onClose, onDone }: { roles: readonly WorkspaceRole[]; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const roleName = useRoleName();
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<WorkspaceRole>("member");
+  return <FormDialog title={t("organization.users.invite")} action={t("organization.users.send")} disabled={!email.trim()} onClose={onClose}
+    onSubmit={() => capability("organization.invitation.create", { email: email.trim(), role }).then(onDone)}>
+    <p>{t("organization.users.inviteLead")}</p>
+    <label className="og-field">{t("organization.email")}
+      <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus required/></label>
+    <label className="og-field">{t("organization.role")}
+      <select value={role} onChange={(event) => setRole(event.target.value as WorkspaceRole)}>
+        {roles.map((each) => <option key={each} value={each}>{roleName(each)}</option>)}
+      </select></label>
+  </FormDialog>;
+}

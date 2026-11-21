@@ -1,0 +1,63 @@
+import type { Delegation, Scope } from "./api.ts";
+import type { Channel } from "./capability.ts";
+import type { LocalizationContext } from "./localization.ts";
+import type { WorkspaceRole } from "./organization.ts";
+
+/*
+ * Who a piece of work is done for, and through what. It is built from a verified session or token for every
+ * call and every task, and handed down; no service keeps a current user or a current workspace (DI-03).
+ */
+
+/**
+ * The organization a deployment starts with, which holds what it had before it had organizations. A deployment
+ * without accounts works in it alone.
+ */
+export const DEFAULT_WORKSPACE = "default";
+
+export interface Actor {
+  id: string;
+  name: string;
+  /**
+   * A person signs in; an agent is a program acting with an account of its own; `system` is the workspace doing
+   * its own work, such as delivering an event, for nobody in particular.
+   */
+  kind: "person" | "agent" | "system";
+}
+
+/** The workspace itself, as the actor of work nobody asked for in person. */
+export const SYSTEM_ACTOR: Actor = { id: "system", name: "Open Workspace", kind: "system" };
+
+export interface ExecutionContext {
+  /** The organization the work is done in. */
+  workspace: string;
+  /** The actor's role in that organization. Absent for work no member asked for, such as the system's own. */
+  role?: WorkspaceRole;
+  actor: Actor;
+  /** What the caller may do at all. Permission on a resource is decided per call (W5). */
+  scopes: Scope[];
+  /** The way in: a protocol, or the workspace's own page. */
+  channel: Channel | "page";
+  /** Ties together what one request caused: its log lines, its audit record, the events it sent. */
+  requestId: string;
+  /**
+   * The chain of work this belongs to: the run of an automation and everything it caused, or else the first
+   * request. Absent: the chain starts here, with `requestId`. Events carry it, and a starter ignores its own (EVT-06).
+   */
+  correlationId?: string;
+  /** The event or request that caused this directly. */
+  causationId?: string;
+  /**
+   * The caller's key for this command (`Idempotency-Key` over HTTP; an automation's rule and event). The same key
+   * with the same input answers what the first call answered, without doing it again.
+   */
+  idempotencyKey?: string;
+  /** Set when the work belongs to a long-running task. */
+  taskId?: string;
+  /** Set when an app does the work for the actor, by a grant the actor gave it (K1). */
+  delegation?: Delegation;
+  /**
+   * The language, format region and time zone the work is done in (GLB-008). Resolved from the person's and the
+   * organization's settings once those exist (G2); until then absent, and the product's defaults apply.
+   */
+  localization?: LocalizationContext;
+}

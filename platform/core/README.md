@@ -1,0 +1,40 @@
+# Core contracts
+
+What every part shares and nothing more: the models two parts need to talk to each other, each with a runtime schema.
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
+| | |
+| --- | --- |
+| Work packages | W1, W2, G1, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02, GLB-007, GLB-008, GLB-012, GLB-027 |
+| Read first | [Architecture, section 5](../../docs/architecture.md#5-core-contracts) |
+| Depends on | Nothing |
+| Today | `platform/core/src/`: what the page and the server say to each other (`api.ts`), the file model and its rules (`files.ts`), the models every module shares: `ResourceRef`, `ExecutionContext`, the error set, capability definitions and event definitions with their envelope (`event.ts`); who may do what to a file, its roles, actions, P0 settings and capabilities (`access.ts`, W5); the settings' definitions (`configuration.ts`); and the localization contracts with the interface languages (`localization.ts`). |
+
+## Owns
+
+- Ids, `ResourceRef`, `ExecutionContext`
+- `CapabilityDefinition`, `EventEnvelope`, the configuration and admin contribution models
+- The standard errors and the shared result shapes: cursor paging, conditional write, task handle
+
+## Offers to others
+
+- Types with JSON Schemas, and a contract test kit other parts run against their implementations
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| W1 | Becomes a package. What is specific to Drive leaves for `modules/drive/contracts` | done as a package. The file model stays here ([decision 0011](../../docs/decisions/0011-file-model-is-the-platforms.md)); Drive's own routes move when its contracts package is made |
+| W2 | The models above with schemas; the error set; the contract test kit. Proves AT-27, AT-37 together with `platform/server-core` | done in part: `ResourceRef`, `ExecutionContext`, the error set and capability definitions, whose inputs and outputs are JSON Schema. The event definitions and their envelope, and the configuration models, are types; schemas for the models themselves, the admin models and a shared contract kit are not built; the first contract test lives with the files repository |
+| Later | Versioning rules and the SDK for repositories outside this one (MONO-02) | planned |
+| G1 | `LocaleTag`, `TimeZoneId`, `LocalizationPreferences`, `LocalizationContext` and the five time types with schemas; the context in `ExecutionContext` (GAT-04, GAT-13) | done. The context is optional in `ExecutionContext` until G2 resolves it |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- No database, no HTTP framework, no browser, no type of a domain
+- A contract changes by addition. Changing a field is a package of work for both sides
+- Every model has a schema, not only a TypeScript type

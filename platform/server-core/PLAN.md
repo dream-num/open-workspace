@@ -1,0 +1,60 @@
+# Server core: implementation plan
+
+How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+## W2: Registry and pipeline
+
+Needs: W1, and the models of `platform/core`.
+
+1. The capability registry: ids, schemas, versions, channels, checked at registration
+2. The pipeline with context, validation and handler first; availability, authorization, idempotency and audit join as their parts arrive, each behind an interface that allows everything until then
+3. Convert the files and office tools to capability definitions, behavior unchanged. The page's routes are converted in W5, when authorization needs each to name its resources
+4. Tool names follow the namespace rule. The old names are not kept: nothing had been released with them
+
+Proves: Every converted route and tool keeps its end-to-end test; AT-27 and AT-37 as new tests.
+
+Can run beside: D1.
+
+## W3: Manifests and injection
+
+Needs: W2.
+
+1. Tokens and the container; `apps/api/src/server.ts` binds by token instead of by hand
+2. Manifests with the start-up checks; modules start in order of what they require
+3. A host with identity, the registry and audit only, proving that Office and Drive are not needed
+
+Proves: AT-25, AT-31, AT-32.
+
+Can run beside: W4 can start on its contracts.
+
+## W6: Configuration
+
+Needs: W3.
+
+1. Definitions and the registry; the loader that reads the environment once and reports unknown `WORKSPACE_` variables. Done: `config/loader.ts`, `config/platform.ts`, the manifest's `configuration`
+2. The store with scopes, constraints that only narrow, versions and expected-version writes. Done: `config/service.ts`, with the store in both databases
+3. The secret store behind `ISecretStore`, a sealed file for the light tier. Done as `SecretStore`, sealed in the database ([decision 0012](../../docs/decisions/0012-settings-and-secrets.md))
+
+Proves: AT-41 to AT-46, AT-48, AT-49.
+
+Can run beside: W7.
+
+## W7: Events
+
+Needs: W2.
+
+Already there: the manifest's `events`, checked at start by `manifest.ts` and listed by `workspace.module.list`, and the `EventDefinition` and `EventEnvelope` contracts in `platform/core/src/event.ts`. The steps build on them and may change them while no module publishes.
+
+1. The outbox written in the handler's transaction; the envelope built from the definition and the `ExecutionContext`
+2. Delivery in the worker with retries, backoff, a failed state and replay
+3. Correlation and causation ids; suppression of loops
+
+Proves: AT-21, AT-34.
+
+Can run beside: W6.
+
+## Every step
+
+- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
+- Sets its state in the README's plan table and corrects the "Today" line.
+- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

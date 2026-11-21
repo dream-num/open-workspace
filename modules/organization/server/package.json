@@ -1,0 +1,24 @@
+{
+  "name": "@open-workspace/organization-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Organizations, members, invitations, domains and groups on the server",
+  "exports": {
+    ".": "./index.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "organization",
+        "order": 100
+      }
+    ]
+  }
+}

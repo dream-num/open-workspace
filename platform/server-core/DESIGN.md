@@ -1,0 +1,55 @@
+# Server core: technical design
+
+How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built unless the README's "Today" line says so.
+
+## Shape
+
+`@open-workspace/server-core`. Built so far: `module.ts` (the module contract, tokens, the manifest), `host.ts` (the start-up checks, the order, the services a module sees, closing), `capabilities.ts` (the registry and the pipeline, with idempotency keys and the audit record), `config.ts` and `config/` (definitions, loader, service, secrets), `identity.ts`, `memberships.ts`, `documents.ts`, `tasks/` (the queues, the worker's passes, a person's task capabilities), `events/` (publishing, the outbox, delivery as tasks), `audit.ts`, `idempotency.ts`, `worker.ts`. To come: the registry of resource types, admin contributions in the manifest.
+
+## Contracts
+
+A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+
+```ts
+// Built in W3 (module.ts):
+interface ModuleManifest {
+  id: string; version: string; platform: number;       // the PLATFORM_API it was built for
+  requires?: Token<unknown>[]; optional?: Token<unknown>[]; provides?: Token<unknown>[];
+}
+interface ServerModule { manifest: ModuleManifest; start(context: ServerContext, services: Services): RunningModule | Promise<RunningModule> }
+function token<T>(key: string, description: string): Token<T>;
+interface Services { get<T>(token: Token<T>): T; find<T>(token: Token<T>): T | undefined; provide<T>(token: Token<T>, service: T): void }
+
+// To come: what the manifest adds with W6, W7 and D1.
+//   events: EventDefinition[]; resourceTypes: ResourceTypeDefinition[];
+//   config: ConfigDefinition[]; admin: AdminContribution[]; migrations: string;   // the module's name in platform/database
+
+interface Pipeline {
+  run(capability: string, input: unknown, context: ExecutionContext): Promise<unknown>;
+}
+```
+
+## Data
+
+In the workspace database, in both of its forms, every row with its workspace.
+
+- `module_state` (module, workspace, enabled, configured)
+- `config_values` (scope, scope id, key, value, version, changed by, changed at)
+- `secrets` (reference, sealed value, version)
+- `tasks` (id, workspace, kind, queue, priority, state, input, output, error, attempts, the lease, the idempotency key, actor and scopes, request and correlation, times): built, migration 8
+- `outbox` (sequence, id, workspace, type, the envelope, created, handed on): built
+- `audit_log` (sequence, id, workspace, at, actor, channel, capability, outcome, request, correlation, task): built. Acted for, application and resource come with delegation (W9) and the page's routes on the pipeline (W5)
+- `idempotency_keys` (workspace, actor, key, capability, fingerprint, state, answer, expires): built
+
+## How it works
+
+- Start: read manifests, refuse duplicate ids, missing requirements, wrong versions and cycles, then start modules in order of their requirements. Built: the host reports every problem in one message and closes what started when a later module fails.
+- A call: build the context, check that the module is installed, enabled, configured and ready, validate the input, resolve the resources, ask authorization, apply idempotency, run the handler, and write the audit record. The handler publishes its events in its own transaction, which the outbox joins.
+- A capability that declares `execution: "task"` enqueues a task and answers with its `TaskHandle`; the worker runs it as the one who asked, asking again before each attempt whether they still belong to the organization.
+- The worker (W7, W14): every pass hands published events to their subscribers as delivery tasks and takes what the queues allow, by priority, age and each organization's share, under a lease it renews. A failed attempt is tried again after a growing pause, a refusal that no attempt can change fails at once, a service that asks to wait is waited for, and a queue whose service keeps failing rests ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)).
+- Configuration (W6): definitions are declared in manifests; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock (`config/service.ts`).
+
+## Open
+
+- Settled in W3: a small container of our own, not `redi` ([decision 0008](../../docs/decisions/0008-own-module-container.md))
+- How a module that is installed but turned off for an organization keeps its capabilities in the catalog as `not_enabled` (W6)

@@ -1,0 +1,16 @@
+{
+  "name": "@open-workspace/intl",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Turns a localization context into text: language negotiation and fallback, formats by an explicit region and time zone, messages; on both sides, without an interface framework",
+  "exports": {
+    "./context": "./src/context.ts",
+    "./format": "./src/format.ts",
+    "./messages": "./src/messages.ts",
+    "./negotiate": "./src/negotiate.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

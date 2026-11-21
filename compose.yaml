@@ -1,0 +1,48 @@
+# The workspace beside PostgreSQL, for a server of one's own or a first shared deployment
+# (docs/guides/installation.md, "Running it in a container").
+#
+#   POSTGRES_PASSWORD=… docker compose up -d
+#
+# The page is at http://localhost:3010. The port is open on this machine alone: a workspace without accounts lets
+# whoever reaches it in as its owner. For people elsewhere, set WORKSPACE_AUTH=oidc and the provider's settings
+# (docs/guides/accounts.md), put a TLS proxy in front, and set WORKSPACE_URL to the address they open.
+services:
+  workspace:
+    build: .
+    image: open-workspace
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:3010"
+    environment:
+      WORKSPACE_DATABASE: postgres
+      WORKSPACE_DATABASE_URL: postgres://workspace:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/workspace
+      WORKSPACE_URL: ${WORKSPACE_URL:-http://localhost:3010}
+      # A deployment's own Univer license pair, if it has one: both or neither (docs/guides/installation.md).
+      UNIVER_LICENSE: ${UNIVER_LICENSE:-}
+      UNIVER_LICENSE_KEY: ${UNIVER_LICENSE_KEY:-}
+    volumes:
+      - workspace-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The oldest PostgreSQL the workspace supports is 15 (platform/database/DESIGN.md).
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workspace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: workspace
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workspace -d workspace"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  workspace-data:
+  postgres-data:

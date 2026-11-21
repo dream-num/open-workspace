@@ -1,0 +1,127 @@
+import { DocumentFlavor, getBodySlice, getDocsEmptySnapshot, JSONX, LocaleType, NamedStyleType, TextX, TextXActionType, type IDocumentData } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
+
+/*
+ * What a program does with a document. There are two kinds of document and they take text differently:
+ *
+ *  - A smart doc is the SDK's modern, pageless format. It is written from Markdown, which the SDK's own
+ *    compiler (@univer-cli/doc-markdown-facade) turns into native headings, lists, tables, quotes, code and
+ *    links that stay editable.
+ *  - A doc is the paged format. It is written as paragraphs, one per line, where a line that starts with
+ *    one to six "#" is a heading. Nothing else of Markdown is read there.
+ *
+ * Adding to the end of either kind takes paragraphs the second way. Reading gives the text back in that
+ * shape too: headings marked with "#", everything else as plain lines.
+ */
+
+type Document = ReturnType<FUniver["createDocument"]>;
+
+export class DocError extends Error {}
+
+/** A line of text as a paragraph: `level` is 1 to 6 for a heading. */
+function paragraph(line: string) {
+  const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+  return heading ? { text: heading[2].trim(), level: heading[1].length } : { text: line, level: 0 };
+}
+const paragraphs = (text: string) => text.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trimEnd()).filter(Boolean).map(paragraph);
+const headingStyle = (level: number) => [NamedStyleType.HEADING_1, NamedStyleType.HEADING_2, NamedStyleType.HEADING_3,
+  NamedStyleType.HEADING_4, NamedStyleType.HEADING_5, NamedStyleType.HEADING_5][level - 1];
+
+/** Adds paragraphs after what the document holds. */
+export function appendText(document: Document, text: string) {
+  const lines = paragraphs(text);
+  if (!lines.length) throw new DocError("There is no text to add.");
+  for (const { text: line, level } of lines) {
+    document.appendParagraph(line);
+    // The paragraph just added is the last one.
+    if (level) document.getParagraphs().at(-1)?.setStyle({ namedStyleType: headingStyle(level) });
+  }
+}
+
+/**
+ * Puts the content of `next` in place of everything `document` holds, as one edit of the document's text, the way the
+ * editors' own replacing does. Made so, the change can go to collaboration like any other edit (W8). The last
+ * paragraph mark and section break stay: they hold the document's end.
+ */
+export async function replaceContent(api: FUniver, document: Document, next: IDocumentData) {
+  const length = document.getBody().dataStream.length;
+  const incoming = next.body ?? { dataStream: "\r\n" };
+  const kept = incoming.dataStream.length - 2;
+  const textX = new TextX();
+  if (kept > 0) textX.push({ t: TextXActionType.INSERT, body: getBodySlice(incoming, 0, kept), len: kept });
+  if (length > 2) textX.push({ t: TextXActionType.DELETE, len: length - 2 });
+  const actions = JSONX.getInstance().editOp(textX.serialize());
+  await api.executeCommand("doc.mutation.rich-text-editing", { unitId: document.getId(), actions, textRanges: [] });
+}
+
+export function openDocument(api: FUniver, id: string, name: string, snapshot: unknown): Document {
+  return api.createDocument({ ...(snapshot as IDocumentData), id, title: name });
+}
+
+/** A paged document holding `text`, or nothing. */
+export function newDocument(api: FUniver, id: string, name: string, text: string | undefined): Document {
+  const document = openDocument(api, id, name, getDocsEmptySnapshot(id, LocaleType.EN_US, name, DocumentFlavor.TRADITIONAL));
+  const [first, ...rest] = text ? paragraphs(text) : [];
+  if (first) {
+    // An empty document is one empty paragraph: the first line goes into it, the others after it.
+    document.insertText(0, first.text);
+    if (first.level) document.getParagraphs()[0]?.setStyle({ namedStyleType: headingStyle(first.level) });
+    if (rest.length) appendText(document, rest.map(({ text: line, level }) => `${"#".repeat(level)}${level ? " " : ""}${line}`).join("\n"));
+  }
+  return document;
+}
+
+/**
+ * A smart doc made from Markdown. The compiler writes a Facade program that creates the document, so the
+ * Facade it runs against must not hold one with this id yet.
+ */
+export async function newSmartDocument(api: FUniver, id: string, name: string, markdown: string): Promise<Document> {
+  const [{ compileDocMarkdown, DocMarkdownCompileError }, { registerDocMarkdownRuntime }] = await Promise.all([
+    import("@univer-cli/doc-markdown-facade"), import("@univer-cli/doc-markdown-facade/runtime"),
+  ]);
+  registerDocMarkdownRuntime(api);
+  const compiled = await compileDocMarkdown(markdown, { targetUnitId: id, title: name }).catch((error: unknown) => {
+    if (!(error instanceof DocMarkdownCompileError)) throw error;
+    // The compiler says where the Markdown is something a document cannot hold.
+    throw new DocError(`The Markdown cannot be made into a document. ${error.diagnostics.slice(0, 5)
+      .map((found) => `${found.source ? `Line ${found.source.line}: ` : ""}${found.message}`).join(" ")}`);
+  });
+  // The program is the compiler's own output and is given nothing but the Facade.
+  await (new Function("univerAPI", `return (async () => {\n${compiled.javascript}\n})();`) as (api: FUniver) => Promise<unknown>)(api);
+  const document = api.getDocument(id);
+  if (!document) throw new DocError("The Markdown did not make a document.");
+  return document;
+}
+
+/** An empty smart doc, for one made without text. */
+export const emptySmartDocument = (api: FUniver, id: string, name: string) =>
+  openDocument(api, id, name, getDocsEmptySnapshot(id, LocaleType.EN_US, name, DocumentFlavor.MODERN));
+
+export const isModern = (snapshot: unknown) => (snapshot as IDocumentData | undefined)?.documentStyle?.documentFlavor === DocumentFlavor.MODERN;
+
+/**
+ * The text of a saved document, a paragraph per line. It is read from the snapshot itself: the body is one
+ * string in which every paragraph ends with a return, and the marks around tables and blocks are control
+ * characters, which are left out.
+ */
+export function textOf(snapshot: unknown) {
+  const body = (snapshot as IDocumentData | undefined)?.body;
+  if (!body) return "";
+  const ends = [...(body.paragraphs ?? [])].sort((left, right) => left.startIndex - right.startIndex);
+  const lines: string[] = [];
+  let from = 0;
+  for (const end of ends) {
+    const text = body.dataStream.slice(from, end.startIndex).replace(/[\u0000-\u0008\u000a-\u001f]/g, "").trim();
+    from = end.startIndex + 1;
+    if (!text) continue;
+    const style = end.paragraphStyle?.namedStyleType;
+    const level = style === NamedStyleType.TITLE ? 1 : style !== undefined && style >= NamedStyleType.HEADING_1 && style <= NamedStyleType.HEADING_5
+      ? style - NamedStyleType.HEADING_1 + 1 : 0;
+    lines.push(`${"#".repeat(level)}${level ? " " : ""}${text}`);
+  }
+  return lines.join("\n");
+}
+
+/** The few lines a file list shows of a document, as the editor gives them. */
+export const previewOf = (snapshot: unknown) => ((snapshot as IDocumentData | undefined)?.body?.dataStream ?? "").slice(0, 500)
+  .replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n");

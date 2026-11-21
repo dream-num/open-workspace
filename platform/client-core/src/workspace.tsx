@@ -1,0 +1,109 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useSession } from "./account";
+import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
+import { useFormFactor } from "./formFactor";
+import { useT } from "./i18n";
+import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
+import { errorText, filePath } from "./shell";
+import { listFiles, subscribe } from "./storage";
+
+// The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
+const EditorShell = lazy(() => import("./editor/Editor"));
+const SignIn = lazy(() => import("./SignIn"));
+const NoOrganization = lazy(() => import("./NoOrganization"));
+const Consent = lazy(() => import("./Consent"));
+const getRoute = () => window.location.hash.slice(1) || "/";
+
+/**
+ * The frame every app runs in: it keeps the file catalog in step with storage and shows the page the address
+ * names. `#/file/:id` opens a file with the app that makes its kind, `#/<app id>` and everything under it is
+ * that app's page, and every other address belongs to the home app. A workspace with accounts shows none of
+ * it to someone who has not signed in: they get the sign-in page, and come back to the address they asked for.
+ */
+export function Workspace() {
+  const t = useT();
+  const form = useFormFactor();
+  const [route, setRoute] = useState(getRoute);
+  const [files, setFiles] = useState<WorkspaceFile[]>();
+  const [error, setError] = useState("");
+  const who = useSession();
+  const mustSignIn = Boolean(who && !who.principal);
+  // Someone signed in to no organization has nothing of the workspace to see yet.
+  const outside = Boolean(who?.principal && !who.principal.workspace);
+  // Whose files to list is known once the server has said who this is, or that there is no server.
+  const known = who !== undefined && !mustSignIn && !outside;
+
+  useEffect(() => {
+    if (!known) return;
+    let pass = 0;
+    function reload() {
+      const version = ++pass;
+      void listFiles().then((current) => { if (pass === version) setFiles(current); })
+        .catch((error: unknown) => { if (pass === version) setError(errorText(error)); });
+    }
+    reload();
+    const unsubscribe = subscribe(reload);
+    return () => { pass++; unsubscribe(); };
+  }, [known]);
+  useEffect(() => {
+    const change = () => setRoute(getRoute());
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+
+  const [, first = "", id] = route.split("/");
+  const all = files ?? [];
+  // A shared link (/d/<id>) arrives as #/open/<id>: the file, folder or project opens at its own address.
+  const linked = first === "open" ? all.find((entry) => entry.id === id && !isTrashed(all, entry)) : undefined;
+  useEffect(() => { if (linked) location.replace(filePath(linked)); }, [linked]);
+  const opening = first === "file";
+  const file = opening ? all.find((entry) => entry.id === id && !isTrashed(all, entry) && !isContainer(entry.kind)) : undefined;
+  const kind = file && kindById(file.kind);
+  const app = opening ? file && appOfKind(file.kind) : appById(first) ?? homeApp();
+  // The tab names the app, and before it what the app shows: the open file, or the page the app says it is on.
+  const subject = opening ? file?.name ?? t("workspace.fileUnavailable") : app?.title?.(route, all, t);
+  const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
+  useEffect(() => { document.title = tabTitle; }, [tabTitle]);
+
+  if (mustSignIn) return <Suspense fallback={<main className="message" role="status"/>}><SignIn methods={who!.methods}/></Suspense>;
+  if (outside) {
+    return <Suspense fallback={<main className="message" role="status"/>}>
+      <NoOrganization user={who!.principal!.user} invitations={who!.invitations ?? []}/>
+    </Suspense>;
+  }
+
+  // An app or a device asking for access to the account is answered before anything of the workspace is shown.
+  if (/^\/(authorize|device)(\?|$)/.test(route) && who?.principal) {
+    return <Suspense fallback={<main className="message" role="status"/>}><Consent route={route} user={who.principal.user}/></Suspense>;
+  }
+  // A service the organization turned off says so where its app would be (EXT-11); the server refuses it anyway.
+  const off = (shown: AppManifest | undefined) => shown && turnedOff(shown, who?.servicesOff)
+    ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
+    : undefined;
+  if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
+  if (first === "open") {
+    return linked ? <main className="message" role="status"/>
+      : <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
+  }
+  if (opening) {
+    if (!file) return <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
+    // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.
+    if (!kind) return <main className="message"><h1>{t("workspace.theAppThatOpensThisFile")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
+    const refused = off(appOfKind(file.kind));
+    if (refused) return refused;
+    const parents = ancestry(all, file);
+    const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
+    // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
+    const View = viewFor(kind, form) ?? EditorShell;
+    return <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
+      <View key={`${file.id}:${form}`} file={file} files={all} back={back}/>
+    </Suspense>;
+  }
+  const shown = app ?? homeApp();
+  const refused = off(shown);
+  if (refused) return refused;
+  const Page = pageFor(shown, form);
+  return <Suspense fallback={<main className="message" role="status"/>}>
+    <Page key={`${shown.id}:${form}`} app={shown} route={route} files={all}/>
+  </Suspense>;
+}

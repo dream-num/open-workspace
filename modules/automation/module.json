@@ -1,0 +1,11 @@
+{
+  "name": "Flows",
+  "description": "Flows that run one module's actions when something happens in another.",
+  "order": 50,
+  "translations": {
+    "zh-CN": {
+      "name": "自动化流程",
+      "description": "某个模块发生变化时，自动执行另一个模块的操作。"
+    }
+  }
+}

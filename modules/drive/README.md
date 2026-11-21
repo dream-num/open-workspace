@@ -1,0 +1,44 @@
+# Drive
+
+The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found.
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
+| | |
+| --- | --- |
+| Work packages | W4, W5, W8, W11, W13, W15 (team Drives), G5, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DRV-01 to DRV-09, AUTH-05, GLB-047, GLB-048 |
+| Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
+| Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |
+| Today | `modules/drive/server/`, `platform/core/src/files.ts`, `modules/drive/client/`. Catalog, uploads, folders and projects, trash, copy and the conditional save work in the organization a person works in. The catalog is the organization's: `access.ts` registers files with the authorization service and asks it on every route, every capability and every call of the documents port, so each person sees and may do what their grants and the files' settings say (W5). Lists carry each file's owner, the person's role and capabilities; stars and openings are each person's marks (`file_marks`). The page has "Shared with me", an owner column, the Share dialog of `platform/client-core` and menus that follow the capabilities. `drive.access.get` and `.explain` are offered to programs; granting, revoking and settings to the page only. Every change publishes its event in its transaction: `files.file.created`, `changed`, `saved`, `deleted` and `transferred` (W7). The organization's administrators manage any file from Admin › Apps › Files without opening it (`drive.admin.*`, W13). The module requires a files repository by token and provides `Documents`; `memory.ts` is a second store and `testing.ts` the contract both stores pass. |
+
+## Owns
+
+- Resources, folders, personal and team Drives, the trash
+- The Share dialog, the permission settings panel, "Shared with me"
+- The registry of resource types with their openers, previewers, importers and exporters
+
+## Offers to others
+
+- `drive.file.*`, `drive.access.*` capabilities; events when a file is created, changed, moved, shared
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| Done | Catalog on the server, uploads, covers on cards, safe saving | done |
+| W4 | Personal and team Drives | planned |
+| W5b | Sharing with members and groups, the settings panel, the creator as manager (AT-06) | done; guests' own limits come with P1 |
+| W8 | Version history | planned |
+| W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |
+| W13 | The files page in Admin: find any file, see who has access and its settings, change and lock a setting, add or remove access, hand a file over, without opening it (`server/admin.ts`, `client/AdminFiles.tsx`) | done |
+| P1 | Mounted sources through `DriveProvider` | planned |
+| G5 | Sorting by a stated collation with cursors bound to it; search per content language, original names kept (GAT-25, GAT-26) | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- An id survives renaming and moving
+- Bytes are keyed by stable ids, never by a path a person sees
+- The default client follows Google Drive; measures are recorded in `docs/ui/`

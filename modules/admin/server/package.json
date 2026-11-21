@@ -1,0 +1,22 @@
+{
+  "name": "@open-workspace/admin-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Admin on the server: the settings of every module, for the deployment's administrators",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "admin",
+        "order": 90
+      }
+    ]
+  }
+}

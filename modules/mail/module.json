@@ -1,0 +1,11 @@
+{
+  "name": "Mail",
+  "description": "Email for the organization: conversations, labels and search.",
+  "order": 30,
+  "translations": {
+    "zh-CN": {
+      "name": "邮件",
+      "description": "面向组织的电子邮件：会话、标签与搜索。"
+    }
+  }
+}

@@ -1,0 +1,60 @@
+name: Work package
+description: One package of docs/roadmap.md, with the brief an agent works from.
+title: "<id>: <package name>"
+labels: ["wp"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per package. Assign it to take it; the work comes as pull requests from `wp/<id>-<short-name>`, `Part of #<this issue>` until the last, which says `Closes #<this issue>`. The rules are in AGENTS.md, "Several agents at once".
+  - type: input
+    id: package
+    attributes:
+      label: Package
+      description: Its id and name, as in docs/roadmap.md.
+      placeholder: "F1, the Flows app"
+    validations:
+      required: true
+  - type: textarea
+    id: parts
+    attributes:
+      label: Parts
+      description: The only directories to change, from the map in AGENTS.md.
+    validations:
+      required: true
+  - type: textarea
+    id: read
+    attributes:
+      label: Read first
+      description: AGENTS.md, the area's AGENTS.md, each part's README.md, and the designs and decisions that apply.
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Requirements
+      description: The requirement ids it implements.
+    validations:
+      required: true
+  - type: textarea
+    id: contracts
+    attributes:
+      label: Contracts
+      description: What is settled in platform/core/src/, or "this package defines them".
+  - type: textarea
+    id: scenarios
+    attributes:
+      label: Must pass
+      description: The acceptance scenarios from the roadmap, each to become a test.
+    validations:
+      required: true
+  - type: input
+    id: needs
+    attributes:
+      label: Needs
+      description: The packages that must be done first.
+  - type: textarea
+    id: exclude
+    attributes:
+      label: Do not
+      description: What is left out of this package.

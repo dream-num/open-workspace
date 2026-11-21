@@ -1,0 +1,25 @@
+{
+  "name": "@open-workspace/automation-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Flows across modules on the server: starters from events, steps from capabilities, runs as tasks",
+  "exports": {
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "automation",
+        "order": 155
+      }
+    ]
+  }
+}

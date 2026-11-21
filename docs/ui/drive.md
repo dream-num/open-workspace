@@ -1,0 +1,119 @@
+# Drive: files, previews and projects
+
+Drive is the file manager (`#/`, `#/files`, `#/projects` and so on) and follows Google Drive. The files of every product are here, together with uploaded pictures, videos, Markdown and other attachments.
+
+The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive.css](../../modules/drive/client/drive.css) (styles), [uploads.ts](../../platform/client-core/src/uploads.ts) (telling file types apart) and [Preview.tsx](../../modules/drive/client/Preview.tsx) (the viewer).
+
+## Layout
+
+Read from Google Drive on 2026-11-19 in a window 2152px wide. After rebuilding, the page was measured at the same width and positions agree within 1px (Google's page sits 1px higher as a whole).
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Top bar | 64px high on `#f8fafd`. Logo at x=24, 40px; "Drive" in 22px type. Search field from x=256, 834×48, radius 28px, `#e9eef6`, 16px type. Round 40px buttons on the right | The same. The logo is drawn for this application: an open folder in blues with a cloud on its front, not Google's three-colored triangle. The plus on the New button and on the blank-file tile is drawn too: one rounded shape in a blend from teal to indigo. On the right are help, settings, the launcher and the account picture; no Gemini |
+| Launcher | The grid button opens a panel 344px wide: outside `#e9eef6`, radius 28px, 8px padding; inside a card on `#f8fafd` with radius 24px. Three apps per row in cells of about 109×96px, 40px icons, 14px names. While open, the button has a gray round background. A click outside, Esc or choosing an app closes it | The same. Drive and the home pages share one component (`AppsLauncher` in [shell.tsx](../../platform/client-core/src/shell.tsx)). There is no "Your favorites" heading and no edit button: all apps are on one card, and the current one is highlighted |
+| Account | A 32px picture in a 40px round button after the launcher. Its panel is 400px wide on `#f0f4f9` with radius 28px and 16px padding, 14px below the button, its edge 29px in from the button's; a 102px card with the picture, the name in 22px and the address in 14px; 56px rows below | The same measures, taken from google.com on 2026-11-20. The panel holds who is signed in and Sign out, or says that the workspace has no accounts. With accounts, the card names the organization one works in under the address, as Google's names the domain that manages an account; the other organizations are rows under "Switch organization", as Google lists one's other accounts; an invitation waiting has its own card with Decline and Join. These were not measured against Google's |
+| New button | At (16, 72), 56px high, radius 16px, white with a shadow, 24px icon, text 14px/500 | The same |
+| Navigation | Entries 224×32, fully rounded; 20px icon at x=34, text at x=68; 16px between groups. Current entry on `#c2e7ff` with text `#004a77` | The same. Entries: Home, Projects, My files, Shared with me, Recent, Starred, Trash, Storage. Computers and Spam have nothing behind them and do not appear |
+| Storage | A 4px bar and "used of total" | The same, from the browser's `navigator.storage.estimate()` |
+| Content panel | A white panel from (257, 64), radius 16px | The same. Google has a 56px side panel on the right; here the panel's right margin is 16px |
+| Title row | 64px high, title 24px/32px, text at x=277. On the right a segmented list and grid switch, 55×32 each, the chosen one on `#c2e7ff` with a check | The same. Inside a folder the title is a breadcrumb. No details panel button |
+| Filter row | Chips 32px high, radius 8px, border `#747775`, 14px/500, 8px apart | Type and Modified. People and Source do not appear |
+| Selection toolbar | Replaces the filter row; 40px high, `#f0f4f9`, radius 28px, 32px icon buttons | The same: clear selection, count, share (one file, on a workspace server), download, move, move to Trash, more. A button the person may not use is disabled and says why. No Copy link button |
+| Grid | Content has 20px on the left and 12px on the right. A folder is a 48px bar, a file a square card, both `#f0f4f9` with radius 12px, 16px apart, 7 columns at 2152px. Card head 48px: 16px icon at +16, name at +48, a 32px more button. The thumbnail has 8px around it and radius 4px | The same. Columns are laid out with a minimum of 220px, which also gives 7 at 2152px |
+| Home cards | One more 48px row under the thumbnail: a 24px picture and "You opened • time" in 12px type | The same, with a generic picture |
+| List | Rows 48px high with a `#c4c7c5` line below; 16px icon at +21; name 14px/500 at +57 | The same. Columns: name, owner ("me", or the owner's name), modified, size. Share, rename and star appear on hover |
+| Menus | 320px wide, `#f0f4f9`, radius 4px; entries 32px high, 20px icon at +12, text at +48, shortcut in 11px/500 | The same |
+| Dialogs | 405px wide, radius 28px, 24px padding, 24px title, a 56px outlined field, text buttons | The same. Every dialog in the application has this style |
+
+The list view was not measured directly: switching the view would have changed a preference in the measured Google Drive, so the row sizes come from the Storage page, which is always a list. The viewer page was not measured.
+
+## Behavior
+
+| Google Drive | This application |
+| --- | --- |
+| One click selects, a double click opens | The same. On a touch screen one tap opens. Ctrl/⌘ adds to the selection, Shift extends it, Ctrl/⌘+A selects all, Esc clears, Delete moves to Trash, Enter opens |
+| The context menu and a card's ⋮ are the same menu | The same: Open with ▸, Download, Rename, Make a copy, Share ▸ (Share, Copy link), Organize ▸ (move, star), File information, Available offline (disabled), Move to Trash. What the person's role or the file's settings do not allow is disabled, with "Ask the file's owner or a manager for access to do this"; Google hides some of these instead |
+| Shared with me lists what others shared | Yes: what was shared on its own, not what is inside a folder of theirs one already sees, with the owner's name. Without a workspace server it says that sharing needs one |
+| New menu | New folder, File upload, Folder upload, New project, then the products. Google offers "blank" and "from a template" under each product; here a blank file is made directly |
+| Dropping files on the page uploads them | Yes. A dropped folder is rebuilt from the relative paths |
+| Dragging a file onto a folder moves it | Yes: onto folder and project cards, onto "My files" and each project in the side column, and onto a parent in the breadcrumb. Everything selected moves, and the move can be undone |
+| A notice with Undo after moving to Trash | Yes |
+| The move dialog goes through folders | Yes; from "All locations" into My files or any project |
+| The notice and "Empty trash" at the top of Trash | Yes. Google deletes after 30 days; nothing is deleted automatically here |
+| Recent grouped by date | Yes: today, yesterday, previous 7 days, previous 30 days, earlier |
+| Storage sorted by size | Lists uploads. The size of an editor's file is not recorded |
+| Download | An upload downloads as it was uploaded; an editor's file as a Univer snapshot |
+| Details panel, activity, the full table of keyboard shortcuts | Not there. File information is a dialog |
+
+## How uploads are shown
+
+An upload is kept as it arrived. The viewer is chosen by extension first and by the media type second, because many files (Markdown, for one) arrive with an empty media type.
+
+| Type | Recognized by | Shown as |
+| --- | --- | --- |
+| Picture | png, jpg, gif, webp, avif, bmp, ico, svg, or `image/*` | `<img>`. An SVG is shown as a picture and its scripts do not run. A thumbnail 416px wide is made at upload and shown in the grid |
+| Video | mp4, webm, mov, m4v, ogv, or `video/*` | The browser's player; whether it plays depends on the codecs the browser has. One frame is taken at upload as the thumbnail; a video the browser cannot decode shows its type icon |
+| Audio | mp3, wav, ogg, m4a, aac, flac, opus, or `audio/*` | The browser's player |
+| PDF | pdf | The browser's PDF viewer, with "Open with PDF" leading to the editor |
+| Markdown | md, markdown, mdx | `react-markdown` with `remark-gfm` (tables, task lists, strikethrough). Raw HTML in the file is not rendered; links open in a new tab |
+| Text | txt, log, csv, json, yaml, common source extensions, or `text/*` | The first 2 MB in a monospaced font; beyond that, an offer to download |
+| Other | none of the above | "No preview", the size and a download button. An Office file shows "Open with" here |
+
+The viewer has a dark background and a top bar with back, the file's name, Open with, Download and more actions (rename, star, move to Trash).
+
+## Office files: kept as they are, or converted
+
+Both ways exist, as in Google Drive, and keeping is the default.
+
+| Way | Entry | Result |
+| --- | --- | --- |
+| Keep | Upload | The `.xlsx` or other file is stored as an upload and downloads unchanged |
+| Open with | The file's menu, or "Open with …" in the viewer | An editor's file with the same name minus the extension appears next to the upload, which stays. This is what Google does when Sheets opens an xlsx |
+| Convert on upload | "Convert uploads" in Settings | Word, Excel and PowerPoint files become editor's files at upload and the original is not kept. PDF and CSV are still kept as they are |
+
+| Extension | Opens with |
+| --- | --- |
+| xlsx, xls, csv, tsv | Sheets (the default), Smart Tables |
+| docx, doc | Docs (the default; imported with pages), Smart Docs (imported without pages) |
+| pptx, ppt | Slides |
+| pdf | PDF |
+
+- **Conversion runs on the workspace server**, in its exchange module. Without the server, "Open with" asks for it to be started and "Convert uploads" falls back to keeping.
+- **Conversion happens on first open.** The new file is stored holding the upload's bytes and its original name (`importName`). When its editor opens, a temporary instance turns the bytes into a snapshot, saves it and clears `importName`. Uploading is therefore fast, and a conversion that failed can be tried again by opening the file once the server is back.
+
+## Projects
+
+A project is a top-level container next to My files. It corresponds to a shared drive at Google and to a team Drive in the [architecture](../architecture.md#9-drive-and-files).
+
+| Behavior | Note |
+| --- | --- |
+| Creating | "New project" in the New menu, or "Create a project" on the Projects page |
+| Place | Only at the top level. "Move" is disabled in a project's menu |
+| Content | Folders, new files of any product, uploads. The breadcrumb starts with "Projects" |
+| Moving into one | In the move dialog, from "All locations" into the project and on into its folders |
+| Side column | Every project is listed under "Projects"; the current one, or the one holding the current folder, is highlighted |
+| Trash | A project in Trash hides what is inside it; restoring brings it back |
+| Home pages | The file picker can enter projects. Recent files are not divided by project |
+
+A project has no members and no permissions yet; it only groups files.
+
+## The Share dialog
+
+Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.tsx](../../platform/client-core/src/sharing/ShareDialog.tsx) and [sharing.css](../../platform/client-core/src/sharing/sharing.css), opened from Drive's Share ▸ Share, the list's hover button, the selection toolbar and the editors' Share menu. Google's was read on 2026-11-20 in a window 1440×747, and again on 2026-11-21 in one 1790×1123 with the same measures, by opening the dialog from a file's menu, turning to its settings and closing it with Esc, which changes nothing.
+
+| Part | Google | This application |
+| --- | --- | --- |
+| Dialog | 512×422 in the middle of the window, white, radius 8px, 24px padding | The same |
+| Title | `Share "<name>"` in 22px/28px/400 `#1f1f1f`. Support and Settings as 40px round buttons at the top right | The same, with curly quotes. Support is disabled: the workspace has no help pages yet |
+| Adding people | An outlined field 464×50, radius 4px, border `#747775`; the prompt "Add people, groups, spaces and calendar events" in 16px/24px. Choosing someone turns the dialog to the people chosen, a role, "Notify people", a message, Cancel and Send | "Add people and groups": the organization's members and groups, as one types. The chosen are chips; beside them a role menu, up to one's own role. "Notify people" is there and disabled, since the workspace sends no mail yet, so the button says Share. Someone who may not add people sees the field disabled with the reason |
+| People with access | A heading in 16px/24px/500. A row per person: picture 32px round, name in 14px/20px/500 `#1f1f1f`, address in 12px/16px `#444746`, the role at the right: "Owner" greyed, or a menu for the others | The same; the menu ends with Remove access, and someone may remove themselves. A grant that comes from a folder says from which, and is changed there. Groups have a group icon. Who may not see who has access is told so in place of the list |
+| General access | A heading in 16px/24px/500. A round icon, a menu "Restricted" or "Anyone with the link" in 14px/24px/500, a line saying what it means in 12px/16px `#444746`, and a role menu ("Viewer") at the right | "Restricted" or the organization's name: everyone who is a member, never guests. Links for anyone are P1 |
+| Buttons | "Copy link": outlined, 40px high, radius 20px, border `#747775`, a link icon and 14px/500 `#0b57d0`, padding 0 24px 0 16px. "Done": filled `#0b57d0`, white 14px/500, 40px high, radius 20px, padding 0 24px | The same. The link is the file's `/d/<id>` address |
+| Settings | The gear turns the dialog to `Settings for "<name>"` with a back arrow: under "Access" (12px/16px/500) "Allow editors to change permissions and share", and under "People who can download, copy, print, and access via Gemini" the boxes Editors and Commenters and viewers, in 14px/20px with 48px checkbox targets | The same two parts, the second named "People who can download, copy and print"; its boxes set both settings that govern taking content out, copying and taking a whole copy. Below, "More settings" has what Google does not: who can see who has access and who can comment, each a menu of roles. A choice a folder or the organization's policy excludes is disabled with the reason, and only managers change any of them |
+
+## Not there yet
+
+- Thumbnails for uploaded PDFs and for PDF files. Pictures and videos have them. Files of Docs, Smart Docs, Sheets, Slides, Smart Tables and Whiteboard show the cover the server draws; see [covers.md](covers.md).
+- The viewer was not compared with Google's by measurement: opening a file in Google's viewer records a visit in the account, so it waits for the owner.
+- Home shows "Suggested files" and no "Suggested folders".

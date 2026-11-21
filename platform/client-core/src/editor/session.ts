@@ -1,0 +1,176 @@
+import type { FormFactor } from "../formFactor";
+import type { Locale } from "../i18n";
+import type { Kind, WorkspaceFile } from "../model";
+import type { MenuGroup } from "../ui/menu";
+import type { ToolEntry } from "../ui/Toolbar";
+
+/*
+ * The contract between the editor shell (Editor.tsx) and an editor. The shell is the frame around an open
+ * file: the title bar with the name, star, move and save state, the menu bar, the toolbar, saving, and the
+ * actions every file has. An editor is a module that mounts into the frame and says which menus and tools it
+ * has. A kind of file names its module in the app manifest (`editor` in platform/client-core/src/apps.ts); the shell
+ * knows nothing about what the editor is made of.
+ */
+
+/** Format at the active cell or cursor, used to reflect state in the toolbar and menus. */
+export interface SelectionFormat {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  font?: string;
+  size?: number;
+  /** The named style of the paragraph at the cursor of a document, as the SDK numbers them. */
+  paragraphStyle?: number;
+  align?: "left" | "center" | "right";
+  valign?: "top" | "middle" | "bottom";
+  wrap?: boolean;
+}
+
+/** What the editor tells the shell about, between `watch` and the call of the function it returns. */
+export interface EditorEvents {
+  /** The content changed. The shell saves it. */
+  edited(): void;
+  /** Something happened that may change what a menu or a tool should show, such as a move of the selection. */
+  acted(): void;
+  /** The editor finished loading more of itself, so entries that were unavailable may be available now. */
+  grew(): void;
+}
+
+/** One mounted editor, as the shell sees it. An editor adds what its own menus and tools need. */
+export interface EditorSession {
+  /** The content to store. What it is made of is the editor's business; the shell only keeps it. */
+  save: () => unknown;
+  watch: (events: EditorEvents) => () => void;
+  preview: () => string;
+  dispose: () => void;
+  /**
+   * Told when one of the shell's menus opens and when the last one has closed. In between the editor leaves
+   * the keyboard alone, however far it is with opening, and afterwards it takes it as it would have.
+   */
+  holdFocus?: (held: boolean) => void;
+  /** Commits in-progress input (for example an open text editor) before a snapshot is taken. */
+  prepareSave?: () => void;
+  zoom: (ratio: number) => unknown;
+  /** Absent when the product cannot report the selection's format yet. */
+  selectionFormat?: () => SelectionFormat;
+  /**
+   * Keeps the person from changing the content, for someone who may only read or comment (W5). The editor shows
+   * its viewing mode; the shell saves nothing either way. Absent: the editor cannot be held, and edits are not kept.
+   */
+  readOnly?: (readOnly: boolean) => unknown;
+  /** Shows a text watermark over the canvas, or removes it. Absent without the watermark plugin. */
+  watermark?: (text: string | undefined) => unknown;
+  /**
+   * Set when the content belongs to another product than the file is filed under, for example a document
+   * that was switched to the pageless format before Smart Docs existed. The shell then moves the file there.
+   */
+  belongsTo?: Kind;
+  /** Office and PDF conversion through the workspace server. Absent when the product has no exchange client. */
+  exchange?: Exchange;
+  /** Present when mounted for collaboration: the service keeps the content, and the shell shows how far it is. */
+  collaboration?: CollaborationState;
+}
+
+/** Where a collaborated document stands with the server. */
+export interface CollaborationState {
+  /** Called whenever the state changes: `saved` once the server has every change, `saving` while it has not. */
+  watch(listener: (state: "saved" | "saving" | "offline" | "conflict") => void): () => void;
+  /** Waits until the server has every change made here. */
+  flush(): Promise<void>;
+  /** Whether a change made here has not reached the server yet. */
+  pending(): boolean;
+  /** Opens the editor's version history, where the person may see versions. */
+  history?(): unknown;
+}
+
+/** One product's conversions. Each call is a task on the server; a failed task resolves to `undefined`. */
+export interface Exchange {
+  /** File extensions the product imports, without the dot. */
+  imports: string[];
+  /** Converts a file into a snapshot that can be stored as a new file of this product. */
+  importFile?: (file: File) => Promise<unknown>;
+  /** Converts the open file. Keys are the extensions the product exports. */
+  exports: Record<string, () => Promise<Blob | undefined>>;
+}
+
+export interface MountOptions {
+  locale: Locale;
+  /**
+   * Set when the document is collaborated on through the workspace server (W8): the editor loads the server's unit
+   * instead of the content it is handed, as `user`, and its changes go to the collaboration service. A template
+   * does not apply then: the unit already starts with it (Editor.tsx).
+   */
+  collaboration?: { user: { id: string; name: string; avatar?: string } };
+  /**
+   * The arrangement the editor is shown in (formFactor.ts). An editor without a module of its own for phones uses
+   * it to register its mobile interface, as the Office editors register Univer's mobile plugins.
+   */
+  formFactor: FormFactor;
+}
+
+export type MountEditor<S = EditorSession> =
+  (container: HTMLElement, file: WorkspaceFile, data: unknown, options: MountOptions) => Promise<S>;
+
+/** Application-level actions the menus can trigger; implemented once by the editor shell. */
+export interface AppActions {
+  /** Starts a file of any kind an installed app makes, next to the open one. */
+  newFile(kind: Kind): unknown;
+  openFiles(): unknown;
+  makeCopy(): unknown;
+  rename(): void;
+  /** Opens the dialog that moves the file to another folder or project. */
+  move(): void;
+  /** Shows what the workspace knows about the file: location, dates and type. */
+  details(): void;
+  /** Puts the address of the file on the clipboard. */
+  copyLink(): unknown;
+  trash(): unknown;
+  download(): unknown;
+  fullScreen(): unknown;
+  setLocale(locale: Locale): void;
+  zoom(ratio: number): unknown;
+  /** Downloads generated content, named after the file. */
+  saveAs(content: Blob, extension: string): unknown;
+  /** Sets or clears the file's watermark and remembers it with the file. */
+  watermark(text: string | undefined): unknown;
+  /** Lets the person pick an Office or PDF file and opens it as a new file of this product. */
+  importFile(): unknown;
+  /** Converts the open file on the server and downloads the result. */
+  exportAs(extension: string): unknown;
+}
+
+/** Passed to every menu and toolbar entry when it runs or reports its state. */
+export interface EditorContext<S = EditorSession> {
+  session: S;
+  file: WorkspaceFile;
+  kind: Kind;
+  locale: Locale;
+  zoom: number;
+  /** Computed once per render from `session.selectionFormat`. */
+  format: SelectionFormat;
+  /** Whether the workspace server answered; import and export need it. */
+  server: boolean;
+  app: AppActions;
+}
+
+/**
+ * An editor is one module: how to mount it, and the menus and tools the shell shows for it. The module loads
+ * when a file of its kind opens, so a page that shows no editor never pays for one.
+ */
+export interface EditorModule<S = EditorSession> {
+  mount: MountEditor<S>;
+  /** Whether it can be mounted for collaboration (`MountOptions.collaboration`). */
+  collaborates?: boolean;
+  menus: (session: S) => MenuGroup<EditorContext<S>>[];
+  toolbar: (session: S) => ToolEntry<EditorContext<S>>[];
+  /** Prominent actions for the title bar, such as starting a slideshow. */
+  actions?: (session: S) => ToolEntry<EditorContext<S>>[];
+  /** Whether the toolbar ends with the switch between editing, suggesting and viewing. */
+  modes?: boolean;
+  /**
+   * Draws its own controls on a phone (formFactor.ts), as Univer's mobile interface does: the shell then keeps one row
+   * above it, without the menus and the toolbar. An editor without it keeps the desktop frame on a phone.
+   */
+  phone?: boolean;
+}

@@ -1,0 +1,347 @@
+# Open Workspace supplementary requirements: Chat
+
+Version: 1.1
+Date: 2026-11-21
+Main document: [Open Workspace architecture requirements](requirements.md) v1.2
+For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
+
+Written in English from the owner's draft of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day: a file uploaded from a device is kept in the sender's Drive and sent as a card, and the first release admits the organization's guests. The draft's own order and acceptance are kept; what it left open is filled in here and marked as a proposal where the owner has not decided. The design is [modules/chat/DESIGN.md](../modules/chat/DESIGN.md), the steps [modules/chat/PLAN.md](../modules/chat/PLAN.md), and the choices with alternatives [decision 0006](decisions/0006-chat-and-meet-built-here.md) and [decision 0026](decisions/0026-chat-files-and-guests.md).
+
+Version 1.1, of the same day, records the owner's further answers: a person added to a conversation brings in as many earlier messages as the one adding chooses, within what the organization's administrators set; the figures of section 4 hold, as settings administrators control where they are limits, and are proven by load tests; a file can be granted to a conversation from the first release.
+
+What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
+
+## 1. Goal and scope
+
+Open Workspace Chat gives a team direct messages, group conversations and spaces. The first release is built around one complete path through the work: a person is notified, reaches the exact message being discussed, opens the workbook it is about, and comes back to the same message to answer.
+
+| Stage | Delivers |
+| --- | --- |
+| Verification of the message provider | Whether Matrix (`matrix-js-sdk` with Tuwunel) carries Chat, or a provider on the workspace database behind the same contract (CHAT-110) |
+| First release | Conversations, threads, unread state and notifications, Drive file cards and uploads into Drive, the return from a file to its thread, guests |
+| After the first release | Search, retention, the Admin page, meeting cards |
+| Apps and events | Installing apps, their grants and event subscriptions, proven first with GitHub notifications |
+| Agent tasks | A request to `@workspacebot` in a thread handed to an agent as an authorized task |
+
+Not in scope here: calls in Chat and Meet ([requirements-rtc-meet.md](requirements-rtc-meet.md)); voice input and voice messages ([requirements-voice-input.md](requirements-voice-input.md)); federation with other organizations' servers and bridges to other chat products; end-to-end encrypted conversations, an option after the first release (DESIGN). They must not be ruled out.
+
+| Term | Meaning |
+| --- | --- |
+| Conversation | A direct message (two people), a group conversation (a few people, no name) or a space (named, with managers and settings) |
+| Main timeline | The messages of a conversation that are not replies in a thread |
+| Thread | The replies to one message, its root |
+| Read position | How far a person has read, kept separately for the main timeline and for each thread |
+| Following a thread | Being notified of its new replies |
+| Card | A message's reference to a Drive file, resolved for each reader by Drive |
+| Return target | The conversation, thread root and message a file was opened from, carried inside the workspace |
+| Guest | A person outside the company with a guest membership in the organization (W4), who signs in as the identity module admits them |
+| App | A program with an identity of its own, installed in the organization and enabled in conversations |
+| Task | Work an agent does for a person, started from a thread, with its own state and record (AG-04) |
+
+## 2. The references
+
+Measured and compared when built, by [ui/references.md](ui/references.md) and [ui/chat.md](ui/chat.md). Where they and these requirements differ, these requirements govern.
+
+| Product | What we take | Where we differ |
+| --- | --- | --- |
+| Google Chat, in-line threads | Reply in thread from any message, the thread panel beside the conversation, replies and their unread count under the root, avatars of who replied, Follow and Unfollow, the list of threads with "Mentions me" and "Following", notification levels All, Following and None | |
+| Google Chat, files | A Drive file inserted in a message, the warning when someone cannot open it and the offer to grant access; sharing a file with a space, so that access follows membership; a list of a conversation's files | Google Chat keeps an uploaded file in Chat; here it goes to the sender's Drive (decision 0026) |
+| Google Chat, people from outside | Guests marked "External" wherever they appear; guests only in direct messages and in spaces that allow them; guests cannot add members, rename a space or add apps; administrators decide who may invite guests and from which domains | Guests are the organization's guests (W4); people from other organizations through federation come later |
+| Google Chat, history | Whether people added to a space read the messages from before they joined | Set by the space within the organization's policy |
+| Slack, threads and Activity | Replying in context without losing one's place; one view of what needs attention | |
+
+## 3. Requirements
+
+### 3.1 Conversations and members
+
+**CHAT-001 P0 Three kinds of conversation, one set of abilities**
+Direct messages, group conversations and spaces share messages, threads, mentions, reactions, editing, removing and paging through history. A space has a name, a description, managers and settings; a group conversation can be made a space.
+
+**CHAT-002 P0 The workspace decides who is in a conversation**
+Every conversation is a resource of the workspace, registered with the authorization service (AUTH-13). Who belongs and with which role is decided in the workspace and carried over to the message provider, never the other way round. A message or a mention grants nothing on any other resource (MOD-05, COM-03).
+
+**CHAT-003 P0 Roles in a space**
+A space has members and managers. Managers add and remove members, change the space's name, description and settings, remove anyone's messages and enable apps within the organization's grant (CHAT-080). A space's settings say whether members may add others and whether they may mention everyone. A space without a manager gets one: the earliest member who is not a guest, or an administrator.
+
+**CHAT-004 P0 History for new members**
+Whoever adds people to a group conversation or a space chooses how much of what was written before they see: none, the last N messages, or all of it. The organization's administrators set the default and the largest N, may lock the choice, and set them apart for guests (CHAT-064). The choice is made per addition and shown in the conversation ("Mei was added and can see the last 50 messages"); what a person was given is not taken back when the setting changes later. Direct messages have no one to add.
+
+**CHAT-005 P0 Leaving ends access**
+Removing someone from a conversation, suspending them or ending their membership ends their access to it: no new messages reach their devices within 5 seconds, its links and notifications refuse them at the next try, and its files stay reachable only through access they hold in Drive.
+
+**CHAT-006 P1 Finding spaces**
+A space may be discoverable to the organization's members, who can preview and join it. A space that allows guests cannot be discoverable.
+
+### 3.2 Messages
+
+**CHAT-010 P0 Writing and sending**
+Text with simple formatting (bold, italic, strike, code, lists, links), emoji, mentions of people and, where the space allows it, of everyone. A message shows at once as sending, then as sent, or as failed with a way to try again; what was written offline is sent once when the connection returns. Messages are ordered by the server's time and shown in each reader's time zone, grouped by day (G7).
+
+**CHAT-011 P0 Mentions are references**
+A mention names a person or an app by id, not by the text that shows it. Notifications, following and app triggers read the reference; text that only looks like a mention does nothing.
+
+**CHAT-012 P0 Reactions, editing and removing**
+People react with emoji. The author edits a message, which then says it was edited; the author or a manager removes it, which leaves "message removed" in its place so that a thread under it stays readable. An organization's retention and audit rules decide what is kept of an edited or removed message (CHAT-071).
+
+**CHAT-013 P0 Every message has a link**
+A link names the conversation, the thread's root where there is one, and the message. Opening it checks access now; without access it says so and shows nothing of the message.
+
+**CHAT-014 P1 More in a message**
+Quoting a message, previews of links where the organization allows them, a message pinned in a space, presence and typing where the organization turns them on.
+
+**CHAT-015 P0 Safe content**
+Formatting is rendered from a fixed set, never as HTML from the sender. Links show their destination. The organization may block file types and set the largest message and upload (CHAT-042). Sending is rate-limited per person and per app.
+
+### 3.3 Threads
+
+**CHAT-020 P0 Replying in a thread**
+Anyone who can post may reply to any message in a thread. On a computer, the thread opens in a panel beside the main timeline, which keeps its scroll position; on a narrow screen it is a view of its own with Back to that position. Closing the thread returns to where the person was reading.
+
+**CHAT-021 P0 A thread shows its state under its root**
+The number of replies, the avatars of who replied, and the number of replies unread by this reader.
+
+**CHAT-022 P0 Following**
+The root's author, whoever replies and whoever is mentioned in a thread follow it. Anyone can follow or unfollow. A list of threads in the conversation, and across conversations, can be filtered to those that mention the person and those they follow.
+
+**CHAT-023 P0 Thread links**
+A thread has a link of its own (conversation and root), and a reply has one inside it (CHAT-013).
+
+### 3.4 Unread and notifications
+
+**CHAT-030 P0 Read positions**
+Each person has a read position for the main timeline and one for each thread. Reading the main timeline leaves unread replies in threads unread; opening a thread marks read only the replies reached there. Read positions follow the person to their other devices within 2 seconds and survive a reconnect.
+
+**CHAT-031 P0 Unread marks and counts**
+A conversation with unread messages in its main timeline is marked unread; one where only a followed thread has unread replies shows a thread badge; a mention shows a mention badge. The conversation list can show only unread conversations. The app's count in the launcher counts conversations, each once, including those with only unread followed threads.
+
+**CHAT-032 P0 What notifies**
+Direct messages, mentions of the person, and new replies to threads they follow notify; other messages in a space only mark it unread. Each conversation can be set to All (every message, every thread), the default (mentions and followed threads) or None (nothing, a mention still marked). A conversation can be muted, and a person can pause notifications for a time.
+
+**CHAT-033 P0 How a notification arrives**
+In the open page at once (K2), in the browser's notifications where the person allowed them, on a phone by push once K3 is built. It is written in the recipient's language and time zone. A setting decides whether a notification shows the message's text or only who wrote where; push carries no text by default.
+
+**CHAT-034 P0 A notification opens the exact message**
+Opening a notification shows the conversation, opens the thread, and scrolls to the message that caused it. Access is checked when a notification is sent and again when it is opened; one that can no longer be opened says so and shows nothing more.
+
+### 3.5 Files
+
+**CHAT-040 P0 Drive files as cards**
+A member picks a Drive file and sends it as a card. The card keeps a reference only. Drive resolves its title, type, icon and how it opens for each reader under their current access; a reader without access sees a restricted card, which offers to ask for access where Drive allows requests. Deleting the message does not touch the file; a file deleted or moved to the trash leaves a card that says so.
+
+**CHAT-041 P0 Access, decided by the sender, through Drive**
+Before a card is sent, the sender is told how many of the conversation's members cannot open the file. A sender who may share the file can grant access then: to the conversation, so that access follows its membership and ends for whoever leaves it, or to its present members one by one, with the role they choose. The grant is a Drive grant, under the file's settings and the organization's policy, shown in the file's Share dialog and recorded as sharing. Sending without granting is allowed, and the card says who cannot open it.
+
+**CHAT-042 P0 Files from a device go to Drive**
+A file uploaded in Chat, from a computer or a phone, by picking or dropping or pasting an image, is stored in the sender's Drive, in a folder kept for Chat with one folder per conversation, owned by the sender, and sent as a card. The step of CHAT-041 follows, offering the conversation as viewers by default. Drive's limits on size and type apply; a failed upload sends nothing. Images show a preview in the message to readers who can open them. Where the organization's policy does not let someone own files, guests included, they cannot upload and are told why.
+
+**CHAT-043 P0 Opening a file and coming back**
+A card opens the file in the workspace's own editor or viewer: a workbook in Sheets, a document in Docs, a presentation in Slides, any other file in Drive's viewer. Navigation carries the return target, which stays inside the workspace and grants nothing. The editor shows **Back to thread**; the browser's Back works for a file opened straight from a card; after the editor is reloaded, Back to thread still finds the message. Chat restores the reading position and any unsent reply where this device still has them.
+
+**CHAT-044 P0 When something is gone**
+Returning to a removed message opens its thread; to a removed thread, the conversation, with the reason. Access to the file taken away shows the file's restricted state; access to the conversation taken away shows the conversation's. None shows content that the person can no longer read.
+
+**CHAT-045 P1 The files of a conversation**
+A list of the files sent in a conversation, each resolved for the reader, each linked to the message that sent it.
+
+**CHAT-046 P1 A sheet or a range**
+A card can point at a sheet or a range of a workbook once the editor resolves such a reference reliably after the sheet is renamed or rows move; when it cannot, the workbook opens.
+
+### 3.6 Guests
+
+**CHAT-060 P0 Who a guest is**
+A guest is the organization's guest (W4): a person outside the company with a guest membership, signed in as the identity module admits them. Chat admits no other outsider in the first release: federation with other organizations' servers and bridges come later.
+
+**CHAT-061 P0 The organization decides**
+Settings say whether guests may use Chat at all; who may add a guest to a conversation (no one, space managers, members) and from which domains, within the organization's policy for sharing outside; whether a guest may start a direct message with a member; whether guests may create spaces (default: no).
+
+**CHAT-062 P0 Where guests can be**
+In direct messages, and in spaces that allow guests. Whether a space allows guests is chosen when it is made, by a member allowed to, and can be turned off only while no guest remains in it. A group conversation that is not a space has no guests.
+
+**CHAT-063 P0 Guests are marked**
+A guest carries an "External" label wherever their name appears; a conversation with guests says so in the list and at its top. Sending a file to a conversation with guests shows an "External" warning before the grant of CHAT-041.
+
+**CHAT-064 P0 What a guest cannot do**
+Add or remove members, rename a space or change its settings, enable or remove apps, mention everyone, start an agent task, browse or join spaces, or see more of the organization's directory than the members of their own conversations. Everything else in a conversation works for them as for members. For a guest, the history the one adding may give follows the organization's settings for guests (CHAT-004): none by default.
+
+**CHAT-065 P0 Guests and files**
+A card resolves for a guest under the organization's guest policy: the highest role a guest may hold, whether a guest may download or copy (design/permissions.md). A grant to a conversation never gives a guest more than that policy allows.
+
+**CHAT-066 P0 When guests are turned off**
+Ending a guest's membership ends their access as CHAT-005 says. Turning guests off for the organization ends every guest's access to Chat; the conversations and their messages stay for the members.
+
+### 3.7 After the first release: search, retention, Admin, meetings
+
+**CHAT-070 P1 Search**
+Searching the conversations a person can read, by text, conversation, sender and date, with results that open the message in its thread. Results are checked as lists are (AUTH-09). A guest searches only their own conversations.
+
+**CHAT-071 P1 Retention**
+How long messages are kept, by the organization, separately for direct messages and spaces, and whether people may turn history off for a conversation. Holds for legal reasons and export for discovery are P2.
+
+**CHAT-072 P1 The Admin page**
+Whether the message provider runs, its version and how much it stores; the conversations and their members, without their messages; the settings for guests, history, retention, encryption and federation; when the last backup was made. An administrator can remove a member from a space, give a space a manager and delete a space, each audited.
+
+**CHAT-073 P1 Meeting cards**
+A meeting card starts or joins a meeting when Meet provides that; calls from a conversation are in the RTC supplement.
+
+**CHAT-074 P0 Voice**
+Voice input in the composer and voice messages, by [requirements-voice-input.md](requirements-voice-input.md) (VOI-030 to VOI-034), built in package V3 on top of the first release. A voice message's recording is kept with the message in the provider's media store; its transcript is the message's text, which search finds and agents and programs read through Chat's capabilities by conversation, under the caller's access.
+
+### 3.8 Apps, events and authorization
+
+**CHAT-080 P1 Installing an app**
+An organization administrator approves an app for the organization, with the actions, event types and service connections it may use. A space's manager enables it in a space they manage, within that approval. The app has its own identity, shown with an "App" label on everything it posts. It asks separately to read, to post, to subscribe to events and to start tasks; posting can be granted without reading. What it may do is the intersection of the organization's approval, the conversation's and the resource's current policy. Conversations with guests are open to an app only where the approval says so.
+
+**CHAT-081 P1 Who receives what**
+
+| Event or action | Rule |
+| --- | --- |
+| An event from an outside service | Checked against the installation, the source, the event type and the destination conversation. An app may be allowed only to post notifications to named conversations |
+| A message posted, edited or removed | Delivered to an app that holds both read access to the conversation and the subscription. The event carries its type, its version and authorized references; the app reads the text through the API within its grant |
+| An app mentioned | Delivered only to the app mentioned, only in a conversation where it is enabled. A task starts only from a new message by a person that mentions the app by reference (CHAT-011) |
+| A task's progress | Only the worker running a task updates it. The app shows the state in the thread it came from while it may post there; the task's details and results open under the reader's own access |
+| Read positions and notification settings | Seen and changed only by the person themselves |
+
+**CHAT-082 P1 Delivery**
+Events go out through the platform's outbox and queues (EVT-01, EVT-02, EVT-05), each with a stable id, signed for outside receivers. Grants and access are checked when an event is queued and again before each attempt; a grant taken back stops what is pending under it. Receivers drop repeated ids. The chain of causes is kept, so that an app's reply or a task's update never starts the same automation again (EVT-06). The audit log records the app, the person who caused it, the destination, the task and the outcome.
+
+**CHAT-083 P1 For developers**
+The event types, their schemas and versions, the grants they need and the installation flow are published with the HTTP API and the MCP tools. An outside developer receives events by signed webhooks in the platform's event envelope (CloudEvents), acts through the HTTP API, and gives an agent the workspace's tools through MCP. The first integrations come with examples of installing, asking for grants and subscribing that others can copy.
+
+**CHAT-084 P1 Encrypted conversations**
+Apps get no message events and no mentions from an encrypted conversation.
+
+### 3.9 GitHub notifications
+
+**CHAT-090 P1 Connecting GitHub**
+An administrator installs the GitHub App and maps repositories and event types to destination conversations. The first events are a pull request opened, a pull request merged and a check that failed.
+
+**CHAT-091 P1 Receiving**
+The receiver verifies GitHub's signature on the raw body, accepts a delivery once per installation and delivery id, stores it durably before answering, and posts asynchronously as the GitHub app. A deployment on a private network receives deliveries through an endpoint GitHub can reach or a configured relay.
+
+**CHAT-092 P1 What is shown, and to whom**
+A card with the summary the mapping allows and a link to GitHub. Details of a private repository are posted only to a conversation whose members and history visibility fit the audience the mapping approved; a conversation with guests fits only where the mapping says so. Where the audience cannot be held, nothing is posted.
+
+### 3.10 A task from `@workspacebot`
+
+**CHAT-100 P2 Starting**
+A person mentions `@workspacebot` in a thread with a request and file references, such as "summarize this budget". A mention in the main timeline makes that message the thread's root. The system checks that this person may start that kind of task in that conversation; guests may not (CHAT-064).
+
+**CHAT-101 P2 One task, as the person, narrowed**
+One mention makes one durable task, whatever is replayed or retried. The agent works with a credential limited to that task. What it may do is the requester's current delegation narrowed to the files they chose, the tools the installation allows, and the organization's policy on data leaving it and on models (AG-02, AG-04). All of it is checked again when the task runs, retries, resumes and reads anything.
+
+**CHAT-102 P2 Its state in the thread**
+The app shows in the original thread, as itself: queued, running, waiting for input, completed, failed or cancelled, with a link to the task. The requester can cancel it there. The answer to "waiting for input" is given in the task's view.
+
+**CHAT-103 P2 Its result**
+A result made from material some members cannot read stays in the task's view, opened under each reader's access. Posting it into the thread is a separate step that checks the thread's audience.
+
+**CHAT-104 P2 What the pilot may do**
+The first pilot runs read-only tasks. Writing a file, changing code or opening a pull request needs a capability granted for it, permission on the target, and the approval the organization's policy asks for.
+
+**CHAT-105 P2 What does not start a task**
+An app's own message, an edit of an earlier message, a copied or forwarded mention, or text that only looks like one.
+
+### 3.11 The provider
+
+**CHAT-110 P0 Verified before it is built on**
+Matrix is verified before product code: two people exchanging thread messages live; read positions of a thread kept apart from the main timeline and back after a reconnect on another device; a removed member losing access within CHAT-005's time; what was sent offline arriving once; events replayed after a restart handled once; history visibility for new members as CHAT-004 needs it; guests as ordinary accounts of the organization. A failed verification means a provider on the workspace database behind the same contract (COM-08), with these requirements unchanged.
+
+**CHAT-111 P0 Chat stands alone**
+Chat is an optional module (COM-01): the file suite works without it, and people writing to people needs no agent service, Copilot or AG-UI (SUP-01).
+
+## 4. Non-functional requirements
+
+Measured on the light tier, one machine, unless stated. The owner confirmed these figures. Those that are limits, such as members in a space, messages a second from one person, the size of an upload and the history N, are settings the organization's administrators set within what the deployment allows.
+
+| Id | Requirement |
+| --- | --- |
+| CHAT-120 | A message reaches the open pages of the conversation's members within 1 second at the 95th percentile; a notification within 5 seconds |
+| CHAT-121 | Read positions reach the person's other devices within 2 seconds (CHAT-030); a removed member is cut off within 5 seconds (CHAT-005) |
+| CHAT-122 | The first release is measured at an organization of 1,000 people, spaces of 500 members, 100 messages a second across the organization, and a conversation of 100,000 messages that pages smoothly |
+| CHAT-123 | Chat's client and the provider's SDK load only when Chat is opened; the first script keeps its budget |
+| CHAT-124 | The list, timeline, thread and composer are usable from the keyboard; new messages are announced politely to screen readers; the default client's accessibility target holds |
+| CHAT-125 | Texts are messages in every interface language; times follow G7 |
+| CHAT-126 | The provider's data is backed up and restored together with the workspace's |
+| CHAT-127 | The audit log records membership and role changes, settings, guests added and removed, apps installed and enabled, deliveries and tasks, never message text unless retention or discovery requires it (CHAT-071) |
+| CHAT-128 | The figures of this section are proven by load tests kept in the repository (`tests/perf`), which simulate the organization's people sending, reading and being notified, and run before each release and on demand; a release that misses one says so |
+
+## 5. Order of delivery and acceptance
+
+| Stage | Done when |
+| --- | --- |
+| Verification of the provider | CAT-01 to CAT-06 |
+| First release | CAT-10 to CAT-33 |
+| After the first release | CAT-40 to CAT-43 |
+| GitHub and app events | CAT-50 to CAT-56 |
+| Agent tasks | CAT-60 to CAT-66 |
+
+GitHub and agent tasks need apps' identities and installation grants; agent tasks also need people's delegation (K1, W9) and one configured agent adapter. They are verified one by one after the first release.
+
+| Id | Scenario | What must be observed |
+| --- | --- | --- |
+| CAT-01 | Two members exchange messages in a thread | Each sees the other's messages live, in order |
+| CAT-02 | A member reads the main timeline, reconnects on a second device | The main timeline is read on both; the thread's unread replies are still unread |
+| CAT-03 | A member is removed from a room | Within 5 seconds no new message reaches them; their client cannot read further |
+| CAT-04 | A client sends while offline, then reconnects | The message arrives once |
+| CAT-05 | The provider restarts while events are being read | Each event is handled once: one audit record, one notification |
+| CAT-06 | Members are added to a space with no history, with the last 20 messages, and with all of it | Each reads exactly what they were given, and nothing from before it, after a reconnect too |
+| CAT-10 | A teammate mentions a reader on a reply with a workbook card | The notification opens the conversation, the thread and that reply |
+| CAT-11 | The reader opens the card, reloads the editor, clicks Back to thread and replies | The workbook is the original; Back to thread finds the reply after the reload; the reply is posted in the same thread |
+| CAT-12 | The reader opens the card and uses the browser's Back | The thread is shown at the reply, with an unsent reply restored on this device |
+| CAT-13 | Two threads in a space have unread replies; the reader opens one | The other stays unread; the conversation's thread badge stays |
+| CAT-14 | The reader reads the main timeline | Thread replies stay unread; the launcher counts the conversation once |
+| CAT-15 | A member without access to a file opens its card | A restricted card, nothing of the file's title |
+| CAT-16 | The sender sends a card to a space where two members cannot open it, granting the conversation as viewers | Both can open it; a member who then leaves the space cannot |
+| CAT-17 | A file is uploaded from the computer and a screenshot pasted | Both are in the sender's Drive in the conversation's folder, sent as cards with previews for those with access |
+| CAT-18 | Access to the file is taken away | The card turns restricted; the editor refuses with the file's restricted state |
+| CAT-19 | The conversation's access is taken away from someone who has the editor open | Back to thread shows the conversation's restricted state |
+| CAT-20 | The message with the card is removed, then the thread's root | Back to thread opens the surviving thread, then the conversation with the reason |
+| CAT-21 | On a phone's width: open a thread, go back | The main timeline is at the same place |
+| CAT-22 | A direct message, a mention and a followed reply arrive; a plain space message arrives | The first three notify by the person's settings; the fourth only marks unread |
+| CAT-23 | A notification is opened after the person lost access | It says it cannot be opened, and shows nothing |
+| CAT-24 | Notifications set to None, then a mention | No notification; the mention badge shows |
+| CAT-25 | An edited and a removed message, and paging back through 1,000 messages | "Edited" and "message removed" are shown; the thread under the removed root stays readable; paging is smooth |
+| CAT-26 | An administrator sets the largest history to 50 and locks the default for guests to none | Adding a member offers at most 50; adding a guest offers none |
+| CAT-27 | The load test at the figures of section 4 | Delivery, read positions and notifications stay within CHAT-120 and CHAT-121; the report is kept with the release |
+| CAT-30 | A manager makes a space that allows guests and adds a guest | The guest signs in, sees the space marked External, posts and replies |
+| CAT-31 | The guest tries to add a member, rename the space, enable an app, mention everyone, start a task | Each is refused with the reason |
+| CAT-32 | A member sends a file to that space | The External warning shows before the grant; the guest's access stays within the guest policy |
+| CAT-33 | Guests are turned off for the organization | The guest loses access at once; the members keep the conversation |
+| CAT-40 | Search by text, sender and date | Only readable conversations; a result opens the message in its thread |
+| CAT-41 | A retention period passes | Messages older than it are gone for everyone, as the policy says |
+| CAT-42 | An administrator opens the Admin page | Conversations and members, no message text; the provider's state; settings with their sources |
+| CAT-43 | A meeting card is sent | It starts or joins the meeting where Meet provides it |
+| CAT-50 | GitHub delivers the same pull request event twice | One message |
+| CAT-51 | A delivery with a bad signature, from an unapproved repository, or for an unapproved conversation | Nothing is posted |
+| CAT-52 | The grant is taken back before a retry | The retry posts nothing |
+| CAT-53 | A member joins a conversation mapped to a private repository whose audience they are outside | No private details reach them; the mapping's notifications stop where the audience no longer fits |
+| CAT-54 | An app with only the posting grant tries to read the conversation | Refused |
+| CAT-55 | A subscribed app receives a message event | It carries type, version and references, not the text; the app reads the text through the API within its grant |
+| CAT-56 | Another organization | Receives nothing from this installation |
+| CAT-60 | A permitted member mentions `@workspacebot` about a workbook | One task; its state returns to the thread; the requester cancels it there |
+| CAT-61 | The event is replayed; the bot's reply and a copied mention are posted; the message is edited | No further tasks |
+| CAT-62 | A requester without access to a file names it | The agent receives nothing of it; the task says why |
+| CAT-63 | Access to the file is taken away before a retry | The retry cannot read the file |
+| CAT-64 | The result comes from a file that some members of the thread cannot read | It stays in the task's view; posting it to the thread checks the audience |
+| CAT-65 | A guest mentions `@workspacebot` | No task; the reason is shown |
+| CAT-66 | The organization's policy keeps the file inside the company and the agent is outside | The task does not send it, and says why |
+
+## 6. Relation to the main requirements
+
+| This supplement | Main requirements and others |
+| --- | --- |
+| CHAT-002, CHAT-005, CHAT-040 to CHAT-044 | AUTH-13, MOD-05, COM-03; [design/permissions.md](design/permissions.md) |
+| CHAT-060 to CHAT-066 | The organization's guests (W4), sharing outside and guest policy (AUTH, design/permissions.md) |
+| CHAT-033, CHAT-034 | The live channel (K2), notifications and push (K3), G7 |
+| CHAT-070 | AUTH-09, COM-08 |
+| CHAT-080 to CHAT-084 | AG-02, AG-03, AG-08, EVT-01, EVT-02, EVT-05, EVT-06; app sign-in ([decision 0023](decisions/0023-apps-sign-in-with-oauth.md)) |
+| CHAT-100 to CHAT-105 | AG-02, AG-04; tasks ([decision 0021](decisions/0021-tasks-events-and-audit.md)); models' policies ([design/models.md](design/models.md)) |
+| CHAT-110, CHAT-111 | COM-01, COM-08, SUP-01; [decision 0006](decisions/0006-chat-and-meet-built-here.md) |
+
+## 7. Settled and open
+
+Settled by the owner on 2026-11-21: a file can be granted to a conversation from the first release, so that access follows its membership (CHAT-041, [decision 0026](decisions/0026-chat-files-and-guests.md)); history for new members as CHAT-004 says; the figures of section 4, with load tests and limits administrators set; a voice message's recording kept in the provider's media store, its transcript being what search and agents read (CHAT-074).
+
+Open, each with the proposal the documents follow until answered:
+
+- **Guests signing in.** A guest needs an account the deployment admits. Proposed: the identity module's invitations, with a sign-in provider that admits outside addresses; checked with W4 before the first release.

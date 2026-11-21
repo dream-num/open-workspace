@@ -1,0 +1,265 @@
+# Adding apps, server modules and capabilities
+
+How to extend the code as it is today. The target structure, with per-organization installation and contracts packages, is in [architecture.md](../architecture.md); this guide follows the code and changes when the code does.
+
+## Three kinds of extension
+
+| To add | Do | Example |
+| --- | --- | --- |
+| An app that makes files | A manifest and an editor module under `modules/<name>/client/`, registered by its package.json | An image editor, a video editor |
+| An app without files | A manifest and its own page, registered the same way | Meetings, chat, mail |
+| Something the server does | A module with a manifest under `modules/<name>/server/`, registered by its package.json, and its status and routes in [platform/core/src/api.ts](../../platform/core/src/api.ts) | Signaling, message storage, transcoding |
+
+`pnpm new:module <name>` makes the place of a new module, and [Registering a module](#registering-a-module) says what that is. Run `pnpm check` afterwards. It type-checks page and server and checks the import directions: the client core imports no module, modules do not import each other, and no client code imports server code. What two modules need on the page goes into `platform/client-core/src`; what they need on the server goes into `platform/server-core/src`.
+
+## Registering a module
+
+A module says in its own package.json that it is there, and nothing else is edited by hand:
+
+```jsonc
+// modules/meet/server/package.json
+"openWorkspace": { "server": [{ "export": "meet", "order": 145 }] }
+// modules/meet/client/package.json
+"openWorkspace": { "client": [{ "export": "meet", "order": 6 }] }
+```
+
+`export` names what the package exports: a `ServerModule` under `server`, an `AppManifest` under `client`, an `AdminPage` under `admin` ([below](#a-page-in-the-admin-console)); `from` names a subpath when it is not the package's main entry, and `many: true` an array of them, as Office's apps are. `order` places it: on the server the order the modules are listed in (the host still starts them in the order their needs give), in the page the order of the launcher. `pnpm modules` reads every package and writes `apps/api/src/modules.ts`, `apps/web/src/apps/modules.ts` and `apps/web/src/apps/admin.ts`, and adds the packages to the two apps' dependencies. The three lists are not committed: `pnpm install`, `pnpm check`, `pnpm dev`, `pnpm build` and `pnpm serve` write them again, from the modules and from the features this copy installs. Run `pnpm install` after adding a package, so that it is linked.
+
+**A module is a feature.** `modules/<id>/module.json` says what people choose at install: its name and what it does, in English with translations, its `order`, whether it is `core`, and which features it `requires`. After the first `pnpm install`, the terminal lists the features: the core ones are always installed, the others are chosen and can be left out, and a module that needs another brings it along. The choice is kept in `workspace.features.json`, which git ignores; a later install asks again only about features added since, which start chosen. `pnpm features` changes it, `pnpm features --list` shows it, and `WORKSPACE_FEATURES=office,mail` (or `all`) sets it where there is no terminal, as in CI and in `docker build --build-arg WORKSPACE_FEATURES=…`. What is left out is not in the server's list, the launcher or the build ([scripts/features.mjs](../../scripts/features.mjs)).
+
+`pnpm new:module` makes all of this for a new module, and the plan around it when there is none:
+
+```sh
+pnpm new:module tasks --server --client "Tasks" --icon ListChecks --order 70 \
+  --description "Lists of things to do, with owners and dates." --zh-name "<the name in Chinese>"
+```
+
+It writes `README.md`, `DESIGN.md`, `PLAN.md` and `module.json` when they are missing (a module's plan is kept as it is), `server/` with its package, manifest and `start`, and `client/` with its package, manifest, message catalogs and their test, then registers both and sets the README's "Today" line. Files that exist are left alone, so it can add a second side later. `--planned` makes a place without the module: the server lists it as `planned` and never starts it, and naming it in `WORKSPACE_MODULES` stops the server; the launcher shows the app greyed, and its page says what is coming ([PlannedApp](../../platform/client-core/src/home/PlannedApp.tsx)). Mail, Calendar, Chat, Meet, Contacts and Sites, and every planned server module, are such places today. The first work package of a module removes `state: "planned"` from both manifests and writes what was a placeholder.
+
+## On a phone
+
+The page has two form factors, desktop and mobile ([formFactor.ts](../../platform/client-core/src/formFactor.ts), [design/clients.md](../design/clients.md)). Whatever draws can register a part for phones beside the desktop one; what registers none is shown in its desktop form, so nothing is missing on a phone:
+
+| Where | For phones |
+| --- | --- |
+| An app's manifest | `mobile: { Page }`, a page of its own |
+| A kind of file | `mobile: { editor }` or `mobile: { View }` |
+| An editor module | `phone: true` when it draws its own controls on a phone; the editor shell then keeps one row above it. `mount` is told the `formFactor` either way |
+| A component | `useFormFactor()` answers `desktop` or `mobile`, and stylesheets read `:root[data-form-factor="mobile"]` |
+
+An editor on Univer registers its desktop plugins as usual and, on a phone, has them swapped for their mobile parts, as [the Office editors](../../modules/office/client/phone.ts) do: `presetsForPhone` and `pluginsForPhone` for an editor made from presets, `registerForPhone` for one that registers plugins one by one, each with the product's list of mobile plugins (`phone.<product>.ts`), loaded only on a phone. An interface plugin with no mobile part is left out there.
+
+## A page in the Admin console
+
+The console is laid out as Google's: Home, then Directory, Devices, Apps, Security, Reporting, Billing and Account. A module's settings appear under Apps by being declared ([Settings](#a-server-module)); a page of its own is registered like an app:
+
+```tsx
+// modules/organization/client/admin.tsx
+import { lazy } from "react";
+import type { AdminPage } from "@open-workspace/client-core/admin";
+
+export const organizationPages: AdminPage[] = [{
+  id: "organization.users",   // the address is #/admin/p/organization.users
+  section: "directory", name: "Users", order: 10, messages: "organization",
+  Page: lazy(() => import("./Users")),   // receives { route }, what follows the id in the address
+}, {
+  id: "organization.organizations", section: "account", name: "Organizations", order: 60, messages: "organization",
+  deployment: true,   // offered to the deployment's administrators alone
+  Page: lazy(() => import("./Organizations")),
+}];
+// and in its package.json: "openWorkspace": { "admin": [{ "export": "organizationPages", "many": true, "order": 10 }] }
+```
+
+The name is translated under `<messages>.admin.<id>.name`. Admin is offered to the deployment's administrators and to the owners and administrators of the organization one works in; a page marked `deployment` only to the former. A page calls capabilities with `callCapability` from `@open-workspace/client-core/capabilities`, which answers with the output or throws a `CapabilityRefusal` with its code; the message check knows a capability's id from a message's by the call it is passed to. The console keeps the pages Google's has and nothing has built yet, greyed, each naming the work package that brings it ([console.tsx](../../modules/admin/client/console.tsx)); a page with the same id takes its place. The page calls the module's capabilities, which the server restricts to administrators.
+
+## An app that makes files
+
+The manifest declares the app and its kinds of file. From it the platform puts the app into the launcher, into Drive's New menu and type filter, gives it a home page, and loads its editor when one of its files opens.
+
+```tsx
+// modules/video/client/manifest.tsx
+import type { AppManifest } from "@open-workspace/client-core/apps";
+import { FileAppHome } from "@open-workspace/client-core/home";
+import { Clapperboard } from "@open-workspace/client-core/ui/icons";
+
+export const video: AppManifest = {
+  id: "video",                 // the address is #/video
+  name: "Video",
+  color: "#c5221f",
+  icon: Clapperboard,
+  Page: FileAppHome,           // the platform's home page: templates, recent files, search
+  kinds: [{
+    id: "video",               // written into every file; it cannot change later
+    label: "Video", plural: "Videos", title: "Untitled video",
+    color: "#c5221f", icon: Clapperboard,
+    frame: "slide",            // the shape of the picture on a card: page, sheet or slide
+    // The editor loads when a file opens. Do not import it in the manifest.
+    editor: async () => (await import("./editor")).editor,
+  }],
+};
+```
+
+The editor module implements the interface in [platform/client-core/src/editor/session.ts](../../platform/client-core/src/editor/session.ts). Everything else comes from the platform's editor shell: title bar, renaming, star, move, save state, menu bar, toolbar, saving on leaving, refreshing the cover.
+
+```ts
+// modules/video/client/editor.ts
+import type { EditorModule } from "@open-workspace/client-core/editor/session";
+
+export const editor: EditorModule = {
+  async mount(container, file, data, { locale }) {
+    // Build the editing interface inside `container`. `data` is what save() returned last time,
+    // and undefined for a new file.
+    return {
+      save: () => project,                 // the content to keep; its shape is the editor's own
+      preview: () => "",                    // a few lines of text for file lists
+      watch: ({ edited, acted, grew }) => stop,   // call edited() when content changes; the shell saves
+      zoom: (ratio) => {},
+      dispose: () => {},
+    };
+  },
+  menus: (session) => [/* the menu bar, as data; see platform/client-core/src/ui/menu.ts */],
+  toolbar: (session) => [/* toolbar entries; see platform/client-core/src/ui/Toolbar.tsx */],
+};
+```
+
+A kind can also declare these. All are optional.
+
+| Field | Effect |
+| --- | --- |
+| `View` | Used in place of `editor`: a whole page of its own, for kinds that are shown and not edited. Drive's viewer for uploads is one |
+| `Miniature` | What a card shows when there is no cover. Without it the icon is shown |
+| `cover` | Lets the server draw a cover from the saved content. `unit` is one of the types listed in [platform/core/src/api.ts](../../platform/core/src/api.ts) |
+| `templates` | The templates on the home page |
+| `converts`, `convertsOnUpload` | Which uploaded file extensions it can open; which are converted to it at upload |
+| `creatable: false` | Leaves it out of the New menu |
+
+An editor for uploaded files, such as an image editor, declares `converts: ["png", "jpg", …]`. Drive's "Open with" then offers it: choosing it adds a file of this kind next to the upload, and on first open the shell hands the upload's bytes to the editor's `exchange.importFile`. The upload itself is not changed. Editing an upload in place is not supported.
+
+Icons are Material Symbols: add the name to the map in [scripts/icons.mjs](../../scripts/icons.mjs) and run the script. Interface texts are messages: give each an id in the app's namespace, its English in the app's `messages.ts` and its Chinese in `messages.zh-CN.ts`, and register both with `registerMessages` in the manifest, as [Drive's](../../modules/drive/client/manifest.tsx) does. A menu entry's English stays in the entry; its Chinese goes into the app's menu catalog under `<namespace>.menu.<entry id>`. Names and numbers that read the same in every language are marked `literal`. `pnpm check` refuses a text without an id, and [tests/languages.spec.ts](../../tests/languages.spec.ts) lists any Chinese that is missing.
+
+## An app without files
+
+Such an app has pages and no kinds. The address `#/<id>` and everything under it belongs to the app's page, which receives the whole address after `#` as `route`.
+
+```tsx
+// modules/meet/client/manifest.tsx
+import { lazy } from "react";
+import type { AppManifest } from "@open-workspace/client-core/apps";
+import { Video } from "@open-workspace/client-core/ui/icons";
+
+export const meet: AppManifest = {
+  id: "meet",
+  name: "Meet",
+  color: "#00897b",
+  icon: Video,
+  Page: lazy(() => import("./Meet")),           // receives { app, route, files }
+  title: (route) => route.split("/")[2],        // what the tab shows before the app's name
+};
+```
+
+The page starts with the platform's product bar (`ProductBar` from `@open-workspace/client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
+
+## A server module
+
+A module is an object with a manifest and a `start` function ([platform/server-core/src/module.ts](../../platform/server-core/src/module.ts)). The manifest says what the module is and what it needs: its id, its version, the version of the module contract it was built for (`PLATFORM_API`), and the services it requires, uses when they are there, and provides, each named by a token. `start` is handed a context (the settings, the Fastify application, the HTTP server for WebSocket upgrades, who is calling, a guard for routes, and a data folder of its own) and the services its manifest names. It has two kinds of caller, the page through routes and programs through capabilities, and serves both from the same code. Both are told who is calling, as a `Principal`.
+
+```ts
+// modules/meet/server/index.ts (a sketch; `ws` would have to be added as a dependency)
+import { randomUUID } from "node:crypto";
+import { WebSocketServer } from "ws";
+import { API } from "@open-workspace/core/api";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+
+const rooms = new Map<string, { title: string; host: string }>();
+
+// What programs and flows can do: described once, served by every channel it names.
+const createRoom: Capability<{ title?: string }> = {
+  definition: {
+    id: "meet.room.create", version: 1, module: "meet", kind: "command", effect: "write", idempotent: false,
+    description: "Creates a meeting room and answers with the link to join it.",
+    input: { type: "object", properties: { title: { type: "string", description: "What the meeting is about." } } },
+    output: { type: "object", properties: { link: { type: "string" } }, required: ["link"] },
+    channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] }, execution: "inline",
+  },
+  run: ({ title }, context) => {
+    const id = randomUUID();
+    rooms.set(id, { title: title ?? "", host: context.actor.id });
+    return { link: `${API}/meet/rooms/${id}` };
+  },
+};
+
+export const meet: ServerModule = {
+  manifest: {
+    id: "meet",                // the name in WORKSPACE_MODULES and in the status report
+    version: "0.1.0",
+    platform: PLATFORM_API,
+    optional: [DOCUMENTS],     // attaches notes to a file when the files module is loaded
+  },
+  async start({ app, http, identify, allow, directory }, services) {
+    const documents = services.find(DOCUMENTS);   // undefined without the files module
+    const sockets = new WebSocketServer({ noServer: true });
+    http.on("upgrade", async (request, socket, head) => {
+      if (!request.url?.startsWith(`${API}/meet/`)) return;
+      const who = await identify(request);      // undefined when the caller has to sign in first
+      sockets.handleUpgrade(request, socket, head, (peer) => { /* signaling */ });
+    });
+    // allow("write") answers 401 to nobody and 403 to someone without the scope;
+    // past it, request.principal is the caller. The schema validates the input and
+    // is where the interface description (GET /workspace-api/openapi.json) comes from.
+    app.post(`${API}/meet/rooms`, {
+      preHandler: allow("write"),
+      schema: { summary: "Create a meeting room", tags: ["meet"], body: { type: "object", properties: { title: { type: "string" } } } },
+    }, async (request) => { /* make the room */ });
+    return {
+      status: () => ({ rooms: rooms.size }),    // the page reads it as modules.meet from serverStatus()
+      capabilities: [createRoom],             // served over HTTP, to MCP clients and to flows
+      close: () => sockets.close(),
+    };
+  },
+};
+```
+
+Then register it in its package.json ([Registering a module](#registering-a-module)), and write its status and routes into `ModuleStatus` and `routes` in [platform/core/src/api.ts](../../platform/core/src/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
+
+**What the server checks at start.** Before any module starts, the server reads every manifest and stops with all the reasons at once: a setting or an event whose name does not start with the module's id, an event of the wrong form or declared twice ([manifest.ts](../../platform/server-core/src/manifest.ts)), two modules with one id, a module built for another `PLATFORM_API`, a required service that no loaded module provides and nothing binds, a service two modules provide, and modules that need each other in a circle. Then the modules start in the order their needs give and close in reverse. A module gets only what its manifest names: `services.get` for what it requires, `services.find` for what it uses when there, and `services.provide` for what it said it provides, which it has to provide while it starts. A deployment loads a subset with `WORKSPACE_MODULES`, so a module cannot count on another being there unless it requires it.
+
+**A service of one's own.** A module that offers others a service defines the interface and a token for it together, `token<Notes>("meet.notes", "the notes of a meeting")`, lists the token under `provides`, and calls `services.provide` in `start`. Another module lists the token under `requires` or `optional`. Until the contracts packages exist ([architecture, section 4](../architecture.md#4-repository-layout)), an interface that two modules share lives in `platform/server-core/src`, as `Documents` does.
+
+**An organization's services.** Each organization's administrators turn the loaded modules on and off for their people (W9, [decision 0024](../decisions/0024-services-per-organization.md)). A module needs to do nothing for it: its capabilities are refused where it is off, `allow` refuses its routes with 403 `not_enabled`, its tasks stop and its subscribers are not handed that organization's events. A module that serves through a transport of its own, such as a WebSocket, asks `context.isOn(workspace)` before it lets a caller in, as [the collaboration endpoint](../../modules/office/server/exchange.ts) does. A module that every other stands on says `essential: true` in its manifest and cannot be turned off. On the page, an app is the service of the module of its id, or of `service` in its manifest when that differs, as the Office editors are `office`'s. A capability that changes an organization's administration says `administrative: true`, and reaches MCP only where the organization opened administration to apps.
+
+**Data.** A module that stores something declares a repository interface in its own folder, and its contract as tests beside it, as [Drive's](../../modules/drive/server/testing.ts) does. The SQL that answers it goes into `platform/database/src`: the numbered steps of its tables in `schema/<module>.ts`, with the SQLite and the PostgreSQL statement side by side, and the answers in `sqlite/<module>.ts` and `postgres/<module>.ts`, each of which runs the contract. [open.ts](../../platform/database/src/open.ts) hands the server entry the chosen database's answer, and [apps/api/src/server.ts](../../apps/api/src/server.ts) binds it to the repository's token, which the manifest requires. The module holds no SQL. Every method of a repository answers with a promise. What has to be stored together goes inside `repository.atomically(async (store) => { … })` and uses `store`, the repository inside the transaction; the one outside refuses to work there. `repositoryOf` in each database's `database.ts` builds a repository from its statements, and [testing/transactions.ts](../../platform/database/src/testing/transactions.ts) shows what both keep. `pnpm test:unit` starts a PostgreSQL of its own for the PostgreSQL side.
+
+**Settings.** A module declares its settings in its manifest, `configuration: [{ key: "meet.maxParticipants", type: "integer", default: 100, scopes: ["organization"], narrows: true, effect: "live", … }]`, each key starting with the module's id ([platform/core/src/configuration.ts](../../platform/core/src/configuration.ts) says what a definition holds). The deployment sets it with `WORKSPACE_MEET_MAX_PARTICIPANTS` or the deployment file, an organization in Admin where `scopes` lets it, and a limit (`narrows`) can only be made stricter below the deployment. Admin lists it with nothing to add there. The module requires `CONFIGURATION` and reads the value in effect for the caller's places, `configuration.value("meet.maxParticipants", placesOf(context.workspace, context.actor.id))`, when it needs it, so that a change in Admin holds at once; a secret is read with `configuration.secret`. It never reads `process.env`. [Drive's largest upload](../../modules/drive/server/index.ts) is an example.
+
+**Events.** A module declares the kinds of event it publishes in its manifest, beside its settings: `events: [{ type: "meet.meeting.ended", version: 1, description: "A meeting ended.", resource: "meet.meeting", data: { type: "object", properties: { meeting: { type: "string" } } } }]` ([platform/core/src/event.ts](../../platform/core/src/event.ts)). An event refers to what changed and does not carry it. The server checks the declarations at start and `workspace.module.list` lists them, so flows can be made from them. To publish, the module names `EVENTS` under `optional` (or `requires`) and calls `events.publish(context, "meet.meeting.ended", { meeting }, { subject: meeting })` inside the `atomically` of the change: the outbox joins that transaction, so the event is kept exactly when the change is ([decision 0021](../decisions/0021-tasks-events-and-audit.md)). The envelope is built from the context: the organization, the actor, the request and the chain of work it belongs to. To listen, a module calls `events.subscribe({ name: "meet.recorder", types: ["meet.*"], handle })` while it starts; each event reaches it as a delivery task, at least once, so it deduplicates by the event's `id`. [The files](../../modules/drive/server/index.ts) publish; [automation](../../modules/automation/server/engine.ts) listens.
+
+**Tasks.** Work that takes more than a moment runs as a task, never in the request ([decision 0016](../decisions/0016-heavy-work-optional-and-queued.md)). The module requires `TASKS`, defines its queue with its limits (`tasks.defineQueue({ name: "meet.recording", concurrency: 2, timeoutMs: …, maxWaiting: …, maxWaitingPerOrganization: …, organizationShare: 1 })`) and the kinds of task it runs (`tasks.define({ kind: "meet.recording.make", queue: "meet.recording", run })`) while it starts, and enqueues one as the caller with `tasks.enqueue(kind, input, context, { priority: "interactive", idempotencyKey })`, which answers with the task to follow; a capability that does that declares `execution: "task"` and answers with `handleOf(task)`. `run` gets the input, the context of the one who asked as they are now, and a signal that aborts on timeout or cancel. It throws `RetryLater` when its service asks to wait or is out of reach; any other error is tried again with backoff, and a `WorkspaceError` that no attempt can change fails the task at once. The person follows it with `workspace.task.get`; Admin › Reporting › Tasks shows the organization's.
+
+**Requests.** Every request has an id: the one a proxy in front sent in `x-request-id`, or one the server makes. The answer carries it back, and a capability finds it as `context.requestId`, so that whatever a module records about a call can be found from the request.
+
+**Using the files.** Modules do not import each other. A module that works on files requires the `DOCUMENTS` token of [platform/server-core/src/documents.ts](../../platform/server-core/src/documents.ts), which the files module provides: find a file, read its snapshot with its revision, save, create. The office module is built that way, and the server does not start with `office` and without `files`.
+
+**Syntax.** Node runs the server's TypeScript as it is, so only syntax that can be erased is allowed: no `enum`, no parameter properties, no namespaces, no decorators; type imports use `import type`; relative imports end in `.ts`. `tsconfig.server.json` checks this.
+
+## Capabilities
+
+A capability is what a program or a flow can ask a module to do (platform/core/src/capability.ts, platform/server-core/src/capabilities.ts). Its definition says it once: an id `<module>.<noun>.<verb>`, a version, a description written for a model and for a person, the JSON Schema of its input and of its output, the channels it is served over (`http`, `mcp`, `automation`), the scopes it needs, its effect, and whether running it twice does the same as once. Its implementation takes the input and an `ExecutionContext`, never a current user kept somewhere. An `availability` function says when it cannot run now and why, so that nothing is offered that would fail for want of setup.
+
+The server checks every definition when the module starts and stops with the reasons when one breaks a rule. Every call, whatever the channel, goes through one pipeline: the channel, the scopes, availability, the input against its schema, authorization of the resources it points at, the answer kept under an idempotency key if the caller gave one, the implementation, and the audit record of a command or a refusal. A refusal is a `WorkspaceError` with a code from platform/core/src/errors.ts. Over HTTP the capability is `POST /workspace-api/capabilities/<id>`; to MCP clients it is the tool `<module>_<noun>_<verb>`. Nothing needs to be added to either adapter.
+
+A capability goes by the same rules as the routes of its module. Drive's capabilities call the catalog rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), exactly as its routes do. [mcp.md](mcp.md) lists the capabilities that exist.
+
+## What the platform does not offer an app yet
+
+An app that needs one of these has to wait for it or bring it, and should say so in its work package.
+
+| Ability | State |
+| --- | --- |
+| A live channel | Only Univer's own collaboration channel. A module can accept WebSocket upgrades through `http`; there is no shared subscription or presence. Events reach the server's modules (W7); reaching the page is K2 |
+| Notifications and unread counts | None. The launcher and the tab title show no counts |
+| Media processing | The server does no transcoding or compositing. A browser can preview; exporting a finished video needs a worker |
+| Browser storage of an app's own | One database with three stores (files, content, covers) in [storage/local.ts](../../platform/client-core/src/storage/local.ts). Stores per app are opened when an app needs them |
+| A language pack per app | Each app has its catalogs, loaded with the language. Packs an administrator publishes and overrides per organization come with G3.2 |
+| Sharing, members, roles | Not there; see [accounts.md](accounts.md#what-is-not-there) |

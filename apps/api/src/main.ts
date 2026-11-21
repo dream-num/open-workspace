@@ -1,0 +1,53 @@
+import { readConfig } from "@open-workspace/server-core/config";
+import { ModuleError } from "@open-workspace/server-core/host";
+import { CapabilityRuleError } from "@open-workspace/server-core/capabilities";
+import { SettingError } from "@open-workspace/server-core/module";
+import { compose } from "./server.ts";
+
+/*
+ * Starts the workspace server: reads the settings, puts the server together (server.ts) and listens. Settings
+ * that do not add up, modules that cannot start and capabilities that break the catalog's rules stop it here,
+ * with the reason, before it listens.
+ */
+function stop(error: unknown): never {
+  console.error(`Workspace server did not start: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+
+const config = (() => {
+  try {
+    return readConfig();
+  } catch (error) {
+    stop(error);
+  }
+})();
+const server = await compose(config).catch((error: unknown) => {
+  if (error instanceof SettingError || error instanceof ModuleError || error instanceof CapabilityRuleError) stop(error);
+  throw error;
+});
+
+// A process that is the worker alone listens for nothing: it delivers events and runs tasks (WORKSPACE_WORKER).
+if (config.worker === "only") {
+  console.info(`Workspace worker is running; data in ${config.data}`);
+} else try {
+  await server.app.listen({ port: config.port, host: config.host });
+} catch (error) {
+  // Without this a busy port ends in a stack trace. The usual cause is a second start while one is running.
+  stop((error as NodeJS.ErrnoException).code === "EADDRINUSE"
+    ? `${config.host}:${config.port} is in use. If a workspace server is already running (pnpm dev starts one), nothing more is needed; otherwise free the port or set PORT.`
+    : error);
+}
+if (config.worker !== "only") console.info(`Workspace server is running at http://${config.host}:${config.port}; data in ${config.data}`);
+// `pnpm dev` waits for this before it starts the page.
+process.send?.("ready");
+for (const note of await server.notes()) console.info(note);
+
+let closing = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, async () => {
+    if (closing) return;
+    closing = true;
+    await server.close();
+    process.exit(0);
+  });
+}

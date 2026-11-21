@@ -1,0 +1,44 @@
+# Localization: implementation plan
+
+How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+
+## G2: Settings and their resolution
+
+Needs: G1, W4, W6.
+
+1. The definitions on the configuration service, with their scopes, locks and the deployment's variables
+2. The resolver and its trace; the context in the `ExecutionContext` of requests and in queued tasks
+3. Settings › Language and region; the Admin pages for the organization and the deployment
+4. The events when settings change, and caches keyed by organization and version
+
+Proves: GAT-01, GAT-05 to GAT-08.
+
+Can run beside: G4.
+
+## G3.1: Messages with ids
+
+Needs: G1, and `platform/intl` G3.
+
+1. Catalogs per module and language, built with the release; English and Simplified Chinese complete. Done: `messages.ts` and `messages.zh-CN.ts` in `platform/client-core/src/i18n` (the workspace), `modules/drive/client` and `modules/office/client`, which also has the menus' `menus.zh-CN.ts`; each module registers them in its manifest and a language's catalogs load when it is first used
+2. Moving the page's texts to ids, module by module. Done in one step before the work was divided, as the roadmap asks; template content and the sample files are messages too, so a new file starts in its maker's language
+3. The other 17 languages in place: listed with their direction, falling back to English, marked `fallback`, not offered in the language menus. Done in `platform/core/src/localization.ts`; the editors load Univer's packs only for the two offered, and the rest are added when the 17 are finalized
+
+Left for later: a new spreadsheet's first sheet is still named "Sheet1" in Chinese, a name Univer gives; the server's messages come with the first server text a person reads.
+
+Proves: GAT-09, GAT-10.
+
+## G3.2: Managed packs
+
+Needs: G3.1, G2.
+
+1. Packs an administrator publishes (`managed`), with versions and rollback
+2. Overrides and a glossary per organization, validated like a pack
+3. The other 17 languages finalized at once, reviewed, and offered
+
+Proves: GAT-03, GAT-08, GAT-11.
+
+## Every step
+
+- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
+- Sets its state in the README's plan table and corrects the "Today" line.
+- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.

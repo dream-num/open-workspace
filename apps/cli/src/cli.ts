@@ -1,0 +1,641 @@
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+import { CONTENT_KIND, routes } from "@open-workspace/core/api";
+import type { ErrorCode } from "@open-workspace/core/errors";
+
+/*
+ * The workspace from a terminal (W9, X2). It has no implementation of its own: it signs in as an app does, with the
+ * device flow of RFC 8628 against the workspace's authorization server, and calls the capabilities over the HTTP
+ * API with the person's token, under the same checks as the page and every other program (ARC-04, ADM-06). There are
+ * no personal access tokens to paste (decision 0023): `login` asks the person to confirm a code in their browser.
+ *
+ * Every capability served over HTTP is a command of its own, made from the catalog the server answers with
+ * (AGF-006): `drive folder create --name Plans` is `drive.folder.create` with `{ "name": "Plans" }`, its flags read
+ * by the capability's input schema. A new module's capabilities are commands as soon as the server has them.
+ *
+ * A workspace of one's own has no accounts: without a sign-in the commands call the server as the local person, and
+ * a server with accounts answers that one has to sign in first.
+ *
+ * Everything it reaches outside is handed in, so that the tests run it against a server of their own.
+ */
+
+export interface Terminal {
+  fetch: typeof fetch;
+  /** Where the sign-in is kept: `<config>/open-workspace/cli.json`, readable by its owner alone. */
+  configDirectory: string;
+  out(line: string): void;
+  err(line: string): void;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+  /** What `-` as an input reads from. */
+  stdin?(): Promise<string>;
+  /** Where a downloaded file goes when `--to` does not say. The process's own directory when absent. */
+  cwd?: string;
+}
+
+/** What `login` keeps between commands. */
+export interface Stored {
+  server: string;
+  clientId: string;
+  accessToken: string;
+  refreshToken: string;
+  /** When the access token runs out, in milliseconds since 1970. */
+  expiresAt: number;
+  scope: string;
+  organization?: string;
+}
+
+/** Who the commands call as: a signed-in person, or the local person of a workspace of one's own. */
+type Session = { server: string; stored?: Stored };
+
+interface Metadata {
+  token_endpoint: string;
+  registration_endpoint: string;
+  device_authorization_endpoint: string;
+  revocation_endpoint?: string;
+}
+
+type Schema = { [keyword: string]: unknown };
+
+interface CatalogEntry {
+  id: string;
+  kind: string;
+  description: string;
+  input: Schema;
+  channels: string[];
+  execution?: "inline" | "task";
+  effect?: string;
+  availability: { state: string; reason?: string };
+}
+
+/**
+ * The exit codes, for scripts: one per kind of refusal, so that a script can tell "not allowed" from "not there"
+ * from "try again later" without reading the message.
+ */
+export const exitCodes = {
+  ok: 0, failed: 1, usage: 2,
+  unauthenticated: 3, forbidden: 4, not_found: 5, conflict: 6, precondition_failed: 7, invalid_input: 8,
+  unsupported: 9, not_enabled: 10, not_configured: 11, unavailable: 12, rate_limited: 13, internal: 14,
+  /** A task that `--wait` followed ended failed or cancelled. */
+  taskFailed: 15,
+} as const satisfies Record<ErrorCode | "ok" | "failed" | "usage" | "taskFailed", number>;
+
+export class CliError extends Error {
+  readonly exitCode: number;
+  constructor(message: string, exitCode: number = exitCodes.failed) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+const usageError = (message: string) => new CliError(message, exitCodes.usage);
+
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const SCOPES = new Set(["read", "write", "administer"]);
+const NOT_SIGNED_IN = "Not signed in. Run login first.";
+
+export const usage = `Open Workspace from a terminal.
+
+  <module> <noun> <verb> [<value> …] [--<field> <value> …]
+                                  Run a capability as a command, such as: drive file list,
+                                  drive folder create --name Plans, drive file read <id>.
+                                  Values fill the required fields in order; flags fill any field.
+      --data '<JSON>' | --input <file> | --input -   The whole input as JSON, merged under the flags.
+      --key <key>                 An idempotency key: sending again answers the first time's result.
+      --table                     A table for people instead of JSON.
+      --wait                      For work that runs as a task: wait until it ends, then print it.
+      --help                      What the capability does and what it takes.
+  capabilities                    What you may call here, and whether each can run now.
+  call <capability> [<input as JSON> | -] [--key <key>]
+                                  Run one capability by its id, such as drive.file.list.
+  files                           Your files.
+  files upload <path> [--folder <id>] [--name <name>]
+  files download <id> [--to <path>]
+  task <id> [--wait]              Where a task stands, or wait until it ends.
+  events tail [--type <type>] [--interval <seconds>] [--once]
+                                  The organization's events as they happen, one JSON line each (administrators).
+  login [--server <address>] [--scope "read write"]
+                                  Sign in: confirm the code it shows in your browser. Add administer to the scope
+                                  to administer, if you may. A workspace of one's own needs no login.
+  logout                          Take this terminal's access back.
+
+The server is WORKSPACE_SERVER, or http://127.0.0.1:3010 when it is not set.
+Exit codes: 0 done, 1 failed, 2 not understood, 3 not signed in, 4 not allowed, 5 not found, 6 conflict,
+7 precondition failed, 8 invalid input, 9 unsupported, 10 not enabled, 11 not configured, 12 unavailable,
+13 rate limited, 14 the server's own error, 15 a task that ended failed or cancelled.`;
+
+const where = (terminal: Terminal) => join(terminal.configDirectory, "open-workspace", "cli.json");
+
+async function load(terminal: Terminal): Promise<Stored | undefined> {
+  const text = await readFile(where(terminal), "utf8").catch(() => undefined);
+  return text ? JSON.parse(text) as Stored : undefined;
+}
+
+async function save(terminal: Terminal, stored: Stored) {
+  const file = where(terminal);
+  await mkdir(join(terminal.configDirectory, "open-workspace"), { recursive: true, mode: 0o700 });
+  // The tokens are the person's: nobody else on the machine reads them.
+  await writeFile(file, JSON.stringify(stored, null, 2), { mode: 0o600 });
+  await chmod(file, 0o600);
+}
+
+const form = (values: Record<string, string>) => ({
+  method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: new URLSearchParams(values).toString(),
+});
+
+async function json(response: Response) {
+  const text = await response.text();
+  try {
+    return text ? JSON.parse(text) as unknown : {};
+  } catch {
+    throw new CliError(`The server answered ${response.status} with something that is not JSON.`);
+  }
+}
+
+async function metadataOf(terminal: Terminal, server: string): Promise<Metadata> {
+  const response = await terminal.fetch(new URL(routes.oauthMetadata, server)).catch((error: unknown) => {
+    throw new CliError(`${server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable);
+  });
+  if (response.status === 404) throw new CliError(`${server} has no accounts to sign in to: a workspace of one's own needs no login.`, exitCodes.unsupported);
+  if (!response.ok) throw new CliError(`${server} did not say how to sign in (${response.status}).`);
+  return await response.json() as Metadata;
+}
+
+/** Takes `--name value` out of the arguments. */
+function argument(args: string[], name: string) {
+  const at = args.indexOf(name);
+  if (at < 0) return undefined;
+  const value = args[at + 1];
+  if (value === undefined || (value.startsWith("--") && value !== "-")) throw usageError(`${name} needs a value.`);
+  args.splice(at, 2);
+  return value;
+}
+
+/** Takes `--name` out of the arguments, and says whether it was there. */
+function flag(args: string[], name: string) {
+  const at = args.indexOf(name);
+  if (at < 0) return false;
+  args.splice(at, 1);
+  return true;
+}
+
+async function login(terminal: Terminal, args: string[], defaultServer: string) {
+  const server = new URL(argument(args, "--server") ?? defaultServer).origin;
+  const scope = (argument(args, "--scope") ?? "read write").split(/\s+/).filter(Boolean);
+  const unknown = scope.filter((entry) => !SCOPES.has(entry));
+  if (unknown.length) throw usageError(`${unknown.join(", ")} is not a scope: choose among read, write and administer.`);
+  const metadata = await metadataOf(terminal, server);
+  // Registered as an app of its own on each server, the way any MCP client or program registers (RFC 7591).
+  const previous = await load(terminal);
+  let clientId = previous?.server === server ? previous.clientId : undefined;
+  if (!clientId) {
+    const registered = await terminal.fetch(metadata.registration_endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "Open Workspace CLI", grant_types: [DEVICE_GRANT, "refresh_token"], token_endpoint_auth_method: "none" }),
+    });
+    const body = await json(registered) as Record<string, unknown>;
+    if (!registered.ok) throw new CliError(`The server would not register this terminal: ${String(body.error_description ?? body.error ?? registered.status)}`);
+    clientId = String(body.client_id);
+  }
+  const started = await terminal.fetch(metadata.device_authorization_endpoint, form({ client_id: clientId, scope: scope.join(" ") }));
+  const device = await json(started) as Record<string, unknown>;
+  if (!started.ok) throw new CliError(`The server would not start signing in: ${String(device.error_description ?? device.error ?? started.status)}`);
+  terminal.out(`To sign in, open ${String(device.verification_uri)} and enter the code ${String(device.user_code)}`);
+  if (device.verification_uri_complete) terminal.out(`or open ${String(device.verification_uri_complete)}`);
+  terminal.out("Waiting for you to confirm it…");
+
+  let interval = Number(device.interval ?? 5) * 1000;
+  const until = terminal.now() + Number(device.expires_in ?? 600) * 1000;
+  while (terminal.now() < until) {
+    await terminal.sleep(interval);
+    const polled = await terminal.fetch(metadata.token_endpoint, form({ grant_type: DEVICE_GRANT, client_id: clientId, device_code: String(device.device_code) }));
+    const answer = await json(polled) as Record<string, unknown>;
+    if (polled.ok) {
+      const stored: Stored = {
+        server, clientId, accessToken: String(answer.access_token), refreshToken: String(answer.refresh_token),
+        expiresAt: terminal.now() + Number(answer.expires_in ?? 3600) * 1000, scope: String(answer.scope ?? scope.join(" ")),
+      };
+      const organization = await call(terminal, { server, stored }, routes.capability("organization.organization.get"), {}).catch(() => undefined);
+      if (organization?.ok) stored.organization = String((organization.body as { name?: string }).name ?? "");
+      await save(terminal, stored);
+      terminal.out(`Signed in to ${server}${stored.organization ? `, in ${stored.organization}` : ""}, to ${stored.scope.split(" ").join(", ")}.`);
+      return exitCodes.ok;
+    }
+    if (answer.error === "authorization_pending") continue;
+    if (answer.error === "slow_down") {
+      interval += 5000;
+      continue;
+    }
+    if (answer.error === "access_denied") throw new CliError("Signing in was declined, or your organization does not let this app in.", exitCodes.forbidden);
+    if (answer.error === "expired_token") break;
+    throw new CliError(`Signing in failed: ${String(answer.error_description ?? answer.error ?? polled.status)}`);
+  }
+  throw new CliError("The code ran out before it was confirmed. Run login again.", exitCodes.unauthenticated);
+}
+
+/** Trades the refresh token for new tokens; the old refresh token is spent (OAuth 2.1, section 4.3.1). */
+async function refresh(terminal: Terminal, stored: Stored) {
+  const metadata = await metadataOf(terminal, stored.server);
+  const renewed = await terminal.fetch(metadata.token_endpoint, form({ grant_type: "refresh_token", client_id: stored.clientId, refresh_token: stored.refreshToken }));
+  const answer = await json(renewed) as Record<string, unknown>;
+  if (!renewed.ok) throw new CliError("This terminal's access was taken back or ran out. Run login again.", exitCodes.unauthenticated);
+  stored.accessToken = String(answer.access_token);
+  stored.refreshToken = String(answer.refresh_token);
+  stored.expiresAt = terminal.now() + Number(answer.expires_in ?? 3600) * 1000;
+  await save(terminal, stored);
+}
+
+/**
+ * One request as the session: with the person's token, renewed once when it ran out, or as the local person. A
+ * server that wants a sign-in from someone who has none says so as "not signed in".
+ */
+async function send(terminal: Terminal, session: Session, path: string, init: { method?: string; body?: RequestInit["body"]; headers?: Record<string, string> } = {}) {
+  const { stored } = session;
+  const attempt = () => terminal.fetch(new URL(path, session.server), {
+    method: init.method ?? "GET", body: init.body,
+    headers: { ...(stored ? { Authorization: `Bearer ${stored.accessToken}` } : {}), ...init.headers },
+  }).catch((error: unknown) => {
+    throw new CliError(`${session.server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable);
+  });
+  if (stored && stored.expiresAt - 30_000 <= terminal.now()) await refresh(terminal, stored);
+  let response = await attempt();
+  if (response.status === 401 && stored) {
+    await refresh(terminal, stored);
+    response = await attempt();
+  }
+  if (response.status === 401 && !stored) throw new CliError(NOT_SIGNED_IN, exitCodes.unauthenticated);
+  return response;
+}
+
+/** A JSON call: GET without input, POST with it. */
+async function call(terminal: Terminal, session: Session, path: string, input?: unknown, headers: Record<string, string> = {}) {
+  const response = await send(terminal, session, path, input === undefined
+    ? { headers: { Accept: "application/json", ...headers } }
+    : { method: "POST", body: JSON.stringify(input), headers: { Accept: "application/json", "Content-Type": "application/json", ...headers } });
+  return { ok: response.ok, status: response.status, body: await json(response) };
+}
+
+async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
+  const stored = await load(terminal);
+  return stored ? { server: stored.server, stored } : { server };
+}
+
+/** A refusal, with the exit code of its kind. */
+function refused(what: string, status: number, body: unknown) {
+  const { code, message } = (body ?? {}) as { code?: ErrorCode; message?: string };
+  const exitCode = code && code in exitCodes ? exitCodes[code] : status === 401 ? exitCodes.unauthenticated : status === 403 ? exitCodes.forbidden : status === 404 ? exitCodes.not_found : exitCodes.failed;
+  return new CliError(`${what} was refused${code ? ` (${code})` : ""}: ${message ?? status}`, exitCode);
+}
+
+async function run(terminal: Terminal, session: Session, id: string, input: unknown, key?: string) {
+  const answer = await call(terminal, session, routes.capability(id), input, key ? { "Idempotency-Key": key } : {});
+  if (!answer.ok) throw refused(id, answer.status, answer.body);
+  return answer.body;
+}
+
+async function catalogOf(terminal: Terminal, session: Session) {
+  const answer = await call(terminal, session, routes.capabilities);
+  if (!answer.ok) throw refused("The catalog", answer.status, answer.body);
+  return (answer.body as CatalogEntry[]).filter((entry) => entry.channels.includes("http"));
+}
+
+const print = (terminal: Terminal, value: unknown) => terminal.out(JSON.stringify(value, null, 2));
+
+const scalar = (value: unknown) => value === null || ["string", "number", "boolean"].includes(typeof value);
+
+/** A table for people: the plain fields of a list's entries as columns, or an object's plain fields as lines. */
+function table(terminal: Terminal, value: unknown) {
+  if (Array.isArray(value) && value.every((row) => row && typeof row === "object" && !Array.isArray(row))) {
+    if (!value.length) return terminal.out("(none)");
+    const columns = Object.keys(value[0] as object).filter((key) => scalar((value[0] as Record<string, unknown>)[key])).slice(0, 6);
+    const cells = [columns, ...value.map((row) => columns.map((column) => String((row as Record<string, unknown>)[column] ?? "")))];
+    const widths = columns.map((_, at) => Math.max(...cells.map((line) => line[at].length)));
+    for (const line of cells) terminal.out(line.map((cell, at) => cell.padEnd(widths[at])).join("  ").trimEnd());
+    return;
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const keys = Object.keys(value).filter((key) => scalar((value as Record<string, unknown>)[key]));
+    const width = Math.max(0, ...keys.map((key) => key.length));
+    for (const key of keys) terminal.out(`${key.padEnd(width)}  ${String((value as Record<string, unknown>)[key])}`);
+    return;
+  }
+  print(terminal, value);
+}
+
+const types = (schema: Schema | undefined) => {
+  const type = schema?.type;
+  return new Set(Array.isArray(type) ? type.map(String) : type ? [String(type)] : []);
+};
+
+/** One flag's text as the value the field's schema asks for. */
+function convert(name: string, text: string, schema: Schema | undefined): unknown {
+  const kinds = types(schema);
+  if (kinds.has("null") && text === "null") return null;
+  if (kinds.has("integer") || kinds.has("number")) {
+    const number = Number(text);
+    if (text.trim() === "" || Number.isNaN(number) || (kinds.has("integer") && !Number.isInteger(number) && !kinds.has("number"))) {
+      throw usageError(`--${name} takes a number, not ${text}.`);
+    }
+    return number;
+  }
+  if (kinds.has("boolean")) {
+    if (text === "true" || text === "false") return text === "true";
+    throw usageError(`--${name} is true or false, not ${text}.`);
+  }
+  if (kinds.has("object") || (kinds.has("array") && text.trim().startsWith("["))) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw usageError(`--${name} takes JSON.`);
+    }
+  }
+  if (Array.isArray(schema?.enum) && schema.enum.length && schema.enum.every((entry) => typeof entry === "number")) return Number(text);
+  return text;
+}
+
+const camel = (name: string) => name.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
+const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
+/** Reads a capability's input from the words and flags after its name, by its input schema. */
+async function inputOf(terminal: Terminal, entry: CatalogEntry, args: string[]) {
+  const schema = entry.input ?? {};
+  const properties = (schema.properties ?? {}) as Record<string, Schema>;
+  const known = Object.keys(properties);
+  const required = Array.isArray(schema.required) ? schema.required.map(String) : [];
+  let input: Record<string, unknown> = {};
+
+  const data = argument(args, "--data");
+  const file = argument(args, "--input");
+  if (data !== undefined || file !== undefined) {
+    const text = data ?? (file === "-" ? await terminal.stdin?.() ?? "" : await readFile(file!, "utf8").catch(() => {
+      throw usageError(`${file} cannot be read.`);
+    }));
+    let given: unknown;
+    try {
+      given = JSON.parse(text);
+    } catch {
+      throw usageError("The input is not JSON. Write it as an object, such as '{\"name\":\"Plans\"}'.");
+    }
+    if (!given || typeof given !== "object" || Array.isArray(given)) throw usageError("The input is a JSON object.");
+    input = { ...given as Record<string, unknown> };
+  }
+
+  const words: string[] = [];
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at];
+    if (!word.startsWith("--")) {
+      words.push(word);
+      continue;
+    }
+    let [name, value] = word.slice(2).split(/=(.*)/s, 2) as [string, string | undefined];
+    let negated = false;
+    if (value === undefined && name.startsWith("no-") && !known.includes(name) && known.includes(camel(name.slice(3)))) {
+      name = name.slice(3);
+      negated = true;
+    }
+    const field = known.includes(name) ? name : camel(name);
+    const property = properties[field];
+    if (known.length && !property) {
+      throw usageError(`${entry.id} has no field ${name}. It takes: ${known.map((key) => `--${kebab(key)}`).join(", ")}.`);
+    }
+    if (types(property).has("boolean") && value === undefined && (negated || args[at + 1] === undefined || args[at + 1].startsWith("--") || !["true", "false"].includes(args[at + 1]))) {
+      input[field] = !negated;
+      continue;
+    }
+    if (value === undefined) {
+      value = args[at + 1];
+      if (value === undefined) throw usageError(`--${name} needs a value.`);
+      at++;
+    }
+    const converted = types(property).has("array") && !value.trim().startsWith("[")
+      ? value.split(",").map((item) => convert(name, item, property?.items as Schema | undefined))
+      : convert(name, value, property);
+    // A field that takes a list collects a flag given more than once.
+    input[field] = types(property).has("array") && Array.isArray(input[field]) && Array.isArray(converted) ? [...input[field] as unknown[], ...converted] : converted;
+  }
+
+  // Plain values fill the required fields that are still empty, in the order the schema lists them.
+  const open = required.filter((field) => input[field] === undefined);
+  if (words.length > open.length) throw usageError(`${entry.id} takes ${open.length ? `${open.length} plain value${open.length > 1 ? "s" : ""} (${open.join(", ")})` : "no plain values"}; name the others with flags.`);
+  words.forEach((word, at) => { input[open[at]] = convert(open[at], word, properties[open[at]]); });
+  return input;
+}
+
+function describe(terminal: Terminal, entry: CatalogEntry) {
+  const properties = (entry.input?.properties ?? {}) as Record<string, Schema>;
+  const required = new Set(Array.isArray(entry.input?.required) ? entry.input.required.map(String) : []);
+  terminal.out(`${entry.id.split(".").join(" ")}   (${entry.id}, a ${entry.kind}${entry.execution === "task" ? " that runs as a task" : ""})`);
+  terminal.out("");
+  terminal.out(entry.description);
+  if (entry.availability.state !== "ready") terminal.out(`\nNot ready here: ${entry.availability.reason ?? entry.availability.state}`);
+  const names = Object.keys(properties);
+  if (!names.length) return;
+  terminal.out("");
+  for (const name of names) {
+    const property = properties[name];
+    const kind = [...types(property)].join(" or ") || (Array.isArray(property.enum) ? property.enum.map(String).join(" | ") : "any");
+    terminal.out(`  --${kebab(name)} <${kind}>${required.has(name) ? "  required" : ""}${property.description ? `  ${String(property.description)}` : ""}`);
+  }
+}
+
+async function follow(terminal: Terminal, session: Session, id: string) {
+  for (;;) {
+    const task = await run(terminal, session, "workspace.task.get", { id }) as { state: string };
+    if (["done", "failed", "cancelled"].includes(task.state)) return task;
+    await terminal.sleep(1000);
+  }
+}
+
+/** A capability called by its command: `drive folder create --name Plans`. */
+async function generated(terminal: Terminal, session: Session, words: string[], args: string[]) {
+  const catalog = await catalogOf(terminal, session);
+  const ids = new Map(catalog.map((entry) => [entry.id, entry]));
+  // The longest run of words that names a capability: ids have three parts or more.
+  let entry: CatalogEntry | undefined;
+  let used = 0;
+  for (let length = words.length; length >= 2 && !entry; length--) {
+    entry = ids.get(words.slice(0, length).join("."));
+    if (entry) used = length;
+  }
+  if (!entry) {
+    const near = catalog.filter((candidate) => candidate.id.startsWith(`${words[0]}.`)).map((candidate) => `  ${candidate.id.split(".").join(" ")}`);
+    throw usageError(`${words.join(" ")} is not a command.${near.length ? `\n\nThe commands of ${words[0]}:\n${near.join("\n")}` : `\n\n${usage}`}`);
+  }
+  const rest = [...words.slice(used), ...args];
+  if (flag(rest, "--help")) {
+    describe(terminal, entry);
+    return exitCodes.ok;
+  }
+  const key = argument(rest, "--key");
+  const asTable = flag(rest, "--table");
+  const wait = flag(rest, "--wait");
+  const input = await inputOf(terminal, entry, rest);
+  let answer = await run(terminal, session, entry.id, input, key);
+  let code: number = exitCodes.ok;
+  if (wait && entry.execution === "task" && answer && typeof answer === "object" && "id" in answer && "state" in answer) {
+    answer = await follow(terminal, session, String((answer as { id: string }).id));
+    if ((answer as { state: string }).state !== "done") code = exitCodes.taskFailed;
+  }
+  if (asTable) table(terminal, answer);
+  else print(terminal, answer);
+  return code;
+}
+
+const mediaTypes: Record<string, string> = {
+  ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".json": "application/json", ".html": "text/html",
+  ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp",
+  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4", ".zip": "application/zip", ".eml": "message/rfc822",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+async function files(terminal: Terminal, session: Session, args: string[]) {
+  const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
+  const asTable = !flag(args, "--json");
+  if (sub === undefined) {
+    const list = await run(terminal, session, "drive.file.list", {}) as { id: string; name: string; kind: string }[];
+    if (asTable) for (const file of list) terminal.out(`${file.id}  ${file.kind.padEnd(8)} ${file.name}`);
+    else print(terminal, list);
+    return exitCodes.ok;
+  }
+  if (sub === "upload") {
+    const folder = argument(args, "--folder");
+    const named = argument(args, "--name");
+    const path = args.shift();
+    if (!path) throw usageError("Name the file to upload.");
+    const bytes = await readFile(path).catch(() => {
+      throw new CliError(`${path} cannot be read.`, exitCodes.not_found);
+    });
+    const name = named ?? basename(path);
+    const mediaType = mediaTypes[extname(path).toLowerCase()] ?? "application/octet-stream";
+    // The entry first, then its bytes, as the page uploads: an entry without bytes is not shown as a file yet.
+    const made = await call(terminal, session, routes.files, { kind: "upload", name, parentId: folder ?? null, mediaType, size: bytes.byteLength });
+    if (!made.ok) throw refused(`Uploading ${name}`, made.status, made.body);
+    const id = String((made.body as { id: string }).id);
+    const stored = await send(terminal, session, routes.fileBytes(id), { method: "PUT", body: new Uint8Array(bytes), headers: { "Content-Type": "application/octet-stream", Accept: "application/json" } });
+    const body = await json(stored);
+    if (!stored.ok) throw refused(`Uploading ${name}`, stored.status, body);
+    print(terminal, body);
+    return exitCodes.ok;
+  }
+  if (sub === "download") {
+    const to = argument(args, "--to");
+    const id = args.shift();
+    if (!id) throw usageError("Name the file to download, by the id files gives.");
+    const entry = await call(terminal, session, routes.file(id));
+    if (!entry.ok) throw refused(`Downloading ${id}`, entry.status, entry.body);
+    const { name } = entry.body as { name: string };
+    const content = await send(terminal, session, routes.fileContent(id));
+    if (!content.ok) throw refused(`Downloading ${name}`, content.status, await json(content));
+    // An upload comes back as its bytes; an editor's file as its snapshot, the JSON the editor saves.
+    const snapshot = content.headers.get(CONTENT_KIND) === "snapshot";
+    const target = to ?? join(terminal.cwd ?? process.cwd(), snapshot && !name.endsWith(".json") ? `${name}.json` : name);
+    await writeFile(target, new Uint8Array(await content.arrayBuffer()));
+    terminal.out(`Saved ${name} to ${target}.`);
+    return exitCodes.ok;
+  }
+  throw usageError(`files ${sub} is not a command: files, files upload or files download.`);
+}
+
+/** The organization's events as they happen: what the subscriptions of X1 will carry, read here from the outbox. */
+async function events(terminal: Terminal, session: Session, args: string[]) {
+  if (args.shift() !== "tail") throw usageError("events tail is the command.");
+  const type = argument(args, "--type");
+  const interval = Number(argument(args, "--interval") ?? 2) * 1000;
+  if (!(interval > 0)) throw usageError("--interval is a number of seconds.");
+  const once = flag(args, "--once");
+  type Event = { id: string };
+  const list = async (limit: number) => run(terminal, session, "admin.event.list", { ...(type ? { type } : {}), limit }) as Promise<Event[]>;
+  let latest = await list(20);
+  for (const event of [...latest].reverse()) terminal.out(JSON.stringify(event));
+  let seen = latest[0]?.id;
+  while (!once) {
+    await terminal.sleep(interval);
+    latest = await list(100);
+    // Newest first: what came since the last one shown.
+    const until = seen === undefined ? latest.length : latest.findIndex((event) => event.id === seen);
+    const fresh = latest.slice(0, until < 0 ? latest.length : until).reverse();
+    for (const event of fresh) terminal.out(JSON.stringify(event));
+    if (latest[0]) seen = latest[0].id;
+  }
+  return exitCodes.ok;
+}
+
+export async function main(argv: string[], terminal: Terminal, env: Record<string, string | undefined> = {}): Promise<number> {
+  const args = [...argv];
+  const command = args.shift();
+  const server = env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
+  try {
+    switch (command) {
+      case "login":
+        return await login(terminal, args, server);
+      case "logout": {
+        const stored = await load(terminal);
+        if (!stored) {
+          terminal.out("Not signed in.");
+          return exitCodes.ok;
+        }
+        // Revoking the refresh token ends the grant's tokens with it (RFC 7009).
+        const metadata = await metadataOf(terminal, stored.server).catch(() => undefined);
+        if (metadata?.revocation_endpoint) {
+          await terminal.fetch(metadata.revocation_endpoint, form({ client_id: stored.clientId, token: stored.refreshToken, token_type_hint: "refresh_token" })).catch(() => undefined);
+        }
+        await rm(where(terminal), { force: true });
+        terminal.out(`Signed out of ${stored.server}.`);
+        return exitCodes.ok;
+      }
+      case "capabilities": {
+        for (const entry of await catalogOf(terminal, await sessionOf(terminal, server))) {
+          terminal.out(`${entry.id.padEnd(36)} ${entry.kind.padEnd(8)} ${entry.availability.state === "ready" ? "ready" : `${entry.availability.state}: ${entry.availability.reason ?? ""}`}`);
+        }
+        return exitCodes.ok;
+      }
+      case "call": {
+        const id = args.shift();
+        if (!id) throw usageError("Name the capability to call, such as drive.file.list.");
+        const key = argument(args, "--key");
+        const given = args.shift();
+        let input: unknown = {};
+        if (given !== undefined) {
+          const text = given === "-" ? await terminal.stdin?.() ?? "" : given;
+          try {
+            input = JSON.parse(text);
+          } catch {
+            throw usageError("The input is not JSON. Write it as an object, such as '{\"name\":\"Plans\"}'.");
+          }
+        }
+        print(terminal, await run(terminal, await sessionOf(terminal, server), id, input, key));
+        return exitCodes.ok;
+      }
+      case "files":
+        return await files(terminal, await sessionOf(terminal, server), args);
+      case "events":
+        return await events(terminal, await sessionOf(terminal, server), args);
+      case "task": {
+        const id = args.shift();
+        if (!id) throw usageError("Name the task, by the id a call answered with.");
+        const session = await sessionOf(terminal, server);
+        const task = flag(args, "--wait") ? await follow(terminal, session, id) : await run(terminal, session, "workspace.task.get", { id }) as { state: string };
+        print(terminal, task);
+        return ["failed", "cancelled"].includes((task as { state: string }).state) ? exitCodes.taskFailed : exitCodes.ok;
+      }
+      case undefined:
+      case "help":
+      case "--help":
+        terminal.out(usage);
+        return exitCodes.ok;
+      default: {
+        if (command.startsWith("-")) throw usageError(`${command} is not a command.\n\n${usage}`);
+        // The words up to the first flag name a capability: drive folder create --name Plans.
+        const words = [command];
+        while (args.length && !args[0].startsWith("--")) words.push(args.shift()!);
+        return await generated(terminal, await sessionOf(terminal, server), words, args);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    terminal.err(error.message);
+    return error.exitCode;
+  }
+}

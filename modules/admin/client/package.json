@@ -1,0 +1,32 @@
+{
+  "name": "@open-workspace/admin-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Admin in the page: the settings of every module, as forms drawn from their definitions",
+  "exports": {
+    ".": "./manifest.tsx",
+    "./pages": "./pages.ts"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "admin",
+        "order": 90
+      }
+    ],
+    "admin": [
+      {
+        "export": "reportPages",
+        "from": "./pages",
+        "many": true,
+        "order": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+# Authorization
+
+The one place that answers whether someone may do something to a resource, for every module.
+
+Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
+
+| | |
+| --- | --- |
+| Work packages | W5, W8, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | AUTH-01 to AUTH-13 |
+| Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
+| Depends on | `platform/server-core`, `modules/organization` |
+| Today | Running (W5). `server/` is the module: the service of `platform/server-core/src/authorization.ts` over a repository of grants and settings (`grants`, `resource_settings` in both databases, migration 10), the organization's floors and whether a file may be shared with all members as configuration, and the event `authorization.access.changed`. Drive registers its files and asks on every way in; the pipeline asks for capabilities that name their resources. The collaboration service asks it on every way in (W8). An organization's administrators manage a resource without a role on it, and lock its settings against its managers (W13). |
+
+## Owns
+
+- Roles and grants, the settings in effect, policy
+- The four questions: one check, many checks, capabilities, explanation
+- The registry of resource types, actions and resolvers that modules contribute
+
+## Offers to others
+
+- `Authorization` under the token `AUTHORIZATION` (`@open-workspace/server-core/authorization`): `check`, `reach` for many at once, `explain`, `access`, `grant`, `revoke`, `setSetting`, `sharedWith`, `forget`, and `register` for a module's resource type; stage 6 of the execution pipeline
+- The vocabulary in `@open-workspace/core/access`: roles, actions, the P0 settings, `FileCapabilities`, explanations
+
+## Plan
+
+| Step | Delivers | State |
+| --- | --- | --- |
+| W5a.1 | Grants on users, groups and members; inheritance along folders; the check (AT-05, AT-07) | done |
+| W5a.2 | Capabilities on every file; checks for lists and search (AT-19); every existing route and tool checked | done |
+| W5b | Settings with folder ceilings and policy floors; explanation; with `modules/drive` | done |
+| W8 | Checks in the collaboration service on reading and on every change | done |
+| W13 | The organization's administrators manage a resource without a role on it: see its access, put their value on a setting and lock it, give and take roles (`administer*`, migration 13) | done |
+| P1 | Links for anyone, expiry, access requests, policy extensions (AUTH-12) | planned |
+
+Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+## Rules here
+
+- Unknown and unsupported are refusals
+- Imports no domain: modules register their resource types here
+- The public meaning does not change if the engine does

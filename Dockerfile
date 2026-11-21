@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+#
+# The workspace in one image: the server, and the built page it hands to browsers at / (WORKSPACE_WEB_ROOT). The
+# data directory is /data; with PostgreSQL the workspace's records are in the database and /data keeps uploaded and
+# converted files and the key secrets are sealed with. compose.yaml runs it beside PostgreSQL. The guide is
+# docs/guides/installation.md, section "Running it in a container".
+#
+#   docker build -t open-workspace .
+#   docker run --init -p 127.0.0.1:3010:3010 -v workspace-data:/data open-workspace
+#
+# Building the editors needs about 5 GB of memory: give Docker 8 GB.
+
+ARG NODE_VERSION=22
+
+FROM node:${NODE_VERSION}-bookworm-slim AS build
+WORKDIR /workspace
+# pnpm in the version package.json names.
+RUN corepack enable
+# The packages are fetched from the lockfile alone, so this layer is reused, and cached on CI, until the lockfile
+# changes; the source comes after it.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm fetch
+COPY . .
+# Every feature, or those --build-arg WORKSPACE_FEATURES=office,mail names besides the core (scripts/features.mjs).
+ARG WORKSPACE_FEATURES
+RUN pnpm install --frozen-lockfile --prefer-offline
+# A deployment's own browser license, when it has one. It is the page's, which every browser receives anyway;
+# without it the page uses the development license that comes with the repository.
+ARG VITE_UNIVER_LICENSE
+RUN pnpm build && pnpm build:render
+# Only what the server runs with, from the packages already fetched: no compilers, test tools or test databases.
+RUN CI=true pnpm install --frozen-lockfile --prod --offline
+
+FROM node:${NODE_VERSION}-bookworm-slim
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3010 \
+    WORKSPACE_DATA=/data \
+    WORKSPACE_WEB_ROOT=/workspace/dist \
+    WORKSPACE_RENDER_PAGE=/workspace/dist-render
+WORKDIR /workspace
+COPY --from=build --chown=node:node /workspace /workspace
+RUN mkdir -p /data && chown node:node /data
+USER node
+VOLUME ["/data"]
+EXPOSE 3010
+# Ready means the database answers and the server is not shutting down (GET /workspace-api/health/ready).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT}/workspace-api/health/ready`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+# The server closes cleanly on SIGTERM (apps/api/src/main.ts). Run it with --init, or `init: true` in compose, so
+# that something reaps the processes it starts.
+CMD ["node", "--experimental-strip-types", "apps/api/src/main.ts"]

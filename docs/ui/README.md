@@ -1,0 +1,146 @@
+# The default client
+
+What the default suite does for a person and how its interface is built: Drive, the home pages and the seven editors. The platform under it is described in [architecture.md](../architecture.md); this folder is about the client that ships by default, which follows Google Workspace. It is the reference of the interface pack `google`; how an interface is exchanged for another is in [design/interface.md](../design/interface.md).
+
+| Reference | Covers |
+| --- | --- |
+| [drive.md](drive.md) | Drive: layout, behavior, uploads, Office files, projects |
+| [home.md](home.md) | The home page each product has |
+| [editor.md](editor.md) | The editor shell: title bar, menus, toolbar |
+| [covers.md](covers.md) | The picture of a file's first page on its card |
+| [menus/](menus/) | Each product's menus, entry by entry, against Google's |
+| [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
+| [sign-in.md](sign-in.md) | The sign-in page against Google's |
+| [admin.md](admin.md) | The Admin console against Google's, not measured yet |
+| [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
+
+## What it follows
+
+| Part | Follows |
+| --- | --- |
+| Drive: files, previews of uploads, projects | Google Drive. A project corresponds to a shared drive |
+| Docs, Sheets, Slides | Google Docs, Sheets, Slides |
+| Smart Docs | The pageless format of Google Docs, as a product of its own: the SDK's modern document, one continuous page written in blocks |
+| Smart Tables (the SDK's Base), Whiteboard (Board), PDF | Nothing at Google. They follow the common layout of such products and the SDK's own interface |
+
+Out of scope for the default client: Apps Script and add-ons, editing on phones (navigation works on a narrow screen), and editing abilities the SDK does not have, which are handled by the menu rule below.
+
+## Pages
+
+| Address | Page | Holds |
+| --- | --- | --- |
+| `#/` | Drive home | Search, the New menu, suggested files |
+| `#/files`, `#/folder/:id` | My files, a folder | The files and folders at this level, a breadcrumb, file actions, list or grid |
+| `#/projects`, `#/project/:id` | Projects, a project | Top-level containers next to My files, holding folders and any file |
+| `#/recent`, `#/starred`, `#/trash`, `#/storage` | Recent, Starred, Trash, Storage | Visits grouped by date; starred files; restoring and deleting for good; uploads by size |
+| `#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf` | A product's home | Search, a drawer, the template strip, recent files as grid or list, owner filter, sort, file picker |
+| `#/file/:id` | An editor, or Drive's viewer | An editor's file loads its editor. An upload opens in the viewer. A link to nothing says so and offers a way back |
+
+The desktop shows the side column, the menu bar and the whole toolbar; Cmd/Ctrl+K focuses search. A narrow screen folds the side column away and keeps search, New and navigation; an editor's menus and toolbar scroll sideways. Editing is verified in Chrome on a desktop, navigation also on a narrow screen.
+
+## Files
+
+- **Creating and uploading.** A file made inside a folder or project lands there; one made from Drive's home or a product's home lands at the top. An upload is kept as it arrived, with its name, type and size, and a picture gets a thumbnail.
+- **Office files.** An uploaded `.xlsx`, `.docx`, `.pptx` or `.pdf` is kept as it is by default. "Open with" makes a converted editor's file next to it. With "Convert uploads" on, Word, Excel and PowerPoint files become editor's files at upload. The server converts in both cases.
+- **Finding.** Search matches names: across kinds in Drive, within one kind on a product's home. There are a type filter, sorting by name or activity, and list and grid. The view is remembered in the browser.
+- **Organizing.** Rename, move, star. A file keeps its id through both. A move checks that the destination exists and refuses to put a folder into itself or below itself. A project stays at the top.
+- **Recent.** A visit is recorded when an editor or the viewer has loaded the file. Recent is ordered by visit; when the content changed is recorded separately.
+- **Trash.** A folder in Trash hides what is inside it. Restoring brings it back. Deleting for good asks first, and removes the entry and the content.
+- **Feedback.** An empty folder, a search without results, an unavailable file and a failed save each say what happened. Success is shown after storage has confirmed.
+
+## Editors
+
+The seven editors share a title bar (product icon, file name, star, move, save state; version history, comments, Share and the account picture on the right), a menu bar and a toolbar. Format commands act on the selection and controls show its state. An action that is unavailable says why.
+
+| Product | Works | Missing |
+| --- | --- | --- |
+| Sheets | Excel, CSV and TSV import and export, cell editing and formulas, sort, filter, data validation, conditional formatting, find and replace, links, images, comments, notes, tables, charts, pivot tables, sparklines, row and column groups, shapes, slicers, protected ranges, named ranges, alternating colors, print | Collaboration and version history. Border line styles |
+| Docs | Paged documents. Word import and export, paragraph styles, lists, tables, images, links, shapes, charts, LaTeX formulas, calculated formulas, callouts, code blocks, quotes, content controls, table of contents, footnotes and endnotes, breaks, headers and footers, page setup, comments, find and replace, word count, print | Collaboration and version history |
+| Smart Docs | Pageless documents with the same editor and menus as Docs, showing only what does not need pages, plus columns. A Word file can be imported as a smart doc | Table of contents, footnotes, breaks, headers and footers and page setup need pages and are not offered |
+| Slides | Layouts, text boxes, shapes, images, tables, charts, themes, backgrounds, transitions, speaker notes, comments, aligning, distributing, rotating, flipping and ordering objects, duplicating and deleting slides, slideshow, print, PowerPoint import and export | Collaboration and version history. Presenter view, SmartArt, line spacing |
+| Smart Tables | The SDK's Base interface: tables, views, fields, filter, group, sort, dashboards. The application adds the title bar, menus, comments and watermark, and Excel and CSV import and export | Version history. The SDK has no print |
+| Whiteboard | The SDK's Board interface: shapes and text, mind maps, tables, charts, ink. The application adds the title bar, menus, comments and print, and export to PNG, JPEG and PowerPoint (the current page) | Version history. The SDK imports no Office files. The asset library needs assets from the application |
+| PDF | A new blank PDF; text boxes, paragraphs, lists, tables, rules, images and pages; annotation tools (highlight, underline, strikethrough, freehand); properties; zoom; print. An existing PDF can be edited after the server imports it | The SDK has no comments or version history for PDF |
+
+Import and export of Office and PDF files need the workspace server.
+
+Docs and Smart Docs are two products because the SDK's switch between the paged and the pageless format drops headers, footers and other paged content. Footnotes, breaks and headers exist only in Docs; columns only in Smart Docs.
+
+## The menu rule
+
+The structure, order, names and shortcuts of the menu bar are those of the Google product. Every entry gets one of three verdicts, recorded per product in [menus/](menus/) before it is built.
+
+| Verdict | When | In the interface |
+| --- | --- | --- |
+| Available | The installed SDK has a public command or Facade method for it and the plugin it needs is registered | Shown, does the real thing, follows the selection |
+| Disabled | Google has it there and the SDK cannot do it, or it waits for something not delivered yet, such as sharing or version history | Shown, cannot be chosen, says why on hover |
+| Absent | Something of Google's own that has nothing to do with this product: add-ons, Apps Script, sending by email | Takes no place |
+
+Two more labels appear in the tables: **Added** is an entry Google does not have, and **Adapted** is an entry kept in Google's place that does something different here.
+
+"Available" is established from the installed package's type declarations and from what is registered at run time, not from memory. A Facade method existing does not mean its plugin is registered, so the tables record the command id and the plugin.
+
+| Product | Menus |
+| --- | --- |
+| Docs | File, Edit, View, Insert, Format, Tools, Help |
+| Sheets | File, Edit, View, Insert, Format, Data, Tools, Help |
+| Slides | File, Edit, View, Insert, Format, Slide, Arrange, Tools, Help |
+| PDF | File, Edit, View, Insert, Arrange, Tools, Help |
+| Smart Tables | File, Edit, View, Help; the rest stays in the SDK's interface |
+| Whiteboard | File, Edit, View, Insert, Help; the rest stays in the SDK's canvas toolbar |
+
+## How the SDK is put together
+
+Every `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` package is pinned to one exact version. The composition follows Univer's [all-unit example](https://github.com/dream-num/univer-collaboration-examples/tree/52d0b5b/examples/all-unit).
+
+| Product | Composition |
+| --- | --- |
+| Sheets, Docs | Presets: the core preset with the SDK's own header and toolbar turned off, feature presets, and the Pro advanced preset. Plugins without a preset are added through `createUniver`'s `plugins` |
+| Slides, Smart Tables, Whiteboard, PDF | Plugins registered one by one |
+
+Things that are easy to get wrong:
+
+- In plugin mode four things are independent and all needed: registering the plugin, importing its `/facade` for the side effect, its styles, and its locale. `UniverLicensePlugin` is registered before any Pro plugin.
+- Many commands are not exported. Menus call them by id and check at run time that they are registered.
+- Feature plugins register commands late, after rendering or when the editor becomes steady. Menus are generated again at each lifecycle stage, or such entries would be judged unavailable.
+- A new document is paged. The SDK's default is pageless, so the application starts Docs from a paged empty snapshot.
+- Sources, in order of trust: the installed type declarations, docs.univer.ai, the examples repository's main branch, package READMEs.
+
+## The interface layer
+
+The application has its own interface layer with the job `@univerjs/ui` has, and Univer keeps the canvas, the editing model and its own product panels. **Univer's own interface is left as it is and its styles are not overridden**: the canvas, the formula bar, cell and text editors, the SDK's panels and popups, Base's views and fields, Board's canvas toolbar. `UniverUIPlugin` is still registered, because the products' interface plugins need its services; its header, toolbar and footer are turned off per product.
+
+| Part | Job |
+| --- | --- |
+| Editor shell | Title bar, menu bar, toolbar, content and status, for all seven products |
+| Menu definitions | One per product, as data in Google's structure: place, name, command id, shortcut, verdict ([menu.ts](../../platform/client-core/src/ui/menu.ts)). An entry can change its label with the state (`labelFor`) or disable itself with a reason (`blocked`) |
+| Command and state bridge | Checks with `hasCommand` that a command is registered; shows the selection's format from the SDK's state streams, or from the Facade where there is none |
+| Menus and toolbar | Submenus, separators, checks, shortcut hints, reasons on disabled entries; fully usable from the keyboard |
+| Layers | The application's own actions (rename, move, import, export) use its own dialogs |
+| Shortcuts | Only the shell's own. Editing shortcuts are the SDK's |
+| Language | English and Chinese for the application's texts, switching the SDK's language with them. The browser's language is the default; the choice is remembered. The SDK's Chinese loads with an editor |
+
+Styles are plain CSS with an `ow-` prefix and CSS variables ([ui.css](../../platform/client-core/src/ui/ui.css)). Univer's classes start with `univer-` and its variables with `--univer-tw-`, so the two do not collide. Colors are Google Workspace's, read from Google Drive and Google Sheets on 2026-11-19 and defined once as `--g-*` variables at the top of [styles.css](../../platform/client-core/src/styles.css). The fonts are Google Sans and Roboto where installed.
+
+Toolbar behavior: a click on a format button keeps the canvas selection; focus is visible when the keyboard enters the toolbar, and editing continues afterwards. Buttons are pressed, not pressed or disabled, from the actual editing context; Sheets shows the active cell and does not scan the selection.
+
+## Size budget
+
+| Measure | Now | Budget |
+| --- | --- | --- |
+| The first script (gzip) | About 94 KB, checked at the end of every build by `scripts/budget.mjs`. Home pages and the viewer load on demand; the message catalogs load with their language, English included, and the menus' catalogs with the first editor; the message formatter (about 10 KB) loads beside them; icons are one module each | 100 KB |
+| Editor code loaded by a file list | None | None: editors and their languages load when a file opens |
+| Code shared by all editors (gzip) | 2.9 MB, loaded with the first editor | Open. It contains code not every product needs and should be split first |
+| Each product's own code (gzip) | Sheets 466 KB, Docs 311 KB, Slides 50 KB, Smart Tables 59 KB, Whiteboard 435 KB, PDF 213 KB | Separate chunks that do not weigh on each other |
+
+## Known limits
+
+| Matter | State |
+| --- | --- |
+| Opening an existing PDF | With the server running: "Open with PDF" on an uploaded PDF in Drive, or File › Import in the editor |
+| Board's Office import, comments and version history for PDF, printing a Base | Not in the SDK. Board's PowerPoint export covers the current page |
+| Presenter view in Slides | The SDK opens the audience view in a second window whose page the application has to provide. Not built |
+| Board's asset library | The plugin is installed; it needs asset packs from the application |
+| Context menus | The SDK's own. Whether to rebuild them after Google's is undecided |
+| The same file in two windows | The second to save is told that the file changed elsewhere and to reload. Editing together waits for collaboration |
+| What was not measured | Drive's viewer; Google's list view (taken from its Storage page); the pixels of toolbar icons |

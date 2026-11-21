@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { EventDefinition } from "@open-workspace/core/event";
+import { manifestProblems } from "./manifest.ts";
+import { PLATFORM_API, token, type ModuleManifest } from "./module.ts";
+
+const event = (type: string, extra: Partial<EventDefinition> = {}): EventDefinition =>
+  ({ type, version: 1, description: "A file was added.", data: { type: "object" }, ...extra });
+const module = (manifest: Partial<ModuleManifest> & { id: string }) => ({ manifest: { version: "0.1.0", platform: PLATFORM_API, ...manifest } });
+
+test("a module's settings and events carry its name, and each event is declared once (EVT-05, EXT-03)", () => {
+  assert.deepEqual(manifestProblems([
+    module({ id: "drive", events: [event("drive.file.created"), event("drive.folder.created", { resource: "drive.folder" })] }),
+    module({ id: "chat", events: [event("chat.message.posted")] }),
+  ]), []);
+  assert.deepEqual(manifestProblems([
+    module({
+      id: "drive",
+      configuration: [{ key: "files.limit", version: 1, type: "integer", label: "Limit", description: "A limit.", scopes: [], effect: "live" }],
+      events: [event("drive.file.created"), event("drive.file.created"), event("chat.file.created"), event("drive.File"), event("drive.file.moved", { version: 0, description: " ", data: { type: "array" } as never })],
+    }),
+    module({ id: "copy", events: [event("drive.file.created")] }),
+    module({ id: "Bad" }),
+    module({ id: "later", state: "planned", provides: [token("later.thing", "a thing")] }),
+  ]), [
+    "drive declares the setting files.limit, which does not start with its id.",
+    "drive declares the event drive.file.created twice.",
+    "drive declares the event chat.file.created, which does not start with its id.",
+    "drive declares the event drive.File, which is not <module>.<noun>.<verb> in lower case.",
+    "drive: the event drive.file.moved needs a version, a whole number from 1.",
+    "drive: the data of the event drive.file.moved is described as an object.",
+    "drive: the event drive.file.moved says what happened in its description.",
+    "copy declares the event drive.file.created, which does not start with its id.",
+    "Bad: a module's id is lower-case letters and digits.",
+    "later is planned and provides services, which nothing would start.",
+  ]);
+});

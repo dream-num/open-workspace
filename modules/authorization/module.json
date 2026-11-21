@@ -1,0 +1,15 @@
+{
+  "name": "Permissions",
+  "description": "Who may do what to which file or record, for every module.",
+  "order": 3,
+  "core": true,
+  "requires": [
+    "organization"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "权限",
+      "description": "谁能对哪个文件或记录做什么，适用于所有模块。"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Language and region",
+  "description": "The interface language, format region and time zone of each person and organization.",
+  "order": 4,
+  "core": true,
+  "translations": {
+    "zh-CN": {
+      "name": "语言和地区",
+      "description": "每个人和组织的界面语言、格式区域和时区。"
+    }
+  }
+}

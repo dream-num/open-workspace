@@ -1,0 +1,186 @@
+import { accessSettingKeys, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
+import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { ancestry, isTrashed } from "@open-workspace/core/files";
+import { administers } from "@open-workspace/core/organization";
+import type { AccessList, Authorization } from "@open-workspace/server-core/authorization";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { callerOf } from "@open-workspace/server-core/documents";
+import { fileRef } from "./access.ts";
+import type { Announce } from "./documents.ts";
+import type { FilesRepository, OwnedFile } from "./repository.ts";
+
+/*
+ * Files in Admin (W13; docs/design/permissions.md, section 5): the organization's owners and administrators find any
+ * of its files, see who has access and its settings in effect with where each comes from, change and lock a setting,
+ * add a manager or remove someone's access, and hand a file to another owner, all without a role on it and without
+ * opening it (ADM-03, AUTH-01). What they see is about the file and never from inside it, and looking is recorded
+ * as well as changing (`audited`). Nothing here is offered to apps over MCP unless the organization opened
+ * administration to them (ADM-06).
+ */
+
+/** A file as Admin shows it: what it is and where, never what is in it. */
+export interface AdministeredFile {
+  id: string;
+  name: string;
+  kind: string;
+  owner: { id: string; name?: string };
+  parentId: string | null;
+  /** The folders above it, from the top. */
+  path: { id: string; name: string }[];
+  size?: number;
+  createdAt: number;
+  modifiedAt: number;
+  trashed: boolean;
+}
+
+const base = { version: 1, module: "drive", execution: "inline", channels: ["http"], administrative: true } as const;
+const lookUp = { ...base, kind: "query", effect: "none", idempotent: true, audited: true, requires: { scopes: ["read"] } } as const;
+const change = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
+
+const fileSchema: JsonSchema = {
+  type: "object", required: ["id", "name", "kind", "owner", "parentId", "path", "createdAt", "modifiedAt", "trashed"],
+  properties: {
+    id: { type: "string" }, name: { type: "string" }, kind: { type: "string" },
+    owner: { type: "object", required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } },
+    parentId: { type: ["string", "null"] },
+    path: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
+    size: { type: "number" }, createdAt: { type: "number" }, modifiedAt: { type: "number" }, trashed: { type: "boolean" },
+  },
+};
+const subjectSchema: JsonSchema = {
+  type: "object", required: ["kind"], additionalProperties: false,
+  properties: { kind: { enum: ["user", "group", "members"] }, id: { type: "string", description: "The user's or the group's id; none for members." } },
+};
+const accessSchema: JsonSchema = {
+  type: "object", required: ["owner", "grants", "settings"],
+  properties: {
+    owner: { type: "string" },
+    grants: { type: "array", items: { type: "object" } },
+    settings: { type: "array", items: { type: "object", description: "A setting in effect: its value, where it comes from, what an administrator set and locked." } },
+  },
+};
+const id = { type: "string", description: "The id of the file or folder, as drive.admin.file.search gives it." };
+
+const administering = (context: ExecutionContext) => {
+  if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators manage its files from Admin.");
+};
+const subjectOf = (value: { kind: string; id?: string }): Subject => {
+  if (value.kind === "members") return { kind: "members" };
+  if (!value.id) throw new WorkspaceError("invalid_input", "A user or a group is named by its id.");
+  return { kind: value.kind as "user" | "group", id: value.id };
+};
+
+function shown(file: OwnedFile, catalog: OwnedFile[]): AdministeredFile {
+  return {
+    id: file.id, name: file.name, kind: file.kind, owner: { id: file.owner, ...(file.ownerName ? { name: file.ownerName } : {}) }, parentId: file.parentId,
+    path: ancestry(catalog, file).map((folder) => ({ id: folder.id, name: folder.name })),
+    ...(file.size !== undefined ? { size: file.size } : {}), createdAt: file.createdAt, modifiedAt: file.modifiedAt, trashed: isTrashed(catalog, file),
+  };
+}
+
+export function adminFileCapabilities(options: {
+  repository: FilesRepository;
+  authorization: Authorization;
+  announce: Announce;
+  /** Whether someone belongs to the organization, for a file handed to them. */
+  isMember(workspace: string, userId: string): Promise<boolean>;
+}): Capability[] {
+  const { repository, authorization, announce } = options;
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  const at = (context: ExecutionContext, file: string) => fileRef(context.workspace, file);
+  async function found(context: ExecutionContext, file: string) {
+    const catalog = await repository.catalog(context.workspace);
+    const entry = catalog.find((candidate) => candidate.id === file);
+    if (!entry) throw new WorkspaceError("not_found", "There is no such file in this organization.");
+    return { entry, catalog };
+  }
+
+  return [
+    capability<{ query?: string; owner?: string; trashed?: boolean; limit?: number; after?: string }>({
+      ...lookUp, id: "drive.admin.file.search",
+      description: "Finds files, folders and projects of the organization, whoever's they are, by a part of their name or their owner, the latest changed first. Answers what each is and where, never what is in it. For the organization's administrators.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          query: { type: "string", description: "A part of the name, in any case." },
+          owner: { type: "string", description: "The owner's id, or a part of their name." },
+          trashed: { type: "boolean", description: "true for what is in Trash alone, false for what is not; left out, both." },
+          limit: { type: "integer", minimum: 1, maximum: 200 },
+          after: { type: "string", description: "The id of the last file of the page before." },
+        },
+      },
+      output: { type: "array", items: fileSchema },
+    }, async ({ query, owner, trashed, limit = 50, after }, context) => {
+      administering(context);
+      const catalog = await repository.catalog(context.workspace);
+      const words = query?.trim().toLowerCase();
+      const whose = owner?.trim().toLowerCase();
+      const matching = catalog
+        .filter((file) => !words || file.name.toLowerCase().includes(words))
+        .filter((file) => !whose || file.owner.toLowerCase() === whose || (file.ownerName ?? "").toLowerCase().includes(whose))
+        .map((file) => shown(file, catalog))
+        .filter((file) => trashed === undefined || file.trashed === trashed)
+        .sort((left, right) => right.modifiedAt - left.modifiedAt || (left.id < right.id ? -1 : 1));
+      const start = after ? matching.findIndex((file) => file.id === after) + 1 : 0;
+      return matching.slice(start, start + limit);
+    }),
+    capability<{ id: string }>({
+      ...lookUp, id: "drive.admin.file.get",
+      description: "A file of the organization as its administrators manage it: what it is and where, who has access and through what, and each setting in effect with where it comes from, what an administrator set and what is locked. Never what is in it.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
+      output: { type: "object", required: ["file", "access"], properties: { file: fileSchema, access: accessSchema } },
+    }, async ({ id: file }, context) => {
+      administering(context);
+      const { entry, catalog } = await found(context, file);
+      return { file: shown(entry, catalog), access: await authorization.administer(context, at(context, file)) };
+    }),
+    capability<{ id: string; key: AccessSetting; value: Role; expectedVersion: number; lock?: string | null }>({
+      ...change, id: "drive.admin.setting.change",
+      description: "Puts an administrator's value on a setting of a file, tighter or looser, within the folders' ceilings and the organization's policy, and locks it with a reason so that the file's managers cannot change it, or lifts the lock (null). Against the version it was read at.",
+      input: {
+        type: "object", required: ["id", "key", "value", "expectedVersion"], additionalProperties: false,
+        properties: {
+          id, key: { enum: [...accessSettingKeys] }, value: { enum: [...roles] }, expectedVersion: { type: "integer", minimum: 0 },
+          lock: { type: ["string", "null"], description: "Why it is locked, which the file's managers read; null lifts the lock; left out, the lock stays as it is." },
+        },
+      },
+      output: accessSchema,
+    }, ({ id: file, key, value, expectedVersion, lock }, context): Promise<AccessList> =>
+      authorization.administerSetting(context, at(context, file), key, value, expectedVersion, lock)),
+    capability<{ id: string; subject: { kind: string; id?: string }; role: Role }>({
+      ...change, id: "drive.admin.access.grant",
+      description: "Gives a person, a group or everyone in the organization a role on a file, as its managers could: to add a manager to a file whose owner left, say. The administrator gets no access to it themselves.",
+      input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: { enum: [...roles] } } },
+      output: accessSchema,
+    }, ({ id: file, subject, role }, context) => authorization.administerGrant(context, at(context, file), subjectOf(subject), role)),
+    capability<{ id: string; subject: { kind: string; id?: string } }>({
+      ...change, id: "drive.admin.access.revoke",
+      description: "Removes a grant given on the file itself, as its managers could. A grant on a folder above stays; remove it there.",
+      input: { type: "object", required: ["id", "subject"], additionalProperties: false, properties: { id, subject: subjectSchema } },
+      output: accessSchema,
+    }, ({ id: file, subject }, context) => authorization.administerRevoke(context, at(context, file), subjectOf(subject))),
+    capability<{ id: string; to: string }>({
+      ...change, id: "drive.admin.file.transfer",
+      description: "Hands a file, folder or project to another member of the organization, who becomes its owner; what is inside a folder stays its owners'. The previous owner keeps editing it while they belong to the organization. For a file whose owner left or cannot be reached.",
+      input: { type: "object", required: ["id", "to"], additionalProperties: false, properties: { id, to: { type: "string", description: "The new owner's id." } } },
+      output: fileSchema,
+    }, async ({ id: file, to }, context) => {
+      administering(context);
+      const { entry } = await found(context, file);
+      if (entry.owner === to) throw new WorkspaceError("conflict", "That person owns it already.");
+      if (!await options.isMember(context.workspace, to)) throw new WorkspaceError("invalid_input", "The new owner must be a member of this organization.");
+      const previous = entry.owner;
+      await repository.atomically(async (store) => {
+        await store.setOwner(context.workspace, file, to);
+        await announce(callerOf(context), "files.file.transferred", { id: file, kind: entry.kind, from: previous, to }, file);
+      });
+      // The new owner had a grant of their own, which ownership now covers; the previous owner, still here, edits.
+      await authorization.administerRevoke(context, at(context, file), { kind: "user", id: to });
+      if (await options.isMember(context.workspace, previous)) await authorization.administerGrant(context, at(context, file), { kind: "user", id: previous }, "editor");
+      const { entry: now, catalog } = await found(context, file);
+      return shown(now, catalog);
+    }),
+  ];
+}

@@ -110,7 +110,9 @@ From the [supplement](requirements-copilot-sites.md). Its own first batch is C1 
 | S1 | Sites without binding ([design/sites.md](design/sites.md)): projects, drafts, previews on a separate origin, releases, the bridge; static files | W5, W6 | SAT-06, SAT-12 | planned |
 | S2 | Sites bound to sheets, on the server ([decision 0005](decisions/0005-public-releases-only.md)): the `DataBinding` contract with stable references; seeing, writing and downloading the bound range as the visitor through the headless Univer; a context provider for sites | S1 | SAT-08, SAT-10, SAT-11 | planned |
 | S3 | Sites bound to sheets, in the browser: an engine joined to collaboration, live values and formulas, trying values without saving | S2, W8 | SAT-07 | planned |
-| M1 | Chat, built here on Matrix ([design](../modules/chat/DESIGN.md)): first the verification of `matrix-js-sdk` with Tuwunel, which needs nothing and can start at once; then the provider, the client that follows Google Chat, file and meeting cards, notifications, search | W4, W5, W7 after the verification | AT-20, and scenarios of its own | planned |
+| M1 | Chat ([plan](../modules/chat/PLAN.md)): verify Matrix with Tuwunel, then build the provider. Release threads, unread and Drive cards with a return from a workbook to its thread first. Search, retention and meeting cards follow | W4, W5, W7 after the verification | AT-20 and the first-release scenarios in the plan | planned |
+
+[Optional Chat integration pilots](../modules/chat/PLAN.md#optional-integration-pilots-after-the-first-release) follow the first release. They use app and user grants and the existing worker for GitHub notifications, subscriptions and agent tasks from a thread.
 
 ## Models
 

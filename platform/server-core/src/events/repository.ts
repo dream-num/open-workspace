@@ -16,6 +16,12 @@ export interface OutboxRepository {
   purge(dispatchedBefore: number): Promise<void>;
   /** An organization's events, newest first. */
   list(filter: { workspace: string; type?: string; before?: string; limit: number }): Promise<EventEnvelope[]>;
+  /**
+   * An organization's events in the order they were published, oldest first, for a reader that goes on from a cursor
+   * (X1): those after the event `after`, and none published before `since`. An `after` that is not kept reads from
+   * `since`.
+   */
+  following(filter: { workspace: string; after?: string; since: number; limit: number }): Promise<EventEnvelope[]>;
   atomically<T>(change: (store: OutboxRepository) => Promise<T>): Promise<T>;
 }
 
@@ -32,6 +38,10 @@ export function memoryOutbox(): OutboxRepository {
       const mine = rows.filter((row) => row.event.workspace === workspace && (!type || row.event.type === type));
       const end = before === undefined ? mine.length : mine.findIndex((row) => row.event.id === before);
       return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((row) => structuredClone(row.event));
+    },
+    async following({ workspace, after, since, limit }) {
+      const start = after === undefined ? -1 : rows.findIndex((row) => row.event.id === after);
+      return rows.slice(start + 1).filter((row) => row.event.workspace === workspace && row.at >= since).slice(0, limit).map((row) => structuredClone(row.event));
     },
     async atomically(change) {
       const before = structuredClone(rows);

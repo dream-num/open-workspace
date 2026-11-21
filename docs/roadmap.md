@@ -188,6 +188,18 @@ From [design/clients.md](design/clients.md) and [decision 0013](decisions/0013-c
 
 The editors already open on a phone in Univer's mobile interface, all but PDF; that is part of the scaffold above.
 
+## Programs and agents
+
+From [the requirements on every app for programs and agents](requirements-agent-friendly.md) and [decision 0028](decisions/0028-every-app-for-programs-and-agents.md): what a person can do in any app, a program does through the HTTP API, an agent through MCP, a terminal through the command line and a flow as a step; every change is an event outside programs can follow. These packages build what all apps share; each app's own capabilities and events come with its packages.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| X1 | Outside subscriptions: subscribing an address to event types narrowed by a resource; deliveries on the queues as CloudEvents signed by Standard Webhooks, access checked before each attempt, retries, a log, a test delivery, a cursor to read what was missed; task events as callbacks | `platform/server-core`, `apps/worker` | W7, W14, K1 | AGT-03, AGT-04, AGT-06's callback | planned |
+| X2 | The command line from the catalog: a command per capability, JSON in and out, exit codes from the standard errors, paging, `--wait`, `events tail`; the hand-made commands for files, sites and mail; working in a workspace of one's own | `apps/cli` | W9 | AGT-06's command, AGT-07 | planned |
+| X3 | The published description and client: OpenAPI with every capability's errors and examples, published with each release; a TypeScript client generated from it on the public registry | `protocols/http`, a new client package | W2 | AGT-09 | planned |
+| X4 | The check and the annotations: `pnpm check` refuses a capability without a schema, a description or a reason for a channel it leaves out, and an event without a schema; MCP tools annotated from each capability's effect and idempotency | `scripts`, `protocols/mcp` | W2, W7 | AGT-01 | planned |
+| X5 | The developer page in Admin: the catalog of capabilities and events, the organization's apps with their grants, subscriptions with their deliveries | `modules/admin` | X1 | AGT-01, AGT-08 | planned |
+
 ## Mail
 
 From [the requirements on Mail](requirements-mail.md) and [decision 0027](decisions/0027-mail-providers-and-stalwart.md): one contract with four providers from the first phase, a self-hosted Stalwart instance for each organization reached over JMAP, Gmail, Microsoft 365 and any server by IMAP and SMTP; Web Mail following Gmail. Stalwart is upstream's release, run apart and never shipped inside the workspace.

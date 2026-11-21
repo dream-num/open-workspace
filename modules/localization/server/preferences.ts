@@ -88,7 +88,8 @@ export function createPreferences(configuration: ConfigurationService) {
       workspace: subject.workspace, context: Object.freeze(context), allowedUiLocales,
       preferences: {
         uiLocale: preference(selected, ownLanguage, context.uiLocale), formatLocale: preference(region, ownRegion, context.formatLocale),
-        timeZone: preference(zone, ownZone, context.timeZone, source), followDevice: preference(follow, ownFollow, Boolean(follow.value)),
+        timeZone: { ...preference(zone, ownZone, context.timeZone, source), ...(deviceZone ? { configured: String(zone.value) } : {}) },
+        followDevice: preference(follow, ownFollow, Boolean(follow.value)),
       },
       trace: [traceOf("uiLocale", selected, ownLanguage, selected.source, selected.skipped), traceOf("formatLocale", region, ownRegion),
         traceOf("timeZone", { ...zone, value: context.timeZone }, ownZone, source), ...trace],

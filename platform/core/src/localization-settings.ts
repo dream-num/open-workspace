@@ -20,6 +20,8 @@ interface PreferenceState<T> {
   value: T;
   source: EffectiveSetting["source"] | "device";
   own?: T;
+  /** The configured value when the device supplies the value in use. */
+  configured?: T;
   /** The version of this scope's last write, including a reset. Zero before its first write. */
   version: number;
   locked?: EffectiveSetting["locked"];
@@ -71,7 +73,7 @@ const fields = (describe: (value: JsonSchema) => JsonSchema) =>
 const preferenceState = (value: JsonSchema): JsonSchema => ({
   type: "object", additionalProperties: false, required: ["value", "source", "version"],
   properties: {
-    value, own: value, version, source: { enum: [...configLayers, "device"] },
+    value, own: value, configured: value, version, source: { enum: [...configLayers, "device"] },
     locked: {
       type: "object", additionalProperties: false, required: ["by", "reason"],
       properties: { by: { enum: configLayers }, reason: { type: "string" } },

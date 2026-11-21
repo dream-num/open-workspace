@@ -78,6 +78,9 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
     </div>;
   };
   const example = view && formatters(view.context);
+  const follows = edits.followDevice ?? prefs?.followDevice.value;
+  const shownZone = prefs?.timeZone.locked ? prefs.timeZone.value
+    : follows ? deviceTimeZone() : edits.timeZone ?? prefs?.timeZone.own ?? prefs?.timeZone.configured ?? prefs?.timeZone.value;
 
   return <div className="ph lr-shell">
     <ProductBar app={app}/>
@@ -101,10 +104,10 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
         </select>)}
         {field("formatLocale", <input id="formatLocale" maxLength={64} required value={edits.formatLocale ?? prefs.formatLocale.value}
           disabled={busy || Boolean(prefs.formatLocale.locked)} onChange={(event) => edit("formatLocale", event.target.value)}/>)}
-        {field("timeZone", <><input id="timeZone" maxLength={64} required list="workspace-time-zones" value={prefs.timeZone.locked ? prefs.timeZone.value : edits.timeZone ?? prefs.timeZone.own ?? prefs.timeZone.value}
-          disabled={busy || Boolean(prefs.timeZone.locked) || (edits.followDevice ?? prefs.followDevice.value)} onChange={(event) => edit("timeZone", event.target.value)}/>
+        {field("timeZone", <><input id="timeZone" maxLength={64} required list="workspace-time-zones" value={shownZone}
+          disabled={busy || Boolean(prefs.timeZone.locked) || follows} onChange={(event) => edit("timeZone", event.target.value)}/>
           <datalist id="workspace-time-zones">{timeZones.map((zone) => <option key={zone} value={zone}/>)}</datalist></>)}
-        {field("followDevice", <input id="followDevice" type="checkbox" checked={edits.followDevice ?? prefs.followDevice.value}
+        {field("followDevice", <input id="followDevice" type="checkbox" checked={follows}
           disabled={busy || Boolean(prefs.followDevice.locked)} onChange={(event) => edit("followDevice", event.target.checked)}/>)}
         <div className="lr-detail">
           <p>{t("localization.preview", { number: example!.number(12345.67), time: example!.dateTime(Date.UTC(2026, 0, 15, 12), { dateStyle: "medium", timeStyle: "short" }) })}</p>

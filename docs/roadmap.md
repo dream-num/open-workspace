@@ -123,7 +123,7 @@ From [design/models.md](design/models.md) and [decision 0018](decisions/0018-mod
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
-| A1 | The models module: `ModelService`, connections from presets with their sealed keys, test and model lists, capabilities, uses declared in manifests, defaults by kind, fallbacks, the Vercel AI SDK inside, the connections' queues, usage records, Admin › Apps › AI models | `modules/models` (its place is made), admin | W6, W14 | AI-01 to AI-03 | planned |
+| A1 | The models module: `ModelService`, connections from presets with their sealed keys, test and model lists, capabilities, uses declared in manifests, defaults by kind, fallbacks, the Vercel AI SDK inside, the connections' queues, usage records, Admin › Apps › AI models | `modules/models` (its place is made), admin | W6, W14 | AI-01 to AI-03 | in progress on `wp/a1-models` |
 | A2 | Policies and budgets: models allowed per organization, people choosing their own, where data may go by region and by private or outside, budgets and quotas, prompts kept for diagnosis | `modules/models`, region | A1, W4, W5, G9 | AI-04 to AI-06 | planned |
 | A3 | Translation: the `translation` module and its uses, documents through Univer's content, chat messages, glossaries, the machine translation services | `modules/translation` (its place is made), office | A1, T1 | AI-07 | planned |
 | A4 | Private models: the preset for model servers of the company's own, and the optional service `services/llm` on node-llama-cpp with its catalog | `modules/models`, `services/llm` | A1, N0 | AI-08 | planned |

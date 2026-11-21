@@ -126,6 +126,11 @@ export interface AppManifest {
    */
   state?: "planned";
   description?: string;
+  /**
+   * The server module the app is a service of, when it is not the app's id: the Office editors are `office`'s. An
+   * organization that turned it off has the app left out of the launcher, and its pages say so.
+   */
+  service?: string;
 }
 
 let installed: AppManifest[] = [];
@@ -145,6 +150,8 @@ export function install(apps: AppManifest[]) {
 }
 
 export const apps = () => installed;
+/** Whether the organization turned the app's service off, by what the session says. */
+export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) => Boolean(off?.includes(app.service ?? app.id));
 export const appById = (id: string) => installed.find((app) => app.id === id);
 export const homeApp = () => installed.find((app) => app.home)!;
 /** Every kind an app declares, in launcher order. */

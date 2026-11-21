@@ -178,6 +178,8 @@ export default {
   "workspace.section.week": "Previous 7 days",
   "workspace.section.yesterday": "Yesterday",
   "workspace.selectABlankFileOrChoose": "Select a blank file or choose a template above to get started.",
+  "workspace.serviceOff": "{app} is turned off for your organization",
+  "workspace.serviceOffHint": "Ask your organization's administrator to turn it on.",
   "workspace.settings": "Settings",
   "workspace.share": "Share",
   "workspace.share.aFolder": "a folder",

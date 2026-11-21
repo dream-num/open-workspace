@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useSession } from "./account";
-import { appById, appName, appOfKind, homeApp, kindById, pageFor, viewFor } from "./apps";
+import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
@@ -76,6 +76,10 @@ export function Workspace() {
   if (/^\/(authorize|device)(\?|$)/.test(route) && who?.principal) {
     return <Suspense fallback={<main className="message" role="status"/>}><Consent route={route} user={who.principal.user}/></Suspense>;
   }
+  // A service the organization turned off says so where its app would be (EXT-11); the server refuses it anyway.
+  const off = (shown: AppManifest | undefined) => shown && turnedOff(shown, who?.servicesOff)
+    ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
+    : undefined;
   if (!files) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
   if (first === "open") {
     return linked ? <main className="message" role="status"/>
@@ -85,6 +89,8 @@ export function Workspace() {
     if (!file) return <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
     // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.
     if (!kind) return <main className="message"><h1>{t("workspace.theAppThatOpensThisFile")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
+    const refused = off(appOfKind(file.kind));
+    if (refused) return refused;
     const parents = ancestry(all, file);
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
@@ -94,6 +100,8 @@ export function Workspace() {
     </Suspense>;
   }
   const shown = app ?? homeApp();
+  const refused = off(shown);
+  if (refused) return refused;
   const Page = pageFor(shown, form);
   return <Suspense fallback={<main className="message" role="status"/>}>
     <Page key={`${shown.id}:${form}`} app={shown} route={route} files={all}/>

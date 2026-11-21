@@ -180,6 +180,8 @@ export default {
   "workspace.section.week": "过去 7 天",
   "workspace.section.yesterday": "昨天",
   "workspace.selectABlankFileOrChoose": "选择空白文件或上方的模板即可开始。",
+  "workspace.serviceOff": "你的组织已关闭{app}",
+  "workspace.serviceOffHint": "请联系组织的管理员开启。",
   "workspace.settings": "设置",
   "workspace.share": "共享",
   "workspace.share.aFolder": "某个文件夹",

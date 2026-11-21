@@ -37,4 +37,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- The Nextcloud versions to support; the route for the entry inside Nextcloud
+- The Nextcloud versions to support; the route for the entry inside Nextcloud. That entry is a Nextcloud app, and Nextcloud's apps are AGPL like Nextcloud: the proposal is an app in a repository of its own under AGPLv3 that reaches the workspace only over HTTP, so that nothing of the workspace depends on it ([decision 0019](../../docs/decisions/0019-licenses.md#open))

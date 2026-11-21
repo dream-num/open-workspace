@@ -12,6 +12,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | What is one part, and what is its plan | The `README.md` in the part's directory, all listed in [AGENTS.md](../AGENTS.md#map) | The plan of that part: what it owns, offers and depends on, and its steps |
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status |
 | What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
+| What do we use from others, and under which license | [licenses.md](licenses.md) | The inventory, by [decision 0019](decisions/0019-licenses.md); `pnpm check` refuses a license the rule does not allow |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
 | How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
@@ -43,6 +44,7 @@ Decisions so far:
 | [0016](decisions/0016-heavy-work-optional-and-queued.md) | Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL; the project's own under `services/`; durable queues with visible waiting |
 | [0017](decisions/0017-several-machines.md) | Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; joining by token over npm and systemd; one company's cluster first |
 | [0018](decisions/0018-models.md) | Models: one module calls every model, by use; connections, uses and policies in Admin; the Vercel AI SDK inside; three levels; private model servers and an optional local one; translation by language models and machine translation |
+| [0019](decisions/0019-licenses.md) | Licenses: nothing that forbids commercial use or is only source-available, Univer apart; no copyleft in the workspace's code or images; checked in `pnpm check`, notices in the build; Valkey, SeaweedFS and an LGPL FFmpeg as defaults |
 
 ## Rules
 

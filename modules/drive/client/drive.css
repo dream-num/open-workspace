@@ -29,7 +29,7 @@
 .dr-icon:hover { background: var(--dr-state); }
 .dr-nav-toggle { display: none; margin-left: 8px; }
 .dr-logo { display: flex; align-items: center; flex: 0 0 236px; height: 48px; margin-left: 20px; padding-left: 4px; }
-.dr-logo > span:last-child { padding-left: 4px; font: 400 22px/48px "Product Sans", "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--dr-ink); }
+.dr-logo > span:last-child { padding-left: 4px; font: 400 22px/48px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--dr-ink); }
 .dr-search { display: flex; align-items: center; flex: 0 1 834px; min-width: 0; height: 48px; padding: 0 5px; border-radius: 28px; background: #e9eef6; }
 .dr-search:focus-within { background: #fff; box-shadow: var(--dr-elevation); }
 .dr-search button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--dr-variant); }

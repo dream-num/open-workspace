@@ -26,8 +26,8 @@ Nothing in this table is committed to the repository except the development lice
 | A secret key per deployment | Every deployment | At installation | Whoever installs: `openssl rand -base64 32` | `WORKSPACE_SECRET_KEY`, backed up apart from the database ([installation](guides/installation.md#backing-up)) |
 | An OpenID Connect provider: a client id and secret, and the return address `<WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` registered with it | W4 and every deployment shared by several people | Before the first shared deployment. Development and the tests use the stand-in provider in `tests/support/oidc-provider.mjs` | The owner, or the company's identity team (Keycloak, Microsoft Entra ID, Google) | `WORKSPACE_OIDC_*` ([accounts](guides/accounts.md#setting-up-accounts)) |
 | PostgreSQL 15 or later | A deployment that chooses it; the second end-to-end run in CI | At installation; CI has its own | Operations | `WORKSPACE_DATABASE_URL` |
-| An S3-compatible bucket and a key for it; MinIO on one's own machines | N1, every cluster | When N1 starts | Operations | Settings N1 declares |
-| Redis 6.2 or later (7 for Redis Cluster) | Every cluster: the bus, the Univer SDK's pub/sub and session tickets (N3, N4) | When N3 starts | Operations | The cluster's settings, given to the roles that need them at joining |
+| An S3-compatible bucket and a key for it: a cloud store, or SeaweedFS on one's own machines ([decision 0019](decisions/0019-licenses.md)) | N1, every cluster | When N1 starts | Operations | Settings N1 declares |
+| Valkey 7.2 or later, or another server of the Redis protocol at 7.0 or later (a managed one, or Redis itself where a company already runs it) | Every cluster: the bus, the Univer SDK's pub/sub and session tickets (N3, N4) | When N3 starts | Operations | The cluster's settings, given to the roles that need them at joining |
 | PostgreSQL with a standby and automatic failover, managed or Patroni | Every cluster (N6) | Before the first cluster in production | Operations | `WORKSPACE_DATABASE_URL` |
 | A load balancer with a TLS certificate for the workspace's address | Every cluster (N7) | Before the first cluster | Operations | Its own configuration; examples come with N7 |
 | A Univer license for several nodes, for development and CI | N4, and every test of collaboration on more than one node | Before N4 | The owner, with `pnpm license:sync` | The generated `license.ts` files, as today |
@@ -68,8 +68,10 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | The first MCP clients to test against | K1, W9 | K1 |
 | The agent runtime for Copilot, and whether AG-UI is used | C1 | A comparison in C1 |
 | Chat on Matrix or written here | M1 after M1.0 | The verification M1.0 |
-| Which FFmpeg build the image ships, LGPL or GPL | R5 | R5, with the license inventory ([decision 0015](decisions/0015-calls-meetings-and-minutes.md#open)) |
-| The models of the optional local speech service for Chinese and English | R6 | The evaluation in R6 |
+| The models of the optional local speech service for Chinese and English, among those whose license allows commercial use ([licenses.md](licenses.md#models)) | R6 | The evaluation in R6 |
+| Patents on the codecs a recording is exported in (H.264, AAC), apart from their software licenses | R5's export | The owner, before an export other than WebM is offered |
+| The project's own license: the repository has none yet | Publishing (N0) | The owner ([decision 0019](decisions/0019-licenses.md#open)) |
+| The entry inside Nextcloud, a Nextcloud app under AGPLv3 in a repository of its own | W11 | W11, with the owner ([decision 0019](decisions/0019-licenses.md#open)) |
 | Whether `api` and `collab` stay one role in a cluster or are split from the start | N5 | Measurements, with the owner ([design/cluster.md](design/cluster.md#open)) |
 | The wrapper of libmediasoupclient the apps start from | R10 | The app repositories |
 | The Temporal implementation | G4 | The support matrix in G4 |

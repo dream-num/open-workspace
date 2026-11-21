@@ -1,0 +1,70 @@
+# Licenses
+
+What the project uses from others, under which license, and what it plans to. The rule is [decision 0019](decisions/0019-licenses.md): nothing under terms that forbid commercial use or are only source-available, no copyleft in the workspace's code or images, Univer's packages under Univer's own terms. `pnpm check` runs `scripts/licenses.mjs`, which refuses a package whose license is not allowed, and `pnpm build` writes the notices of every package a deployment runs with to `dist/third-party-licenses.txt`, which the server hands out at `/third-party-licenses.txt`.
+
+Keep this page true: a new dependency, service, image, model catalog or font is added here, with its license, in the change that brings it.
+
+## Installed
+
+Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for one platform: 704 packages, 218 of them Univer's. The lockfile's packages for other platforms are the same packages' native builds under the same licenses.
+
+| License | Packages besides Univer's | Notes |
+| --- | --- | --- |
+| MIT | 409 | |
+| ISC | 29 | |
+| Apache-2.0 | 17 | Material Symbols, Playwright, puppeteer-core, RxJS, TypeScript and gRPC among them |
+| BSD-3-Clause | 17 | |
+| BlueOak-1.0.0 | 7 | Permissive: `glob`, `minimatch`, `lru-cache` and their kin |
+| OFL-1.1 | 2 | The fonts DM Sans and Manrope |
+| MPL-2.0 | 2 | `lightningcss`, a build tool, used as published |
+| CC-BY-4.0 | 1 | `caniuse-lite`, the browser tables of the build, attributed in the notices |
+| BSD-2-Clause, 0BSD | 2 | |
+
+Univer's 218 packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are under Univer's terms and left out of the check ([decision 0007](decisions/0007-development-license.md)): 118 name "Univer Office SDK Licensing", 79 Apache-2.0, 1 MIT, and 20 have no license field.
+
+The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
+
+## Planned
+
+What the designs name, with the license it comes under. "Ours" is code or binaries the project ships; "theirs" is a server a company runs, reached over its protocol.
+
+| Component | Used for | License | Whose | Status |
+| --- | --- | --- | --- | --- |
+| Vercel AI SDK, `ai` and `@ai-sdk/*` | Calling models (A1) | Apache-2.0 | Ours | Planned |
+| `@openrouter/ai-sdk-provider` | OpenRouter (A1) | Apache-2.0 | Ours | Planned |
+| node-llama-cpp | `services/llm` (A4) | MIT | Ours | Planned |
+| sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | Planned |
+| mediasoup, mediasoup-client, libmediasoupclient | Calls (R3, R10) | ISC | Ours | Planned |
+| FFmpeg, an LGPL build | `services/recorder` (R5) | LGPL-2.1 or later, by named exception | Ours, as a program of its own | Planned |
+| OpenH264, libvpx, libopus, dav1d | Codecs in that build | BSD-2-Clause, BSD-3-Clause | Ours | Planned |
+| `matrix-js-sdk` | Chat's client (M1) | Apache-2.0 | Ours | Being verified (M1.0) |
+| Tuwunel | Chat's homeserver (M1) | Apache-2.0 | Ours, as an optional service | Being verified (M1.0) |
+| `@ag-ui/*` | Copilot's events (C1) | MIT | Ours | Planned |
+| `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Planned |
+| `@aws-sdk/*` | S3, through the Univer SDK's storage adapters (N1) | Apache-2.0 | Ours | Planned |
+| A Temporal polyfill (`temporal-polyfill` or `@js-temporal/polyfill`) | Time (G4) | MIT, ISC | Ours | Planned |
+| Google Sans, Roboto from `@fontsource` | The page's type, as Google's (U1) | OFL-1.1 | Ours | Proposed |
+| Valkey 7.2 or later | The cluster's bus | BSD-3-Clause | Theirs; the default named and tested | Planned |
+| SeaweedFS | Object storage on one's own machines | Apache-2.0 | Theirs; the default named and tested | Planned |
+| Ceph's object gateway | Object storage at scale | LGPL-2.1 | Theirs | Possible |
+| PostgreSQL, Patroni, PgBouncer | The database of a cluster | PostgreSQL License, MIT, ISC | Theirs | Planned |
+| coturn | TURN for calls | BSD-3-Clause | Theirs | Planned |
+| vLLM, SGLang, Ollama, Xinference | The company's own model servers | Apache-2.0, MIT | Theirs | Supported through the OpenAI-compatible preset |
+| Tantivy, Meilisearch Community Edition | Search beyond the database | MIT | Ours or theirs | Possible; never Meilisearch's Enterprise Edition (BUSL-1.1) |
+| Redis | The bus, where a company already runs it | RSALv2, SSPLv1 or AGPLv3 since 8 | Theirs only | Works over the protocol; never shipped or the default |
+| Nextcloud | A source of files and a host (W11) | AGPL-3.0 | Theirs only | Planned; its entry app is an open question of decision 0019 |
+| MinIO | | AGPL-3.0, no longer published as binaries | | No longer named |
+
+## Models
+
+Weights are licensed apart from the code that runs them. The optional services' catalogs offer only models whose license allows commercial use, and record each one's source, version and license.
+
+| Model | For | License | In a catalog |
+| --- | --- | --- | --- |
+| Whisper | Speech in many languages | MIT | Yes |
+| SenseVoice, Paraformer, FSMN-VAD, CT-Punc | Chinese speech, voice activity, punctuation | FunASR model license: use and sharing allowed, the source and the models' names kept | Yes, attributed |
+| pyannote segmentation 3.0 | Who spoke | MIT | Yes |
+| 3D-Speaker embeddings | Who spoke | Apache-2.0 | Yes |
+| Language and embedding models under Apache-2.0 or MIT (Qwen3, DeepSeek, Phi, GLM, bge-m3 and the like, each checked when added) | `services/llm` | Apache-2.0, MIT | Yes, each recorded |
+| Models under licenses of their maker with conditions of use (Llama, Gemma) | | Custom | Not by default |
+| Models under non-commercial or research-only terms | | CC-BY-NC and the like | Never |

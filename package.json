@@ -10,9 +10,9 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:web": "vite",
-    "build": "node scripts/modules.mjs && tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs",
+    "build": "node scripts/modules.mjs && tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs && node scripts/licenses.mjs --notices dist/third-party-licenses.txt",
     "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
-    "check": "node scripts/modules.mjs && tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node scripts/docs.mjs && node scripts/messages.mjs",
+    "check": "node scripts/modules.mjs && tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node scripts/docs.mjs && node scripts/licenses.mjs && node scripts/messages.mjs",
     "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
     "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",

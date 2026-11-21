@@ -1,6 +1,6 @@
 # 0017 Several machines: roles, Redis, joining by token
 
-Date: 2026-11-21. Status: accepted. Adds to [0004](0004-postgresql.md) and [0010](0010-postgresql-in-practice.md) for deployments on several machines, and to [0016](0016-heavy-work-optional-and-queued.md) for where its optional services run. The design is [design/cluster.md](../design/cluster.md).
+Date: 2026-11-21. Status: accepted. Adds to [0004](0004-postgresql.md) and [0010](0010-postgresql-in-practice.md) for deployments on several machines, and to [0016](0016-heavy-work-optional-and-queued.md) for where its optional services run. The design is [design/cluster.md](../design/cluster.md). By [0019](0019-licenses.md), the Redis of item 2 is a server of the Redis protocol, Valkey by default, and the object store for one's own machines is SeaweedFS.
 
 ## Context
 

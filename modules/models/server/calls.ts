@@ -281,9 +281,9 @@ export function createCalls(options: CallsOptions): Calls {
       // A task that ended without its call being made, refused by its queue or turned off, says so here.
       const ended = new Promise<Attempted>((resolve) => {
         const look = async () => {
-          const now = await tasks.get(task.id).catch(() => undefined);
-          if (now && !ran && (now.state === "failed" || now.state === "cancelled" || now.state === "done")) {
-            resolve({ ok: false, outcome: "failed", detail: now.error?.message ?? "The queue ended the call before it was made." });
+          const seen = await tasks.get(task.id).catch(() => undefined);
+          if (seen && !ran && (seen.state === "failed" || seen.state === "cancelled" || seen.state === "done")) {
+            resolve({ ok: false, outcome: "failed", detail: seen.error?.message ?? "The queue ended the call before it was made." });
           } else timers.push(setTimeout(() => void look(), pollMs));
         };
         timers.push(setTimeout(() => void look(), pollMs));

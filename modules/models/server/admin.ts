@@ -317,8 +317,8 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
         try {
           const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
           const known = new Map((await repository.models(id)).map((model) => [model.model, model]));
-          const found = await providerFor({ family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
-          listed = found.map((model) => entryOf(id, model, known.get(model.id)));
+          const offered = await providerFor({ family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
+          listed = offered.map((model) => entryOf(id, model, known.get(model.id)));
           outcome = { ok: true, models: listed.length };
         } catch (error) {
           outcome = { ok: false, message: error instanceof Error ? error.message : String(error) };

@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after } from "node:test";
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
 import { workspaceMigrations } from "../schema/index.ts";
 import { openDatabase } from "./database.ts";
@@ -16,4 +17,29 @@ filesRepositoryContract("sqlite", () => {
   const database = openDatabase(directory, workspaceMigrations);
   database.exec("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return sqliteFiles(database);
+});
+
+test("sqlite: W15 registers legacy projects without changing files or content", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "workspace-drive-migration-"));
+  directories.push(directory);
+  const original = openDatabase(directory, workspaceMigrations.filter(({ id }) => id < 14));
+  try {
+    const legacy = sqliteFiles(original);
+    await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });
+    await legacy.put("default", "grace", { id: "sheet", name: "Budget", kind: "sheet", parentId: "team", createdAt: 1, modifiedAt: 2 });
+    await legacy.putContent("default", "sheet", { kind: "snapshot", body: "{}" });
+  } finally {
+    original.close();
+  }
+  const migrated = openDatabase(directory, workspaceMigrations);
+  try {
+    const files = sqliteFiles(migrated);
+    assert.deepEqual((await files.teamDrives("default", "ada")).map(({ id, role }) => ({ id, role })), [{ id: "team", role: "manager" }]);
+    assert.deepEqual((await files.catalog("default")).map(({ id, parentId }) => ({ id, parentId })), [
+      { id: "sheet", parentId: "team" }, { id: "team", parentId: null },
+    ]);
+    assert.equal((await files.content("default", "sheet"))?.body, "{}");
+  } finally {
+    migrated.close();
+  }
 });

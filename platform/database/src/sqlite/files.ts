@@ -1,4 +1,5 @@
 import type { FilesRepository, StoredContent } from "@open-workspace/drive-server/repository";
+import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import { catalogQuery, fileColumns, fileEntry, fileValues, markOf, optional, ownedEntry, type FileRow, type MarkRow } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -31,6 +32,37 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     WHERE file_contents.workspace_id = excluded.workspace_id
   `);
   return repositoryOf<FilesRepository>(database, {
+    createTeamDrive(workspace, id, creator) {
+      database.prepare("INSERT INTO team_drives (workspace_id, drive_id) VALUES (?, ?)").run(workspace, id);
+      database.prepare("INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES (?, ?, ?, 'manager')").run(workspace, id, creator);
+    },
+    teamDrives(workspace, user) {
+      return (database.prepare(`
+        SELECT d.*, f.name, f.trashed_at, m.role, m.user_id FROM team_drives d
+        JOIN files f ON f.workspace_id = d.workspace_id AND f.id = d.drive_id
+        LEFT JOIN team_drive_members m ON m.workspace_id = d.workspace_id AND m.drive_id = d.drive_id AND m.user_id = ?
+        WHERE d.workspace_id = ? ORDER BY f.created_at, f.id
+      `).all(user, workspace) as TeamDriveRow[]).map(teamDriveRow);
+    },
+    teamDriveMembers(workspace, id) {
+      return (database.prepare(`
+        SELECT m.user_id AS userId, m.role, u.name FROM team_drive_members m
+        LEFT JOIN users u ON u.id = m.user_id
+        WHERE m.workspace_id = ? AND m.drive_id = ? AND m.role IS NOT NULL ORDER BY m.user_id
+      `).all(workspace, id) as TeamDriveMemberRow[]).map(teamDriveMember);
+    },
+    putTeamDriveMember(workspace, id, user, role) {
+      database.prepare(`
+        INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES (?, ?, ?, ?)
+        ON CONFLICT (workspace_id, drive_id, user_id) DO UPDATE SET role = excluded.role
+      `).run(workspace, id, user, role);
+    },
+    putTeamDriveSettings(workspace, drive) {
+      return database.prepare(`
+        UPDATE team_drives SET settings_json = ?, locks_json = ?, settings_version = settings_version + 1
+        WHERE workspace_id = ? AND drive_id = ? AND settings_version = ?
+      `).run(JSON.stringify(drive.settings), JSON.stringify(drive.locks), workspace, drive.id, drive.settingsVersion).changes > 0;
+    },
     list: (workspace, owner) => (list.all(workspace, owner) as FileRow[]).map(fileEntry),
     catalog: (workspace) => (catalog.all(workspace) as (FileRow & { owner_name: string | null })[]).map(ownedEntry),
     put: (workspace, owner, file) => void put.run(...fileValues(workspace, owner, file)),

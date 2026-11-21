@@ -102,6 +102,30 @@ test("postgres: the steps run once, also when two servers start on one database 
   assert.deepEqual(steps, [...workspaceMigrations].sort((left, right) => left.id - right.id).map(({ id, name }) => ({ id, name })));
 });
 
+test("postgres: W15 registers legacy projects without changing files or content", async () => {
+  const url = await server.database();
+  const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id < 14));
+  try {
+    const legacy = postgresFiles(original);
+    await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });
+    await legacy.put("default", "grace", { id: "sheet", name: "Budget", kind: "sheet", parentId: "team", createdAt: 1, modifiedAt: 2 });
+    await legacy.putContent("default", "sheet", { kind: "snapshot", body: "{}" });
+  } finally {
+    await original.close();
+  }
+  const migrated = await openPostgres(url, workspaceMigrations);
+  try {
+    const files = postgresFiles(migrated);
+    assert.deepEqual((await files.teamDrives("default", "ada")).map(({ id, role }) => ({ id, role })), [{ id: "team", role: "manager" }]);
+    assert.deepEqual((await files.catalog("default")).map(({ id, parentId }) => ({ id, parentId })), [
+      { id: "sheet", parentId: "team" }, { id: "team", parentId: null },
+    ]);
+    assert.equal((await files.content("default", "sheet"))?.body, "{}");
+  } finally {
+    await migrated.close();
+  }
+});
+
 test("postgres: times in milliseconds come back as numbers, and an entry as the page keeps it", async () => {
   const files = postgresFiles(await fresh());
   const now = 1_795_178_678_700;

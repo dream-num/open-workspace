@@ -1,4 +1,5 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { FileMark, FilesRepository, StoredContent } from "./repository.ts";
 
 /*
@@ -16,6 +17,9 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
   let marks = new Map<string, FileMark>();
+  let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion">>();
+  let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
+  const hasDrive = (workspace: string, id: string) => drives.has(id) && files.get(id)?.workspace === workspace;
   const markKey = (workspace: string, user: string, file: string) => [workspace, user, file].join("\u0000");
   // A star and an opening are a person's mark, not the entry's.
   const unmarked = ({ starred: _starred, openedAt: _openedAt, ...file }: WorkspaceFile): WorkspaceFile => file;
@@ -25,6 +29,39 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   };
   const store: FilesRepository = {
     readOnly: options.readOnly,
+    async createTeamDrive(workspace, id, creator) {
+      writing();
+      await pause();
+      if (files.get(id)?.workspace !== workspace || drives.has(id)) throw new Error("The Drive cannot be registered.");
+      drives.set(id, { settings: { ...defaultTeamDriveSettings }, locks: {}, settingsVersion: 0 });
+      members.set(id, new Map([[creator, "manager"]]));
+    },
+    async teamDrives(workspace, user) {
+      await pause();
+      return [...drives].filter(([id]) => hasDrive(workspace, id)).map(([id, policy]) => {
+        const { name, trashedAt } = files.get(id)!.file;
+        const role = members.get(id)?.get(user);
+        return { id, name, trashedAt, ...structuredClone(policy), ...(role ? { role } : {}), removed: role === null };
+      });
+    },
+    async teamDriveMembers(workspace, id) {
+      await pause();
+      if (!hasDrive(workspace, id)) return [];
+      return [...members.get(id)!].flatMap(([userId, role]) => role ? [{ userId, role }] : []);
+    },
+    async putTeamDriveMember(workspace, id, user, role) {
+      writing();
+      await pause();
+      if (!hasDrive(workspace, id)) throw new Error("There is no such Drive in the organization.");
+      members.set(id, new Map(members.get(id)).set(user, role));
+    },
+    async putTeamDriveSettings(workspace, { id, settings, locks, settingsVersion }) {
+      writing();
+      await pause();
+      if (!hasDrive(workspace, id) || drives.get(id)?.settingsVersion !== settingsVersion) return false;
+      drives.set(id, { settings: structuredClone(settings), locks: structuredClone(locks), settingsVersion: settingsVersion + 1 });
+      return true;
+    },
     async list(workspace, owner) {
       await pause();
       return [...files.values()].filter((entry) => entry.workspace === workspace && entry.owner === owner).map((entry) => structuredClone(entry.file));
@@ -61,6 +98,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         if (files.get(id)?.workspace !== workspace) continue;
         files.delete(id);
         contents.delete(id);
+        drives.delete(id);
+        members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
       }
     },
@@ -94,13 +133,15 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks) };
+      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members) };
       try {
         return await change(store);
       } catch (error) {
         files = before.files;
         contents = before.contents;
         marks = before.marks;
+        drives = before.drives;
+        members = before.members;
         throw error;
       }
     },

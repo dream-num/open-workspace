@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W2, W3, W6, W7, G2, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W2, W3, W6, W7, W14, N2, N3, G2, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06, GLB-008, GLB-010, GLB-018 |
 | Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
 | Depends on | `platform/core`, `platform/database` |

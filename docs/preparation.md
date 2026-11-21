@@ -26,7 +26,12 @@ Nothing in this table is committed to the repository except the development lice
 | A secret key per deployment | Every deployment | At installation | Whoever installs: `openssl rand -base64 32` | `WORKSPACE_SECRET_KEY`, backed up apart from the database ([installation](guides/installation.md#backing-up)) |
 | An OpenID Connect provider: a client id and secret, and the return address `<WORKSPACE_URL>/workspace-api/sign-in/oidc/callback` registered with it | W4 and every deployment shared by several people | Before the first shared deployment. Development and the tests use the stand-in provider in `tests/support/oidc-provider.mjs` | The owner, or the company's identity team (Keycloak, Microsoft Entra ID, Google) | `WORKSPACE_OIDC_*` ([accounts](guides/accounts.md#setting-up-accounts)) |
 | PostgreSQL 15 or later | A deployment that chooses it; the second end-to-end run in CI | At installation; CI has its own | Operations | `WORKSPACE_DATABASE_URL` |
-| An S3-compatible bucket and a key for it | W11 | When W11 starts | Operations | Settings W11 declares |
+| An S3-compatible bucket and a key for it; MinIO on one's own machines | N1, every cluster | When N1 starts | Operations | Settings N1 declares |
+| Redis 6.2 or later (7 for Redis Cluster) | Every cluster: the bus, the Univer SDK's pub/sub and session tickets (N3, N4) | When N3 starts | Operations | The cluster's settings, given to the roles that need them at joining |
+| PostgreSQL with a standby and automatic failover, managed or Patroni | Every cluster (N6) | Before the first cluster in production | Operations | `WORKSPACE_DATABASE_URL` |
+| A load balancer with a TLS certificate for the workspace's address | Every cluster (N7) | Before the first cluster | Operations | Its own configuration; examples come with N7 |
+| A Univer license for several nodes, for development and CI | N4, and every test of collaboration on more than one node | Before N4 | The owner, with `pnpm license:sync` | The generated `license.ts` files, as today |
+| The npm scope to publish the server and the optional services under (`@open-workspace` is free of packages today) | Installing with npm on machines of one's own (N2) | Before the first published release | The owner | The packages' names |
 | A Nextcloud to test against, with an account | W11 | When W11 starts | The owner | Settings W11 declares |
 | A key for a model provider | C1 (Copilot), AI steps in flows (P1) | When C1 starts | The owner | A setting of type `secret`, sealed in the database |
 | A TURN server, and a host with open UDP and TCP ports for the media service | R4 (calls across networks), every deployment with calls beyond one network | Before calls are tried across networks | Operations | `WORKSPACE_RTC_*` ([requirements](requirements-rtc-meet.md#92-environment-variables)) |
@@ -66,6 +71,7 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | Chat on Matrix or written here | M1 after M1.0 | The verification M1.0 |
 | Which FFmpeg build the image ships, LGPL or GPL | R5 | R5, with the license inventory ([decision 0015](decisions/0015-calls-meetings-and-minutes.md#open)) |
 | The models of the optional local speech service for Chinese and English | R6 | The evaluation in R6 |
+| Whether `api` and `collab` stay one role in a cluster or are split from the start | N5 | Measurements, with the owner ([design/cluster.md](design/cluster.md#open)) |
 | The wrapper of libmediasoupclient the apps start from | R10 | The app repositories |
 | The Temporal implementation | G4 | The support matrix in G4 |
 | Retention of content and trash | Trash rules and version history (W8, W11) | Per delivery tier, with the owner |

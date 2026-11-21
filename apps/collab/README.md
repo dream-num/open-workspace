@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W8, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W8, N4, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DOC-02, DOC-04, DOC-06 |
 | Read first | [Architecture, section 10](../../docs/architecture.md#10-documents-and-collaboration) |
 | Depends on | `modules/office`, `modules/authorization` |

@@ -78,7 +78,7 @@ flowchart TB
     Modules --> Stores
 ```
 
-The server is a modular monolith. Module boundaries and process boundaries are separate questions: one codebase runs as three kinds of process, and a small deployment runs them as one.
+The server is a modular monolith. Module boundaries and process boundaries are separate questions: one codebase runs as three kinds of process, and a small deployment runs them as one. On several machines each runs the roles it was given, behind a load balancer, sharing PostgreSQL, an object store and Redis ([section 26](#26-several-machines)).
 
 | Process | Does | Scales by |
 | --- | --- | --- |
@@ -369,7 +369,7 @@ A change to local state and its outbox record commit in one database transaction
 *Answers NFR-01 to NFR-08.*
 
 - **Tenancy.** Every request, resource, task, cache entry and index entry has a `workspaceId`. Global identity tables are separate from tenant data, and constraints across tables prevent references across workspaces. Row-level security may be a second line; it does not replace authorization.
-- **Database.** Two supported databases, chosen at installation ([decision 0004](decisions/0004-postgresql.md)): SQLite by default, which needs nothing installed and serves one machine, and PostgreSQL for a company that runs several instances or its own database operations. The choice is the deployment's and moves everything, the Univer Server SDK's tables included. A module declares a repository interface; SQL lives only in the database layer, once per database, with numbered migrations per module and one set of contract tests run against both ([decision 0001](decisions/0001-stack.md)). The requirements recommend PostgreSQL for P0 and allow another choice that keeps their meaning.
+- **Database.** Two supported databases, chosen at installation ([decision 0004](decisions/0004-postgresql.md)): SQLite by default, which needs nothing installed and serves one machine, and PostgreSQL for a company that runs several instances or its own database operations. Several machines need PostgreSQL with a standby, an S3-compatible store and Redis ([section 26](#26-several-machines)). The choice is the deployment's and moves everything, the Univer Server SDK's tables included. A module declares a repository interface; SQL lives only in the database layer, once per database, with numbered migrations per module and one set of contract tests run against both ([decision 0001](decisions/0001-stack.md)). The requirements recommend PostgreSQL for P0 and allow another choice that keeps their meaning.
 - **Secrets and sessions.** Service credentials, model keys and source tokens never reach the browser or a published event. An embedded session is limited to a subject, resources, actions, an audience and a lifetime.
 - **Isolation of load.** Import, export, model calls and heavy calculation do not hold the API's event loop; they run as tasks in queues, with per-service concurrency and rate limits that honor `Retry-After`, timeouts, retries, circuit breakers, fair shares and quotas per organization, a length limit that refuses new work clearly, cancellation, and a state a person can see while it waits ([decision 0016](decisions/0016-heavy-work-optional-and-queued.md); package W14).
 - **Backup.** A backup covers the database, the file objects, the snapshots and the collaboration log with consistent references, and restoring is rehearsed.
@@ -438,6 +438,8 @@ The order below keeps the product working at every step. Each step is a work pac
 
 Beside these and before step 4: **PostgreSQL as the second database** (package D1). Repositories become asynchronous and get a second implementation, so that the tables of steps 4 to 7 are written for both databases from their first day.
 
+Beside these, once the platform's steps 3 and 6 are in: **several machines** (packages N1 to N9, [section 26](#26-several-machines)). Shared storage comes first, then the cluster and joining, the bus, the roles as processes, and the database's locks.
+
 Beside these from step 2 on: **globalization** (packages G1 to G10, [section 23](#23-globalization)). Its contracts need only step 2; its settings need steps 4 and 6, its notifications step 7.
 
 ## 21. Decisions and open parameters
@@ -462,6 +464,7 @@ Decided:
 | The requirements are in English | [0014](decisions/0014-requirements-in-english.md) |
 | Calls: mediasoup from npm in a media process of its own; sherpa-onnx for speech; calls in the native apps; the modules `rtc`, `recording`, `transcription`, `minutes`; packages R1 to R10 | [0015](decisions/0015-calls-meetings-and-minutes.md) |
 | Heavy work is optional, outside first, and queued: models, media, recording and browsers as services reached by URL, the project's own under `services/`; durable queues with visible waiting | [0016](decisions/0016-heavy-work-optional-and-queued.md) |
+| Several machines: one package with roles; PostgreSQL with a standby, an object store and Redis in every cluster; machines join by token over npm and systemd; one company's cluster first, cells later | [0017](decisions/0017-several-machines.md) |
 
 Open, with the current proposal. These are the parameters the requirements leave to review (their section 21), narrowed to this codebase:
 
@@ -533,3 +536,16 @@ A callee is reached before joining by the live channel and, on a closed phone, b
 Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md), [decision 0016](decisions/0016-heavy-work-optional-and-queued.md); packages R1 to R10 in the [roadmap](roadmap.md#calls-meet-and-meeting-records).
 
 **Today.** Nothing of it is built. Meet and Chat have their planned places; `rtc`, `recording`, `transcription` and `minutes` get theirs from R1. The platform under them is not there yet either: organizations and authorization (W4, W5), the outbox (W7), tasks and queues (W14), private storage (W11), the live channel and push (K2, K3).
+
+## 26. Several machines
+
+*Answers ARC-01, DI-04, DOC-06, NFR-03, NFR-04, NFR-06, NFR-08.*
+
+The same code and the same npm packages run on one machine or on many. On many, each machine runs one or more roles of one package: `api` (the page, the HTTP API, MCP, sign-in, call signaling, the live channel), `collab` (Univer collaboration), `worker` (the queues), and the optional services of section 25, `media`, `recorder`, `speech` and `chat`. A load balancer sits in front of `api` and `collab`; `worker` pulls; `media` is reached directly at the machine a call is placed on. The machines share PostgreSQL with a standby, an S3-compatible object store and Redis; SQLite and the data directory serve one machine only.
+
+Consistency comes from the database, as the Univer Server SDK keeps collaboration correct on several nodes: changes are conditional on revisions and idempotent, events leave through the outbox, whatever has one owner holds a lease with an epoch, caches carry versions, leases use the database's clock, and what Redis carries between machines is a hint a client can recover without. A machine joins with a token made in Admin › Cluster: it checks the cluster by the fingerprint in the token, gets a certificate of its own, and receives the configuration its roles need and nothing more; machines then talk over mutual TLS. Upgrades go one machine at a time, with migrations in two releases. Beyond one company's cluster the workspace grows by cells, not by a distributed database.
+
+Detail: [design/cluster.md](design/cluster.md), [decision 0017](decisions/0017-several-machines.md); packages N1 to N9 in the [roadmap](roadmap.md#several-machines).
+
+**Today.** One process on one machine. What ties it there is listed in [design/cluster.md, section 13](design/cluster.md#13-what-ties-todays-code-to-one-machine): bytes in the data directory, collaboration without pub/sub, one advisory lock for every write on PostgreSQL, the secret key in the data directory, conversion and covers in the API process, features chosen per machine. The health endpoints and request ids a load balancer and a cluster need are built.
+

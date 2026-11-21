@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, W3, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W1, W3, N2, N5, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ARC-01, MOD-06 |
 | Read first | [Architecture, section 3](../../docs/architecture.md#3-system-overview) |
 | Depends on | Server packages |

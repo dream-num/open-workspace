@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W7, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W7, W14, N5, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | NFR-05, EVT-01 |
 | Read first | [Architecture, section 3](../../docs/architecture.md#3-system-overview) |
 | Depends on | Server packages |

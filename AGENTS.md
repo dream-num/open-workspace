@@ -28,10 +28,10 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | Part | Is | Work packages |
 | --- | --- | --- |
 | [`platform/core`](platform/core/README.md) | What every part shares and nothing more: the models two parts need to talk to each other, each with a runtime schema | W1, W2, G1 |
-| [`platform/server-core`](platform/server-core/README.md) | What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record | W2, W3, W6, W7, G2 |
+| [`platform/server-core`](platform/server-core/README.md) | What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record | W2, W3, W6, W7, W14, N2, N3, G2 |
 | [`platform/client-core`](platform/client-core/README.md) | What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts | W1, U2, W10, G3, G5 |
 | [`platform/intl`](platform/intl/README.md) | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, for both sides | G1, G3, G4, G5 |
-| [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1 |
+| [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1, N6 |
 | [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9 |
 | [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles | W4 |
 | [`modules/authorization`](modules/authorization/README.md) | The one place that answers whether someone may do something to a resource, for every module | W5, W8 |
@@ -52,12 +52,12 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`protocols/http`](protocols/http/README.md) | Capabilities as routes, described by OpenAPI | W2 |
 | [`protocols/mcp`](protocols/mcp/README.md) | Capabilities as tools for assistants and programs, at one endpoint | W2, W9 |
 | [`protocols/ag-ui`](protocols/ag-ui/README.md) | Copilot's run, tool, state and feedback events mapped to AG-UI | C1 |
-| [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | W11 |
+| [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | N1, W11 |
 | [`connectors/nextcloud`](connectors/nextcloud/README.md) | Nextcloud as a source of files and as a host that opens the editor | W11 |
 | [`apps/web`](apps/web/README.md) | The default client: one composition of client packages | W1, W10 |
-| [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3 |
-| [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8 |
-| [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7 |
+| [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3, N2, N5 |
+| [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8, N4 |
+| [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7, W14, N5 |
 | [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9 |
 | [`engines`](engines/README.md) | What costs performance, in Rust | The first Rust engine's package |
 | [`interfaces`](interfaces/README.md) | Tokens, skin, arrangement and frames as packs that can be exchanged; `google` is the default | U1 to U4 |

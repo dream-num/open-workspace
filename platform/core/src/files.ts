@@ -25,6 +25,8 @@ export interface WorkspaceFile {
   name: string;
   kind: Kind;
   parentId: string | null;
+  /** The team Drive that owns this entry, when it is in one. A Drive's root carries its own id. */
+  driveId?: string;
   createdAt: number;
   modifiedAt: number;
   openedAt?: number;
@@ -198,6 +200,7 @@ export const fileEntrySchema = {
     name: { type: "string" },
     kind: { type: "string", description: "folder, project, upload, or the kind of an editor's file: sheet, doc, smartdoc, slide, base, board, pdf." },
     parentId: { type: ["string", "null"], description: "The folder or project it is in, or null at the top." },
+    driveId: { type: "string", description: "The team Drive that owns the entry, when it is in one." },
     createdAt: { type: "number", description: "Milliseconds since 1970." },
     modifiedAt: { type: "number" },
     openedAt: { type: "number" },

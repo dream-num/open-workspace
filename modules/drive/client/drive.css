@@ -82,6 +82,7 @@
 
 /* Chips, selection, sorting */
 .dr-chips, .dr-section { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; min-height: 40px; margin: 4px 20px; }
+.dr-project-actions:has(> .dr-outlined) { flex-wrap: wrap; }
 .dr-chip { display: inline-flex; align-items: center; height: 32px; border: 1px solid var(--dr-outline); border-radius: 8px; background: #fff; color: var(--dr-variant); font: 500 14px/16px var(--dr-font); }
 .dr-chip button { display: inline-flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px 0 16px; border: 0; border-radius: 7px; background: transparent; font-weight: 500; white-space: nowrap; }
 .dr-chip:hover { background: var(--dr-state); }

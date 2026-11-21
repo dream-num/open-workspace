@@ -109,6 +109,11 @@ test("removal keeps team files in place and Admin can appoint a new manager with
   const rpc = await mcp("tools/call", { name: "drive_drive_get", arguments: { id } }, program.headers);
   assert.equal(rpc.status, 200, JSON.stringify(rpc.body));
   assert.equal(JSON.parse(rpc.body.result.content[0].text).id, id);
+  const policy = await mcp("tools/call", {
+    name: "drive_drive_update", arguments: { id, settings: { allowViewerCopies: false }, expectedVersion: 0 },
+  }, program.headers);
+  assert.equal(policy.status, 200, JSON.stringify(policy.body));
+  assert.equal(JSON.parse(policy.body.result.content[0].text).settings.allowViewerCopies, false);
 
   assert.equal((await capability(teamDriveOperations.removeMember.id, { id, userId: "ada" }, ada)).status, 200);
   assert.equal((await call("GET", routes.file(child.id), undefined, ada)).status, 404);

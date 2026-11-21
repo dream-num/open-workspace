@@ -124,9 +124,9 @@ A2A and MCP do different jobs: MCP gives an agent tools, A2A lets agents give ea
 | Step | Delivers | Passes |
 | --- | --- | --- |
 | W7 | Outbox, envelope, delivery; a starter from one module's event running a capability of another, from the registry, with loop control | AT-21, AT-33, AT-34 |
-| F1, after W5 and W7 | The flow as a file with its definition and versions; putting a flow together from steps; running as the person; run history; the Admin list | |
-| F2 | Describing a flow in words; AI steps; templates | |
-| F3 | Durable runs, approvals, schedules; organization flows with service principals | |
+| F1, after W5 and W7 | The Flows app ([section 10](#10-the-flows-app)); the flow as a file with its definition and versions; the flowchart editor; the checks before turning on and test runs; running as the person; run history and Activity; the Admin list | FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12 |
+| F2 | Describing a flow in words; AI steps, Decide among them; templates in Discover; running from Copilot with @ | FAT-02, FAT-07, FAT-09, FAT-10 |
+| F3 | Durable runs with Temporal's semantics on the workspace's queues, approvals, schedules; organization flows with service principals | |
 | F4 | Starters and steps contributed by smart tables; connections to outside services; calls from outside; publishing and calling agents over A2A | |
 | WA4, after F3 and WA2 | The agent starter and the agent step; flows proposed by the agent; approvals answered by the agent by rule ([section 9](#9-flows-and-the-workspace-agent)) | WAT-14 to WAT-16 |
 | Later | Workspace Script: the isolated runtime, scripts as files, script steps in flows, running a script as a tool for assistants | |
@@ -139,4 +139,22 @@ A flow is data that runs the same way every time; an agent judges. They meet whe
 - **The agent step.** The step's input is the task, the tools (capabilities) it may use and the output's JSON Schema. The engine hands it to the agent as a run narrowed to those tools, with a budget and a time limit, and checks the answer against the schema before the next step. Its effects follow the agent's autonomy: what reaches others waits for the person unless their rules allow it.
 - **Flows the agent proposes** are definitions like any other, checked against the registry and read by the person before they are turned on. The agent never turns a flow on.
 - **Approvals.** An approval addressed to a person whose rules let the agent answer it is answered by the agent, recorded as the agent's for that person; anything else waits for the person.
+
+## 10. The Flows app
+
+[requirements-flows.md](../requirements-flows.md) and [decision 0034](../decisions/0034-flows.md) give the app its place and its rules; this is how it is put together.
+
+**Where.** An app in the launcher, and a panel beside Copilot's in every app's header, as Workspace Studio sits beside Gemini. Discover lists templates by goal, My flows the person's flows and those shared with them, Activity the runs.
+
+**The definition is a tree.** A flow is a starter and a sequence; a sequence holds steps, and a branch, a condition or a loop holds sequences of its own. A step names its capability and version, and fills each input from a literal, a variable chip or an expression over earlier outputs. Nothing in the definition is a position on a screen.
+
+**The flowchart is drawn from the tree.** Sequences go top to bottom; a branch puts its sequences side by side and joins them below; a loop draws its body inside a frame. The layout is computed by the module, so it is the same for everyone and changes only when the definition does. Editing is by insertion at the + points between cards, moving by dragging to another +, and removing a card with what it holds; a step that nothing reaches or a wire that goes nowhere cannot be made.
+
+**Checks before turning on.** On each change the client asks `automation.flow.verify`, which checks the definition against the registry (capability, version, availability for the organization), the types of every input against the outputs that feed it on every path, the owner's access for each step at that moment, the limits on loops and steps, effects that reach outside or cannot be undone with the confirmations the policy asks, and outside connections. Each finding names its card and a fix. Turning on records the verified version.
+
+**Test runs.** A run of the draft on chosen input, step by step, where steps whose capabilities declare `preview: true` only preview and the others ask before acting.
+
+**The engine.** Runs are on the workspace's queues (W14), as W7 built them. F3 makes them durable with Temporal's semantics: each run keeps the history of its steps; a step is an idempotent call through the pipeline with the run and step as its key, retried with backoff; waits for a time, an approval or a callback are recorded and resumed from; a failed run resumes from the step that failed once the cause is fixed, with access checked again. `WorkflowBackend` lets Temporal itself stand behind this later, as an optional service for very large deployments.
+
+**Failures for people.** A step's error carries the standard error's code, message, detail and hint (AGF-019); the run's page turns the hint into words and a button where one helps (ask for access, reconnect, open the input), retries what is transient before calling the run failed, tells the owner once per failing flow, and pauses a flow that keeps failing.
 

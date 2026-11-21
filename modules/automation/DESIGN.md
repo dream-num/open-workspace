@@ -37,10 +37,11 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Interface
 
-The flow builder follows Google Workspace Studio: a starter at the top, steps below it as cards, a panel to configure the selected step, a box to describe the flow in words. To be measured when built.
+The Flows app follows Google Workspace Studio: Discover, My flows and Activity; a starter at the top, steps below it as cards, a panel to configure the selected step, a box to describe the flow in words. As the owner asked, the cards are drawn as a flowchart, top to bottom with branches side by side, laid out from the definition and edited only at the + points ([decision 0034](../../docs/decisions/0034-flows.md), [requirements-flows.md](../../docs/requirements-flows.md)). To be measured when built.
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 ## Open
 
-- The expression evaluator; where AI steps get their model
+- The expression evaluator
+- The drawing library: React Flow (MIT) for panning and zooming, or the workspace's own SVG; the layout is the module's own either way

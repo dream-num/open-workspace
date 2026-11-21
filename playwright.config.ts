@@ -4,7 +4,7 @@ const baseURL = "http://127.0.0.1:4382";
 // With WORKSPACE_DATABASE=postgres and WORKSPACE_DATABASE_URL set, the servers keep their data in PostgreSQL: the
 // first in the database the address names, the second, with accounts, in the one beside it named `<name>_accounts`.
 // `pnpm postgres` starts one with both.
-const accountsDatabase = (() => {
+const accountsDatabase = ((): Record<string, string> => {
   if (process.env.WORKSPACE_DATABASE !== "postgres" || !process.env.WORKSPACE_DATABASE_URL) return {};
   const address = new URL(process.env.WORKSPACE_DATABASE_URL);
   address.pathname = `${address.pathname}_accounts`;

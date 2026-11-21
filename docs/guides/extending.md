@@ -257,7 +257,7 @@ An app that needs one of these has to wait for it or bring it, and should say so
 
 | Ability | State |
 | --- | --- |
-| A live channel | Only Univer's own collaboration channel. A module can accept WebSocket upgrades through `http`; there is no shared subscription or presence. Events reach the server's modules (W7); reaching the page is K2 |
+| A live channel | The events a module declares reach the page as they are committed (K2): a component calls `useLiveEvents(types, handler, onReset)` from `@open-workspace/client-core/live` and is sent those the person may read, and reads again in `onReset`. A module that needs a channel of its own accepts WebSocket upgrades through `http` with `acceptWebSocket` from `@open-workspace/server-core/websocket`. There is no presence and no typing indicator |
 | Notifications and unread counts | None. The launcher and the tab title show no counts |
 | Media processing | The server does no transcoding or compositing. A browser can preview; exporting a finished video needs a worker |
 | Browser storage of an app's own | One database with three stores (files, content, covers) in [storage/local.ts](../../platform/client-core/src/storage/local.ts). Stores per app are opened when an app needs them |

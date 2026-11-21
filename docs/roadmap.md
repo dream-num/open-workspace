@@ -188,6 +188,20 @@ From [design/clients.md](design/clients.md) and [decision 0013](decisions/0013-c
 
 The editors already open on a phone in Univer's mobile interface, all but PDF; that is part of the scaffold above.
 
+## Mail
+
+From [the requirements on Mail](requirements-mail.md) and [decision 0027](decisions/0027-mail-providers-and-stalwart.md): one contract with four providers from the first phase, a self-hosted Stalwart instance for each organization reached over JMAP, Gmail, Microsoft 365 and any server by IMAP and SMTP; Web Mail following Gmail. Stalwart is upstream's release, run apart and never shipped inside the workspace.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| E1 | The contract with its providers' abilities; Stalwart over JMAP and its management interface; settings and secrets; `open-workspace add mail --test` with Alice and Bob on macOS ARM64; Admin › Apps › Mail | `modules/mail`, the command-line package | W4, W5, W6, W14, N0 | MAT-01 | planned |
+| E2 | Web Mail; sending once; the menu of mailboxes; shared mailboxes on Stalwart | `modules/mail` | E1 | MAT-02, MAT-04's switching | planned |
+| E3 | Gmail, Microsoft 365 and IMAP with SMTP, with the organization's applications and sealed bindings | `modules/mail` | E2 | MAT-06 to MAT-08 | planned |
+| E4 | Delivery tracking per recipient; `.eml` and `.msg`; sheet cards with pictures within policy; cleaning HTML and remote content through the workspace | `modules/mail`, office | E2, W8 | MAT-03, MAT-04, MAT-09, MAT-10 | planned |
+| E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore | `modules/mail`, guides | E1 to E4 | MAT-05 | planned |
+| E6 | Handing a leaver's mailbox over; bulk management | `modules/mail` | E5 | MAT-20, MAT-21 | later |
+| E7 | End-to-end encrypted and password-protected mail, privacy aliases, encrypted file sharing | `modules/mail` | E5 | MAT-22 | later |
+
 ## Phase P1: connecting a company
 
 Not ordered yet. Each becomes a package when a customer need fixes its scope.
@@ -196,7 +210,7 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 - Authorization for third-party applications; remote applications with their own origin (EXT-07).
 - Nextcloud write-back, both entries, conflict handling and visible save states (NC-02 to NC-07).
 - Outside drives through `DriveProvider`; an existing NAS share read-only or by import (NAS-02, NAS-04).
-- Mail, contacts and calendar: contracts and a first provider each, connecting to what the customer has (COM-02, COM-06, COM-07).
+- Contacts and calendar: contracts and a first provider each, connecting to what the customer has (COM-06, COM-07). Mail has its own packages above.
 - Flows ([design/automation.md](design/automation.md)), in its steps F1 to F4: the flow as a file put together from steps and run as the person; describing a flow in words, AI steps and templates; durable runs, approvals, schedules and organization flows (AG-07, EVT-04); starters and steps from smart tables, outside connections and agents over A2A. Workspace Script follows when an isolated runtime exists.
 - Company policy extensions (AUTH-12).
 - Sites, later part: grants on a binding for visitors without access to the source (SAT-09), anonymous sites, data snapshots, and builds once an isolated runtime exists.
@@ -208,7 +222,7 @@ Not ordered yet. Each becomes a package when a customer need fixes its scope.
 
 ## Phase P2: on demand
 
-SMB and NFS with their own permission models; self-hosted mail (COM-05); CMIS and WOPI; a dedicated search or authorization service; complex workflows; high availability across regions.
+SMB and NFS with their own permission models; self-hosted chat and meetings beyond this project's own (COM-05); CMIS and WOPI; a dedicated search or authorization service; complex workflows; high availability across regions.
 
 ## What every package must satisfy
 

@@ -1,3 +1,8 @@
+import type { Availability, JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import { token } from "./module.ts";
+
 /*
  * The models (decision 0018; docs/design/models.md). One module, `models`, calls every model; the others say in
  * their manifests where they use one, each place a use with an id of their own, so that Admin › Apps › AI models
@@ -34,3 +39,114 @@ export interface ModelUseDeclaration {
 
 /** The form of a use's id. */
 export const MODEL_USE_ID = /^[a-z][a-z0-9]*\.[a-z][A-Za-z0-9]*$/;
+
+/*
+ * The port every module calls a model through (design/models.md, section 4). What a module sees names no provider,
+ * holds no key and carries no type of the SDK the models module uses inside: the module asks by use, and the models
+ * module resolves the use to a model for the caller's organization, waits its turn on the connection's queue, calls
+ * it, tries the use's fallbacks when it fails, and records the usage. Prompts and answers are not kept.
+ */
+
+/** A part of a message: text, an image, a call of a tool the caller offered, or what that call gave back. */
+export type MessagePart =
+  | { type: "text"; text: string }
+  /** An image, as base64, with its media type (`image/png`). For a use whose model reads images. */
+  | { type: "image"; data: string; mediaType: string }
+  | { type: "tool-call"; id: string; name: string; input: unknown }
+  /** What the caller's tool gave back for a call, as JSON; `error` when it failed. */
+  | { type: "tool-result"; id: string; name: string; output: unknown; error?: boolean };
+
+/** A message of a conversation, in order. System messages say how to answer; tool messages carry tool results. */
+export type Message =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string | MessagePart[] }
+  | { role: "assistant"; content: string | MessagePart[] }
+  | { role: "tool"; content: MessagePart[] };
+
+/** A tool the caller offers the model. The model answers with calls of it; the caller runs them, as itself. */
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  /** The JSON Schema of the tool's input, an object. */
+  input: JsonSchema;
+}
+
+export interface GenerateInput {
+  /** The use, as its module declared it: `minutes.summary`. */
+  use: string;
+  messages: Message[];
+  tools?: ToolDefinition[];
+  /** Asks for a JSON value of this schema instead of text; the answer is checked against it. */
+  output?: JsonSchema;
+  /** Default: the use's. Someone waiting goes before background work. */
+  priority?: "interactive" | "batch";
+  maxOutputTokens?: number;
+  temperature?: number;
+  /**
+   * Streams the answer: each piece of text as it arrives. Once a piece has arrived the call does not fall back to
+   * another model; a failure after it ends the call.
+   */
+  onText?(delta: string): void;
+  /** Stops the call, waiting or running. */
+  signal?: AbortSignal;
+}
+
+export interface ToolCall { id: string; name: string; input: unknown }
+export interface ModelUsage { inputTokens?: number; outputTokens?: number }
+
+export interface GenerateResult {
+  text: string;
+  /** The value asked for with `output`, checked against its schema. */
+  output?: unknown;
+  toolCalls: ToolCall[];
+  finish: "stop" | "length" | "tool-calls" | "content-filter" | "other";
+  usage: ModelUsage;
+}
+
+export interface EmbedInput {
+  use: string;
+  values: string[];
+  priority?: "interactive" | "batch";
+  signal?: AbortSignal;
+}
+export interface Embeddings { embeddings: number[][]; usage: ModelUsage }
+
+export interface AudioBytes { bytes: Uint8Array; mediaType: string }
+export interface AudioFormat { mediaType: string; sampleRate?: number; channels?: number }
+export interface TranscriptResult { text: string; language?: string; segments?: { start: number; end: number; text: string }[] }
+export interface TranscribeInput { use: string; audio: ResourceRef | AudioBytes; language?: string; hints?: string[] }
+export interface StreamTranscribeInput {
+  use: string;
+  format: AudioFormat;
+  audio: AsyncIterable<Uint8Array>;
+  language?: string;
+  hints?: string[];
+  signal: AbortSignal;
+}
+/** Text as it is recognized: pieces that may still change, then final ones; `done` once the audio has ended. */
+export interface TranscriptStream { text: AsyncIterable<{ text: string; final: boolean }>; done: Promise<TranscriptResult> }
+export interface TranslateInput { use: string; texts: string[]; from?: string; to: string; glossary?: string }
+
+/**
+ * Calls a model for a use. A refusal is a `WorkspaceError`: `not_found` for a use nobody declared, `not_enabled` for a
+ * use its organization turned off, `not_configured` when no model is chosen for it, `unavailable` when every model
+ * it may use failed, `unsupported` for what the models module cannot do yet, each with the reason.
+ */
+export interface ModelService {
+  generate(input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
+  embed(input: EmbedInput, context: ExecutionContext): Promise<Embeddings>;
+  /** Comes with voice input (V1): until then it answers `unsupported`. */
+  transcribe(input: TranscribeInput, context: ExecutionContext): Promise<TranscriptResult>;
+  /** Comes with voice input (V1): until then it answers `unsupported`. */
+  streamTranscribe(input: StreamTranscribeInput, context: ExecutionContext): Promise<TranscriptStream>;
+  /** Comes with translation (A3): until then it answers `unsupported`. */
+  translate(input: TranslateInput, context: ExecutionContext): Promise<string[]>;
+  /**
+   * Whether a call for the use would be made now for the caller, and if not why: turned off, no model chosen, not
+   * supported yet. A capability built on a use answers it as its own availability, so that it is not offered when
+   * the use cannot serve it (AI-03).
+   */
+  available(use: string, context: ExecutionContext): Promise<Availability>;
+}
+
+export const MODELS = token<ModelService>("workspace.models", "the models, called by use");

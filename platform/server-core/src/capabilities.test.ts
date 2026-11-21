@@ -189,12 +189,16 @@ test("a module an organization turned off is in its catalog as not_enabled and r
 test("administration reaches MCP only where the organization opened it, and is checked call by call when it is (ADM-06, AT-50)", async () => {
   let opened = false;
   const registry = createRegistry({ administrationOverMcp: async () => opened });
-  registry.register([note({ definition: definition({ id: "notes.setting.change", channels: ["http"], administrative: true }) })]);
+  registry.register([note({ definition: definition({ id: "notes.setting.change", channels: ["http"], administrative: true, leftOut: { mcp: "Only where opened.", cli: "Not for terminals.", automation: "Not a step." } }) })]);
   const channels = async () => (await registry.catalog(person()))[0].channels;
+  const leftOut = async () => (await registry.catalog(person()))[0].leftOut;
   assert.deepEqual(await channels(), ["http"]);
+  assert.deepEqual(await leftOut(), { mcp: "Only where opened.", cli: "Not for terminals.", automation: "Not a step." });
   assert.equal((await refusal(registry.execute("notes.setting.change", { text: "x" }, person()))).code, "unsupported");
   opened = true;
   assert.deepEqual(await channels(), ["http", "mcp"]);
+  // The catalog names no reason for a channel it serves the capability on.
+  assert.deepEqual(await leftOut(), { cli: "Not for terminals.", automation: "Not a step." });
   assert.deepEqual(await registry.execute("notes.setting.change", { text: "x" }, person()), { id: "n1" });
   // Opened, its scopes are still asked for.
   assert.equal((await refusal(registry.execute("notes.setting.change", { text: "x" }, person(["read"])))).code, "forbidden");

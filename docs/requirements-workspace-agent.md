@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: the Workspace Agent
 
-Version: 1.0
+Version: 1.1
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, the Copilot module, identity and organizations, models, knowledge, every module the agent acts in, Admin, testing
 
-Written in English from the owner's statement of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day. Each person has a Workspace Agent of their own, which they name and give a face. It is the one the person talks to in Copilot, and it also works on its own: with its proactive mode on, which it is by default, and a model for it configured, it looks at the person's work on a schedule and when things happen, and helps: reminders, calendar entries, meeting summaries and to-dos, daily and weekly reports, a context document before a task or a meeting, reminders of to-dos' times, reminders and reports drawn from chat and mail. What affects only the person it does; what affects others it asks about first. The person sets how far it goes, and an administrator can set it for everyone, over the person's choice. The agent has an account of its own and speaks as itself, saying whose agent it is. Copilot is the person asking; the Workspace Agent is the same agent, also acting. The choices are in [decision 0032](decisions/0032-workspace-agent.md).
+Written in English from the owner's statement of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day. Each person has a Workspace Agent of their own, which they name and give a face. It is the one the person talks to in Copilot, and it also works on its own: with its proactive mode on, which it is by default, and a model for it configured, it looks at the person's work on a schedule and when things happen, and helps: reminders, calendar entries, meeting summaries and to-dos, daily and weekly reports, a context document before a task or a meeting, reminders of to-dos' times, reminders and reports drawn from chat and mail. What affects only the person it does; what affects others it asks about first. The person sets how far it goes, and an administrator can set it for everyone, over the person's choice. The agent has an account of its own and speaks as itself, saying whose agent it is. Copilot is the person asking; the Workspace Agent is the same agent, also acting. Version 1.1, of the same day, adds the owner's statement that the agent works with the workspace's automation, for instance deciding when a flow that was set up should run, and the question of the load when everyone's agent runs at once: section 2.5 and the requirements on load in section 3. The choices are in [decision 0032](decisions/0032-workspace-agent.md) and [decision 0033](decisions/0033-flows-and-the-agent.md).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -102,7 +102,20 @@ Everything it sends or writes says it came from the agent and whose agent it is.
 **WSA-032 P0 A stop that works**
 Its person stops all of the agent's work at once; an administrator stops one agent or all of an organization's. A stop takes effect within five seconds, runs in progress included, and nothing more is sent.
 
-### 2.5 For programs and administrators
+### 2.5 With flows
+
+Flows stay what [the automation design](design/automation.md) makes them: a starter and steps, kept as a file, run as their owner. The agent brings judgment where a flow needs it, and nothing else changes in how a flow runs.
+
+**WSA-027 P1 The agent decides when a flow runs**
+A flow's starter can be the agent's judgment: a condition written in words ("when the customer has answered and the contract is final"), the sources and events it watches, and a window in which to decide ("before Friday 17:00", "within a day"). The agent looks only when something it watches changes, decides, and runs the flow as its person when the condition holds, or at the best time within the window ("send the digest when Grace is not in meetings"). Every decision is in the activity list with its reasons and sources, and a flow whose effects reach others runs, or waits as a proposal, by the agent's autonomy (WSA-011).
+
+**WSA-028 P1 The agent as a step**
+A flow can hand a step to its owner's agent: a task in words with the tools it may use and the shape of what it must give back, so the following steps can use the result. The step runs under the flow's owner's delegation, narrowed to those tools, within a budget and a time limit; when it cannot finish, the step says why and the run stops there, as a missing part does.
+
+**WSA-029 P1 The agent proposes and looks after flows**
+When the agent sees its person repeat the same work ("every Friday you collect these numbers and post them"), it proposes a flow for it, written as an ordinary definition the person reads before turning it on; it never turns a flow on by itself. It tells its person when one of their flows keeps failing, and why. An approval step addressed to its person may be answered by the agent where its person's rules allow it, marked as the agent's.
+
+### 2.6 For programs and administrators
 
 **WSA-040 P0 Capabilities and events**
 The agent's settings, routines, proposals and activity are capabilities over HTTP, MCP, the command line and flows (AGF-001): `copilot.agent.get`, `update`, `stop`; `copilot.proposal.list`, `accept`, `decline`; `copilot.activity.list`, `undo`. Its acts are events (`copilot.agent.acted`, `copilot.proposal.created`), so flows and outside programs can follow them.
@@ -118,6 +131,10 @@ Admin › Apps › Workspace Agent: whether proactive mode is on, the level for 
 | WSA-051 | A stop takes effect within five seconds (WSA-032) |
 | WSA-052 | Every text of the agent's settings and of what it writes for its person is a message, or written in its person's language; times are in its person's zone |
 | WSA-053 | An uploaded picture is an image of at most 5 MB, decoded and encoded again before it is kept, and shown as a square |
+| WSA-054 | One deployment's workers carry the background work of 1,000 people's agents, at their budgets and with an outside model, without slowing anyone's conversation or editing; proved by a load test with a simulated model, before each release |
+| WSA-055 | Conversations come before background work on every queue; under load, background work waits and says so, and conversations do not |
+| WSA-056 | What many agents would each work out is worked out once for the organization and read by each: a meeting's minutes, a source's passages and entities (KNO-020), a thread's summary; an agent adds only what is its person's |
+| WSA-057 | Scheduled wakes are spread over their window, not run all at once on the hour; bursts of events on one source are taken in one wake |
 
 ## 4. Acceptance scenarios
 
@@ -136,6 +153,11 @@ Admin › Apps › Workspace Agent: whether proactive mode is on, the level for 
 | WAT-11 | Thirty wakes in a day with nothing new | No model call is made for any of them |
 | WAT-12 | An outside program lists and accepts Ada's proposals over MCP with her token | The same list; the acceptance is recorded as Ada's |
 | WAT-13 | Ada undoes a calendar block and a to-do Mochi made | Both are gone; the activity list shows them undone |
+| WAT-14 | Ada's flow "send the signed contract to finance" starts on the agent's judgment "when the customer has signed and legal has approved" | Mochi looks only when the contract or its thread changes; once both hold, the flow runs, or waits as a proposal under "For me"; the activity list gives the reasons and sources |
+| WAT-15 | A flow's step asks the agent to "draft the weekly summary from this sheet and these threads, as a title and three points" | The next step receives a title and three points; the agent could use only the tools the step named |
+| WAT-16 | Ada posts the same numbers to a space three Fridays running | Mochi proposes a flow that does it; nothing runs until Ada turns it on |
+| WAT-17 | Thirty people were in a meeting, each with an agent | The minutes are made once; each agent reads them and adds only its person's to-dos and summary |
+| WAT-18 | The load test of WSA-054, with a burst of meetings ending at the same minute | Conversations answer as fast as without the load; background work catches up within the hour, and nobody's agent spends past its budget |
 
 ## 5. Relation to the main requirements
 
@@ -149,6 +171,8 @@ Admin › Apps › Workspace Agent: whether proactive mode is on, the level for 
 | WSA-020 to WSA-026 | CAL-040 to CAL-042, RTC-046, CHAT, MAIL, KNO-030 to KNO-032 |
 | WSA-030, WSA-031 | RTC-048, MOD-05, AUTH-06 |
 | WSA-040 | AGF-001 to AGF-005 |
+| WSA-027 to WSA-029 | AG-06 to AG-08, EVT-04 to EVT-06; [design/automation.md](design/automation.md) |
+| WSA-054 to WSA-057 | The queues of W14 and their priorities; NFR-02; KNO-051 |
 
 ## 6. Open
 

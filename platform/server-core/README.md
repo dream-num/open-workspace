@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W2, W3, W6, W7, W14, N2, N3, G2, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06, GLB-008, GLB-010, GLB-018 |
+| Work packages | W2, W3, W6, W7, W14, N2, N3, G2, X4, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | DI-01 to DI-04, CAP-01 to CAP-06, EXT-03, EXT-11, CFG-01 to CFG-08, ENV-01 to ENV-06, EVT-01, EVT-02, EVT-05, EVT-06, GLB-008, GLB-010, GLB-018, AGF-001 |
 | Read first | [Architecture, sections 6, 7, 12 and 16](../../docs/architecture.md#6-server-composition) |
 | Depends on | `platform/core`, `platform/database` |
-| Today | `platform/server-core/src/`: the process's settings (`config.ts`) and the configuration service with its loader, definitions, store contract and sealed secrets (`config/`), the identity seam, the module contract with manifests and tokens, the checks of every manifest (`manifest.ts`), the host that checks and starts modules, the capability registry and its pipeline with idempotency keys and the audit record, ports between modules, among them the authorization service's (`authorization.ts`, W5), which the pipeline asks for a capability that names its resources; tasks and their queues (`tasks/`), events with the outbox and delivery (`events/`), the audit log (`audit.ts`) and the worker (`worker.ts`), with their stores' contracts ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). Each organization's services (`modulesOff`) are asked by the registry, the queues, the events and each module's own `allow` ([decision 0024](../../docs/decisions/0024-services-per-organization.md)). |
+| Today | `platform/server-core/src/`: the process's settings (`config.ts`) and the configuration service with its loader, definitions, store contract and sealed secrets (`config/`), the identity seam, the module contract with manifests and tokens, the checks of every manifest (`manifest.ts`), the host that checks and starts modules, the capability registry and its pipeline with idempotency keys and the audit record, whose catalog gives each capability's reason for a channel it leaves out and none for one it serves (X4), ports between modules, among them the authorization service's (`authorization.ts`, W5), which the pipeline asks for a capability that names its resources; tasks and their queues (`tasks/`), events with the outbox and delivery (`events/`), the audit log (`audit.ts`) and the worker (`worker.ts`), with their stores' contracts ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). Each organization's services (`modulesOff`) are asked by the registry, the queues, the events and each module's own `allow` ([decision 0024](../../docs/decisions/0024-services-per-organization.md)). |
 
 ## Owns
 
@@ -33,6 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W7 | Outbox, envelope, delivery, loop control (AT-21, AT-33, AT-34); with `modules/automation` | done ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)) |
 | W14 | Tasks and queues: states, leases, limits, shares, quotas, retries, `Retry-After`, circuit breakers, cancelling; the worker beside the API or apart | done ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)) |
 | W9 | Per-organization enablement (`modulesOff` for the registry, the queues and the events; a module's own context whose `allow` and `isOn` refuse it where it is off; `essential` modules), administration over MCP opened per organization, long capabilities deferred to tasks, task contexts that re-check an app's grant through `Identity.delegation` (AT-13, AT-28, AT-29, AT-50) | done ([decision 0024](../../docs/decisions/0024-services-per-organization.md)) |
+| X4 | The catalog lists, for each channel a capability leaves out, its reason, and drops the reason where the organization opened administration to MCP; the task capabilities say why they are not steps of flows (AGT-01). The check of every definition is `scripts/capabilities.mjs` | done |
 | G2 | The localization context resolved from the session and carried in the `ExecutionContext` of requests and tasks; the `WORKSPACE_I18N_…` and `WORKSPACE_TIME_DEFAULT_ZONE` definitions (GAT-05) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

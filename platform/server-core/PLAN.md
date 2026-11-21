@@ -53,6 +53,15 @@ Proves: AT-21, AT-34.
 
 Can run beside: W6.
 
+## X4: Reasons in the catalog
+
+Needs: W2, W7, and the definition's `leftOut` in `platform/core`.
+
+1. The catalog gives a capability's `leftOut` for the channels it does not serve the caller on, and none for those it does
+2. The task capabilities pass `scripts/capabilities.mjs`
+
+Proves: AGT-01 (`apps/api/src/catalog.test.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

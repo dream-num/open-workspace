@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MCP-01 to MCP-07 |
 | Read first | [Guide: MCP](../../docs/guides/mcp.md), [Architecture, section 15](../../docs/architecture.md#15-agents-mcp-and-automation) |
 | Depends on | `platform/server-core`, `modules/identity` |
-| Today | `protocols/mcp/src/mcp.ts`: Streamable HTTP, stateless; the capabilities served over MCP that can run now, as tools named by the rule; closed when accounts are on. |
+| Today | `protocols/mcp/src/mcp.ts`: Streamable HTTP, stateless; the capabilities served over MCP that can run now for the caller's organization, as tools named by the rule, in pages of 50 by name (`tools.ts`); with accounts, apps sign in with OAuth (K1). |
 
 ## Owns
 
@@ -26,7 +26,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W2 | Tools come from capability definitions; names follow the namespace rule (AT-37) | done |
-| W9 | Authorization for programs, paging, list changes, long tasks (AT-13, AT-28, AT-38, AT-50) | planned |
+| W9 | Paging in the order of names, the list by the organization's services and the token, old calls refused with the reason, administration only where opened (AT-28, AT-29, AT-38, AT-50). List-change notifications need sessions, which the endpoint does not keep | done |
 | P1 | Resources and prompts (MCP-07) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

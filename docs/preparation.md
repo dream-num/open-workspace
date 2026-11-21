@@ -9,7 +9,7 @@ A package that finds it needs something not listed here adds it here, in the com
 | Step | Who | State |
 | --- | --- | --- |
 | Push the local commits to the shared repository and run `pnpm install` on each machine, since new packages were added. The first install asks which features this copy installs (`pnpm features` asks again) | The owner | To do |
-| The first run of CI on the shared repository passes: both jobs of [ci.yml](../.github/workflows/ci.yml), `verify` (checks, unit tests on SQLite and PostgreSQL 15, the build, the end-to-end suite twice) and `image` (the container image builds, becomes ready, hands out the page and stops cleanly). Every merge is judged by them | The owner starts it; whoever is free fixes what fails | Never run there |
+| The first run of CI on the shared repository passes: the jobs of [ci.yml](../.github/workflows/ci.yml): `docs` (links), `check`, `unit` (on SQLite and PostgreSQL 15), `build`, `e2e` in three shards side by side, on SQLite and, on the main line, every night and when the database layer changes, on PostgreSQL, and `image` (the container image builds with its layers cached, becomes ready, hands out the page and stops cleanly). A change to documents alone runs `docs` only. Every merge is judged by them | The owner starts it; whoever is free fixes what fails | Never run there |
 | Protect the branch the packages start from: a merge needs both jobs to pass, and goes through a pull request | The owner, in the repository's settings | To do |
 | Name who takes each package that can start ([roadmap](roadmap.md#what-several-agents-can-take-today)). Two packages that touch the same part go to people who talk, or one after the other | The owner | To do |
 | Keep the Univer development license current: `pnpm license:sync` when it is renewed. Once it lapses the server says so in the lines it prints at start, and exports fall back to the free tier | The owner | Current |
@@ -51,7 +51,7 @@ The verification for Chat (M1.0) needs none of these: it runs Tuwunel and `matri
 | Where | What it needs |
 | --- | --- |
 | A developer's machine | Node 22.12 or later and pnpm 10.33.4 (`corepack enable` picks it from package.json); Google Chrome for the end-to-end tests; 8 GB of memory for the production build. PostgreSQL is optional: the tests start their own, and `pnpm postgres` starts one for development. No Docker is needed |
-| CI | GitHub Actions on `ubuntu-latest`, as [ci.yml](../.github/workflows/ci.yml) says: a PostgreSQL 15 service for `verify`, Docker for `image` |
+| CI | GitHub Actions on `ubuntu-latest`, as [ci.yml](../.github/workflows/ci.yml) says: a PostgreSQL 15 service for `unit` and `e2e`, Docker with the Actions cache for `image` |
 | A deployment | The container image (`Dockerfile`, with `compose.yaml` for PostgreSQL beside it), or Node with the built page and `WORKSPACE_WEB_ROOT`; a volume for the data directory; a proxy with TLS in front; backups of the database, the data directory and the secret key together. Its health is at `/workspace-api/health/live` and `/health/ready` ([installation](guides/installation.md#health-and-request-ids)) |
 
 Not there yet, and not needed to start: a staging deployment, monitoring beyond the health endpoints, published images.

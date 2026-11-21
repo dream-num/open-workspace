@@ -58,6 +58,11 @@ export interface ServerContext {
    * a module that serves through a transport of its own, such as a WebSocket, asks this before it lets a caller in.
    */
   isOn(workspace: string): Promise<boolean>;
+  /**
+   * The manifests of the modules the server loaded, in the order they start, for a module that serves what the others
+   * declare, as the models module lists every module's uses of models. Set by the host.
+   */
+  modules?: readonly ModuleManifest[];
 }
 
 /** What a call to a module the organization turned off is told. */

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
 import fastify from "fastify";
-import { API, routes, type ServerStatus, type Session } from "@open-workspace/core/api";
+import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
@@ -25,7 +25,7 @@ import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
-import { platformSettings } from "@open-workspace/server-core/config/platform";
+import { organizationSettings, platformSettings } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
 import { sealedSecrets, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
@@ -34,6 +34,8 @@ import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 
@@ -55,6 +57,9 @@ import { installed } from "./modules.ts";
 export { installed };
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** The kind of task that runs a capability declared `execution: "task"`. */
+const CAPABILITY_RUN = "workspace.capability.run";
 
 /** The ids a request may bring in `x-request-id`: short, and nothing a log or a header could be confused by. */
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -98,7 +103,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await database.close();
     throw new SettingError(wrong.join(" "));
   }
-  const definitions = [...platformSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
+  const definitions = [...platformSettings, ...organizationSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
   let configuration;
   try {
     configuration = createConfiguration({
@@ -109,28 +114,44 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await database.close();
     throw new SettingError(error instanceof DeploymentError || error instanceof Error ? error.message : String(error));
   }
+  // Which services each organization has (EXT-11): what the deployment loaded, less what the organization turned off.
+  // The modules everything stands on cannot be turned off, whatever the setting holds.
+  const essential = new Set(["workspace", ...all.filter(({ manifest }) => manifest.essential).map(({ manifest }) => manifest.id)]);
+  const modulesOff = async (workspace: string): Promise<ReadonlySet<string>> =>
+    new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id)));
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
-  // still belong to its organization: their membership is looked up again before each attempt.
+  // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
+  // runs only while the app's grant stands, with what the grant allows now (AG-04, AT-13).
   const tasks = createTasks({
-    repository: database.work.tasks,
+    repository: database.work.tasks, modulesOff,
     async contextOf(task): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
         correlationId: task.correlationId, causationId: task.requestId,
       };
+      if (task.grantId) {
+        const principal: Principal | null = await identity?.delegation?.(task.grantId, { id: task.actor.id, name: task.actor.name }) ?? null;
+        if (!principal?.via || principal.workspace?.id !== task.workspace) throw new WorkspaceError("forbidden", "The access of the app that asked for it was taken back.");
+        return { ...context, role: principal.workspace.role, scopes: task.scopes.filter((scope) => principal.scopes.includes(scope)), delegation: principal.via };
+      }
       const memberships = started?.find(MEMBERSHIPS);
       if (task.actor.kind === "system" || !memberships) return context;
       const there = (await memberships.of(task.actor.id)).find((workspace) => workspace.id === task.workspace);
       return there && { ...context, role: there.role };
     },
   });
-  const events = createEvents({ outbox: database.work.outbox, tasks });
+  const events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
   // The kinds of event every loaded module declares, before any of them publishes one.
   for (const module of [...loaded, ...(config.auth === "local" ? [] : [accounts])]) events.declare(module.manifest.id, module.manifest.events ?? []);
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
-    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency,
+    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency, modulesOff,
+    // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
+    administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
+    // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
+    defer: (id, input, context) => tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context,
+      context.idempotencyKey ? { idempotencyKey: `${id}:${context.idempotencyKey}`, priority: "interactive" } : { priority: "interactive" }),
     // What a capability says it does to each resource, the authorization service decides, before it runs (W5).
     async authorize(context, _definition, uses) {
       if (!uses.length) return;
@@ -138,6 +159,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
       if (!authorization) return;
       for (const { resource, action } of uses) await authorization.check(context, resource, action as Parameters<typeof authorization.check>[2]);
     },
+  });
+  tasks.defineQueue({ name: "capabilities", concurrency: 4, timeoutMs: 10 * 60_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 2 });
+  tasks.define({
+    kind: CAPABILITY_RUN, queue: "capabilities", maxAttempts: 3,
+    description: "Runs a capability that answers with a task, as whoever asked for it.",
+    // Through the way it was asked, so that what that way may do is checked again when it runs.
+    run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context }) =>
+      registry.execute(input.capability, input.input, { ...context, channel: input.channel }),
   });
   const bindings = new Bindings()
     .bind(TASKS, tasks)
@@ -179,7 +208,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Collects the schema of every route declared from here on into one description of the interface.
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
   let identity: Identity | undefined;
-  const context = createContext(config, app, () => identity!);
+  const context = createContext(config, app, () => identity!, modulesOff);
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
     await database.close();
@@ -221,16 +250,52 @@ export async function compose(config: Config, available: ServerModule[] = instal
             state: { type: "string", enum: ["running", "not_loaded", "planned"], description: "not_loaded: this deployment left it out (WORKSPACE_MODULES). planned: its plan is written and it is not built yet." },
             requires: { type: "array", items: { type: "string" } }, provides: { type: "array", items: { type: "string" } },
             events: { type: "array", items: { type: "string" }, description: "The types of event it declares." },
+            on: { type: "boolean", description: "Whether the caller's organization has it: false when its administrators turned it off." },
+            essential: { type: "boolean", description: "Whether every other service stands on it, so that no organization can turn it off." },
           },
         },
       },
     },
-    run: () => [...available, ...(config.auth === "local" ? [] : [accounts])].map(({ manifest }) => ({
-      id: manifest.id, version: manifest.version,
-      state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
-      requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
-      events: (manifest.events ?? []).map((event) => event.type),
-    })),
+    run: async (_input, context) => {
+      const off = await modulesOff(context.workspace);
+      return [...available, ...(config.auth === "local" ? [] : [accounts])].map(({ manifest }) => ({
+        id: manifest.id, version: manifest.version,
+        state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
+        requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
+        events: (manifest.events ?? []).map((event) => event.type),
+        on: !off.has(manifest.id), essential: essential.has(manifest.id),
+      }));
+    },
+  }, {
+    // Per-organization enablement (EXT-11): the deployment loads the code, an organization's administrators decide
+    // whether its people have it. The setting is the organization's own, changed with the version it was read at.
+    definition: {
+      id: "workspace.module.turn", version: 1, module: "workspace", kind: "command", effect: "write", idempotent: true,
+      channels: ["http"], execution: "inline", requires: { scopes: ["write"] }, administrative: true,
+      description: "Turns one of the deployment's services on or off for the caller's organization. Off, its capabilities are refused, its apps leave the launcher and its tasks stop at their next step; what it already did stays done. The services every other one stands on cannot be turned off.",
+      input: {
+        type: "object", required: ["module", "on"], additionalProperties: false,
+        properties: { module: { type: "string", description: "The module's id, as workspace.module.list names it." }, on: { type: "boolean" } },
+      },
+      output: { type: "object", required: ["module", "on"], properties: { module: { type: "string" }, on: { type: "boolean" } } },
+    },
+    run: async (input, context) => {
+      const { module, on } = input as { module: string; on: boolean };
+      if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators turn its services on and off.");
+      if (!all.some(({ manifest }) => manifest.id === module && manifest.state !== "planned")) throw new WorkspaceError("not_found", `This server has no service ${module}.`);
+      if (essential.has(module)) {
+        if (on) return { module, on };
+        throw new WorkspaceError("forbidden", `${module} cannot be turned off: every other service stands on it.`);
+      }
+      const at = { organization: context.workspace };
+      const current = await configuration.value<string[]>("workspace.servicesOff", at) ?? [];
+      const next = on ? current.filter((id) => id !== module) : [...new Set([...current, module])];
+      if (next.length !== current.length) {
+        const { version } = await configuration.stored("workspace.servicesOff", "organization", at);
+        await configuration.change("workspace.servicesOff", "organization", at, { value: next, expectedVersion: version, actor: context.actor.id });
+      }
+      return { module, on };
+    },
   }];
   try {
     registry.register([...own, ...taskCapabilities(tasks)]);
@@ -262,7 +327,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Who the caller is, and how people sign in when they have to.
   app.get(routes.session, { schema: { summary: "Who is asking, their organizations and how people sign in", tags: ["server"] } }, async (request, reply) => {
     const session: Session = await identity!.session(request.raw);
-    return reply.header("Cache-Control", "no-store").send(session);
+    const workspace = session.principal?.workspace?.id;
+    const off = workspace ? [...await modulesOff(workspace)] : [];
+    return reply.header("Cache-Control", "no-store").send(off.length ? { ...session, servicesOff: off } : session);
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
 

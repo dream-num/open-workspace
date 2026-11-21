@@ -32,7 +32,7 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
   assert.equal((await call("GET", "/workspace-api/session")).body.principal.user.id, "local-user");
   const catalog = await call("GET", "/workspace-api/capabilities");
   assert.deepEqual(catalog.body.map((entry: { id: string; availability: { state: string } }) => `${entry.id} ${entry.availability.state}`),
-    ["workspace.status.get ready", "workspace.module.list ready", "workspace.task.get ready", "workspace.task.list ready", "workspace.task.cancel ready"]);
+    ["workspace.status.get ready", "workspace.module.list ready", "workspace.module.turn ready", "workspace.task.get ready", "workspace.task.list ready", "workspace.task.cancel ready"]);
   const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
   assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
     // In the order the server has them: the built ones this deployment left out, and the planned ones.

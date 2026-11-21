@@ -1,5 +1,7 @@
+import { PostgresCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-postgres";
 import { migratePostgresCore, PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
 import { PostgresFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-postgres";
+import { PostgresHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-postgres";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import type { PostgresDatabase } from "./database.ts";
 
@@ -14,6 +16,8 @@ export async function postgresCollaboration(database: PostgresDatabase): Promise
   if (existing) await migratePostgresCore({ pool });
   const documents = await PostgresDatabaseAdapter.create({ pool });
   const files = await PostgresFileDatabaseAdapter.create({ pool });
+  const history = await PostgresHistoryDatabaseAdapter.create({ pool });
+  const comments = await PostgresCommentDatabaseAdapter.create({ pool });
   // The adapters hold nothing of their own: the pool is the workspace's, and ends with it.
-  return { database: documents, files, close: async () => {} };
+  return { database: documents, files, history, comments, close: async () => {} };
 }

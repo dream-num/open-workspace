@@ -244,6 +244,15 @@ export const files: ServerModule = {
         }
       });
 
+      // One file as the caller may see it: what an open editor asks every few seconds, to follow its access (W8).
+      scope.get<WithId>(routes.file(":id"), {
+        preHandler: allow("read"),
+        schema: { summary: "Read one file's entry", description: "The file as the caller sees it, with their role and what they may do. 404 for one they have no role on.", tags, params: idParams },
+      }, async (request, reply) => {
+        const view = await access.view(me(request), request.params.id);
+        return view ? reply.header("Cache-Control", "no-store").send(view) : reply.code(404).send({ message: "There is no such file, or it has not been shared with you." });
+      });
+
       scope.patch<WithId & { Body: Record<string, unknown> }>(routes.file(":id"), {
         preHandler: allow("write"),
         schema: {

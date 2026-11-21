@@ -63,6 +63,7 @@ const everyoneInFirst: Memberships = {
   answer: async () => undefined,
   local: async () => ({ id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" }),
   groupsOf: async () => [],
+  people: async (_workspace, userIds) => userIds.map((id) => ({ id, name: id === LOCAL_USER ? "Local user" : id })),
 };
 
 /**

@@ -68,6 +68,20 @@ export interface EditorSession {
   belongsTo?: Kind;
   /** Office and PDF conversion through the workspace server. Absent when the product has no exchange client. */
   exchange?: Exchange;
+  /** Present when mounted for collaboration: the service keeps the content, and the shell shows how far it is. */
+  collaboration?: CollaborationState;
+}
+
+/** Where a collaborated document stands with the server. */
+export interface CollaborationState {
+  /** Called whenever the state changes: `saved` once the server has every change, `saving` while it has not. */
+  watch(listener: (state: "saved" | "saving" | "offline" | "conflict") => void): () => void;
+  /** Waits until the server has every change made here. */
+  flush(): Promise<void>;
+  /** Whether a change made here has not reached the server yet. */
+  pending(): boolean;
+  /** Opens the editor's version history, where the person may see versions. */
+  history?(): unknown;
 }
 
 /** One product's conversions. Each call is a task on the server; a failed task resolves to `undefined`. */
@@ -82,6 +96,12 @@ export interface Exchange {
 
 export interface MountOptions {
   locale: Locale;
+  /**
+   * Set when the document is collaborated on through the workspace server (W8): the editor loads the server's unit
+   * instead of the content it is handed, as `user`, and its changes go to the collaboration service. A template
+   * does not apply then: the unit already starts with it (Editor.tsx).
+   */
+  collaboration?: { user: { id: string; name: string; avatar?: string } };
   /**
    * The arrangement the editor is shown in (formFactor.ts). An editor without a module of its own for phones uses
    * it to register its mobile interface, as the Office editors register Univer's mobile plugins.
@@ -140,6 +160,8 @@ export interface EditorContext<S = EditorSession> {
  */
 export interface EditorModule<S = EditorSession> {
   mount: MountEditor<S>;
+  /** Whether it can be mounted for collaboration (`MountOptions.collaboration`). */
+  collaborates?: boolean;
   menus: (session: S) => MenuGroup<EditorContext<S>>[];
   toolbar: (session: S) => ToolEntry<EditorContext<S>>[];
   /** Prominent actions for the title bar, such as starting a slideshow. */

@@ -33,9 +33,10 @@ import { license } from "./license";
 // `all-unit` example: the open-source features first, then the Pro preset, then comments.
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
-export const sheetPresets = (container: HTMLElement) => [
+// A collaborated spreadsheet keeps its pictures on the server: the collaboration client takes their storage over.
+export const sheetPresets = (container: HTMLElement, collaborates = false) => [
   UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true }),
-  UniverSheetsDrawingPreset(),
+  UniverSheetsDrawingPreset({ collaboration: collaborates }),
   UniverSheetsConditionalFormattingPreset(),
   UniverSheetsFilterPreset(),
   UniverSheetsHyperLinkPreset(),

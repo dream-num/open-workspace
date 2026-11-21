@@ -157,6 +157,11 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
+    async people(workspace, userIds) {
+      const wanted = new Set(userIds);
+      return (await repository.members(workspace)).filter((member) => wanted.has(member.userId))
+        .map((member) => ({ id: member.userId, name: member.name, ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}) }));
+    },
     async local(): Promise<WorkspaceSummary> {
       const organization = await repository.organization(DEFAULT_WORKSPACE);
       return { id: DEFAULT_WORKSPACE, name: organization?.name ?? "My organization", role: "owner" };

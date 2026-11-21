@@ -66,9 +66,10 @@ import { license } from "./license";
 // of the Univer `all-unit` example; the Pro block plugins that have no preset follow, each runtime before its UI.
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
-export const docPresets = (container: HTMLElement) => [
+// A collaborated document keeps its pictures on the server: the collaboration client takes their storage over.
+export const docPresets = (container: HTMLElement, collaborates = false) => [
   UniverDocsCorePreset({ container, header: false, toolbar: false, footer: false }),
-  UniverDocsDrawingPreset(),
+  UniverDocsDrawingPreset({ collaboration: collaborates }),
   UniverDocsHyperLinkPreset(),
   UniverDocsAdvancedPreset({ license, universerEndpoint: window.location.origin }),
   UniverDocsThreadCommentPreset(),

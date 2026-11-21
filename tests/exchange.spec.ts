@@ -34,7 +34,8 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   await expect(cell(page, "prices")).toBeVisible();
   await expect(cell(page, "prices.xlsx")).toHaveCount(0);
   await cell(page, "prices").dblclick();
-  await saved(page);
+  // Its first opening converts it, as above.
+  await saved(page, 20_000);
   const prices = await downloadSnapshot(page);
   expect(prices.kind).toBe("sheet");
   expect(prices.data.sheets[prices.data.sheetOrder[0]].cellData[1][0].v).toBe("Pens");

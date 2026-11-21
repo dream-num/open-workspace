@@ -42,6 +42,24 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         return entry;
       });
     },
+    allowed: (caller, id, action) => access.may(caller, id, action),
+    capabilities: async (caller, id) => (await access.view(caller, id))?.capabilities,
+    async entry(workspace, id) {
+      const file = (await repository.catalog(workspace)).find((entry) => entry.id === id);
+      if (!file) return undefined;
+      const { owner: _owner, ownerName: _name, ...entry } = file;
+      return entry;
+    },
+    mirror: (by, id, content) => repository.atomically(async (store) => {
+      const { workspace } = by;
+      const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
+      if (!file) return;
+      const now = Date.now();
+      const { owner, ownerName: _name, ...entry } = file;
+      await store.put(workspace, owner, { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now });
+      await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
+      await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id);
+    }),
     save: async (caller, id, content, base) => {
       await access.check(caller, id, "edit");
       return repository.atomically(async (store) => {

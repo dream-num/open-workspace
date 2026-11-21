@@ -33,8 +33,11 @@ In the workspace database, in both of its forms, every row with its workspace.
 ## How it works
 
 - One write path: a change is a Univer operation sent to the collaboration service, which orders, deduplicates and persists it before confirming. Tools and scripts join as participants through the headless Univer.
-- The page's `IAuthzIoService` answers from the file's capabilities, so the SDK's own menus follow the same answer; the collaboration service checks each change on the server.
-- An Office file is an import or an export of a stated version, never a second writable source.
+- A file's unit is made by the server from Drive's content when the file is first opened (`POST /workspace-api/files/:id/unit`), or from a template or a conversion the page hands it; nobody else may make one. After each committed change the module writes Drive's content and preview from the unit, as a trusted participant.
+- The editors register the collaboration client with their own plugins, leave undo, permissions and mentions to it, and give pictures and a Base's attachments to its storage. They reach it through its services, not its Facade: the Facade's extension of `FUniver` would ask every later Univer for the client, and the page also makes short-lived editors without one, to convert an upload or fill a template. Typing in a document reaches the changes 300 ms later; a flush settles it first. A shared workbook opens on its first sheet.
+- The collaboration client's `IAuthzIoService` asks the server's authorization routes, which answer every `UnitAction` with the workspace's action for that file and person, so the SDK's own menus follow the same answer. The service checks every read, join and change on the server, and people in an open document again every two seconds ([design/permissions.md](../../docs/design/permissions.md#7-where-it-is-enforced)).
+- Version history and comments are the SDK's history and comment services, in the same database, behind the same checks; names and pictures come from the organization.
+- An Office file is an import or an export of a stated version, never a second writable source. Each conversion is a task of the `exchange` queue; the SDK's Exchange Service converts it as the person who asked when its turn comes.
 
 ## Interface
 
@@ -44,4 +47,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- Whether replacing the SDK's local `IAuthzIoService` covers every editor
+- A trusted event of the SDK reaches everyone in a room but its origin, so the service cannot tell one editor alone to close; someone put out is evicted, and the page closes the document from its own check. A way to address one member would let Univer show its own message.
+- The PDF editor has no permission points in 1.5.2; there the shell's menus are the only place that follows the role.

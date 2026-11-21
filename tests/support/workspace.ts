@@ -39,17 +39,29 @@ export const resource = (snapshot: { data: { resources?: { name: string; data: s
   snapshot.data.resources?.find((entry) => entry.name === name)?.data ?? "";
 
 export async function downloadSnapshot(page: Page) {
-  const pending = page.waitForEvent("download");
+  const pending = page.waitForEvent("download", { timeout: 20_000 });
   await menu(page, "File", "Download", "Univer snapshot (.univer.json)");
   const download = await pending;
   return JSON.parse(await readFile(await download.path(), "utf8"));
 }
 
-/** A spreadsheet made by a program, for a case that is about what the page does with one. */
-export async function madeSheet(request: APIRequestContext) {
-  const tool = async (name: string, input: object) => JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
+/** Calls a tool of the workspace's MCP endpoint, as a program does, and answers what it gave back. */
+export async function tool(request: APIRequestContext, name: string, input: object) {
+  return JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
   })).json()).result.content[0].text);
+}
+
+/** A spreadsheet made by a program, for a case that is about what the page does with one. */
+export async function madeSheet(request: APIRequestContext) {
+  const tool = (name: string, input: object) => toolOf(request, name, input);
   const book = await tool("office_document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost", "Qty", "Total"], ["Pens", 1.5, 10, "=B2*C2"]] });
   return { book, read: async (range: string) => (await tool("office_sheet_read", { id: book.id, range })).values[0][0], entry: async () => (await tool("drive_file_list", {})).find((file: { id: string }) => file.id === book.id) };
 }
+
+const toolOf = tool;
+
+type Cells = Record<number, Record<number, { v?: unknown }>>;
+/** The cells of a downloaded spreadsheet's first sheet. */
+export const firstSheet = (snapshot: { data: { sheetOrder: string[]; sheets: Record<string, { cellData?: Cells }> } }): Cells =>
+  snapshot.data.sheets[snapshot.data.sheetOrder[0]].cellData ?? {};

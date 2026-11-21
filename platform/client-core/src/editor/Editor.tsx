@@ -7,7 +7,8 @@ import { appName, appOfKind, describe, editorFor, kindById, messagesOf, type Fil
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, type Kind, type WorkspaceFile } from "../model";
-import { createFile, duplicateFile, filesPlace, listFiles, readContent, saveContent, sharingHere, updateFile } from "../storage";
+import { session as whoIsHere } from "../account";
+import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
 import { isAvailable, menuTexts, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
 import { Toolbar, toolTexts } from "../ui/Toolbar";
@@ -94,6 +95,21 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const [panel, setPanel] = useState<{ type: "move" | "details" | "share"; files: WorkspaceFile[] }>();
   // A viewer or a commenter opens the file to read it (W5): nothing is saved, and the editor is told when it can be.
   const editable = can(file, "canEdit");
+  // On a workspace server the file's access is asked again every few seconds while it is open (AUTH-08): a change
+  // reaches the page's list, and access taken away closes the document here.
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (!sharingHere()) return;
+    let live = true;
+    const check = async () => {
+      const now = await fileAsNow(file.id).catch(() => undefined);
+      if (!live || now === undefined) return;
+      if (now === null) setLost(true);
+      else if (now.role !== file.role || now.capabilities?.canEdit !== file.capabilities?.canEdit) filesChanged();
+    };
+    const timer = window.setInterval(() => void check(), 3000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [file.id, file.role, file.capabilities?.canEdit]);
   const [note, setNote] = useState("");
 
   useEffect(() => { setTitle(file.name); }, [file.name]);
@@ -183,18 +199,25 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     }
     for (const type of inputs) window.addEventListener(type, touch, true);
     function persistWhenHidden() {
-      if (document.visibilityState === "hidden") void flush(true).catch(() => {});
+      if (document.visibilityState === "hidden") void flushRef.current().catch(() => {});
     }
     function warnUnsaved(event: BeforeUnloadEvent) {
-      if (version > committed) {
+      if (version > committed || engine?.collaboration?.pending()) {
         event.preventDefault();
         event.returnValue = true;
       }
     }
 
     flushRef.current = () => flush(true);
-    void Promise.all([loadEditor(kind, form), readContent(entry.id)]).then(async ([product, stored]) => {
+    // On a workspace server the editors collaborate (W8): the server's unit is the document, and its content is only
+    // read here when an Office file still waits to be converted.
+    const together = sharingHere();
+    void Promise.all([
+      loadEditor(kind, form), together && !entry.importName ? Promise.resolve(undefined) : readContent(entry.id), together ? whoIsHere() : undefined,
+    ]).then(async ([product, stored, who]) => {
       if (!alive) return;
+      // An upload not converted yet has no unit; someone who may not edit it reads a conversion made here instead.
+      const person = together && product.collaborates && !(stored instanceof Blob && !writable) ? who?.principal?.user : undefined;
       let snapshot = stored;
       const converted = stored instanceof Blob;
       if (stored instanceof Blob) {
@@ -210,33 +233,69 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         if (!alive) return;
         if (!snapshot) throw new Error(translate("workspace.theFileCouldNotBeImported", getLocale()));
         // Someone who may not change the file reads the conversion and leaves the file as it came.
-        if (writable) {
+        if (writable && !person) {
           await saveContent(entry.id, snapshot, "");
           await updateFile(entry.id, { importName: undefined });
         }
         if (!alive) return;
       }
-      const session: EditorSession = await product.mount(container, entry, snapshot, { locale: getLocale(), formFactor: form });
+      // A new file from a template starts its unit with the template, as Google copies a template's file: a
+      // short-lived editor fills it, as one converts an upload, and the server keeps the result as the first
+      // version. One that has a unit already keeps it; the server ignores what it is handed then.
+      const templated = Boolean(person && entry.templateId && !entry.savedAt && !converted);
+      if (templated) {
+        const maker = await product.mount(container, entry, undefined, { locale: getLocale(), formFactor: form });
+        try {
+          maker.prepareSave?.();
+          snapshot = maker.save();
+        } finally {
+          maker.dispose();
+          container.replaceChildren();
+        }
+        if (!alive) return;
+      }
+      // The unit is made from what the server keeps, or from the conversion or the template just made.
+      const opened = person ? await openForCollaboration(entry.id, converted || templated ? snapshot : undefined) : undefined;
+      if (person && converted && writable) await updateFile(entry.id, { importName: undefined });
+      if (!alive) return;
+      const session: EditorSession = await product.mount(container, entry, person ? undefined : snapshot, {
+        locale: getLocale(), formFactor: form,
+        ...(person && opened ? { collaboration: { user: { id: person.id, name: person.name, avatar: person.picture } } } : {}),
+      });
       if (!alive) {
         session.dispose();
         return;
       }
       engine = session;
       session.watermark?.(entry.watermark);
-      if (!writable) void session.readOnly?.(true);
+      if (!writable && !session.collaboration) void session.readOnly?.(true);
+      // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.
+      const following = session.collaboration?.watch((state) => {
+        if (alive) setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : "error");
+      });
+      if (session.collaboration) flushRef.current = () => {
+        session.prepareSave?.();
+        return session.collaboration!.flush();
+      };
       unwatch = session.watch({
-        edited: () => { if (touched && writable) markDirty(); },
+        edited: () => { if (touched && writable && !session.collaboration) markDirty(); },
         acted: refresh,
         // An editor registers many of its commands only once it has rendered or settled.
         grew: () => { if (alive) setStage((stage) => stage + 1); },
       });
       setLoaded({ session, product });
       // A new file is saved once so it has content; a converted one so its card gets a preview.
-      if ((!snapshot || converted) && writable) markDirty();
+      if ((!snapshot || converted) && writable && !session.collaboration) markDirty();
+      if (following) {
+        const stopWatching = unwatch;
+        unwatch = () => { following(); stopWatching?.(); };
+      }
       void updateFile(entry.id, { openedAt: Date.now() }).catch((error: unknown) => {
         if (alive) setActionError(error instanceof Error ? error.message : String(error));
       });
     }).catch((error: unknown) => {
+      // The reason stays in the console too, with where it came from, for whoever looks into it.
+      console.error(error);
       if (alive) setInitializationError(error instanceof Error ? error.message : String(error));
     });
 
@@ -263,7 +322,9 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         unwatch?.();
         window.clearTimeout(timer);
         cancelAnimationFrame(frame);
-        queueMicrotask(() => { active?.dispose(); container.remove(); });
+        // A collaborated document hands the server what it has not had yet before it goes.
+        const sent = active?.collaboration ? active.collaboration.flush().catch(() => undefined) : Promise.resolve();
+        void sent.then(() => queueMicrotask(() => { active?.dispose(); container.remove(); }));
       }
     };
   }, [attempt, kind]);
@@ -405,7 +466,9 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
             onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
           <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
             disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
-          {!editable && <span className="editor-view-only" title={t("workspace.viewOnlyMeans")}><Eye size={18}/>{t("workspace.viewOnly")}</span>}
+          {!editable && (can(file, "canComment")
+            ? <span className="editor-view-only" title={t("workspace.commentOnlyMeans")}><MessageSquareText size={18}/>{t("workspace.commentOnly")}</span>
+            : <span className="editor-view-only" title={t("workspace.viewOnlyMeans")}><Eye size={18}/>{t("workspace.viewOnly")}</span>)}
           {loaded && <span className="save-status" role="status" title={status}>
             {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
               : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
@@ -423,8 +486,13 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
           }}/>}
       </div>
       <div className="editor-header-actions">
-        <button type="button" className="editor-round" disabled aria-label={t("workspace.versionHistory")}
-          title={`${t("workspace.versionHistory")}: ${t("workspace.availableOnceTheServerIsConnected")}`}><History size={20}/></button>
+        {(() => {
+          // Versions are the collaboration service's: there to open for someone who may see them.
+          const history = loaded?.session.collaboration?.history;
+          const why = !history ? t("workspace.availableOnceTheServerIsConnected") : can(file, "canReadHistory") ? "" : t("workspace.askForAccess");
+          return <button type="button" className="editor-round" disabled={Boolean(why)} aria-label={t("workspace.versionHistory")}
+            title={why ? `${t("workspace.versionHistory")}: ${why}` : t("workspace.versionHistory")} onClick={() => run(() => history!())}><History size={20}/></button>;
+        })()}
         {comments && context && isAvailable(comments, context) && <button type="button" className="editor-round" aria-label={t("workspace.comments")} title={t("workspace.comments")}
           onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => comments.run!(context))}><MessageSquareText size={20}/></button>}
         {context && view?.actions.map((action) => action !== "separator" && action.type === "button" &&
@@ -447,7 +515,9 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     {initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("workspace.tryAgain")}</button>
     </div> : !loaded && <div className="message editor-message" role="status">{translate("workspace.openingKind", locale, nounParams(kindLabel))}</div>}
-    <div ref={host} className="univer-host" aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))}/>
+    <div ref={host} className="univer-host" aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))} inert={lost || undefined}/>
+    {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
+      <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}
     {note && <div className="editor-toast" role="note">{t(note)}</div>}
     {panel?.type === "move" && <FileDialog action={{ type: "move", files: [file] }} files={panel.files} onClose={() => setPanel(undefined)}
       onSubmit={async (destination) => { await updateFile(file.id, { parentId: destination || null }); setNote("workspace.fileMoved"); }}/>}

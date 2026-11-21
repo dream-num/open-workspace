@@ -1,4 +1,4 @@
-import { ArrangeTypeEnum, HorizontalAlign, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
+import { ArrangeTypeEnum, HorizontalAlign, IAuthzIoService, IImageIoService, IMentionIOService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
 import { FUniver } from "@univerjs/core/facade";
 import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
@@ -127,14 +127,20 @@ export type PageEdge = "left" | "center" | "right" | "top" | "middle" | "bottom"
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
-export const mount: MountEditor<SlideSession> = async (container, file, data, { locale, formFactor }) => {
+export const mount: MountEditor<SlideSession> = async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
   const type = univerLocale(locale);
   const packs = await localePacks[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.slide"));
+  const joined = together && await together.collaborationPlugins("slide", container, true);
   const univer = new Univer({
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
+    // Undo across people, permissions and mentions are the collaboration client's.
+    ...(together ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),
   });
   if (phone) registerForPhone(univer, phone);
 
@@ -145,7 +151,8 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
     univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
     univer.registerPlugin(UniverDocsPlugin);
     univer.registerPlugin(UniverDocsUIPlugin, { toc: false });
-    univer.registerPlugin(UniverDrawingPlugin);
+    // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.
+    univer.registerPlugin(UniverDrawingPlugin, { override: together ? [[IImageIoService, null]] : [] });
     univer.registerPlugin(UniverDrawingUIPlugin);
     univer.registerPlugin(UniverSlidesPlugin);
     univer.registerPlugin(UniverSlidesUIPlugin, { editor: { enabled: true } });
@@ -159,12 +166,16 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
     univer.registerPlugin(UniverWatermarkPlugin);
     registerExchangeClient(univer);
     univer.registerPlugin(UniverSlidesExchangeClientPlugin);
+    if (joined) together!.register(univer, joined.plugins);
 
     const api = FUniver.newAPI(univer);
+    if (together) await together.prepare(univer, "slide", options);
+    const loaded = together && await together.loadUnit(univer, "slide", file.id) ? api.getPresentation(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
     const template = localTemplate(file.templateId, locale);
     const templatePages = !data ? template?.slides?.map(({ title }) =>
       createSlideByLayout({ layoutType: SlidePageLayoutTypeEnum.Blank, name: title })) : undefined;
-    const deck = api.createPresentation({
+    const deck = loaded || api.createPresentation({
       ...data as ISlideData | undefined,
       ...(templatePages && {
         slides: Object.fromEntries(templatePages.map((page) => [page.id, page])),
@@ -188,7 +199,8 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
       return shape;
     }
 
-    if (!data && template?.slides) {
+    // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
+    if (!together && !data && template?.slides) {
       const { accent, tint } = templateStyles[template.style];
       template.slides.forEach((entry, index) => {
         const slide = deck.getSlideByIndex(index);
@@ -243,6 +255,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, { 
 
     return {
       api, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
       exchange: {
         imports: ["pptx", "ppt"],

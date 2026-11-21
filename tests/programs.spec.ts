@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { cell, SERVER, saved, downloadSnapshot, startEmpty } from "./support/workspace";
+import { cell, SERVER, saved, downloadSnapshot, firstSheet, startEmpty } from "./support/workspace";
 
 // What a program can do: the MCP endpoint and the tools of the modules.
 test.beforeEach(startEmpty);
@@ -23,14 +23,15 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(hello.result.capabilities.tools).toBeTruthy();
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
-  expect(Object.keys(modules)).toEqual(["exchange", "covers", "files"]);
+  // Conversions are checked against Drive's settings, so Drive starts first.
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers"]);
   // Each tool is a capability, named after its module. Drawing pages is offered only where pages can be drawn.
   const listed = await call("tools/list", {});
-  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel", ...modules.covers.ready ? ["office_page_render"] : [],
-    // Drive starts after the authorization service it asks, which starts after the organization it reads.
+  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+    // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
-    "drive_access_get", "drive_access_explain",
+    "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list"]);
   // The server says which modules it has and which this deployment loaded.
@@ -236,24 +237,19 @@ test("lets a program make documents and change what is in them, and the page sho
   expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
   expect(opened.data.sheetOrder).toHaveLength(2);
 
-  // While the file is open here, the program writes again. The editor does not have that change, so its
-  // next save would put the old content back: the server refuses it, and the page says why.
+  // While the file is open here, the program writes again: it writes as a participant of the document, so the
+  // change arrives in the page, and what the person types goes in beside it (AT-08).
   await made("office_sheet_write", { id: book.id, cell: "G1", rows: [["Written while it was open"]] });
-  const grid = page.locator(".univer-host canvas").last();
-  await grid.click({ position: { x: 76, y: 35 } });
+  await expect.poll(async () => firstSheet(await downloadSnapshot(page))[0]?.[6]?.v, { timeout: 20_000 }).toBe("Written while it was open");
+  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed in the page");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText("This file was changed somewhere else since it was opened here. Reload to see the changes. What was done here since then is not saved.");
-  expect((await made("office_sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Item"]]);
-  // Opened again, it has what the program wrote, and saves as before.
+  await expect.poll(async () => (await made("office_sheet_read", { id: book.id, range: "A1:G1" })).values)
+    .toEqual([["Typed in the page", null, "Cost", "Qty", "Total", null, "Written while it was open"]]);
+  // Opened again, it has both.
   await page.reload();
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
-  const again = await downloadSnapshot(page);
-  expect(again.data.sheets[again.data.sheetOrder[0]].cellData[0][6].v).toBe("Written while it was open");
-  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
-  await page.keyboard.type("Typed after reloading");
-  await page.keyboard.press("Enter");
-  // The status says "Saved" until the editor has taken the edit in, so the server is asked until it has it.
-  await expect.poll(async () => (await made("office_sheet_read", { id: book.id, range: "A1:A1" })).values).toEqual([["Typed after reloading"]]);
+  const again = firstSheet(await downloadSnapshot(page));
+  expect([again[0][0].v, again[0][6].v]).toEqual(["Typed in the page", "Written while it was open"]);
   await expect(page.getByRole("status")).toContainText("Saved to Drive");
 });

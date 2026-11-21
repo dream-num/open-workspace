@@ -1,6 +1,6 @@
 # Permissions on files and documents
 
-Status: accepted as the target of work package W5 on 2026-11-20. Steps W5a and W5b are built (2026-11-21): roles, grants on users, groups and members, inheritance, the P0 settings with folder ceilings and organization floors, explanation, capabilities on every file, every Drive route, capability and documents call checked, the Share dialog and "Shared with me" ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)). Of W5c, duplicating is refused on the server and the editor shell does not save for someone who may not edit; the editors' permission points and the refusal of exports on the server come with W8, where the editors and exports run through the collaboration service. Links, expiry, access requests, transfer and leaving as capabilities of their own are P1; leaving is removing one's own grant today.
+Status: accepted as the target of work package W5 on 2026-11-20. Steps W5a and W5b are built (2026-11-21): roles, grants on users, groups and members, inheritance, the P0 settings with folder ceilings and organization floors, explanation, capabilities on every file, every Drive route, capability and documents call checked, the Share dialog and "Shared with me" ([architecture.md, section 8](../architecture.md#8-identity-organizations-and-authorization)). W5c is built with W8 (2026-11-21), where the editors and conversions run through the collaboration service: the editors follow the person's role through the SDK's permission points, the service checks every way into it, and exports are refused by the document's settings. Links, expiry, access requests, transfer and leaving as capabilities of their own are P1; leaving is removing one's own grant today.
 
 This is the detail of the architecture's section 8 for Drive and the editors. It answers AUTH-01 to AUTH-13 of the [requirements](../requirements.md), DOC-05, and the acceptance scenarios AT-05, AT-06, AT-07 and AT-19. It was written from two things: the requirements' action-level authorization, and the per-document permission panel of products such as Lark Docs, which lets an owner decide who may copy, download, comment and invite. The question it settles is how the two fit: **a role says who someone is on a file; a setting says how much that role may do there; a policy says how far a setting may go.**
 
@@ -227,9 +227,9 @@ Every way in checks (AUTH-07). A hidden button is not a check.
 | Action | The server refuses at | The editor shows it by |
 | --- | --- | --- |
 | `read` | Every route and tool that returns a name, content, a preview, a cover or a search hit; the collaboration service's `readUnitData` step | Not opening |
-| `edit` | The save route today; with collaboration, the `commitChangeset` step, which receives the permissions a change needs | The unit's editable permission point: the document is read-only |
-| `comment` | The comment's own write path | The comment permission point |
-| `download`, `export` | The download route, the conversion routes, the export tool | File › Download disabled, with the reason |
+| `edit` | The save route, and the collaboration service's `submitChangeset` step for every change that is not only comments | The unit's editable permission point: the document is read-only, and Univer says so when someone types |
+| `comment` | The `submitChangeset` step for a change that is only comments, and the comment service's add, reply and edit | The comment permission point |
+| `download`, `export` | The download route, the Exchange Service's `export` step when a conversion runs, the export tool | File › Download disabled, with the reason |
 | `duplicate` | The copy route and the copy tool | File › Make a copy disabled |
 | `share`, `manage_access`, `list_access` | The access routes | The Share dialog shows what the person may do |
 | `copy` | Nowhere: the content is already in the reader's browser | The copy permission point: copying is off in the editor |
@@ -251,8 +251,9 @@ Every way in checks (AUTH-07). A hidden button is not a check.
 | `read_history`, `restore_version` | `ViewHistory`, `RecoverHistory` | Workbook |
 | `protect` | `CreatePermissionObject` | Protected ranges and sheets; sections, slides and elements in the other editors |
 
-- In the browser the editors ask an `IAuthzIoService` what is allowed. The application provides one that answers from the file's capabilities, so the SDK's own menus, shortcuts and context menus follow the same answer as the application's. To be verified first in W5: that replacing the SDK's local implementation covers every editor. The PDF editor has no permission points in 1.5.2, so there the application's menus are the only place.
-- On the server the collaboration service can work out, for each change, which unit permissions it needs (`enableUnitPermissionAnalysis`) and hands them to the `commitChangeset` step. The workspace's check runs there and refuses with `PERMISSION_DENIED`. Each participant is checked as themselves (DOC-05).
+- In the browser the editors use the collaboration client's `IAuthzIoService`, which asks the server's authorization routes (`/universer-api/authz/…/batch_allowed`). The server answers each `UnitAction` with the workspace's action for that file and that person, so the SDK's own menus, shortcuts and context menus follow the same answer as the application's. The PDF editor has no permission points in 1.5.2, so there the application's menus are the only place.
+- On the server every step of the collaboration service asks the workspace: `readUnitData` and joining a room need `read`, `submitChangeset` needs `edit`, or `comment` for a change made only of comments (`isCommentOnlyChangeset`). It refuses with `PERMISSION_DENIED`. Each participant is checked as themselves (DOC-05).
+- People in an open document are checked again every two seconds. When anyone's rights there changed, the service sends the room `update_permission_obj` and every editor asks again; someone who may no longer read is put out of the session, and the page, which asks for the file every three seconds, closes the document (AUTH-08).
 - **Protected parts** are permissions on something inside a document: a range, a sheet, a section, a slide. They narrow what an editor of the document may change and never widen what a viewer may do. They are stored and evaluated by the SDK; the workspace answers who the people are. P1.
 
 ## 8. Data
@@ -300,8 +301,8 @@ The Share dialog follows Google's: people with their roles, and general access b
 | --- | --- | --- |
 | W5a | Roles, grants on users, groups and members, inheritance, the authorization service with its four questions, capabilities on every file, all existing routes and tools checked | AT-05, AT-07, AT-19 |
 | W5b | The Share dialog, sharing with members and guests, "Shared with me", the P0 settings with folder ceilings and policy floors, explanation | AT-06 |
-| W5c | The editors follow the capabilities through the SDK's permission points; download, export and duplicate refused on the server | AT-05 |
-| With W8 | The collaboration service checks each participant on reading and on every change | AT-08, AT-09 |
+| W5c, built with W8 | The editors follow the capabilities through the SDK's permission points; download, export and duplicate refused on the server | AT-05 |
+| W8, built | The collaboration service checks each participant on reading and on every change | AT-08, AT-09 |
 | W13, after W5 and W6 | The files page in Admin: finding a document, its settings in effect with their sources, changing and locking a setting, removing access, handing a file over. An administrator who is not a collaborator cannot open the content | A scenario of its own for ADM-03 and AUTH-01: an administrator changes and locks a setting of a file they cannot open |
 | P1 | Links for anyone with password and expiry, expiry on grants, access requests, activity, watermark, protected parts, classification and approval policy, taking over, organization roles from directory groups | |
 

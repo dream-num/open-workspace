@@ -64,7 +64,7 @@ The office module ([modules/office/server/tools](../../modules/office/server/too
 
 Capabilities take named inputs: rows, a range, Markdown. The server does not run code a client sends; [decision 0002](../decisions/0002-document-tools.md) says why.
 
-A capability's save names the revision it read, like an editor's. If an editor saved in the moment between, the capability makes its change again on what the editor saved, up to three times. A file that is open in an editor does not show such a change until it is opened again, and that editor's next save is refused with a message to reload, so it cannot put the old content back.
+A capability that reads or changes a spreadsheet or a document works on the file's unit in the collaboration service, as the editors do ([modules/office/server/collaboration.ts](../../modules/office/server/collaboration.ts)). Its change is a changeset under the caller's name, which the service orders with everyone else's and checks like a person's: someone who may only view is refused. Whoever has the file open sees the change a moment later, and Drive's content follows. On a server without the collaboration service, one started without the `exchange` module, the capability saves a whole snapshot naming the revision it read, and makes its change again on what an editor saved in the meantime, up to three times.
 
 ## What is not there
 

@@ -6,6 +6,7 @@ import { UniverBasesPlugin } from "@univerjs-pro/bases";
 import { UniverBaseDashboardUIPlugin } from "@univerjs-pro/bases-dashboard-ui";
 import { UniverBasesThreadCommentUIPlugin } from "@univerjs-pro/bases-thread-comment-ui";
 import { UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
+import { IAttachmentIoService } from "@univerjs-pro/collaboration-client";
 import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
 import { UniverRPCMainThreadPlugin } from "@univerjs/rpc";
 import { UniverUIPlugin } from "@univerjs/ui";
@@ -42,9 +43,13 @@ export type BaseSession = EditorSession;
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
-export const mount: MountEditor<BaseSession> = async (container, file, data, { locale, formFactor }) => {
+export const mount: MountEditor<BaseSession> = async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const joined = together && await together.collaborationPlugins("base", container, false);
   const phone = await phoneFor(formFactor, () => import("./phone.base"));
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone);
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   try {
     // The Base keeps its own layout: tables, views and field tools are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", toolbar: false, footer: false });
@@ -53,17 +58,26 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, { l
       workerURL: new Worker(new URL("./base.worker.ts", import.meta.url), { type: "module" }),
     });
     univer.registerPlugin(UniverBasesPlugin);
-    univer.registerPlugin(UniverBasesUIPlugin, { workbench: { footer: false } });
+    // A collaborated Base has one save status, the shell's (collaboration.css), and keeps attachments on the server,
+    // through the collaboration client.
+    univer.registerPlugin(UniverBasesUIPlugin, {
+      workbench: { footer: false, collaborationStatus: !together }, ...(together ? { override: [[IAttachmentIoService, null]] } : {}),
+    });
     univer.registerPlugin(UniverBaseDashboardUIPlugin);
     univer.registerPlugin(UniverBasesThreadCommentUIPlugin);
     univer.registerPlugin(UniverWatermarkPlugin);
     univer.registerPlugin(UniverBasesExchangeClientPlugin);
+    if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
-    const base = api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });
+    if (together) await together.prepare(univer, "base", options);
+    const loaded = together && await together.loadUnit(univer, "base", file.id) ? api.getBase(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
+    const base = loaded || api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       save: () => base.save(),
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],

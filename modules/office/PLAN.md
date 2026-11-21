@@ -10,7 +10,7 @@ Proves: Tool tests.
 
 Can run beside: Anything.
 
-## W5c: Editors follow capabilities
+## W5c: Editors follow capabilities (done, with W8)
 
 Needs: W5a.
 
@@ -21,7 +21,7 @@ Proves: AT-05.
 
 Can run beside: W5b.
 
-## W8: Collaboration
+## W8: Collaboration (done)
 
 Needs: W5.
 

@@ -1,6 +1,8 @@
 // The workspace's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.accessRemoved": "你已无权访问此文件",
+  "workspace.accessRemovedHint": "文件所有者或管理者更改了可以打开它的用户。如需继续处理，请向他们申请访问权限。",
   "workspace.account": "账号",
   "workspace.actionsForName": "{name} 的操作",
   "workspace.addStar": "加星标",
@@ -15,6 +17,8 @@ export default {
   "workspace.cancel": "取消",
   "workspace.clearSearch": "清除搜索",
   "workspace.close": "关闭",
+  "workspace.commentOnly": "仅可评论",
+  "workspace.commentOnlyMeans": "你可以查看和评论此文件，但不能修改。如需编辑权限，请联系所有者。",
   "workspace.comments": "评论",
   "workspace.continueWith": "使用 {provider} 继续",
   "workspace.convertUploads": "转换上传的文件",

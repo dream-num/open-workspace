@@ -26,7 +26,15 @@ export interface Memberships {
   local(): Promise<WorkspaceSummary>;
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
+  /**
+   * Who these people are, as their organization shows them: name, address and picture. For the names beside a
+   * comment, a version and a cursor. Someone who is not a member is left out.
+   */
+  people(workspace: string, userIds: string[]): Promise<Person[]>;
 }
+
+/** A member as other members see them. */
+export interface Person { id: string; name: string; email?: string; picture?: string }
 
 /** The organization module provides it. */
 export const MEMBERSHIPS = token<Memberships>("workspace.memberships", "which organizations a person belongs to");

@@ -1,4 +1,4 @@
-import { DocumentFlavor, getDocsEmptySnapshot, LocaleType, NamedStyleType, type IDocumentData } from "@univerjs/core";
+import { DocumentFlavor, getBodySlice, getDocsEmptySnapshot, JSONX, LocaleType, NamedStyleType, TextX, TextXActionType, type IDocumentData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 
 /*
@@ -36,6 +36,22 @@ export function appendText(document: Document, text: string) {
     // The paragraph just added is the last one.
     if (level) document.getParagraphs().at(-1)?.setStyle({ namedStyleType: headingStyle(level) });
   }
+}
+
+/**
+ * Puts the content of `next` in place of everything `document` holds, as one edit of the document's text, the way the
+ * editors' own replacing does. Made so, the change can go to collaboration like any other edit (W8). The last
+ * paragraph mark and section break stay: they hold the document's end.
+ */
+export async function replaceContent(api: FUniver, document: Document, next: IDocumentData) {
+  const length = document.getBody().dataStream.length;
+  const incoming = next.body ?? { dataStream: "\r\n" };
+  const kept = incoming.dataStream.length - 2;
+  const textX = new TextX();
+  if (kept > 0) textX.push({ t: TextXActionType.INSERT, body: getBodySlice(incoming, 0, kept), len: kept });
+  if (length > 2) textX.push({ t: TextXActionType.DELETE, len: length - 2 });
+  const actions = JSONX.getInstance().editOp(textX.serialize());
+  await api.executeCommand("doc.mutation.rich-text-editing", { unitId: document.getId(), actions, textRanges: [] });
 }
 
 export function openDocument(api: FUniver, id: string, name: string, snapshot: unknown): Document {

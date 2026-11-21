@@ -1,7 +1,7 @@
 import {
   BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
-import { DocSelectionManagerService } from "@univerjs/docs";
+import { DocSelectionManagerService, DocStateChangeManagerService } from "@univerjs/docs";
 import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
@@ -31,7 +31,12 @@ export interface DocSession extends EditorSession {
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
-export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, { locale, formFactor }) => {
+export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
+  const joined = together && await together.collaborationPlugins(kind, container, true);
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
@@ -39,17 +44,22 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: phone ? presetsForPhone(phone, docPresets(container)) : docPresets(container),
-    plugins: phone ? pluginsForPhone(phone, docPlugins) : docPlugins,
+    presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),
+    plugins: [...phone ? pluginsForPhone(phone, docPlugins) : docPlugins, ...joined?.plugins ?? []],
+    ...(together ? { collaboration: true as const } : {}),
   });
 
   try {
-    const document = univerAPI.createDocument({
+    if (together) await together.prepare(univer, kind, options);
+    const loaded = together && await together.loadUnit(univer, kind, file.id) ? univerAPI.getDocument(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this document.");
+    const document = loaded || univerAPI.createDocument({
       ...(data as IDocumentData | undefined ?? getDocsEmptySnapshot(file.id, type, file.name, flavor)),
       id: file.id, title: file.name,
     });
     const model = univer.__getInjector().get(IUniverInstanceService).getUnit<DocumentDataModel>(file.id);
-    if (!data) {
+    // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
+    if (!together && !data) {
       const [title, ...lines] = localTemplate(file.templateId, locale)?.lines ?? [];
       if (title) {
         document.insertText(0, title);
@@ -62,6 +72,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     const selections = univer.__getInjector().get(DocSelectionManagerService);
     return {
       api: univerAPI, document, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {
         const range = selections.getActiveTextRange();
@@ -76,6 +87,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         };
       },
       save: () => document.save(), dispose: () => univer.dispose(),
+      // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
+      prepareSave: () => univer.__getInjector().get(DocStateChangeManagerService).flushPendingChanges(file.id),
       exchange: {
         imports: ["docx", "doc"],
         // A Word file becomes a document of this product's format.

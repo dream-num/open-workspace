@@ -1,0 +1,431 @@
+import { randomUUID } from "node:crypto";
+import { DocumentFlavor, getBasesEmptySnapshot, getDocsEmptySnapshot, LocaleType, type IMutationInfo, type IWorkbookData } from "@univerjs/core";
+import {
+  parseChangesetToProtocol, transformSnapshotToBaseData, transformSnapshotToBoardData, transformSnapshotToDocumentData,
+  transformSnapshotToPdfData, transformSnapshotToSlideData, transformSnapshotToWorkbookData,
+} from "@univerjs-pro/collaboration";
+import type { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
+import {
+  CollabError, isCommentOnlyChangeset, UnitSnapshotMaterializer, type CreateUnitFromDataInput, type CustomData, type UniverCollabService,
+} from "@univerjs-pro/collaboration-service";
+import type { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
+import type { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
+import { getBoardsEmptySnapshot } from "@univerjs-pro/boards";
+import { getPdfsEmptySnapshot } from "@univerjs-pro/pdfs";
+import { getSlidesEmptySnapshot } from "@univerjs-pro/slides";
+import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
+import type { Action, FileCapabilities } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { Caller, Documents } from "@open-workspace/server-core/documents";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * The documents of the editors on the Univer Server SDK's collaboration (W8; DOC-01 to DOC-05). A file of an
+ * editor's kind is a collaboration unit with the file's id: the browsers, the document tools and the conversions
+ * all change it through the service, which orders, transforms, deduplicates and persists each change before it
+ * confirms it. Who may do what is the workspace's answer, asked again on every read, every change, every comment and
+ * every version listed (docs/design/permissions.md, section 7); people whose access ends are put out of the
+ * document within seconds. Drive keeps a copy of each document's newest content, written here after changes, for
+ * what reads files there: covers, downloads, previews.
+ */
+
+/** The unit type of each kind of file the editors make. */
+export const unitTypes: Record<string, UniverType> = {
+  sheet: UniverType.UNIVER_SHEET, doc: UniverType.UNIVER_DOC, smartdoc: UniverType.UNIVER_DOC, slide: UniverType.UNIVER_SLIDE,
+  base: UniverType.UNIVER_BASE, board: UniverType.UNIVER_BOARD, pdf: UniverType.UNIVER_PDF,
+};
+
+/** What a unit made for a Drive file records about it. */
+interface FileUnit { file: true; workspace: string; kind: string }
+const isFileUnit = (metadata: Record<string, unknown> | undefined): metadata is Record<string, unknown> & FileUnit =>
+  metadata?.file === true && typeof metadata.workspace === "string";
+
+/** What other modules do with the documents through collaboration. */
+export interface Collaboration {
+  /**
+   * The unit of a file, made from the content Drive keeps when there is none yet; for a file with no content, from
+   * `initial` when the caller may edit, else empty. Answers the unit's type and newest revision.
+   */
+  open(caller: Caller, id: string, initial?: unknown): Promise<{ type: UniverType; revision: number }>;
+  /** The newest content of a file, in the shape its editor saves, and its revision. Needs `read`. */
+  read(caller: Caller, id: string): Promise<{ snapshot: unknown; revision: number; kind: string }>;
+  /**
+   * A change a program made, as the mutations it ran: submitted as one changeset by the caller, as any participant's
+   * change is. The service transforms it over what others confirmed since `baseRevision`. Answers the new revision.
+   */
+  submit(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number): Promise<number>;
+}
+
+export const COLLABORATION = token<Collaboration>("office.collaboration", "the documents of the editors, through the collaboration service");
+
+/** The workspace's action each of Univer's unit actions needs. */
+const actionOf = (action: UnitAction): Action => {
+  switch (action) {
+    case UnitAction.View: case UnitAction.ViewFilter: case UnitAction.ViemRwHgtClWdt: case UnitAction.SelectProtectedCells: case UnitAction.SelectUnProtectedCells:
+      return "read";
+    case UnitAction.Comment: return "comment";
+    case UnitAction.Copy: return "copy";
+    case UnitAction.Print: return "print";
+    case UnitAction.Duplicate: return "duplicate";
+    case UnitAction.Export: return "export";
+    case UnitAction.Share: return "share";
+    case UnitAction.ManageCollaborator: return "manage_access";
+    case UnitAction.Delete: return "delete";
+    case UnitAction.IHistory: case UnitAction.ViewHistory: return "read_history";
+    case UnitAction.RecoverHistory: return "restore_version";
+    // Everything else changes the content: cells, sheets, styles, objects, protected parts.
+    default: return "edit";
+  }
+};
+const capabilityFor: Partial<Record<Action, keyof FileCapabilities>> = {
+  read: "canRead", comment: "canComment", copy: "canCopy", print: "canPrint", duplicate: "canDuplicate", export: "canExport",
+  share: "canShare", manage_access: "canManageAccess", delete: "canDelete", read_history: "canReadHistory", restore_version: "canReadHistory",
+  edit: "canEdit",
+};
+
+export interface CollaborationOptions {
+  service: UniverCollabService;
+  endpoint: UniverCollabEndpoint;
+  history: UniverHistoryService;
+  comments: UniverCommentService;
+  documents: Documents | undefined;
+  memberships: Memberships | undefined;
+  runtime: ConstructorParameters<typeof UnitSnapshotMaterializer>[0];
+  /** How long after the last change of a document its copy in Drive is written. */
+  mirrorDelayMs?: number;
+  /** How often open sessions are checked against the workspace's answer. */
+  recheckMs?: number;
+  log(error: unknown): void;
+}
+
+/** The caller a request's context names, as the transport put it there. */
+const contextIn = (customData: CustomData | undefined) => customData?.context as ExecutionContext | undefined;
+const callerOf = (context: ExecutionContext): Caller => ({ workspace: context.workspace, user: context.actor.id, context });
+const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
+
+export function setUpCollaboration(options: CollaborationOptions) {
+  const { service, endpoint, history, comments, documents, memberships, log } = options;
+  const materializer = new UnitSnapshotMaterializer(options.runtime);
+  const database = service.dbAdapter;
+  const dbContext = (customData: CustomData = {}) => ({ userID: "workspace", customData, request: {} });
+
+  /** The unit of a Drive file, or `undefined` for one the SDK made for itself, such as a conversion's. */
+  async function unitOf(unitID: string) {
+    const unit = await database.getUnit(dbContext(), unitID);
+    return unit ? { unit, file: isFileUnit(unit.metadata) ? unit.metadata : undefined } : undefined;
+  }
+
+  /** Whether the context may do the action to the unit: the workspace's answer for a file, its maker's for the SDK's own. */
+  async function may(context: ExecutionContext | undefined, unitID: string, action: Action) {
+    const found = await unitOf(unitID);
+    if (!found) return true; // The service answers that the unit does not exist.
+    if (!found.file) return Boolean(context) && found.unit.creatorID === context!.actor.id;
+    if (!context || context.workspace !== found.file.workspace || !documents) return false;
+    return documents.allowed(callerOf(context), unitID, action);
+  }
+  async function require(context: ExecutionContext | undefined, unitID: string, action: Action, message: string) {
+    if (!await may(context, unitID, action)) throw denied(message);
+  }
+
+  /* ---- the service's own checks, on every way into it ---- */
+  service.use("readUnitData", async (ctx, next) => {
+    // Drive's copy is written by this module itself, after a change someone was allowed to make.
+    if (!ctx.customData.trusted) await require(contextIn(ctx.customData), ctx.request.unitID, "read", "You do not have access to this document.");
+    await next();
+  });
+  service.use("submitChangeset", async (ctx, next) => {
+    const { changeset } = ctx.request;
+    // A change made only of comments needs commenting; anything else needs editing (DOC-05).
+    const action = isCommentOnlyChangeset(changeset) ? "comment" : "edit";
+    await require(contextIn(ctx.customData), changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
+    await next();
+  });
+  service.use("createUnit", async (ctx, next) => {
+    // Only this module makes the unit of a file. What the SDK makes for itself, a conversion's, is its maker's alone.
+    if (!ctx.customData.trusted) {
+      if (isFileUnit(ctx.unit.metadata)) throw denied("Documents are made through Drive.");
+      ctx.unit.metadata.temporary = true;
+    }
+    await next();
+  });
+  const trustedOnly = async (ctx: { customData: CustomData }, next: () => Promise<void>) => {
+    if (!ctx.customData.trusted) throw denied("Documents are deleted and recovered through Drive.");
+    await next();
+  };
+  service.use("deleteUnits", trustedOnly);
+  service.use("recoverUnits", trustedOnly);
+
+  /**
+   * What the context may do to a file's unit, in one answer: `undefined` when it may not read it. Someone in a
+   * document is checked again against it, so any change of their rights reaches their editor.
+   */
+  async function rightsIn(context: ExecutionContext, unitID: string) {
+    const found = await unitOf(unitID);
+    if (!found?.file) return await may(context, unitID, "read") ? "unit" : undefined;
+    if (context.workspace !== found.file.workspace || !documents) return undefined;
+    const capabilities = await documents.capabilities(callerOf(context), unitID);
+    return capabilities?.canRead ? JSON.stringify(capabilities) : undefined;
+  }
+
+  /* ---- the realtime rooms: who is in which document, as whom ---- */
+  const present = new Map<string, Map<string, { userID: string; context: ExecutionContext; rights: string }>>();
+  endpoint.use("connect", async (ctx, next) => {
+    const context = contextIn(ctx.session.customData);
+    const [person] = context && memberships ? await memberships.people(context.workspace, [ctx.session.userID]) : [];
+    ctx.member.name = person?.name ?? context?.actor.name ?? ctx.session.userID;
+    if (person?.picture) ctx.member.avatar = person.picture;
+    await next();
+  });
+  endpoint.use("joinUnit", async (ctx, next) => {
+    const context = contextIn(ctx.session.customData);
+    await require(context, ctx.unitID, "read", "You do not have access to this document.");
+    await next();
+    const room = present.get(ctx.unitID) ?? new Map();
+    present.set(ctx.unitID, room);
+    room.set(ctx.session.memberID, { userID: ctx.session.userID, context: context!, rights: await rightsIn(context!, ctx.unitID) ?? "" });
+  });
+  endpoint.on("memberLeftUnit", ({ session, unitID }) => {
+    present.get(unitID)?.delete(session.memberID);
+    if (!present.get(unitID)?.size) present.delete(unitID);
+  });
+
+  /**
+   * Checks everyone in an open document against the workspace's answer as it is now (AUTH-08): someone who may no
+   * longer read it is put out, someone whose rights changed in any other way is told to ask again.
+   */
+  async function recheck() {
+    const changed = new Set<string>();
+    for (const [unitID, room] of present) {
+      for (const [memberID, member] of room) {
+        try {
+          const rights = await rightsIn(member.context, unitID);
+          if (!rights) {
+            // Closing the session is the service's way to put one person out; their editor then finds the file gone.
+            room.delete(memberID);
+            await endpoint.evictSessions({ unitID, memberID });
+            continue;
+          }
+          if (rights !== member.rights) {
+            member.rights = rights;
+            changed.add(unitID);
+          }
+        } catch (error) { log(error); }
+      }
+    }
+    // A trusted event reaches everyone in the room but its origin, so the workspace is the origin: every editor
+    // there asks again what it may do, and each gets its own answer. Its data is the protocol's message field.
+    for (const unitID of changed) {
+      const updatePermissionObjEvent = { objectId: unitID, strategies: [] };
+      await endpoint.publishTrustedUnitEvent({ unitID, memberID: "workspace", userID: "workspace", eventID: "update_permission_obj", data: { updatePermissionObjEvent } })
+        .catch(log);
+    }
+  }
+  let checking = false;
+  const sweep = setInterval(() => {
+    if (checking) return;
+    checking = true;
+    void recheck().finally(() => { checking = false; });
+  }, options.recheckMs ?? 2000);
+  sweep.unref();
+
+  /* ---- versions and comments, by the same answers ---- */
+  const versions = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
+    await require(contextIn(ctx.customData), ctx.request.unitID, "read_history", "Seeing versions needs an editor's access.");
+    await next();
+  };
+  history.use("getHistoryList", versions);
+  history.use("listHistoryCreators", versions);
+  history.use("getHistoryChangesets", versions);
+  comments.use("listComments", async (ctx, next) => {
+    await require(contextIn(ctx.customData), ctx.request.unitID, "read", "You do not have access to this document.");
+    await next();
+  });
+  const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
+    await require(contextIn(ctx.customData), ctx.request.unitID, "comment", "You cannot comment on this document.");
+    await next();
+  };
+  comments.use("addComment", commenting);
+  comments.use("replyComment", commenting);
+  comments.use("editComment", commenting);
+  comments.use("setThreadSolved", commenting);
+  comments.use("deleteComment", async (ctx, next) => {
+    // One's own comment, or anyone's for those who manage the document.
+    if (ctx.target.authorUserID !== ctx.userID) {
+      await require(contextIn(ctx.customData), ctx.request.unitID, "manage_access", "Only its author or a manager can delete a comment.");
+    } else await require(contextIn(ctx.customData), ctx.request.unitID, "comment", "You cannot comment on this document.");
+    await next();
+  });
+
+  /* ---- the units of Drive's files ---- */
+  function blank(kind: string, id: string, name: string): CreateUnitFromDataInput {
+    switch (unitTypes[kind]) {
+      case UniverType.UNIVER_SHEET:
+        return { type: UniverType.UNIVER_SHEET, data: {
+          id, rev: 1, name, appVersion: "", locale: LocaleType.EN_US, sheetOrder: ["sheet-1"], styles: {}, resources: [],
+          sheets: { "sheet-1": { id: "sheet-1", name: "Sheet1", rowCount: 1000, columnCount: 26, cellData: {} } },
+        } as IWorkbookData };
+      // A smart doc is the SDK's modern, pageless format; a doc is paged.
+      case UniverType.UNIVER_DOC: return { type: UniverType.UNIVER_DOC, data: {
+        ...getDocsEmptySnapshot(id, LocaleType.EN_US, name, kind === "smartdoc" ? DocumentFlavor.MODERN : DocumentFlavor.TRADITIONAL), rev: 1, title: name,
+      } };
+      case UniverType.UNIVER_SLIDE: return { type: UniverType.UNIVER_SLIDE, data: { ...getSlidesEmptySnapshot(id, LocaleType.EN_US, name), rev: 1 } };
+      case UniverType.UNIVER_BOARD: return { type: UniverType.UNIVER_BOARD, data: { ...getBoardsEmptySnapshot(id, name), rev: 1 } };
+      case UniverType.UNIVER_BASE: return { type: UniverType.UNIVER_BASE, data: { ...getBasesEmptySnapshot(id), rev: 1, name } };
+      case UniverType.UNIVER_PDF: return { type: UniverType.UNIVER_PDF, data: { ...getPdfsEmptySnapshot(id, name), rev: 1 } };
+      default: throw new WorkspaceError("invalid_input", "This file is not a document of the editors.");
+    }
+  }
+
+  async function fileFor(caller: Caller, id: string) {
+    if (!documents) throw new WorkspaceError("not_configured", "Documents need the files module.");
+    const file = await documents.find(caller, id);
+    if (!file) throw new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
+    if (!(file.kind in unitTypes)) throw new WorkspaceError("invalid_input", `${file.name} is not a document of the editors.`);
+    return file;
+  }
+
+  const opening = new Map<string, Promise<{ type: UniverType; revision: number }>>();
+  const collaboration: Collaboration = {
+    async open(caller, id, initial) {
+      const file = await fileFor(caller, id);
+      const found = await unitOf(id);
+      if (found) {
+        if (!found.file || found.file.workspace !== caller.workspace) throw new WorkspaceError("conflict", "This document's collaboration data belongs elsewhere.");
+        return { type: found.unit.type, revision: found.unit.headRevision };
+      }
+      // Two browsers opening a new document at once make it once.
+      const key = `${caller.workspace}\u0000${id}`;
+      const pending = opening.get(key) ?? (async () => {
+        // An upload opened with an editor is kept as it came until the page converts it and hands the result here.
+        const stored = file.importName ? { snapshot: undefined } : await documents!.read(caller, id);
+        const mayEdit = await documents!.allowed(caller, id, "edit");
+        const given = stored.snapshot ?? (mayEdit ? initial : undefined);
+        if (file.importName && given === undefined) throw new WorkspaceError("precondition_failed", `${file.name} has not been converted yet. Someone who may edit it opens it once.`);
+        const made = given === undefined ? blank(file.kind, id, file.name)
+          : { type: unitTypes[file.kind], data: { ...(given as object), id, rev: 1 } } as CreateUnitFromDataInput;
+        const result = await service.createUnitFromData({ ...made, metadata: { file: true, workspace: caller.workspace, kind: file.kind } satisfies FileUnit },
+          { userID: caller.user, customData: { trusted: true, context: caller.context } });
+        // The first content of a file that had none is Drive's too.
+        if (stored.snapshot === undefined && given !== undefined) await documents!.mirror(caller, id, { snapshot: given, preview: "" });
+        return { type: made.type, revision: result.headRevision };
+      })().finally(() => opening.delete(key));
+      opening.set(key, pending);
+      return pending;
+    },
+    async read(caller, id) {
+      const file = await fileFor(caller, id);
+      const { type } = await collaboration.open(caller, id);
+      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 }, { userID: caller.user, customData: { context: caller.context } });
+      return { snapshot: await dataOf(type, loaded), revision: loaded.targetRevision, kind: file.kind };
+    },
+    async submit(caller, id, mutations, baseRevision) {
+      if (!mutations.length) return baseRevision;
+      const { type } = await collaboration.open(caller, id);
+      const memberID = `program:${randomUUID()}`;
+      const changeset = parseChangesetToProtocol({
+        unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
+        sid: memberID, reqId: 1, mutations,
+      });
+      const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context } });
+      if (result.status === "rejected" || result.status === "retry") {
+        if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);
+        throw new WorkspaceError("conflict", `The change could not be made: ${result.error.message}`);
+      }
+      return result.changeset.revision;
+    },
+  };
+
+  async function dataOf(type: UniverType, loaded: Awaited<ReturnType<UniverCollabService["getUnitLoadDataWithBlocks"]>>) {
+    const { snapshot, sheetBlocks } = loaded.changesets.length ? await materializer.materializeSnapshot(loaded) : loaded;
+    switch (type) {
+      case UniverType.UNIVER_SHEET: return transformSnapshotToWorkbookData(snapshot, [...sheetBlocks]);
+      case UniverType.UNIVER_DOC: return transformSnapshotToDocumentData(snapshot);
+      case UniverType.UNIVER_SLIDE: return transformSnapshotToSlideData(snapshot);
+      case UniverType.UNIVER_BOARD: return transformSnapshotToBoardData(snapshot);
+      case UniverType.UNIVER_BASE: return transformSnapshotToBaseData(snapshot, [...sheetBlocks]);
+      case UniverType.UNIVER_PDF: return transformSnapshotToPdfData(snapshot);
+      default: throw new Error(`Unit type ${type} has no editor here.`);
+    }
+  }
+
+  /* ---- Drive's copy of each document, a moment after its last change ---- */
+  const waiting = new Map<string, { timer: NodeJS.Timeout; by: Caller }>();
+  const writing = new Set<Promise<void>>();
+  async function mirror(unitID: string, by: Caller) {
+    const found = await unitOf(unitID);
+    if (!found?.file || !documents) return;
+    const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: found.unit.type, revision: 0 }, { userID: "workspace", customData: { trusted: true } });
+    const snapshot = await dataOf(found.unit.type, loaded);
+    await documents.mirror(by, unitID, { snapshot, preview: previewOf(found.unit.type, snapshot) });
+  }
+  service.on("changesetCommitted", ({ changeset, customData, userID }) => {
+    const context = contextIn(customData);
+    const unitID = changeset.unitID;
+    const before = waiting.get(unitID);
+    if (before) clearTimeout(before.timer);
+    const by: Caller = context ? callerOf(context) : before?.by ?? { workspace: "", user: userID };
+    const timer = setTimeout(() => {
+      waiting.delete(unitID);
+      if (!by.workspace) return;
+      const work = mirror(unitID, by).catch(log).finally(() => writing.delete(work));
+      writing.add(work);
+    }, options.mirrorDelayMs ?? 1200);
+    waiting.set(unitID, { timer, by });
+  });
+
+  /** Answers Univer's question of what the caller may do in documents, for its own menus and shortcuts. */
+  async function allowed(context: ExecutionContext, requests: { unitID: string; objectID: string; actions: UnitAction[] }[]) {
+    const known = new Map<string, FileCapabilities | undefined>();
+    const capabilities = async (unitID: string) => {
+      if (!known.has(unitID)) {
+        const found = await unitOf(unitID);
+        const answer = !found?.file || found.file.workspace !== context.workspace || !documents ? undefined
+          : await documents.capabilities(callerOf(context), unitID);
+        known.set(unitID, answer);
+      }
+      return known.get(unitID);
+    };
+    const objectActions = [];
+    for (const { unitID, objectID, actions } of requests) {
+      const answer = await capabilities(unitID);
+      objectActions.push({ unitID, objectID, actions: actions.map((action) => ({ action, allowed: Boolean(answer?.[capabilityFor[actionOf(action)] ?? "canEdit"]) })) });
+    }
+    return { error: { code: ErrorCode.OK, message: "" }, objectActions };
+  }
+
+  return {
+    collaboration, allowed,
+    async close() {
+      clearInterval(sweep);
+      for (const [unitID, { timer, by }] of waiting) {
+        clearTimeout(timer);
+        if (by.workspace) writing.add(mirror(unitID, by).catch(log));
+      }
+      waiting.clear();
+      await Promise.all(writing);
+      await materializer.dispose();
+    },
+  };
+}
+
+/** A few lines of a document's text for its card, as the editors write them. */
+function previewOf(type: UniverType, snapshot: unknown): string {
+  if (type === UniverType.UNIVER_SHEET) {
+    const workbook = snapshot as IWorkbookData;
+    const sheet = workbook.sheets?.[workbook.sheetOrder?.[0] ?? ""];
+    const rows: string[] = [];
+    for (let row = 0; row < 6; row++) {
+      const cells: string[] = [];
+      for (let column = 0; column < 5; column++) {
+        const cell = sheet?.cellData?.[row]?.[column];
+        cells.push(String(cell?.v ?? "").replace(/[\r\n\t]/g, " ").slice(0, 60));
+      }
+      rows.push(cells.join("\t"));
+    }
+    return rows.join("\n").replace(/[\t\n]+$/, "");
+  }
+  if (type === UniverType.UNIVER_DOC) return ((snapshot as { body?: { dataStream?: string } }).body?.dataStream ?? "").slice(0, 500).replace(/\r/g, "\n").trim();
+  return "";
+}

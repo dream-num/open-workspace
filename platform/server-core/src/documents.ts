@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "./module.ts";
 
@@ -32,6 +33,21 @@ export interface Documents {
    * message is CHANGED_ELSEWHERE (platform/core/src/files.ts) and stores nothing.
    */
   save(caller: Caller, id: string, content: SavedContent, base: number): Promise<WorkspaceFile>;
+  /**
+   * Whether the caller may do an action to a file (`read`, `comment`, `edit`, `export` and the others of
+   * core/access.ts), by the same answer the files module gives its own routes. A file one has no role on is `false`.
+   */
+  allowed(caller: Caller, id: string, action: Action): Promise<boolean>;
+  /** Everything the caller may do with a file at once, or `undefined` for one they have no role on. */
+  capabilities(caller: Caller, id: string): Promise<FileCapabilities | undefined>;
+  /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
+  entry(workspace: string, id: string): Promise<WorkspaceFile | undefined>;
+  /**
+   * Keeps the content the collaboration service holds for a file as the file's content in Drive, for what reads
+   * it there: covers, downloads, previews. Only the collaboration service writes this way, after a change it has
+   * confirmed; it is not a way to change a document (DOC-02). `by` made the change, in the file's organization.
+   */
+  mirror(by: Caller, id: string, content: SavedContent): Promise<void>;
 }
 
 /** An editor's snapshot, and the few lines of text a file list shows of it. */

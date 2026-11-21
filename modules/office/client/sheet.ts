@@ -19,7 +19,11 @@ export interface SheetSession extends EditorSession {
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
-export const mount: MountEditor<SheetSession> = async (container, file, data, { locale, formFactor }) => {
+export const mount: MountEditor<SheetSession> = async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const joined = together && await together.collaborationPlugins("sheet", container, true);
   const type = univerLocale(locale);
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
@@ -27,16 +31,25 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
     theme: googleTheme,
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: phone ? presetsForPhone(phone, sheetPresets(container)) : sheetPresets(container),
-    plugins: phone ? pluginsForPhone(phone, sheetPlugins) : sheetPlugins,
+    presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together))) : sheetPresets(container, Boolean(together)),
+    plugins: [...phone ? pluginsForPhone(phone, sheetPlugins) : sheetPlugins, ...joined?.plugins ?? []],
+    ...(together ? { collaboration: true as const } : {}),
   });
 
   try {
-    const workbook = univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
+    if (together) await together.prepare(univer, "sheet", options);
+    const loaded = together && await together.loadUnit(univer, "sheet", file.id) ? univerAPI.getWorkbook(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
+    const workbook = loaded || univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
+    // A shared workbook opens on its first sheet, as Google's does: the sheet someone else, or a program, last
+    // added or chose is theirs.
+    const first = loaded?.getSheets().find((each) => !each.isSheetHidden());
+    if (first) loaded!.setActiveSheet(first);
     const sheet = workbook.getActiveSheet();
     const template = localTemplate(file.templateId, locale);
     const rows = template?.rows;
-    if (!data && template && rows?.length) {
+    // A template fills a new file once. A collaborated one starts with it on the server (Editor.tsx).
+    if (!together && !data && template && rows?.length) {
       sheet.getRange(0, 0, rows.length, rows[0].length).setValues(rows);
       sheet.getRange(0, 0, 1, rows[0].length).setBackground(templateStyles[template.style].accent).setFontColor("#ffffff").setFontWeight("bold");
       for (let column = 0; column < rows[0].length; column++) sheet.setColumnWidth(column, 134);
@@ -44,6 +57,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, { 
 
     return {
       api: univerAPI, workbook, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       save: () => workbook.save(), dispose: () => univer.dispose(),
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],

@@ -9,9 +9,9 @@ The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/e
 | Whole | Title and menus take two rows, 60px together, on `#f8fafd`. Below is the toolbar, a 40px capsule (16px left and right, radius 28px, `#f0f4f9`) | The same. The toolbar is at y=66; Google's is at 65 |
 | Product icon | A 48px round link at (8, 7) with a 36px icon, leading to the product's home page | The same. The icon is this application's own mark for the product |
 | File name | At x=54, y=10; 24px high, 18px type, as wide as its text | The same. A hidden copy in the same type sets the field's width |
-| Icons after the name | Star, move and cloud state, 28px each, 4px apart | The same. Move opens the move dialog. The cloud shows that the file is saved; while saving, "Saving…" appears next to it, and after a failure it becomes a retry button |
+| Icons after the name | Star, move and cloud state, 28px each, 4px apart | The same. Move opens the move dialog. The cloud shows that the file is saved; while saving, "Saving…" appears next to it, and after a failure it becomes a retry button. On a workspace server it follows the collaboration service: saved once the server has every change made in this tab. Univer's own status icon is hidden there, so the file has one status, as in Google |
 | Menu bar | At x=54, y=34; buttons 24px high, padding 2px 7px, 14px type | The same |
-| Right side | Version history and comments as 42px round buttons; Slides adds a Slideshow capsule; Share is a split capsule, 40px high, `#c2e7ff`; the account picture is last | Version history is disabled until the server keeps versions. The comments button runs the product's View › Comments and is absent where the product has no comments. Share opens a small menu: "Share with others" opens Drive's Share dialog ([drive.md](drive.md#the-share-dialog)) when the files are on a workspace server and is disabled otherwise; "Copy link" works. The account picture and its menu are last. Meet and Gemini do not appear |
+| Right side | Version history and comments as 42px round buttons; Slides adds a Slideshow capsule; Share is a split capsule, 40px high, `#c2e7ff`; the account picture is last | Version history opens the SDK's history panel ("Edit History" in Sheets) beside the canvas, where versions can be looked at and restored; it is disabled with the reason for someone who may not see versions, and where the page has no workspace server. The comments button runs the product's View › Comments and is absent where the product has no comments. Share opens a small menu: "Share with others" opens Drive's Share dialog ([drive.md](drive.md#the-share-dialog)) when the files are on a workspace server and is disabled otherwise; "Copy link" works. The account picture and its menu are last. Meet and Gemini do not appear |
 
 ## Menus
 
@@ -75,7 +75,11 @@ A "Download snapshot" button used to sit where Google has Share. The Univer snap
 
 ## Not there yet
 
-- The version history panel waits for W8.
-- Someone who may only view or comment sees a "View only" pill after the move button, 28px high, radius 14px, an eye and 14px/500 type on `#e9eef6`; the name cannot be changed, Move is disabled, and nothing they do in the editor is saved. Google shows the same with its mode switch set to Viewing. The editors' own read-only state through Univer's permission points comes with W8.
+- The history panel and the comment panel are the SDK's own, in its look, not Google's.
+- When someone who may only view types into a sheet, Univer shows its alert that they have no edit permission; Google ignores the keys.
+
+## Viewing and commenting
+
+Someone who may only view sees a "View only" pill after the move button, 28px high, radius 14px, an eye and 14px/500 type on `#e9eef6`; someone who may comment sees "Comment only" with a comment icon in the same pill. The name cannot be changed and Move is disabled. On a workspace server the editor itself follows the role through Univer's permission points: a viewer's canvas takes no edits, a commenter adds comments and nothing else. A change of role reaches an open editor within a few seconds without reopening it, and someone whose access is taken away sees "You no longer have access to this file" in place of the document. Google shows the same with its mode switch set to Viewing; the "Comment only" pill is not yet measured against Google.
 - The toolbar's remaining differences are listed in its section above.
 - Base and Board keep the SDK's own toolbars; below the title bar they do not follow Google's layout.

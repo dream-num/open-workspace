@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { UniverInstanceType } from "@univerjs/core";
+import { CommandType, UniverInstanceType, type IMutationInfo } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
 import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -7,7 +8,8 @@ import { CHANGED_ELSEWHERE, fileEntrySchema } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
-import { appendText, DocError, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, textOf } from "./docs.ts";
+import { COLLABORATION } from "../collaboration.ts";
+import { appendText, DocError, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, SheetError, writeRows, type Change } from "./sheets.ts";
 
@@ -21,9 +23,23 @@ import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, S
  * a program sends, which is how univer-workspace gives agents the whole Facade: that needs a place to run the
  * code where it can reach nothing else, and this server has none yet (decision 0002).
  *
- * A file that is open in an editor while a capability changes it does not show the change until it is opened
- * again, and the editor's next save is refused with a request to reload. The page has no live channel yet.
+ * With collaboration (W8) a program is a participant like a person in an editor: it reads the document's newest
+ * revision, its change is recorded as the mutations the Facade ran, and those go to the collaboration service as
+ * one changeset under the caller's name, which the service checks, orders and transforms over what others did
+ * meanwhile. People who have the document open see the change as it is confirmed (AT-08). Without collaboration the
+ * change is saved to Drive conditionally, as before.
  */
+
+/** Runs `work` and gives back the mutations it ran that a document keeps: the ones collaboration carries. */
+async function recorded<T>(api: FUniver, work: () => T | Promise<T>) {
+  const mutations: IMutationInfo[] = [];
+  const listening = api.addEvent(api.Event.CommandExecuted, (event) => {
+    if (event.type === CommandType.MUTATION && !event.options?.onlyLocal && !event.options?.fromCollab) mutations.push({ id: event.id, params: event.params });
+  });
+  try {
+    return { result: await work(), mutations };
+  } finally { listening.dispose(); }
+}
 
 /** The kinds of file the Univer editors make, as the page's apps name them (modules/office/client). */
 const kinds = {
@@ -80,10 +96,11 @@ function capability<Input>(definition: CapabilityDefinition, run: (input: Input,
 }
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
+    const collaboration = services.find(COLLABORATION);
     const license = config.browserLicense;
 
     /** The file a call was pointed at, if it is the caller's and of a kind the capability works on. */
@@ -111,6 +128,13 @@ export const office: ServerModule = {
     async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
       const owner = callerOf(context);
       const file = await fileOf(context, given, "sheet");
+      if (collaboration) return withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
+        const { snapshot: before, revision } = await collaboration.read(owner, file.id);
+        const workbook = openWorkbook(api, file.id, file.name, before);
+        const { result, mutations } = await recorded(api, () => work(api, workbook));
+        if (saves) await collaboration.submit(owner, file.id, mutations.filter((mutation) => (mutation.params as { unitId?: string } | undefined)?.unitId === file.id), revision);
+        return result;
+      });
       return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
         // Read here, once it is this call's turn, so that it sees what the call before it saved.
         const { snapshot: before, revision } = await documents.read(owner, file.id);
@@ -199,8 +223,10 @@ export const office: ServerModule = {
         output: { type: "string" },
       }, async ({ id: given }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
-        const { snapshot } = await documents.read(callerOf(context), file.id);
-        return snapshot === undefined ? `${file.name} is empty: nothing has been written in it yet.` : textOf(snapshot) || `${file.name} is empty.`;
+        const { snapshot } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        const text = snapshot === undefined ? "" : textOf(snapshot);
+        // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
+        return text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
       }),
       capability<{ id: string; text: string; mode?: "append" | "replace" }>({
         ...command, id: "office.doc.write", idempotent: false,
@@ -215,6 +241,20 @@ export const office: ServerModule = {
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
         const owner = callerOf(context);
         const file = await fileOf(context, given, "doc", "smartdoc");
+        if (collaboration) return withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
+          const { snapshot: before, revision } = await collaboration.read(owner, file.id);
+          const document = openDocument(api, file.id, file.name, before);
+          const { mutations } = await recorded(api, async () => {
+            if (mode !== "replace") return appendText(document, written);
+            // The new content is made beside the document, then put in its place as one edit.
+            const scratch = `${file.id}-${randomUUID()}`;
+            const made = isModern(before) ? await newSmartDocument(api, scratch, file.name, written) : newDocument(api, scratch, file.name, written);
+            const next = made.save();
+            await replaceContent(api, document, next);
+          });
+          await collaboration.submit(owner, file.id, mutations.filter((mutation) => (mutation.params as { unitId?: string } | undefined)?.unitId === file.id), revision);
+          return textOf(document.save());
+        });
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
           const { snapshot: before, revision } = await documents.read(owner, file.id);
           // A file keeps the format it has. One with nothing in it yet takes the format of its kind.

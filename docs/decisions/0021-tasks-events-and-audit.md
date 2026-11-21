@@ -24,4 +24,4 @@ The alternatives were a queue service (Redis-compatible, NATS, RabbitMQ) from th
 - `platform/server-core` gains `tasks/`, `events/`, `audit.ts`, `idempotency.ts` and `worker.ts`, and the tokens `TASKS`, `EVENTS`, `AUDIT_LOG` and `CAPABILITIES`; the database layer gains migrations 8 and 9 and their repositories in both databases.
 - `apps/worker` holds no code: its README says how a deployment runs the worker apart.
 - The files and the organization publish their events; `modules/automation` runs its first flows. The page's own routes are not on the pipeline yet, so the audit log records what programs and flows do and what the page does through capabilities; W5 moves the routes.
-- Conversion, covers and recordings move onto the queues with their own packages (W8 for import and export, T5, R5 to R7).
+- Conversion, covers and recordings move onto the queues with their own packages (W8 for import and export, done in [decision 0022](0022-editors-on-collaboration.md); T5, R5 to R7).

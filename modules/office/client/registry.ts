@@ -44,6 +44,8 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
   const product = await products[kind]();
   return {
     ...product,
+    // Every Office editor can be mounted on the workspace server's collaboration (collaboration.ts).
+    collaborates: true,
     async mount(container, file, data, options) {
       const session: EditorSession = await product.mount(container, file, data, options);
       // In development the Facade is reachable from the console, so a result can be read back from the model.

@@ -40,9 +40,13 @@ export interface PdfSession extends EditorSession {
   addImage: (source: string) => Promise<unknown>;
 }
 
-export const mount: MountEditor<PdfSession> = async (container, file, data, { locale }) => {
+export const mount: MountEditor<PdfSession> = async (container, file, data, options) => {
+  const { locale } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const joined = together && await together.collaborationPlugins("pdf", container, false);
   // The SDK has no mobile interface for PDFs yet: a phone gets this editor as it is, in the desktop frame.
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)]());
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), undefined, Boolean(together));
   try {
     // Like Sheets, Docs and Slides, the PDF editor uses the application's menu bar and toolbar.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
@@ -53,12 +57,17 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, { lo
     univer.registerPlugin(UniverPdfsUIPlugin);
     univer.registerPlugin(UniverPdfsPrintPlugin);
     univer.registerPlugin(UniverPdfsExchangeClientPlugin);
+    if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
-    const pdf = api.createPdf({ ...(data as Data | undefined ?? getPdfsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
+    if (together) await together.prepare(univer, "pdf", options);
+    const loaded = together && await together.loadUnit(univer, "pdf", file.id) ? api.getPdf(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this PDF.");
+    const pdf = loaded || api.createPdf({ ...(data as Data | undefined ?? getPdfsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, api, file.id, undefined) } : {}),
       save: () => pdf.save(), dispose: () => univer.dispose(),
       exchange: {
         imports: ["pdf"],

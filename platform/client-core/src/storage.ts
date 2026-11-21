@@ -1,6 +1,6 @@
 import { describe } from "./apps";
-import type { FilePatch, Kind } from "./model";
-import { serverStatus } from "./server";
+import type { FilePatch, Kind, WorkspaceFile } from "./model";
+import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
 import { moveIn, remote, type NewIds } from "./storage/remote";
 import type { FileStore } from "./storage/store";
@@ -66,6 +66,27 @@ function notify() {
  * How the interface says where the files are: on the save badge, in the drawer and wherever it explains
  * what working offline means here. Asked after the catalog was first read, which is when it is known.
  */
+/**
+ * Opens an editor's file for collaboration on the workspace server (W8): its unit is made from what the server keeps,
+ * or from `initial` for a file with nothing yet. Answers the unit's newest revision.
+ */
+export async function openForCollaboration(id: string, initial?: unknown): Promise<{ revision: number }> {
+  const response = await fetch(window.location.origin + routes.fileUnit(id), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(initial === undefined ? {} : { initial }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.message === "string" ? body.message : `The workspace server answered ${response.status}.`);
+  return body;
+}
+
+/** The file as the server shows it to this person now, or `null` once they have no access to it. */
+export async function fileAsNow(id: string): Promise<WorkspaceFile | null> {
+  const response = await fetch(window.location.origin + routes.file(id), { cache: "no-store" });
+  if (response.status === 404 || response.status === 403) return null;
+  if (!response.ok) throw new Error(`The workspace server answered ${response.status}.`);
+  return response.json();
+}
+
 /** Whether files may be shared here: they are on the workspace server, where other people are too. */
 export const sharingHere = () => onServer;
 

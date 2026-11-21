@@ -2,21 +2,34 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { UniverInstanceType } from "@univerjs/core";
 import type { IBoardData } from "@univerjs-pro/boards";
+import { UniverCommentEndpoint } from "@univerjs-pro/collaboration-comment-endpoint";
+import { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
+import { UniverHistoryEndpoint } from "@univerjs-pro/collaboration-history-endpoint";
+import { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
 import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
 import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
 import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
 import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
 import { UniverFileService } from "@univerjs-pro/collaboration-file-service";
-import { UniverCollabService } from "@univerjs-pro/collaboration-service";
+import { CollabError, UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError } from "@open-workspace/core/errors";
+import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
+import type { UnitAction } from "@univerjs/protocol";
+import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
+import { queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 
 /**
@@ -43,9 +56,15 @@ const settings: ConfigDefinition[] = [{
  * with the database the deployment chose (storage.ts); uploads and results are files in the data directory.
  */
 export const exchange: ServerModule = {
-  manifest: { id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], configuration: settings },
+  manifest: {
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS],
+    provides: [COLLABORATION], configuration: settings,
+  },
   async start({ app, http, config, identify, allow }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
+    const documents = services.find(DOCUMENTS);
+    const memberships = services.find(MEMBERSHIPS);
+    const tasks = services.find(TASKS);
     const configuration = services.get(CONFIGURATION);
     const workers = await configuration.value<number>("exchange.unitWorkers") ?? 0;
     const runtime = await configuration.value<string>("exchange.unitRuntime") === "in-process"
@@ -71,26 +90,101 @@ export const exchange: ServerModule = {
     });
     // Exports materialize documents where the collaboration service works on them.
     const exchangeService = new UniverExchangeService({ collabService: service, fileService, runtime });
+    // Versions and comments: names and pictures come from the organization the request works in.
+    const userProvider = {
+      async getUsers(userIDs: string[], { customData }: { customData: Record<string, unknown> }) {
+        const context = customData.context as ExecutionContext | undefined;
+        const people = context && memberships ? await memberships.people(context.workspace, userIDs) : [];
+        return userIDs.map((userID) => {
+          const person = people.find((each) => each.id === userID);
+          return { userID, name: person?.name ?? "", avatar: person?.picture ?? "", anonymous: false, canBindAnonymous: false, phone: "", email: person?.email ?? "", createTimestamp: 0 };
+        });
+      },
+    };
+    const historyService = new UniverHistoryService({ collabService: service, dbAdapter: storage.history, userProvider });
+    const commentService = new UniverCommentService({ database: storage.comments, userProvider });
     const transport = createNodeTransport();
-    // The SDK's routes are told who is asking the same way the workspace's own are.
+    // The SDK's routes are told who is asking the same way the workspace's own are, and in which organization:
+    // every check behind them asks the workspace with that context (collaboration.ts).
     transport.use(async (context, next) => {
       const principal = await identify(context.incomingMessage);
-      if (!principal) {
-        context.response.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Sign in to use the workspace." }));
+      if (!principal || !principal.workspace) {
+        context.response.writeHead(principal ? 403 : 401, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ message: principal ? "You are not a member of an organization in this workspace yet." : "Sign in to use the workspace." }));
         return;
       }
       context.userID = principal.user.id;
+      context.customData.context = contextFor(principal, "page");
       await next();
     });
     transport.useUpgrade(async (context, next) => {
       if (!await identify(context.incomingMessage)) return context.reject(401, "Sign in to use the workspace.");
       await next();
     });
-    transport.register(new UniverCollabEndpoint(service));
+    const endpoint = new UniverCollabEndpoint(service);
+    const collaborating = setUpCollaboration({
+      service, endpoint, history: historyService, comments: commentService, documents, memberships,
+      runtime, log: (error) => app.log.error(error),
+    });
+    services.provide(COLLABORATION, collaborating.collaboration);
+    // A conversion of a document reads it as the person who asked, and needs their right to take a copy out.
+    exchangeService.use("export", async (context, next) => {
+      const unitID = ("unitID" in context.request ? context.request.unitID : undefined) ?? context.snapshot?.snapshot.unitID;
+      const caller = context.customData.context as ExecutionContext | undefined;
+      if (unitID && documents && caller && await documents.entry(caller.workspace, unitID)
+        && !await documents.allowed({ workspace: caller.workspace, user: caller.actor.id, context: caller }, unitID, "export")) {
+        throw new CollabError("PERMISSION_DENIED", "Exporting this document is not allowed to you by its settings.");
+      }
+      await next();
+    });
+    // The main endpoint first: the transport disposes in reverse order, and comments use its rooms.
+    transport.register(endpoint);
+    transport.register(new UniverCommentEndpoint({ service: commentService, roomHost: endpoint }));
+    transport.register(new UniverHistoryEndpoint(historyService));
     // Exchange stores its source files and results through File: register File first.
     transport.register(new UniverFileEndpoint(fileService));
-    transport.register(new UniverExchangeEndpoint(exchangeService));
+    // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
+    const conversions = tasks ? queuedConversions(exchangeService, tasks, { concurrency: workers || 2 }) : exchangeService;
+    transport.register(new UniverExchangeEndpoint(conversions));
     transport.attach(http);
+
+    /* What the editors ask the workspace beside the SDK's own routes. */
+    const asked = (request: { principal: Parameters<typeof contextFor>[0] | null; id: string }) => contextFor(request.principal!, "page", request.id);
+    // What the caller may do in documents, for Univer's own menus, shortcuts and permission points (W5c).
+    app.post<{ Body: { requests?: { unitID: string; objectID: string; actions: UnitAction[] }[] } }>("/universer-api/authz/-/object/-/batch_allowed", {
+      preHandler: allow("read"), schema: { hide: true },
+    }, async (request) => collaborating.allowed(asked(request), request.body?.requests ?? []));
+    app.post<{ Params: { objectID: string }; Body: { unitID: string; objectID: string; actions: UnitAction[] } }>("/universer-api/authz/:objectType/object/:objectID/allowed", {
+      preHandler: allow("read"), schema: { hide: true },
+    }, async (request) => {
+      const answer = await collaborating.allowed(asked(request), [{ ...request.body, objectID: request.params.objectID }]);
+      return { error: answer.error, actions: answer.objectActions[0]?.actions ?? [] };
+    });
+    // The people named beside comments, as their organization shows them.
+    app.get<{ Querystring: { userIDs?: string | string[] } }>("/universer-api/user/list", { preHandler: allow("read"), schema: { hide: true } }, async (request) => {
+      const ids = [request.query.userIDs ?? []].flat().flatMap((value) => value.split(",")).filter(Boolean);
+      const people = memberships ? await memberships.people(request.principal!.workspace!.id, ids) : [];
+      return { users: people.map((person) => ({ userID: person.id, name: person.name, avatar: person.picture ?? "" })) };
+    });
+    // The collaboration unit of a file, made when its editor first opens it (W8).
+    app.post<{ Params: { id: string }; Body: { initial?: unknown } | undefined }>(routes.fileUnit(":id"), {
+      preHandler: allow("read"), bodyLimit: WHOLE_FILE,
+      schema: {
+        summary: "Open a document for collaboration",
+        description: "Makes the file's collaboration unit from what Drive keeps when it has none, or from `initial` for a file with no content yet, and answers its type and newest revision.",
+        tags: ["exchange"],
+      },
+    }, async (request, reply) => {
+      const principal = request.principal!;
+      const context = asked(request);
+      try {
+        return await collaborating.collaboration.open({ workspace: principal.workspace!.id, user: principal.user.id, context }, request.params.id, request.body?.initial);
+      } catch (error) {
+        if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : error.code === "forbidden" ? 403 : 409).send({ code: error.code, message: error.message });
+        if (error instanceof Error && error.name === "CatalogError") return reply.code(409).send({ message: error.message });
+        throw error;
+      }
+    });
 
     // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
     // the board's active page becomes one editable slide. It counts against the same export quota.
@@ -131,7 +225,11 @@ export const exchange: ServerModule = {
       async close() {
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and
         // is closed after the modules.
+        // What waits to be written to Drive is written before anything closes.
+        await collaborating.close();
         await transport.dispose();
+        await historyService.dispose();
+        await commentService.dispose();
         await exchangeService.dispose();
         await fileService.dispose();
         await service.dispose();

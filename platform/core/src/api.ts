@@ -57,6 +57,11 @@ export const routes = {
   fileContent: (id: string) => `${API}/files/${id}/content`,
   /** POST `{ name }`: a copy of the file and its content. */
   fileCopy: (id: string) => `${API}/files/${id}/copy`,
+  /**
+   * POST `{ initial? }`: opens an editor's file for collaboration (W8), making its unit from Drive's content, or from
+   * `initial` when it has none. Answers `{ type, revision }`.
+   */
+  fileUnit: (id: string) => `${API}/files/${id}/unit`,
   /** POST `{ kind }`: an editor file made from an uploaded one, holding its bytes until an editor converts them. */
   fileConversion: (id: string) => `${API}/files/${id}/conversion`,
   /** PUT the bytes of a file, as `application/octet-stream`: they become the content of an entry added before. */

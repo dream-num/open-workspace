@@ -76,9 +76,13 @@ export interface BoardSession extends EditorSession {
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
 
-export const mount: MountEditor<BoardSession> = async (container, file, data, { locale, formFactor }) => {
+export const mount: MountEditor<BoardSession> = async (container, file, data, options) => {
+  const { locale, formFactor } = options;
+  // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
+  const together = options.collaboration ? await import("./collaboration") : undefined;
+  const joined = together && await together.collaborationPlugins("board", container, false);
   const phone = await phoneFor(formFactor, () => import("./phone.board"));
-  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone);
+  const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   try {
     // The Board keeps its own layout: the canvas tool strip and settings menu are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
@@ -99,12 +103,17 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, { 
     univer.registerPlugin(UniverBoardsTableUIPlugin);
     univer.registerPlugin(UniverBoardsThreadCommentUIPlugin);
     univer.registerPlugin(UniverBoardsPrintPlugin);
+    if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
-    const board = api.createBoard({ ...(data as Data | undefined ?? getBoardsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
+    if (together) await together.prepare(univer, "board", options);
+    const loaded = together && await together.loadUnit(univer, "board", file.id) ? api.getBoard(file.id) : null;
+    if (together && !loaded) throw new Error("The workspace server could not give this whiteboard.");
+    const board = loaded || api.createBoard({ ...(data as Data | undefined ?? getBoardsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
     return {
       api, commands: commandBridge(univer),
+      ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       save: () => board.save(), dispose: () => univer.dispose(),
       // The Server SDK's Exchange Service rejects boards, so the workspace server converts this one with exchange-node.
       exchange: { imports: [], exports: { pptx: async () => {

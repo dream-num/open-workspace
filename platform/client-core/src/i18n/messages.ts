@@ -1,6 +1,8 @@
 // The workspace's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.accessRemoved": "You no longer have access to this file",
+  "workspace.accessRemovedHint": "Its owner or a manager changed who can open it. Ask them for access to keep working on it.",
   "workspace.account": "Account",
   "workspace.actionsForName": "Actions for {name}",
   "workspace.addStar": "Add star",
@@ -15,6 +17,8 @@ export default {
   "workspace.cancel": "Cancel",
   "workspace.clearSearch": "Clear search",
   "workspace.close": "Close",
+  "workspace.commentOnly": "Comment only",
+  "workspace.commentOnlyMeans": "You can view and comment on this file but not change it. Ask the owner for edit access.",
   "workspace.comments": "Comments",
   "workspace.continueWith": "Continue with {provider}",
   "workspace.convertUploads": "Convert uploads",

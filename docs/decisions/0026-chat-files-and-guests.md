@@ -1,6 +1,6 @@
 # 0026 Every file in Chat is a Drive file, a conversation can be granted access, and Chat's first release admits the organization's guests
 
-Date: 2026-11-21. Status: accepted for files and guests, by the owner's answers of that day; the conversation as a subject of grants is proposed.
+Date: 2026-11-21. Status: accepted, by the owner's answers of that day.
 
 ## Context
 
@@ -13,13 +13,13 @@ The owner's supplementary Chat requirements ([requirements-chat.md](../requireme
 ## Decision
 
 1. **Drive keeps every file.** An upload goes to the sender's Drive, in a folder kept for Chat with one folder per conversation, and is sent as a card like any Drive file (CHAT-042). Permissions, the trash, versions, search, retention and the organization's policies on files then have one place, and a file sent in Chat is managed like every other. The message provider stores no documents or images of its own.
-2. **A conversation can be granted access** (proposed). Besides granting each present member, a sender may grant a file to the conversation, so that access follows its membership and ends for whoever leaves. The authorization service accepts the conversation as a subject; Chat answers who its members are. A grant names a role and stays under the file's settings and the organization's guest policy.
+2. **A conversation can be granted access**, from the first release. Besides granting each present member, a sender may grant a file to the conversation, so that access follows its membership and ends for whoever leaves. The authorization service accepts the conversation as a subject; Chat answers who its members are. A grant names a role and stays under the file's settings and the organization's guest policy.
 3. **Guests in the first release are the organization's guests.** People outside the company take part with a guest membership of the organization (W4), as accounts of its own message server. They are in direct messages and in spaces that allow guests, marked "External", and cannot manage a space, enable apps or start agent tasks (CHAT-060 to CHAT-066). Federation with other organizations' servers stays later, and the server's federation stays off.
 
 ## Consequences
 
 - Chat needs Drive's upload, its folders and its Share step in the first release; the card is the only way a file appears in a message.
 - Google Chat keeps uploads in Chat; here they are in the sender's Drive, so a file outlives the message and its owner decides who keeps access.
-- `modules/authorization` gains a subject kind that a module provides, with Chat as the first, once item 2 is accepted; until then grants go to members one by one.
+- `modules/authorization` gains a subject kind that a module provides, with Chat as the first.
 - Matrix history visibility and guest accounts are part of package M1's verification.
-- Voice messages, which other Matrix clients expect in the provider's media store, are decided when they are built.
+- Voice messages, which other Matrix clients expect in the provider's media store, are decided before package V3, which now builds them with voice input.

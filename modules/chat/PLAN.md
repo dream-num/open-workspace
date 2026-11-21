@@ -17,7 +17,7 @@ Before any product code. The combination is tried in a throwaway setup and judge
 7. **Search** across a person's conversations, at a size that matters
 8. **Backup.** The homeserver's data is saved and restored together with the workspace's. For an installation on PostgreSQL, look at a homeserver that stores there and say whether it is mature enough
 9. **Size.** The SDK loads only when Chat is opened; the first script's budget holds
-10. **History and guests.** A space with history visibility `joined` shows a member added later nothing from before; a guest account can be kept from inviting, removing and changing the room, and from finding people outside its rooms
+10. **History and guests.** A member added with none, the last N or all earlier messages reads exactly that, through the Chat service's record over rooms with visibility `joined`; a guest account can be kept from inviting, removing and changing the room, and from finding people outside its rooms
 
 The scenarios are CAT-01 to CAT-06 of [the requirements](../../docs/requirements-chat.md#5-order-of-delivery-and-acceptance).
 
@@ -47,8 +47,10 @@ Needs: M1.1.
 4. Independent read positions for the timeline and threads, an unread filter and a launcher count. Notify for direct messages, mentions and followed replies using the reader's settings (All, the default, None, mute, pause). Open the exact message from the notification
 5. Reactions, editing and removing a message, and paging through history
 6. Guests: spaces that allow guests, chosen when made; guests in direct messages; the External label; what guests cannot do; the organization's guest settings ([decision 0026](../../docs/decisions/0026-chat-files-and-guests.md))
+7. History when adding people: none, the last N or all, with the organization's default, largest N and lock
+8. The load test in `tests/perf` at the figures of the requirements, with its report
 
-Proves: CAT-13, CAT-14, CAT-21 to CAT-25 and CAT-30, CAT-31, CAT-33. Two signed-in people can follow and reply to a thread. Reading the timeline leaves an unread reply in the thread. A mention opens its exact reply and reading it updates the unread mark without clearing another thread. Reconnect on a second client to check that the read position persists. Record the reference comparison in `docs/ui/`.
+Proves: CAT-13, CAT-14, CAT-21 to CAT-27 and CAT-30, CAT-31, CAT-33. Two signed-in people can follow and reply to a thread. Reading the timeline leaves an unread reply in the thread. A mention opens its exact reply and reading it updates the unread mark without clearing another thread. Reconnect on a second client to check that the read position persists. Record the reference comparison in `docs/ui/`.
 
 Can run beside: M1.3 once the contracts are merged.
 

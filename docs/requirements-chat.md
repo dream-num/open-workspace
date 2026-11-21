@@ -1,11 +1,13 @@
 # Open Workspace supplementary requirements: Chat
 
-Version: 1.0
+Version: 1.1
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
 
 Written in English from the owner's draft of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day: a file uploaded from a device is kept in the sender's Drive and sent as a card, and the first release admits the organization's guests. The draft's own order and acceptance are kept; what it left open is filled in here and marked as a proposal where the owner has not decided. The design is [modules/chat/DESIGN.md](../modules/chat/DESIGN.md), the steps [modules/chat/PLAN.md](../modules/chat/PLAN.md), and the choices with alternatives [decision 0006](decisions/0006-chat-and-meet-built-here.md) and [decision 0026](decisions/0026-chat-files-and-guests.md).
+
+Version 1.1, of the same day, records the owner's further answers: a person added to a conversation brings in as many earlier messages as the one adding chooses, within what the organization's administrators set; the figures of section 4 hold, as settings administrators control where they are limits, and are proven by load tests; a file can be granted to a conversation from the first release.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -62,7 +64,7 @@ Every conversation is a resource of the workspace, registered with the authoriza
 A space has members and managers. Managers add and remove members, change the space's name, description and settings, remove anyone's messages and enable apps within the organization's grant (CHAT-080). A space's settings say whether members may add others and whether they may mention everyone. A space without a manager gets one: the earliest member who is not a guest, or an administrator.
 
 **CHAT-004 P0 History for new members**
-Each space says whether people added later read the messages from before they joined. The organization sets the default and may lock it, separately for spaces that allow guests (CHAT-064). Changing it applies to messages from then on, and the setting says so.
+Whoever adds people to a group conversation or a space chooses how much of what was written before they see: none, the last N messages, or all of it. The organization's administrators set the default and the largest N, may lock the choice, and set them apart for guests (CHAT-064). The choice is made per addition and shown in the conversation ("Mei was added and can see the last 50 messages"); what a person was given is not taken back when the setting changes later. Direct messages have no one to add.
 
 **CHAT-005 P0 Leaving ends access**
 Removing someone from a conversation, suspending them or ending their membership ends their access to it: no new messages reach their devices within 5 seconds, its links and notifications refuse them at the next try, and its files stay reachable only through access they hold in Drive.
@@ -159,7 +161,7 @@ In direct messages, and in spaces that allow guests. Whether a space allows gues
 A guest carries an "External" label wherever their name appears; a conversation with guests says so in the list and at its top. Sending a file to a conversation with guests shows an "External" warning before the grant of CHAT-041.
 
 **CHAT-064 P0 What a guest cannot do**
-Add or remove members, rename a space or change its settings, enable or remove apps, mention everyone, start an agent task, browse or join spaces, or see more of the organization's directory than the members of their own conversations. Everything else in a conversation works for them as for members. An organization may let spaces that allow guests show new members only what was written after they joined; that is the default for such spaces.
+Add or remove members, rename a space or change its settings, enable or remove apps, mention everyone, start an agent task, browse or join spaces, or see more of the organization's directory than the members of their own conversations. Everything else in a conversation works for them as for members. For a guest, the history the one adding may give follows the organization's settings for guests (CHAT-004): none by default.
 
 **CHAT-065 P0 Guests and files**
 A card resolves for a guest under the organization's guest policy: the highest role a guest may hold, whether a guest may download or copy (design/permissions.md). A grant to a conversation never gives a guest more than that policy allows.
@@ -249,7 +251,7 @@ Chat is an optional module (COM-01): the file suite works without it, and people
 
 ## 4. Non-functional requirements
 
-Measured on the light tier, one machine, unless stated. Figures are proposals for the owner to confirm.
+Measured on the light tier, one machine, unless stated. The owner confirmed these figures. Those that are limits, such as members in a space, messages a second from one person, the size of an upload and the history N, are settings the organization's administrators set within what the deployment allows.
 
 | Id | Requirement |
 | --- | --- |
@@ -261,6 +263,7 @@ Measured on the light tier, one machine, unless stated. Figures are proposals fo
 | CHAT-125 | Texts are messages in every interface language; times follow G7 |
 | CHAT-126 | The provider's data is backed up and restored together with the workspace's |
 | CHAT-127 | The audit log records membership and role changes, settings, guests added and removed, apps installed and enabled, deliveries and tasks, never message text unless retention or discovery requires it (CHAT-071) |
+| CHAT-128 | The figures of this section are proven by load tests kept in the repository (`tests/perf`), which simulate the organization's people sending, reading and being notified, and run before each release and on demand; a release that misses one says so |
 
 ## 5. Order of delivery and acceptance
 
@@ -281,7 +284,7 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CAT-03 | A member is removed from a room | Within 5 seconds no new message reaches them; their client cannot read further |
 | CAT-04 | A client sends while offline, then reconnects | The message arrives once |
 | CAT-05 | The provider restarts while events are being read | Each event is handled once: one audit record, one notification |
-| CAT-06 | A space shows new members only what was written after they joined | A member added later reads nothing from before |
+| CAT-06 | Members are added to a space with no history, with the last 20 messages, and with all of it | Each reads exactly what they were given, and nothing from before it, after a reconnect too |
 | CAT-10 | A teammate mentions a reader on a reply with a workbook card | The notification opens the conversation, the thread and that reply |
 | CAT-11 | The reader opens the card, reloads the editor, clicks Back to thread and replies | The workbook is the original; Back to thread finds the reply after the reload; the reply is posted in the same thread |
 | CAT-12 | The reader opens the card and uses the browser's Back | The thread is shown at the reply, with an unsent reply restored on this device |
@@ -298,6 +301,8 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CAT-23 | A notification is opened after the person lost access | It says it cannot be opened, and shows nothing |
 | CAT-24 | Notifications set to None, then a mention | No notification; the mention badge shows |
 | CAT-25 | An edited and a removed message, and paging back through 1,000 messages | "Edited" and "message removed" are shown; the thread under the removed root stays readable; paging is smooth |
+| CAT-26 | An administrator sets the largest history to 50 and locks the default for guests to none | Adding a member offers at most 50; adding a guest offers none |
+| CAT-27 | The load test at the figures of section 4 | Delivery, read positions and notifications stay within CHAT-120 and CHAT-121; the report is kept with the release |
 | CAT-30 | A manager makes a space that allows guests and adds a guest | The guest signs in, sees the space marked External, posts and replies |
 | CAT-31 | The guest tries to add a member, rename the space, enable an app, mention everyone, start a task | Each is refused with the reason |
 | CAT-32 | A member sends a file to that space | The External warning shows before the grant; the guest's access stays within the guest policy |
@@ -333,12 +338,11 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CHAT-100 to CHAT-105 | AG-02, AG-04; tasks ([decision 0021](decisions/0021-tasks-events-and-audit.md)); models' policies ([design/models.md](design/models.md)) |
 | CHAT-110, CHAT-111 | COM-01, COM-08, SUP-01; [decision 0006](decisions/0006-chat-and-meet-built-here.md) |
 
-## 7. Open
+## 7. Settled and open
 
-For the owner. Each has a proposal that the documents follow until answered.
+Settled by the owner on 2026-11-21: a file can be granted to a conversation from the first release, so that access follows its membership (CHAT-041, [decision 0026](decisions/0026-chat-files-and-guests.md)); history for new members as CHAT-004 says; the figures of section 4, with load tests and limits administrators set.
 
-- **Grants to a conversation.** CHAT-041 lets a sender grant a file to a conversation, so that access follows its membership, as Google Drive does for a Chat space. That makes a conversation a subject of grants beside users, groups and links. Proposed in the first release, because uploads (CHAT-042) rely on it; otherwise grants go to the present members one by one.
-- **History in spaces that allow guests.** Proposed: new members read only what was written after they joined, by default, which the organization can change.
-- **Voice messages.** By decision 0026 a recording would go to the sender's Drive like any upload, while other Matrix clients expect it in the provider's media store. Proposed: Drive, as for every file, decided when voice messages are built.
+Open, each with the proposal the documents follow until answered:
+
+- **Where a voice message's recording is kept.** The message provider's media store, as Matrix clients and Google Chat keep them, or the sender's Drive like any upload. Proposed: the provider's media store ([design/voice-input.md](design/voice-input.md#open)).
 - **Guests signing in.** A guest needs an account the deployment admits. Proposed: the identity module's invitations, with a sign-in provider that admits outside addresses; checked with W4 before the first release.
-- **The figures of section 4.** Proposed for a first release on one machine; to be confirmed.

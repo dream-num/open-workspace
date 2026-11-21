@@ -18,7 +18,7 @@ Each layer can only narrow what the one above it leaves. A grant gives a role. A
 
 ## 2. Subjects, roles, actions
 
-**Subjects.** A grant names a user, a group, all members of the workspace, or a link. Chat proposes a fifth, a conversation, whose members it answers for, so that a file sent there follows the conversation's membership ([decision 0026](../decisions/0026-chat-files-and-guests.md)). A guest is a user whose membership is a guest's; an agent is never a subject of its own and acts within what its person has ([architecture.md, section 15](../architecture.md#15-agents-mcp-and-automation)).
+**Subjects.** A grant names a user, a group, all members of the workspace, or a link. Chat adds a fifth, a conversation, whose members it answers for, so that a file sent there follows the conversation's membership ([decision 0026](../decisions/0026-chat-files-and-guests.md)). A guest is a user whose membership is a guest's; an agent is never a subject of its own and acts within what its person has ([architecture.md, section 15](../architecture.md#15-agents-mcp-and-automation)).
 
 **Roles** (AUTH-01), in order: viewer, commenter, editor, manager. The owner of a file in a personal Drive is a manager who cannot be removed and who alone can hand the file over. A team Drive has no owner; its managers manage.
 

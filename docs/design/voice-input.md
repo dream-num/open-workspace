@@ -35,7 +35,7 @@ The models module ([design/models.md](models.md)) gains:
 | --- | --- | --- | --- |
 | `copilot.voice` | copilot | speech to text, interactive | Streaming preferred; text at the end accepted |
 | `chat.voice` | chat | speech to text, interactive | The same |
-| `chat.voiceMessage` | chat | speech to text, batch | Any transcription; P1 |
+| `chat.voiceMessage` | chat | speech to text, batch | Any transcription |
 | `models.voiceTidy` | models | fast text | Tidying a transcript (VOI-013); P1 |
 | `copilot.speech` | copilot | text to speech | Reading answers aloud (VOI-022); P1 |
 
@@ -48,7 +48,7 @@ A model's capabilities, as the Models page lists them, add `streaming transcript
 | Setting | Level | Value | Default |
 | --- | --- | --- | --- |
 | `copilot.voiceInput`, `chat.voiceInput` | Organization | On or off | On where a speech model is configured |
-| `chat.voiceMessages` | Organization | On or off | Off until V5 |
+| `chat.voiceMessages` | Organization | On or off | On where a speech model is configured |
 | `models.voice.engines` | Deployment, then organization | Which of `server`, `device`, `vendor` may be offered | `server`, `device` |
 | `models.voice.ending` | Organization, then person | `send` or `review` | `send` |
 | `models.voice.silence` | Organization, then person | Off, or 1 to 10 seconds | Off |
@@ -140,10 +140,13 @@ The session is resolved, checked and queued like every call (section 4 of the mo
 | --- | --- | --- | --- |
 | OpenAI realtime transcription | WebSocket session with a transcription model (gpt-realtime-whisper, gpt-4o-transcribe) | Yes | Its turn detection off; the page decides when to end |
 | Any OpenAI-compatible `/audio/transcriptions` | HTTP with the whole audio; text streamed back where `stream=true` is supported | No | Groq, the company's own Whisper servers (vLLM, speaches), many Chinese providers' compatible endpoints |
-| Google Cloud Speech-to-Text, Azure Speech, Deepgram, AssemblyAI | Their streaming APIs | Yes | Presets after the first ones |
-| Alibaba Cloud (Paraformer and Fun-ASR realtime), Volcengine, iFlytek | Their WebSocket APIs | Yes | For deployments in China; adapters of the module's own |
+| Deepgram (Nova-3, Flux), AssemblyAI (Universal realtime, and its Dictation API, which answers with the text already cleaned), ElevenLabs (Scribe realtime) | Their streaming APIs | Yes | Presets in V1, beside OpenAI's |
+| Google Cloud Speech-to-Text (Chirp), Azure Speech, Gladia, Speechmatics, Cartesia | Their streaming APIs | Yes | Presets after V1 |
+| Alibaba Cloud (Paraformer and Fun-ASR realtime), Volcengine, iFlytek | Their WebSocket APIs | Yes | Presets for deployments in China; adapters of the module's own |
 | `services/speech` on sherpa-onnx | Its WebSocket server, streaming Zipformer or Paraformer models for Chinese and English | Yes | The optional local speech service (Apache-2.0), a private connection, also used by meetings (R6) |
 | On the device | Not called by the server | Yes | Section 5 |
+
+**Any engine is a model connection.** A preset only fills in a provider's address, its kinds of model and how it streams; any other service is added as a connection like every model ([design/models.md](models.md)), and one that speaks OpenAI's transcription API needs no adapter. Dictation products for end users, such as Typeless, are applications with no API to connect; what they do, speech made into finished text, is a speech model followed by tidying (VOI-013), or a provider that does both, as AssemblyAI's Dictation API does.
 
 Keys never leave the server (NFR-02): the page talks only to the workspace, and the workspace to the provider. Letting a page connect straight to a provider with a short-lived token, which some realtime APIs offer, would save a hop but bypass the queue, the policy and the audit; it is not done (decision 0025).
 
@@ -184,7 +187,7 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 
 - **Voice input** (V3) sends `m.room.message` with `msgtype: m.text`, exactly as typed text is sent (VOI-030). A person who wants others to know may add a mark, a field of the workspace's own namespace that other Matrix clients ignore.
 - **Encrypted rooms.** Where the room has `m.room.encryption`, the composer asks the start with `encrypted: true`, and the server offers only the device engine or refuses with the reason (VOI-032, VAT-11). The server never receives that audio.
-- **Voice messages** (P1, V5) follow what other Matrix clients send and play: an `m.audio` event with the voice flag and waveform of MSC3245 and MSC1767, recorded with `MediaRecorder` in Opus where the browser has it. In a room that is not encrypted, the Chat module transcribes it in the background through `chat.voiceMessage` on the batch queue and attaches the transcript as a related event, which the client shows under "View transcript", search indexes, and retention keeps with the attachment (VOI-033). In an encrypted room, the transcript is made by the sender's device engine and travels inside the encrypted event, or there is none. The exact event shapes, the container other clients play (Ogg or WebM), and whether a converter is needed are verified in M1's first step with `matrix-js-sdk` and Tuwunel. Whether the recording is kept in the provider's media store or, like every other file in Chat, in the sender's Drive is open ([decision 0026](../decisions/0026-chat-files-and-guests.md)).
+- **Voice messages** (V3, with voice input) follow what other Matrix clients send and play: an `m.audio` event with the voice flag and waveform of MSC3245 and MSC1767, recorded with `MediaRecorder` in Opus where the browser has it. In a room that is not encrypted, the Chat module transcribes it in the background through `chat.voiceMessage` on the batch queue and attaches the transcript as a related event, which the client shows under "View transcript", search indexes, and retention keeps with the attachment (VOI-033). In an encrypted room, the transcript is made by the sender's device engine and travels inside the encrypted event, or there is none. The exact event shapes, the container other clients play (Ogg or WebM), and whether a converter is needed are verified in M1's first step with `matrix-js-sdk` and Tuwunel. Whether the recording is kept in the provider's media store or, like every other file in Chat, in the sender's Drive is open ([decision 0026](../decisions/0026-chat-files-and-guests.md)).
 - Chat stays independent of Copilot (SUP-01): it depends on client-core and on the models module's endpoint, as Copilot does.
 
 ## 9. Security, privacy and audit
@@ -201,17 +204,23 @@ Chat is built on Matrix ([its design](../../modules/chat/DESIGN.md), package M1)
 | --- | --- | --- | --- |
 | V1 | The shared voice input: the protocol, the models module's voice endpoint with tickets, streaming and the whole-recording route, `streamTranscribe` and `transcribe` with bytes, the OpenAI realtime and OpenAI-compatible engines, the settings, usage in seconds and the audit; `VoiceInput` in client-core with Send, Stop, Cancel, the live text, the silence rule, the states, the shortcut and its messages | A1, W14 | VAT-03, VAT-05 to VAT-08, VAT-10, VAT-12 to VAT-14, VAT-16, VAT-18 |
 | V2 | Copilot's voice input: the composer, the spoken mark, speaking during a run | V1, C1 | VAT-01, VAT-02 |
-| V3 | Chat's voice input: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15 |
+| V3 | Chat's voice input and voice messages: the composer, the microphone in place of Send on a phone, hold, slide and lock, encrypted rooms on the device only; recording, playing, transcripts in the background, search by transcript, choosing between text and a voice message | V1, M1 | VAT-04, VAT-09, VAT-11, VAT-15, VAT-17 |
 | V4 | Engines on the device: the Web Speech API on the device, the vendor's service behind its switch, the device's sessions in the audit; the protocol's description for the iOS and Android apps | V1 | VAT-11 with a device engine |
-| V5 | P1: voice messages in Chat with their transcripts, tidying transcripts, reading Copilot's answers aloud | V3, A1; R6's queue for transcripts | VAT-17 |
+| V5 | P1: tidying transcripts, reading Copilot's answers aloud | V1, A1 | Scenarios of its own |
 
 `services/speech` comes with R6; whichever of V1 and R6 is built first builds it, and the other uses it. More engines are presets of the same interface and can come at any time after V1.
 
+## Settled
+
+The owner's answers of 2026-11-21:
+
+- **Ending on a pause** is off by default everywhere, phones included; a person turns it on where the organization allows.
+- **Voice messages** come with voice input in Chat (V3), not later.
+- **Tidying** is off by default.
+- **Engines.** OpenAI's realtime and OpenAI-compatible engines, Deepgram, AssemblyAI and ElevenLabs come as presets in V1; Google, Azure, Gladia, Speechmatics, Cartesia and the providers for China follow; any other is a model connection.
+- **Audio always goes through the workspace's server**; a page never connects to a provider.
+
 ## Open
 
-- **Ending on a pause.** Proposed off by default, as Gemini's app now does, with "send when I stop speaking" for those who want it. The owner may prefer it on for Chat on phones.
-- **Voice messages in Chat's first release.** Proposed as P1 (V5), after voice input; Google Chat has both.
-- **Tidying.** Proposed off by default and per use; a model that rewrites what a person said must not change what they meant, which is hard to guarantee.
-- **Which engines come first.** Proposed: OpenAI realtime and OpenAI-compatible in V1, sherpa-onnx with R6, then Alibaba Cloud and Volcengine for China, then Google, Azure and Deepgram. iFlytek on demand.
-- **Straight from the page to a provider.** Proposed not to (section 4). Would be reconsidered only if the hop through the server is measured to miss VOI-050.
+- **Where a voice message's recording is kept**: the message provider's media store, as Matrix clients and Google Chat keep them, or the sender's Drive, as every other file in Chat ([decision 0026](../decisions/0026-chat-files-and-guests.md)). Proposed: the provider's media store, since a voice message is a message, is deleted and kept with it, and is encrypted with it in an encrypted conversation. For the owner.
 - **Opus on the wire.** Proposed later, if PCM's 32 KB a second proves too much on phones' networks.

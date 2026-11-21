@@ -1,6 +1,6 @@
 # 0025 One voice input for every composer; its engines are uses of the models module, reached through the server; speaking ends in sending
 
-Date: 2026-11-21. Status: proposed, for the owner's review.
+Date: 2026-11-21. Status: accepted, by the owner's answers of that day.
 
 ## Context
 
@@ -20,12 +20,13 @@ The owner asked on 2026-11-21 that Copilot and Chat both take voice input, that 
 3. **Audio goes through the workspace.** The page opens a session with an HTTP call that does every check, then streams audio over a WebSocket to the models module, which holds the key and calls the engine. A page never talks to a provider, so the queue, the policy, the budget and the audit hold, and no key reaches a browser (NFR-02).
 4. **The device is an engine an administrator allows.** A recognizer on the person's device is offered where the deployment and the organization allow it; one that sends the audio to the browser's or phone's vendor is a separate switch, off by default. In an encrypted Chat room only the device may listen.
 5. **Speaking ends in sending, when the person says so.** Send is the main way out and sends; Stop leaves the text to review; Cancel drops it. A pause does not end listening unless the organization or the person turns on "send when I stop speaking". The text is sent through the composer's own path, so a spoken message is a typed one in every respect but its origin.
-6. **In Chat, voice input sends text; voice messages come after.** Recordings with transcripts, as Google Chat has them, are P1 and use Matrix's voice message events.
+6. **In Chat, voice input sends text, and voice messages come with it.** Recordings with transcripts, as Google Chat has them, are in the same package as voice input and use Matrix's voice message events. Where their recordings are kept is still open.
 
 ## Consequences
 
 - Copilot's and Chat's composers do not know which engine answers; changing it is an administrator's change, without a restart.
 - `services/speech` on sherpa-onnx, planned for meeting transcripts (R6), also serves voice input as a private connection.
 - The models module serves a WebSocket, its first; the session holds a slot on its connection's queue for as long as the person speaks.
-- Packages V1 to V5 are added to the roadmap. V1 needs the models module (A1).
+- Packages V1 to V5 are added to the roadmap. V1 needs the models module (A1); voice messages are in V3.
+- Engines from abroad (OpenAI, Deepgram, AssemblyAI, ElevenLabs) are presets from the first package; any other service is a model connection.
 - Straight connections from the page to a provider are not offered. They would be reconsidered only if the hop through the server is measured to miss the latency in VOI-050.

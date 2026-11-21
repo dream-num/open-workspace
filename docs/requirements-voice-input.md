@@ -1,11 +1,13 @@
 # Open Workspace supplementary requirements: voice input in Copilot and Chat
 
-Version: 1.0, draft for the owner's review
+Version: 1.1
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, front end and back end, the models module, Copilot, Chat, the native apps, testing
 
 Written in English from the owner's request of 2026-11-21: Copilot and Chat both take voice input; the speech recognition behind it is a model or an API an administrator configures; what is said is sent as soon as the person finishes; where Google's Gemini or Google Chat have the feature, they are the reference. The technical design is [design/voice-input.md](design/voice-input.md).
+
+Version 1.1, of the same day, records the owner's answers: ending on a pause and tidying the transcript stay off by default; voice messages in Chat come together with voice input; engines from abroad are offered as presets, and any other is a model connection like every model; audio always goes through the workspace's server.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -16,7 +18,7 @@ What follows are requirements to implement and accept, not a description of code
 | Voice input | Speaking into a composer instead of typing: the speech becomes text, and the text is what is sent. The default meaning of every requirement below |
 | Speak and send | Voice input that ends in sending: the person finishes speaking and the message or prompt goes, with no second step (the owner's requirement) |
 | Speak and review | Voice input that ends with the text in the composer, to edit and send by hand |
-| Voice message | In Chat, a recording sent as audio, with its transcript beside it, as Google Chat has them. P1 |
+| Voice message | In Chat, a recording sent as audio, with its transcript beside it, as Google Chat has them |
 | Engine | What turns speech into text: a speech model reached through the workspace's models module (a cloud provider, a relay, a company's own server, the optional local speech service), or a recognizer on the person's device |
 | Use | A place that needs a model, declared by a module, configured in Admin › Apps › AI models ([design/models.md](design/models.md)) |
 
@@ -50,7 +52,7 @@ Tapping the microphone starts listening. Finishing ends in sending: tapping Send
 **VOI-003 P0 The person sees what they say**
 While listening, the composer shows that it is listening, a level meter or waveform, the time spoken, and the words as they are recognized when the engine gives partial results. With an engine that only answers at the end, the person sees "transcribing" until the text arrives, and sending waits for it.
 
-**VOI-004 P0 Ending on a pause is an option**
+**VOI-004 P0 Ending on a pause is an option, off by default**
 Listening does not end because the person pauses. An organization, and then each person where it allows, may turn on "send when I stop speaking", with the length of the silence that counts as the end (default 2 seconds when on). Listening always ends at the longest duration allowed (VOI-008), with what was said kept.
 
 **VOI-005 P0 The person may change their mind**
@@ -105,10 +107,10 @@ On a phone, the send button is a microphone while the composer is empty and the 
 **VOI-032 P0 Encrypted conversations**
 In an end-to-end encrypted conversation the server must not hear what is said: only an engine on the person's device may be used, and where none is allowed the microphone is disabled with that reason.
 
-**VOI-033 P1 Voice messages**
+**VOI-033 P0 Voice messages**
 A person can send a voice message: record with a waveform and a timer, listen, record again or delete, and send. Recipients play it on every device and form factor, and can show its transcript, made by a use of the models module in the background, in the language of the message. It is a message like any other: quoted, reacted to, replied to in a thread, found in search by its transcript, kept and exported by the retention rules for attachments. An organization may turn voice messages off apart from voice input. In an encrypted conversation the transcript is made on the sender's device or not at all.
 
-**VOI-034 P1 Choosing between the two in Chat**
+**VOI-034 P0 Choosing between the two in Chat**
 Where both are on, the person chooses in the voice input's menu whether the microphone sends text (the default) or a voice message, and the choice is remembered.
 
 ### 3.4 Administration and settings
@@ -158,7 +160,7 @@ The settings and the engines' state are read through capabilities like every set
 | VAT-14 | Cancel while speaking, on the computer and by sliding on a phone | Nothing is sent and nothing is left in the composer |
 | VAT-15 | On a phone, hold the microphone, speak, release | The message is sent; locking the microphone and releasing does not end it until Send |
 | VAT-16 | A voice input session ends | The audit log shows who, the use, the engine, the duration and the outcome, and neither audio nor text |
-| VAT-17 | A voice message is recorded, heard, recorded again and sent (P1) | Members play it on the web and on a phone, open its transcript, find it by a word of it in search; it is quoted and replied to in a thread |
+| VAT-17 | A voice message is recorded, heard, recorded again and sent | Members play it on the web and on a phone, open its transcript, find it by a word of it in search; it is quoted and replied to in a thread |
 | VAT-18 | The keyboard shortcut and a screen reader | Listening starts and ends from the keyboard, and each state is announced |
 
 ## 6 Relation to the main requirements

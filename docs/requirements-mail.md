@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: Mail
 
-Version: 1.0
+Version: 1.1
 Date: 2026-11-21
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Mail module, Drive and Office, identity and organizations, operations, testing
 
-Written in English from the owner's draft of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day: Stalwart's Community edition is the self-hosted mail server, as a named exception to the license rule; Gmail, Microsoft 365 and any server reached by IMAP and SMTP are supported together with it; each organization has its own Stalwart instance. These answers are recorded in [decision 0027](decisions/0027-mail-providers-and-stalwart.md). What the draft left open is filled in here and marked as a proposal where the owner has not decided. The module's plan is [modules/mail](../modules/mail/README.md); the interface follows Gmail ([ui/mail.md](ui/mail.md)).
+Written in English from the owner's draft of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day: Stalwart's Community edition is the self-hosted mail server, as a named exception to the license rule; Gmail, Microsoft 365 and any server reached by IMAP and SMTP are supported together with it; each organization has its own Stalwart instance. These answers are recorded in [decision 0027](decisions/0027-mail-providers-and-stalwart.md). Version 1.1 adds the owner's later answers: how long delivery records are kept is the administrators' choice, a sheet card shows the sheet's latest thumbnail and opens it in a new tab, and administrators choose OpenPGP or S/MIME. What the draft left open is filled in here and marked as a proposal where the owner has not decided. The module's plan is [modules/mail](../modules/mail/README.md); the interface follows Gmail ([ui/mail.md](ui/mail.md)).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -27,7 +27,7 @@ Not in scope here: encryption of online collaboration (the Collaboration SDK's c
 | Binding | The workspace's record that a person may use a mailbox, with the credential the server keeps for it |
 | Send | One attempt to send a message, with an id the workspace keeps until its outcome is known |
 | Delivery record | What happened to a sent message for each recipient: queued, retrying, delivered, accepted, bounced |
-| Sheet card | A link to a sheet in a message, optionally with a picture of a range made when it was sent |
+| Sheet card | A link to a sheet in a message, drawn in Web Mail with the sheet's latest thumbnail for each reader |
 | Test mode | A Stalwart instance on the same machine, for the demonstration domain `openworkspace.test` only |
 
 ## 2. Providers and the parts
@@ -96,7 +96,7 @@ New mail in any bound mailbox is announced in the page and on a phone (K2, K3), 
 An administrator searches sent mail by sender, recipient, time or message id and sees, for each recipient, "queued", "retrying", "delivered to a local mailbox", "accepted by the receiving server" or "bounced", with the reason of a failure and the times of attempts where they are known. A person sees the delivery of mail they sent, and of a shared mailbox's sent mail they may read.
 
 **MAIL-031 P0 Its sources**
-The first phase uses the delivery status of JMAP submissions in the pinned Stalwart version ([RFC 8621, section 7](https://www.rfc-editor.org/rfc/rfc8621.html#section-7)) and the delivery log of Stalwart's Community edition, joined to the send by message id and queue id where there is one. Where a source is missing, the page says "Delivery information unavailable". A delivery record keeps the metadata a diagnosis needs and never the body, attachments or a service's credentials, for a time the organization sets (30 days proposed).
+The first phase uses the delivery status of JMAP submissions in the pinned Stalwart version ([RFC 8621, section 7](https://www.rfc-editor.org/rfc/rfc8621.html#section-7)) and the delivery log of Stalwart's Community edition, joined to the send by message id and queue id where there is one. Where a source is missing, the page says "Delivery information unavailable". A delivery record keeps the metadata a diagnosis needs and never the body, attachments or a service's credentials, for as long as the organization's administrators set: 90 days by default, from 7 days to 2 years.
 
 **MAIL-032 P0 Other providers**
 Gmail, Microsoft 365 and IMAP with SMTP show "Delivery information unavailable" unless the provider declares delivery status.
@@ -107,13 +107,12 @@ Gmail, Microsoft 365 and IMAP with SMTP show "Delivery information unavailable" 
 A message can be downloaded as `.eml`, and a message from the mailbox attached while writing. A recipient opens or downloads it and sees its body, its inline pictures and its attachments, under the same cleaning as any message (MAIL-060). `.eml` and `.msg` files saved from Outlook can be uploaded and sent as files. The first phase accepts previewing `.eml` and passing `.msg` on unchanged.
 
 **MAIL-050 P0 Sheet cards**
-A sheet card is "link only" by default: the message carries the sheet's title and its link. With "picture and link", a static picture of a chosen range, made when the message is sent, is embedded in the body by MIME ([RFC 2392](https://www.rfc-editor.org/rfc/rfc2392.html)), and the composer shows the exact range before sending. Opening the sheet goes through the workspace's sharing; when sharing is taken away, access ends, and pictures already delivered stay in the mail.
-- The picture is a copy of data leaving the workspace: it is made as the sender, only where the sender may take a copy of the sheet (its download and copy setting) and the organization allows sending such data out, and for a range of at most a stated size (50 rows by 20 columns proposed).
+A sheet in a message is a card: its title, its link and its latest thumbnail, the same cover Drive shows. In the workspace's Web Mail the card is drawn when the message is read, for the person reading it: someone who may open the sheet sees its current thumbnail, someone who may not sees a restricted card with nothing of the sheet. Clicking the card opens the sheet in a new tab; nothing of the sheet opens inside the message. Opening it goes through the workspace's sharing, so taking sharing away ends access and turns the card restricted.
+- The message itself holds only the title and the link: no picture and no data of the sheet go out with it, so other mail programs show the title and the link, and nothing is left behind in anyone's mailbox when access ends.
 - The composer says which recipients cannot open the sheet, and a sender who may share it can grant access through Drive; recipients outside the organization follow its policy for sharing outside, with a warning.
-- In "link only", neither the body nor an attachment holds any of the sheet's data.
 
 **MAIL-051 P1 Other files**
-Documents, presentations and other Drive files as cards in the same way, a picture of a document's first page where a picture is chosen.
+Documents, presentations and other Drive files as cards in the same way, each with its latest thumbnail.
 
 ## 7. Privacy, first phase
 
@@ -141,7 +140,7 @@ An administrator names the person leaving and the one taking over. The leaver's 
 Exporting the list of mailboxes and members; adding and removing members of shared mailboxes in bulk, with a preview of what changes before and a result per item after, audited, and retrying only what failed.
 
 **MAIL-072 P2 End-to-end encrypted mail**
-Bodies and attachments encrypted in the client, with checking recipients' public keys, several devices, and backing up and recovering keys. Without a trusted key, the draft is kept and the person chooses how to send.
+OpenPGP and S/MIME are both supported; once the mail server is installed, the organization's administrators choose which their people use. Bodies and attachments are encrypted in the client, with checking recipients' public keys, several devices, and backing up and recovering keys. Without a trusted key, the draft is kept and the person chooses how to send.
 
 **MAIL-073 P2 Password-protected mail**
 For recipients outside, a protected link to read a message, with an expiry and a way to end later access.
@@ -181,12 +180,12 @@ Figures are proposals for the owner to confirm, measured on one machine.
 | MAT-01 | Entry and first installation | With mail not yet connected, a deployment's administrator sees Mail in Admin, not configured. A person who is not an administrator cannot reach its interface. On a clean macOS ARM64 machine, the local test starts and creates Alice and Bob, who can mail each other. After a restart the accounts and mail are still there; mail to a domain other than the demonstration one is refused |
 | MAT-02 | Switching to a shared mailbox | An administrator creates `support@openworkspace.test`, lets Alice read and send, and Bob only read. Both open the shared mailbox from the avatar menu in one step. After Alice replies as `support@`, Bob sees it in the shared sent mail and the audit names Alice as the sender. Bob's attempt to send is refused by the server. Once Bob's access is taken away, the menu no longer lists the mailbox after a refresh, and opening it directly is refused |
 | MAT-03 | Delivery tracking and retrying | One message to several recipients, with success, a temporary failure and a permanent failure simulated, shows each recipient's outcome on the Admin page. After a simulated timeout of submitting, trying again leaves each recipient who got it with one copy |
-| MAT-04 | Attachments, sheets and keeping mailboxes apart | Alice sends a message with an `.eml` and a sheet picture; Bob reads the attached message's body, its inline pictures and its attachments. An account without access to the sheet is refused at its link. In "link only" neither the body nor any attachment holds sheet data. Switching quickly between personal and shared mailboxes, the list, drafts and the sending address always belong to the mailbox in use |
+| MAT-04 | Attachments, sheets and keeping mailboxes apart | Alice sends a message with an `.eml` and a sheet card; Bob reads the attached message's body, its inline pictures and its attachments, sees the sheet's thumbnail and opens it in a new tab by clicking. An account without access to the sheet sees a restricted card and is refused at its link. The message's source holds no sheet data. Switching quickly between personal and shared mailboxes, the list, drafts and the sending address always belong to the mailbox in use |
 | MAT-05 | A company's deployment and restoring | The sending, shared mailbox and tracking scenarios are repeated on PostgreSQL. With mail on the internet, one exchange each way with Gmail and with Outlook. Restored on a separate instance, accounts, old mail, original attachments, shared mailbox members and the workspace's permissions are checked |
 | MAT-06 | A Gmail mailbox | A person binds their Gmail mailbox through the organization's application, reads and sends from Web Mail, and switches to it from the menu; its delivery shows "unavailable". The binding revoked at Google shows "reconnect" |
 | MAT-07 | A Microsoft 365 mailbox | A person binds their mailbox and sees a shared mailbox Microsoft 365 gives them, sends as it where they have the right, and is refused where they do not |
 | MAT-08 | A mailbox by IMAP and SMTP | A person adds a mailbox on an allowed server with a password for applications, reads and sends; a wrong password says so; no response or log holds the password; a server the organization does not allow is refused |
-| MAT-09 | A sheet picture and policy | A sender who may not take a copy of the sheet cannot send a picture of it; sending to someone outside the organization warns; a range larger than allowed is refused before sending |
+| MAT-09 | A sheet card that follows the sheet | After the sheet changes, the card shows its new thumbnail; after the reader's access is taken away, the card turns restricted; sending to someone outside the organization warns; the same message in another mail program shows only the title and the link |
 | MAT-10 | Remote content | A message with remote pictures and a tracking pixel shows neither until asked; when shown, the sender's server sees the workspace's address, not the reader's |
 
 ### Later
@@ -217,6 +216,5 @@ For the owner. Each has a proposal that the documents follow until answered.
 - **Workspace accounts and Stalwart accounts.** Proposed: the workspace creates a person's Stalwart account when they get a mailbox, and Stalwart signs people in through the workspace by OpenID Connect, which its Community edition supports, so that one sign-in serves both and ending it in the workspace ends it there. To verify in the first package.
 - **Delivery logs.** Which delivery history the pinned Community release keeps, since some of Stalwart's telemetry is in its Enterprise edition. Where it keeps none, MAIL-031's "unavailable" applies.
 - **Google and Microsoft applications.** Each organization registers its own application with Google (an internal one, so that Gmail's restricted scopes need no review) and with Microsoft (with an administrator's consent). Proposed: the Admin page guides it and stores the secrets.
-- **End-to-end encryption's standard.** OpenPGP or S/MIME, decided when MAIL-072 is built.
 - **Test mode on other platforms.** Linux on x64 and ARM64 next, then Windows.
-- **The figures of section 10, the picture's size and how long delivery records are kept.**
+- Settled by the owner on 2026-11-21: the figures of section 10; delivery records kept as long as administrators set (90 days by default); sheet cards with the latest thumbnail instead of a picture made at sending; OpenPGP and S/MIME both, chosen by administrators.

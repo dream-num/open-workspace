@@ -40,11 +40,11 @@ Proves: MAT-06, MAT-07, MAT-08.
 
 ## E4: Delivery, original messages, sheet cards, privacy
 
-Needs: E2; W8 for sheet pictures.
+Needs: E2.
 
-1. Delivery records from JMAP submission status and Stalwart's delivery log, per recipient; "unavailable" where there is no source; the Admin search
+1. Delivery records from JMAP submission status and Stalwart's delivery log, per recipient, kept as long as the administrators set; "unavailable" where there is no source; the Admin search
 2. `.eml` download and attaching a message; previewing `.eml`; passing `.msg` on
-3. Sheet cards: link only, or a picture of a range made as the sender within the sheet's copy setting and the organization's policy, embedded by `cid`; who cannot open it, and sharing through Drive
+3. Sheet cards: the title and link in the message; in Web Mail the latest thumbnail drawn for each reader, restricted for one without access, opening the sheet in a new tab; who cannot open it, and sharing through Drive
 4. Cleaning HTML, remote content blocked and fetched through the workspace on request, the audit without content, what protects a message said plainly
 
 Proves: MAT-03, MAT-04, MAT-09, MAT-10.

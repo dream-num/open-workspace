@@ -32,7 +32,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `mail_bindings` (user, provider, address, secret reference, state)
 - `mail_shared_members` (shared mailbox, user, can read, can send as, can manage): what the workspace says; Stalwart is brought in line with it
 - `mail_sends` (id, user, mailbox, address sent as, message id, state, the provider's submission id)
-- `mail_delivery` (send, recipient, status, reason, attempts, times), kept for the organization's period, without content
+- `mail_delivery` (send, recipient, status, reason, attempts, times), kept as long as the organization's administrators set (90 days by default), without content
 
 The mail itself stays with its provider.
 
@@ -43,7 +43,7 @@ The mail itself stays with its provider.
 - **Shared mailboxes** are Stalwart's group mailboxes with access control; members' rights are the workspace's and are carried over. Sending as a shared address is checked by the workspace and by Stalwart's check of the sending address, so mail programs are held to it too.
 - **Gmail and Microsoft 365** go through the organization's own application at each, with a person's consent; their shared and delegated mailboxes come with the provider's rights.
 - **IMAP with SMTP** binds a mailbox by its addresses and OAuth or a password for applications, sealed.
-- **Sheet cards.** The card is a link resolved by Drive. A picture is made on the server as the sender from the chosen range, within the sheet's copy setting and the organization's policy, and embedded as a `cid` part.
+- **Sheet cards.** The message carries the sheet's title and link, marked so that Web Mail knows it is a card. Web Mail draws the card when it shows the message, asking Drive for the sheet's current cover as the reader; a reader without access gets a restricted card. Nothing of the sheet is in the message.
 - **Remote content** in a message is replaced by placeholders; shown on request, it is fetched by the workspace and served from its own address.
 - **The local test** is started by `open-workspace add mail --test`, which fetches the pinned release, checks its checksum, starts it on the loopback address with SQLite under the data directory, limits it to `openworkspace.test`, and creates Alice and Bob unless they exist.
 

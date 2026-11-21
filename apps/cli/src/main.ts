@@ -18,4 +18,5 @@ process.exitCode = await main(process.argv.slice(2), {
   err: (line) => process.stderr.write(`${line}\n`),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: Date.now,
+  cwd: process.cwd(),
 }, { WORKSPACE_SERVER: process.env.WORKSPACE_SERVER });

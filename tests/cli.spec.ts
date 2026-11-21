@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -58,15 +58,43 @@ test("the command line signs in with a code Grace confirms on the page, works as
     await expect(hedy.getByRole("row", { name: /drive\.folder\.create/ }).first()).toContainText("Grace Hopper through Open Workspace CLI");
     // An administrative capability needs the grant to say so, which this one does not.
     const refused = cli(home, "call", "identity.client.list");
-    expect(await refused.ended).toBe(1);
+    expect(await refused.ended).toBe(4);
     expect(refused.errors()).toContain("identity.client.list was refused (forbidden)");
+
+    // Every capability is a command of its own, read from the catalog (X2): a folder, a file uploaded into it and
+    // downloaded again, and the list as a table.
+    const inner = cli(home, "drive", "folder", "create", `${name} inside`, "--folder", folder.id);
+    expect(await inner.ended, inner.errors()).toBe(0);
+    const innerFolder = JSON.parse(inner.output()) as { id: string; name: string; parentId: string };
+    expect(innerFolder.parentId).toBe(folder.id);
+    const source = join(home, "notes.txt");
+    writeFileSync(source, "Written in a terminal.\n");
+    const upload = cli(home, "files", "upload", source, "--folder", innerFolder.id);
+    expect(await upload.ended, upload.errors()).toBe(0);
+    const uploaded = JSON.parse(upload.output()) as { id: string; name: string; size: number };
+    expect(uploaded).toMatchObject({ name: "notes.txt", size: 23 });
+    const target = join(home, "back.txt");
+    const download = cli(home, "files", "download", uploaded.id, "--to", target);
+    expect(await download.ended, download.errors()).toBe(0);
+    expect(readFileSync(target, "utf8")).toBe("Written in a terminal.\n");
+    const table = cli(home, "drive", "file", "list", "--table");
+    expect(await table.ended, table.errors()).toBe(0);
+    expect(table.output()).toMatch(/^id\b.*\bname\b/m);
+    expect(table.output()).toContain("notes.txt");
+    const help = cli(home, "drive", "folder", "create", "--help");
+    expect(await help.ended, help.errors()).toBe(0);
+    expect(help.output()).toContain("--name <string>  required");
 
     // Logging out takes the access back; the folder goes too, so the next run finds the workspace as it was.
     const logout = cli(home, "logout");
     expect(await logout.ended, logout.errors()).toBe(0);
     const after = cli(home, "files");
-    expect(await after.ended).toBe(1);
+    expect(await after.ended).toBe(3);
     expect(after.errors()).toContain("Not signed in");
+    for (const id of [uploaded.id, innerFolder.id]) {
+      expect((await page.request.patch(`${PAGE}/workspace-api/files/${id}`, { data: { trashedAt: Date.now() } })).ok()).toBe(true);
+      expect((await page.request.delete(`${PAGE}/workspace-api/files/${id}`)).ok()).toBe(true);
+    }
     expect((await page.request.patch(`${PAGE}/workspace-api/files/${folder.id}`, { data: { trashedAt: Date.now() } })).ok()).toBe(true);
     expect((await page.request.delete(`${PAGE}/workspace-api/files/${folder.id}`)).ok()).toBe(true);
   } finally {

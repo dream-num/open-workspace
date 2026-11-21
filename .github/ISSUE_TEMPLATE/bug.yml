@@ -1,0 +1,28 @@
+name: Bug
+description: Something the workspace does that it should not, or does not do that it should.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      description: Steps from a fresh workspace, or the failing test.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The commit or release, the database, the browser, the language.
+  - type: textarea
+    id: errors
+    attributes:
+      label: Errors
+      description: The error's code, message and hint, the request id, and the log lines around it. Never paste a secret.

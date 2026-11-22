@@ -21,14 +21,17 @@ import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
+import { mentionCreatedSchema } from "@open-workspace/core/people";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import type { UnitAction } from "@univerjs/protocol";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
+import { announceMentions, labelledComments, MENTION_EVENT } from "./mentions.ts";
 import { queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 
@@ -57,8 +60,12 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS],
     provides: [COLLABORATION], configuration: settings,
+    events: [{
+      type: MENTION_EVENT, version: 1, resource: "drive.file", data: mentionCreatedSchema,
+      description: "Someone was mentioned in a comment of a document, once per person and comment: made, or newly named when a comment was edited (PE1). Says whether they could open the document, so that one who could not is told only that they were mentioned.",
+    }],
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
@@ -102,7 +109,9 @@ export const exchange: ServerModule = {
       },
     };
     const historyService = new UniverHistoryService({ collabService: service, dbAdapter: storage.history, userProvider });
-    const commentService = new UniverCommentService({ database: storage.comments, userProvider });
+    // A mention's label is drawn from the person's name as comments are read; each mention is told once (PE1).
+    const commentService = new UniverCommentService({ database: labelledComments(storage.comments, memberships), userProvider });
+    announceMentions({ comments: commentService, database: storage.comments, events: services.find(EVENTS), documents, memberships, log: (error) => app.log.error(error) });
     const transport = createNodeTransport();
     // The SDK's routes are told who is asking the same way the workspace's own are, and in which organization:
     // every check behind them asks the workspace with that context (collaboration.ts).

@@ -202,3 +202,29 @@ test("a program exports a document to an Office file kept in Drive, over HTTP an
   // A format the kind has not is refused with the ones it has.
   assert.match((await mcp("office.document.export", { id: deck, format: "docx" })).output, /A slide file is exported as pptx/);
 });
+
+test("each change a tool makes is an event that names the file and the tool, and an export names the file it made (T1)", async (context) => {
+  const { http, mcp, made } = await workspace(context);
+  const deck = await made("slide", "Launch");
+  const tracker = await made("base", "Leads");
+  const board = await made("board", "Ideas");
+  const book = (await http("office.document.create", { kind: "sheet", name: "Budget", rows: [["Item"]] })).id as string;
+  await http("office.slide.add", { id: deck, slides: [{ title: "Launch" }] });
+  await mcp("office.base.write", { id: tracker, records: [{ values: { Name: "Acme" } }] });
+  await mcp("office.board.add", { id: board, items: [{ type: "sticky", text: "Idea" }] });
+  await http("office.sheet.write", { id: book, rows: [["Paper"]], cell: "A2" });
+  // A read changes nothing, and tells nothing.
+  await http("office.slide.read", { id: deck });
+  const exported = await http("office.document.export", { id: book });
+
+  const events = await http("admin.event.list", { limit: 50 }) as { type: string; subject?: string; data: Record<string, unknown>; actorid: string }[];
+  const changes = events.filter((event) => event.type === "office.document.changed").reverse();
+  assert.deepEqual(changes.map((event) => [event.subject, event.data.kind, event.data.capability]), [
+    [deck, "slide", "office.slide.add"], [tracker, "base", "office.base.write"], [board, "board", "office.board.add"], [book, "sheet", "office.sheet.write"],
+  ]);
+  assert.ok(changes.every((event) => typeof event.data.revision === "number" && event.actorid));
+  const [export_] = events.filter((event) => event.type === "office.document.exported");
+  assert.deepEqual(export_.data, { id: book, kind: "sheet", format: "xlsx", file: exported.id });
+  // The new file is Drive's like any other.
+  assert.ok(events.some((event) => event.type === "files.file.created" && event.data.id === exported.id));
+});

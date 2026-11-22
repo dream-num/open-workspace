@@ -115,10 +115,8 @@ export interface UsageRecord {
 export interface UsageFilter {
   use?: string;
   outcome?: UsageOutcome;
-  /** Records older than this time, for the next page. */
-  before?: number;
-  /** Continue after this id when multiple calls share the cursor timestamp. */
-  beforeId?: string;
+  /** An earlier time, or the row after which the next page starts. */
+  before?: number | { at: number; id: string };
   limit: number;
 }
 

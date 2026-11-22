@@ -471,11 +471,12 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
         },
       },
       output: { type: "array", items: usageSchema },
-    }, async ({ use, outcome, before, beforeId, limit = 50 }, context) => {
+    }, async ({ use, outcome, before: at, beforeId, limit = 50 }, context) => {
       administering(context);
-      if (beforeId !== undefined && before === undefined) throw new WorkspaceError("invalid_input", "A usage cursor id needs its timestamp.");
+      if (beforeId !== undefined && at === undefined) throw new WorkspaceError("invalid_input", "A usage cursor id needs its timestamp.");
+      const before = at !== undefined && beforeId !== undefined ? { at, id: beforeId } : at;
       const names = new Map((await repository.connections()).map((connection) => [connection.id, connection.name]));
-      return (await repository.usage(context.workspace, { ...(use ? { use } : {}), ...(outcome ? { outcome } : {}), ...(before !== undefined ? { before, beforeId } : {}), limit }))
+      return (await repository.usage(context.workspace, { ...(use ? { use } : {}), ...(outcome ? { outcome } : {}), ...(before !== undefined ? { before } : {}), limit }))
         .map(({ workspace: _workspace, ...record }) => ({ ...record, ...(names.has(record.connection) ? { connectionName: names.get(record.connection)! } : {}) }));
     }),
   ];

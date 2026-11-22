@@ -45,14 +45,16 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       await on.query(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
         duration_ms, outcome, detail, request_id, attempt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, usageValues(entry));
     },
-    usage: async (on, workspace, { use: useId, outcome, before, beforeId, limit }) => {
+    usage: async (on, workspace, { use: useId, outcome, before, limit }) => {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (useId) { values.push(useId); where.push(`use_id = $${values.length}`); }
       if (outcome) { values.push(outcome); where.push(`outcome = $${values.length}`); }
-      if (before !== undefined) {
-        const time = values.push(before);
-        where.push(beforeId === undefined ? `at < $${time}` : `(at, id) < ($${time}, $${values.push(beforeId)})`);
+      if (typeof before === "number") where.push(`at < $${values.push(before)}`);
+      else if (before) {
+        const time = values.push(before.at);
+        const id = values.push(before.id);
+        where.push(`(at, id) < ($${time}, $${id})`);
       }
       values.push(limit);
       return (await on.query<UsageRow>(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(usageRow);

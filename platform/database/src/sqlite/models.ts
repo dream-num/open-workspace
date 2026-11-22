@@ -48,16 +48,13 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     use: (workspace, id) => { const row = use.get(workspace, id) as UseRow | undefined; return row && useRow(row); },
     putUse: (entry) => void putUse.run(...useValues(entry)),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
-    usage: (workspace, { use: useId, outcome, before, beforeId, limit }) => {
+    usage: (workspace, { use: useId, outcome, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (useId) { where.push("use_id = ?"); values.push(useId); }
       if (outcome) { where.push("outcome = ?"); values.push(outcome); }
-      if (before !== undefined) {
-        where.push(beforeId === undefined ? "at < ?" : "(at, id) < (?, ?)");
-        values.push(before);
-        if (beforeId !== undefined) values.push(beforeId);
-      }
+      if (typeof before === "number") { where.push("at < ?"); values.push(before); }
+      else if (before) { where.push("(at, id) < (?, ?)"); values.push(before.at, before.id); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);
     },
   });

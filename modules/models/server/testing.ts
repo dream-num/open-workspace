@@ -92,7 +92,7 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     const first = await store.usage("default", { outcome: "failed", limit: 2 });
     assert.deepEqual(first.map((entry) => entry.id), ["u6", "u5"]);
     const last = first[1];
-    assert.deepEqual((await store.usage("default", { outcome: "failed", before: last.at, beforeId: last.id, limit: 2 })).map((entry) => entry.id), ["u3"]);
+    assert.deepEqual((await store.usage("default", { outcome: "failed", before: { at: last.at, id: last.id }, limit: 2 })).map((entry) => entry.id), ["u3"]);
     assert.deepEqual((await store.usage("default", { before: 300, limit: 10 })).map((entry) => entry.id), ["u2", "u1"]);
   });
 

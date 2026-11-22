@@ -1,4 +1,4 @@
-name: Roadmap package verification
+name: W12 PostgreSQL browser acceptance
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -30,13 +30,19 @@ jobs:
       - run: test "$(git rev-parse HEAD)" = ca50ef8fe9c671be01a27b42cdc94e46b9f1587b
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
-      - run: pnpm verify
+      - run: pnpm build
+      - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
-          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          PGPASSWORD: workspace
+      - name: Verify AT-10 and AT-47 on PostgreSQL in Chrome
+        run: pnpm test:e2e tests/worktree.spec.ts
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: W12-154-playwright
+          name: W12-pg-browser
           path: |
             test-results/
             playwright-report/

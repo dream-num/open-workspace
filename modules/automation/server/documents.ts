@@ -159,6 +159,7 @@ export function documentCapabilities(options: DocumentOptions) {
   }
 
   async function turnOn(id: string, revision: number, context: ExecutionContext): Promise<FlowView> {
+    if (context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
     const { findings } = await verify(context, definition);
@@ -252,9 +253,10 @@ export function documentCapabilities(options: DocumentOptions) {
     }
     const limit = input.limit ?? 50;
     const visibleIds = input.flow ? (flows.has(input.flow) ? [input.flow] : []) : [...flows.keys()];
-    const runs = await repository.documentRuns(context.workspace, { flows: visibleIds, limit, ...(input.state ? { state: input.state } : {}), ...(input.after !== undefined ? { after: input.after } : {}), ...(input.before !== undefined ? { before: input.before } : {}) });
+    const filter = { limit, ...(input.state ? { state: input.state } : {}), ...(input.after !== undefined ? { after: input.after } : {}), ...(input.before !== undefined ? { before: input.before } : {}) };
+    const runs = await repository.documentRuns(context.workspace, { ...filter, flows: visibleIds });
     // A run that ran as the caller is theirs to follow, whatever became of the flow's sharing.
-    const mine = input.flow ? [] : (await repository.documentRuns(context.workspace, { actor: context.actor.id, limit, ...(input.state ? { state: input.state } : {}) })).filter((run) => !flows.has(run.flow));
+    const mine = input.flow && flows.has(input.flow) ? [] : (await repository.documentRuns(context.workspace, { ...filter, ...(input.flow ? { flow: input.flow } : {}), actor: context.actor.id })).filter((run) => !flows.has(run.flow));
     return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
   }
 
@@ -289,7 +291,7 @@ export function documentCapabilities(options: DocumentOptions) {
       correlationId: context.correlationId ?? context.requestId, actor: input.mode === "live" ? flow.enabledBy! : { id: context.actor.id, name: context.actor.name },
       ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
     };
-    const { run: started, task } = await runner.start(kept);
+    const { run: started, task } = await runner.start(kept, context);
     return { run: started.id, task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) };
   }
 
@@ -383,8 +385,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       if (run.actor.id !== context.actor.id) throw new WorkspaceError("forbidden", `This run runs as ${run.actor.name}, so only they can resume it.`);
       if (!["failed", "cancelled", "waiting"].includes(run.state)) throw new WorkspaceError("conflict", `The run is ${run.state}; only a run that failed, was cancelled or waits can be resumed.`);
       const confirmed = [...new Set([...(run.confirmed ?? []), ...(confirmedTasks ?? [])])];
-      const { error: _error, endedAt: _endedAt, ...rest } = run;
-      const { task } = await runner.enqueue({ ...rest, state: "queued", ...(confirmed.length ? { confirmed } : {}) }, `${run.id}:resume:${randomUUID()}`);
+      const { task } = await runner.resume(run, confirmed, context);
       return { run: run.id, task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) };
     }),
     capability<{ id: string }>({

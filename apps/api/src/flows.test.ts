@@ -143,7 +143,9 @@ test("a removed column fails the checks on its card and the flow stays off; a te
   assert.deepEqual((await ok<{ rows: unknown[] }>("flowsfixture.table.read", { table: fixed.id })).rows, [], "the preview added nothing");
   assert.deepEqual(await ok("flowsfixture.chat.message.list", { space: "finance" }), []);
 
-  await ok("automation.run.resume", { id: started.run, confirmedTasks: [byName.tell.pointer] });
+  const resume = () => call("automation.run.resume", { id: started.run, confirmedTasks: [byName.tell.pointer] });
+  const attempts = await Promise.all([resume(), resume()]);
+  assert.deepEqual(attempts.map((result) => result.status).sort(), [200, 409]);
   await until("the confirmed test run to end", async () => (await run(started.run)).state === "done");
   assert.deepEqual((await ok<{ text: string }[]>("flowsfixture.chat.message.list", { space: "finance" })).map((message) => message.text), ["Invoice over 1,000 from billing@example.com"]);
   assert.deepEqual((await ok<{ rows: unknown[] }>("flowsfixture.table.read", { table: fixed.id })).rows, [], "what was previewed is not done for real afterwards");
@@ -291,4 +293,33 @@ test("a flow shared with Bob is copied by him and runs as him, reaching nothing 
   assert.equal(seenByBob.steps[0].state, "done");
   assert.equal(seenByBob.steps[0].outputValue, undefined, "what Ada's run read stays hers");
   assert.ok(seenByBob.steps[0].output?.type === "automation.step");
+  await ok("automation.flow.delete", { id: copy.id }, bob);
+  await until("the deleted flow to disappear from My flows", async () => !(await ok<FlowView[]>("automation.flow.list", { format: "document" }, bob)).some((entry) => entry.id === copy.id));
+  const ownHistory = (filters: object) => ok<FlowRunView[]>("automation.run.list", { format: "document", ...filters }, bob);
+  assert.ok((await ownHistory({ flow: copy.id })).some((entry) => entry.id === started.run));
+  assert.deepEqual(await ownHistory({ after: Date.now() }), []);
+});
+
+test("a test run obeys the current module policy, pinned capability version and per-run step limit", async (context) => {
+  const { ok, run } = await server(context);
+  async function testRun(tasks: FlowDocument["do"]) {
+    const flow = await ok<FlowView>("automation.flow.create", { definition: { document: head, do: tasks } });
+    const started = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "test", revision: flow.draftRevision });
+    await until("the flow to finish", async () => ["done", "failed"].includes((await run(started.run)).state));
+    return run(started.run);
+  }
+
+  await ok("admin.setting.change", { key: "automation.blockedModules", value: ["flowsfixture"], expectedVersion: 0 });
+  const current = [{ list: { call: "flowsfixture.chat.message.list:1@default", with: { space: "finance" } } }];
+  assert.equal((await testRun(current)).error?.code, "forbidden");
+  await ok("admin.setting.change", { key: "automation.blockedModules", value: [], expectedVersion: 1 });
+  assert.equal((await testRun([{ list: { ...current[0].list, call: "flowsfixture.chat.message.list:2@default" } }])).error?.code, "not_found");
+  assert.equal((await testRun(current)).state, "done");
+
+  await ok("admin.setting.change", { key: "automation.stepsPerRun", value: 4, expectedVersion: 0 });
+  const loop = await testRun([{ outer: { for: { in: "${ [1, 2] }" }, do: [
+    { inner: { for: { in: "${ [1, 2] }" }, do: [{ keep: { set: { value: 1 } } }] } },
+  ] } }]);
+  assert.equal(loop.error?.code, "precondition_failed");
+  assert.ok(loop.steps.length <= 4);
 });

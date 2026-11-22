@@ -149,7 +149,7 @@ export const automation: ServerModule = {
       allowed: (workspace) => value<boolean>("automation.allowFlows", workspace),
       blocked: (workspace) => value<string[]>("automation.blockedModules", workspace),
     };
-    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits });
+    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked });
     const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings });
 
     // Events start the runs of the flows kept as files whose active revision they match.

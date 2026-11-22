@@ -69,6 +69,7 @@ export interface RunnerOptions {
   events: Events;
   tasks: Tasks;
   registry: CapabilityRegistry;
+  blocked(workspace: string): Promise<readonly string[]>;
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
   now?(): number;
 }
@@ -86,21 +87,28 @@ export function startRunner(options: RunnerOptions) {
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
   /** Queues a run that is kept: its task runs it as its actor. */
-  async function enqueue(run: DocumentRun, key: string) {
+  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run)) {
+    const task = await tasks.enqueue(EXECUTE, { run: run.id }, requester, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
+    const queued = { ...run, task: task.id, state: "queued" as const };
+    await store.putDocumentRun(queued);
+    await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
+    return { run: queued, task };
+  }
+
+  async function resume(run: DocumentRun, confirmed: string[], requester: ExecutionContext) {
     return repository.atomically(async (store) => {
-      const task = await tasks.enqueue(EXECUTE, { run: run.id }, runContext(run), { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
-      const queued = { ...run, task: task.id, state: "queued" as const };
-      await store.putDocumentRun(queued);
-      await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
-      return { run: queued, task };
+      const latest = await store.documentRun(run.workspace, run.id);
+      if (!latest || latest.state !== run.state || latest.task !== run.task) throw new WorkspaceError("conflict", "The run changed. Reload its history before resuming.");
+      const { error: _error, endedAt: _endedAt, ...rest } = latest;
+      return queueIn(store, { ...rest, confirmed }, `${run.id}:resume:${latest.task}`, requester);
     });
   }
 
-  /** Starts a run of a flow, kept with its task. */
-  async function start(run: DocumentRun) {
-    const added = await repository.addDocumentRun(run);
-    if (!added) throw new WorkspaceError("conflict", "That run was started already.");
-    return enqueue(run, `${run.id}:start`);
+  async function start(run: DocumentRun, requester: ExecutionContext) {
+    return repository.atomically(async (store) => {
+      if (!await store.addDocumentRun(run)) throw new WorkspaceError("conflict", "That run was started already.");
+      return queueIn(store, run, `${run.id}:start`, requester);
+    });
   }
 
   /** Records how a run of a live flow ended, for the flow's failing and pausing (FLW-032). */
@@ -231,6 +239,7 @@ export function startRunner(options: RunnerOptions) {
       }
 
       async function one(name: string, task: FlowTask, pointer: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
+        if (++counted > limits.steps) throw new Stop("failed", fail("precondition_failed", `The run reached ${limits.steps} steps, the most your organization allows in one run.`));
         const key = keyOf(pointer, iteration);
         const known = recorded.get(key);
         if (known?.state === "skipped") return { kind: "next" };
@@ -299,11 +308,10 @@ export function startRunner(options: RunnerOptions) {
       async function call(name: string, task: FlowTask & { call: string; with?: Record<string, unknown> }, pointer: string, key: string, variables: Record<string, unknown>, iteration: number[]): Promise<Flow> {
         const known = recorded.get(key);
         if (known?.state === "done") { exported(task, known.output, variables); return { kind: "next" }; }
-        if (++counted > limits.steps) throw new Stop("failed", fail("precondition_failed", `The run reached ${limits.steps} steps, the most your organization allows in one run.`));
         const parsed = parseFunction(task.call);
         const definition = parsed && registry.definitions().find((entry) => entry.id === parsed.id);
-        if (!parsed || !definition) {
-          const error = fail("not_found", `There is no ${parsed?.id ?? task.call} any more: its module may have been removed.`);
+        if (!parsed || !definition || parsed.version !== definition.version) {
+          const error = fail("not_found", `The pinned function ${task.call} is unavailable. Check its version and module.`);
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: (known?.attempt ?? 0) + 1, startedAt: now(), error });
           throw new Stop("failed", error);
         }
@@ -329,6 +337,7 @@ export function startRunner(options: RunnerOptions) {
         const attempt = (known?.attempt ?? 0) + 1;
         await record({ ...fresh(key, pointer, name, iteration), state: "running", attempt, startedAt: started, input, ...(preview ? { preview: true as const } : {}) });
         try {
+          if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
           const output = await registry.execute(parsed.id, input, {
             ...context, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id,
             idempotencyKey: `${run.id}:${key}`, ...(preview ? { preview: true as const } : {}),
@@ -371,6 +380,7 @@ export function startRunner(options: RunnerOptions) {
 
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
   async function starting(event: EventEnvelope) {
+    if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
     for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
       if (flow.activeRevision === undefined || !flow.enabledBy) continue;
       const revision = await repository.revision(flow.workspace, flow.id, flow.activeRevision);
@@ -382,19 +392,21 @@ export function startRunner(options: RunnerOptions) {
         id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: flow.activeRevision, mode: "live", state: "queued", at, event: event.id,
         correlationId: event.correlationid, actor: flow.enabledBy, input: [event],
       };
-      const suppressed = await repository.atomically(async (store) => {
-        // The run's own chain set this event off: the loop stops here, and says so.
-        if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) return { ...run, state: "suppressed" as const, reason: "loop" };
-        if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) return { ...run, state: "suppressed" as const, reason: "limit" };
-        if (await store.documentRunsSince(flow.id, at - DAY) >= limits.runsPerDay) return { ...run, state: "suppressed" as const, reason: "day" };
-        return undefined;
+      await repository.atomically(async (store) => {
+        let reason: string | undefined;
+        if (await store.documentRanInChain(flow.id, event.correlationid, event.id)) reason = "loop";
+        else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
+        else if (await store.documentRunsSince(flow.id, at - DAY) >= limits.runsPerDay) reason = "day";
+        if (reason) {
+          await store.addDocumentRun({ ...run, state: "suppressed", reason });
+        } else if (await store.addDocumentRun(run)) {
+          await queueIn(store, run, `${flow.id}:${event.id}`);
+        }
       });
-      if (suppressed) { await repository.addDocumentRun(suppressed); continue; }
-      if (await repository.addDocumentRun(run)) await enqueue(run, `${flow.id}:${event.id}`);
     }
   }
 
-  return { start, enqueue, end, starting, runContext };
+  return { start, resume, end, starting, runContext };
 }
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */

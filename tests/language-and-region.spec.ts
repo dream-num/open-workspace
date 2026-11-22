@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { preferences, resetOrganizationLanguage, resetPreferences } from "./support/localization";
-import { startEmpty } from "./support/workspace";
+import { SERVER, startEmpty } from "./support/workspace";
 
 test.beforeEach(startEmpty);
 test.beforeEach(resetOrganizationLanguage);
@@ -43,6 +43,13 @@ test("saves independent language, format and zone preferences, and follows the d
   } finally {
     await device.close();
   }
+
+  const folder = await request.post(`${SERVER}/workspace-api/capabilities/drive.folder.create`, { data: { name: "Regional example" } });
+  expect(folder.ok()).toBeTruthy();
+  await page.goto("/#/files");
+  await page.getByRole("button", { name: "Regional example 的操作" }).click();
+  await page.getByRole("menuitem", { name: "文件夹信息" }).click();
+  await expect(page.getByRole("dialog", { name: "Regional example" })).toContainText("创建时间");
 });
 
 test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page }) => {

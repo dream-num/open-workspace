@@ -86,7 +86,7 @@ const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "aut
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository }): Capability[] {
   // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
-  const availability = async (context: ExecutionContext) => await deps.settings.matrix(context.workspace)
+  const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
     : { state: "not_configured" as const, reason: "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat." };
   const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires">, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({

@@ -35,6 +35,8 @@ export interface ConfigDefinition {
   default?: ConfigValue;
   /** The values of an `enum`. */
   options?: string[];
+  /** What the form calls each of an `enum`'s values, in English, where the value itself is a word for programs. */
+  optionLabels?: Record<string, string>;
   minimum?: number;
   maximum?: number;
   /**

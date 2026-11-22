@@ -1,4 +1,4 @@
-import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
@@ -30,10 +30,10 @@ interface AdminSetting {
   lock?: string | null;
 }
 
-const base = { version: 1, module: "drive", execution: "inline", channels: ["http", "mcp", "automation"] } as const;
+const base = { version: 1, module: "drive", execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false } as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
-const admin = { channels: ["http"], administrative: true, audited: true } as const;
+const admin = { channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, audited: true } as const;
 const adminDriveSchema = {
   ...teamDriveSchema,
   properties: {
@@ -254,7 +254,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       const entry = await create(callerOf(context), name.trim());
       return detail(context, entry.id);
     }),
-    capability({ ...query, ...teamDriveOperations.list, description: "Lists the team Drives the caller is a member of." }, (_input, context) => list(context)),
+    capability({ ...query, ...teamDriveOperations.list, description: "Lists the team Drives the caller is a member of, each with its name, its settings and their locks, and the caller's role in it." }, (_input, context) => list(context)),
     capability<{ id: string }>({
       ...query, ...teamDriveOperations.get, description: "Reads a team Drive's settings and members. The caller must be a member of that Drive.",
     }, ({ id }, context) => detail(context, id)),
@@ -267,13 +267,13 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       description: "Moves a team Drive the caller manages into Trash, keeping its files and membership for restoration.",
     }, ({ id }, context) => archive(context, id)),
     capability<TeamDriveMemberChange>({
-      ...command, ...teamDriveOperations.addMember, description: "Adds a member to a team Drive the caller manages.",
+      ...command, ...teamDriveOperations.addMember, description: "Adds a person to a team Drive the caller manages, with the role they get in it, and answers the Drive with its members.",
     }, (input, context) => setMember(input, context, "add")),
     capability<TeamDriveMemberChange>({
-      ...command, ...teamDriveOperations.updateMember, description: "Changes a member's role in a team Drive the caller manages.",
+      ...command, ...teamDriveOperations.updateMember, description: "Changes a member's role in a team Drive the caller manages, and answers the Drive with its members and their roles.",
     }, (input, context) => setMember(input, context, "update")),
     capability<MemberReference>({
-      ...command, ...teamDriveOperations.removeMember, description: "Leaves a team Drive or removes a member from a team Drive the caller manages.",
+      ...command, ...teamDriveOperations.removeMember, description: "Leaves a team Drive, or removes a member from a team Drive the caller manages; the files stay with the Drive either way.",
     }, removeMember),
 
     capability({
@@ -290,11 +290,11 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
     }, (input, context) => setMember(input, context, "add", true)),
     capability<TeamDriveMemberChange>({
       ...command, ...admin, ...teamDriveOperations.updateMember, id: "drive.admin.drive.member.update", output: adminDriveSchema,
-      description: "Changes the role of a team Drive member from Admin.",
+      description: "Changes the role of a team Drive's member from Admin, without opening any of its files, and answers the Drive with its members.",
     }, (input, context) => setMember(input, context, "update", true)),
     capability<MemberReference>({
       ...command, ...admin, ...teamDriveOperations.removeMember, id: "drive.admin.drive.member.remove",
-      description: "Revokes a team Drive membership from Admin.",
+      description: "Revokes a team Drive membership from Admin, without opening any of its files; the files stay with the Drive, not with the person.",
     }, (input, context) => removeMember(input, context, true)),
     capability<AdminSetting>({
       ...command, ...admin, id: "drive.admin.drive.setting.change", input: settingInput, output: adminDriveSchema,

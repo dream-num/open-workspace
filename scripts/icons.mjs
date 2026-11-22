@@ -46,6 +46,9 @@ const map = {
   TableCellsMerge: ["cell_merge", "merge_type"], TableProperties: ["pivot_table_chart", "table_rows"], Tag: "label",
   TextCursorInput: ["input", "text_fields"], Trash2: "delete", Type: "text_fields", Underline: "format_underlined", Undo2: "undo",
   UnfoldVertical: "format_line_spacing", Ungroup: ["ad_group_off", "ad_group"], UserPlus: "person_add", Video: "videocam", Volume2: "volume_up",
+  Mic: "mic", MicOff: "mic_off", VideoOff: "videocam_off", PhoneOff: "call_end", Phone: "call", Hand: "back_hand", ScreenShare: "present_to_all",
+  ScreenShareOff: "cancel_presentation", Captions: "closed_caption", HostControls: "shield_person", SwitchCamera: "flip_camera_ios", Recording: "radio_button_checked",
+  VideoCall: "video_call",
   WholeWord: ["match_word", "text_fields"], WrapText: "wrap_text", X: "close", ZoomIn: "zoom_in",
 };
 /** Icons the code also draws solid, as a folder in a list is. */

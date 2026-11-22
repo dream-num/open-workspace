@@ -87,6 +87,7 @@ test("MAT-01: Mail in Admin is not configured until the local test starts; Alice
 test("MAT-04: switching mailboxes quickly keeps each one's list, drafts and sending address apart", async ({ page, request }) => {
   const { alice, bob } = await localTest(request);
   await capability(request, "mail.message.send", { mailbox: alice.id, sendId: `apart-${run}`, to: [{ email: "bob@openworkspace.test" }], subject: `Only Alice sent ${run}`, text: "Kept apart." });
+  await capability(request, "mail.message.send", { mailbox: bob.id, sendId: `bob-apart-${run}`, to: [{ email: "alice@openworkspace.test" }], subject: `Only Bob sent ${run}`, text: "Kept apart too." });
   await page.goto(`/#/mail/${alice.id}/inbox`);
   const window = await compose(page, "bob@openworkspace.test", `Draft ${run}`, "Started as Alice.");
   await expect(window.getByLabel("From")).toContainText("alice@openworkspace.test");
@@ -96,7 +97,7 @@ test("MAT-04: switching mailboxes quickly keeps each one's list, drafts and send
   // Back and forth, faster than the answers: each list shows its own mailbox.
   for (const target of [bob, alice, bob]) await page.goto(`/#/mail/${target.id}/sent`);
   await expect(mailboxButton(page)).toHaveAccessibleName("Mailboxes: bob@openworkspace.test");
-  await expect(page.getByRole("table", { name: "Conversations" })).toBeVisible();
+  await expect(row(page, `Only Bob sent ${run}`)).toBeVisible();
   await expect(row(page, `Only Alice sent ${run}`)).toHaveCount(0);
   await page.getByRole("link", { name: "Drafts" }).click();
   await expect(row(page, `Draft ${run}`)).toHaveCount(0);
@@ -148,7 +149,7 @@ test("MAT-03: one message to several recipients shows each recipient's delivery 
   await page.goto(`/#/mail/${alice.id}/inbox`);
   const window = await compose(page, "bob@openworkspace.test, nobody@openworkspace.test, later@openworkspace.test", `Late ${run}`, "Once only.");
   await window.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(window.getByRole("status")).toContainText("Checking with the mail server", { timeout: 15_000 });
+  await expect(window.getByRole("status").filter({ hasText: "Checking with the mail server" })).toBeVisible({ timeout: 15_000 });
   await expect(window).toBeHidden({ timeout: 30_000 });
   const bobs = await stub(address, "emails?address=bob@openworkspace.test") as { subject: string }[];
   expect(bobs.filter((email) => email.subject === `Late ${run}`)).toHaveLength(1);
@@ -199,7 +200,7 @@ test("MAT-04 and MAT-09: a sheet goes as a card with its picture and opens in a 
   await capability(request, "mail.message.send", { mailbox: alice.id, sendId: `inner-${run}`, to: [{ email: "alice@openworkspace.test" }], subject: `Agenda ${run}`, text: "The agenda is attached.", attachments: [await upload.json()] });
   await page.goto(`/#/mail/${alice.id}/inbox`);
   await row(page, `Agenda ${run}`).click();
-  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.getByRole("article", { name: "Message from Alice" }).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Forward as attachment" }).click();
   const window = page.getByRole("dialog", { name: `Fwd: Agenda ${run}` });
   await expect(window.getByRole("list", { name: "Attachments" })).toContainText(`Agenda ${run}.eml`);

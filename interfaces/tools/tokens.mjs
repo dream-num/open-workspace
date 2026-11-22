@@ -5,7 +5,12 @@ const source = new URL("../google/tokens/", import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, source), "utf8"));
 const reference = /^\{([^{}]+)\}$/;
 const property = (name) => `--ow-${name.replaceAll(".", "-")}`;
-const migrated = ["platform/client-core/src/styles.css", "platform/client-core/src/home/home.css"];
+const migrated = [
+  "platform/client-core/src/styles.css",
+  "platform/client-core/src/home/home.css",
+  "platform/client-core/src/ui/ui.css",
+  "modules/drive/client/drive.css",
+];
 
 function collect(group, tokens, prefix = "", inheritedType) {
   const groupType = group.$type ?? inheritedType;
@@ -87,7 +92,10 @@ const pairs = [
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
   ["on-secondary-container", "secondary-container"], ["error", "surface"],
   ["on-error-container", "error-container"], ["on-inverse-surface", "inverse-surface"],
-  ["on-paper-tab", "paper-tab"],
+  ["on-paper-tab", "paper-tab"], ["inverse-primary", "inverse-surface"],
+  ["on-preview-stage", "preview-stage"], ["on-preview-stage", "preview-control"],
+  ["on-preview-stage-variant", "preview-stage"], ["preview-document-text", "paper"],
+  ["preview-document-muted", "paper"], ["preview-document-link", "paper"],
 ];
 
 export function lowContrast(tokens) {
@@ -102,7 +110,9 @@ export function styleProblems(css, tokens = readTokens()) {
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const missing = [...new Set([...source.matchAll(/var\((--ow-[\w-]+)/g)].map(([, name]) => name))]
     .filter((name) => !available.has(name)).map((name) => `unknown token ${name}`);
-  const colors = source.match(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi) ?? [];
+  // An attribute selector may identify authored content, such as a white palette swatch.
+  const declarations = source.replace(/\[[^\]{}]*\](?=[^{}]*\{)/g, "");
+  const colors = declarations.match(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi) ?? [];
   const radii = source.match(/\bborder-radius:\s*(?:0\s+)*\d+(?:px|rem|%)/gi) ?? [];
   const fonts = source.match(/\bfont-(?:family|weight):\s*(?!\s|var\(|inherit|normal)[^;]+|\bfont(?:-size)?:\s*(?:\d+\s+)?\d+(?:px|rem)/gi) ?? [];
   const heights = [...source.matchAll(/\b(?:min-)?height:\s*(\d+)px\b/g)]

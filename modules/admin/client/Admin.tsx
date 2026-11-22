@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
-import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import type { ConfigLayer, ConfigValue, EffectiveSetting, SettingExplanation, StoredSettingState } from "@open-workspace/core/configuration";
+import type { DirectoryEntry } from "@open-workspace/core/people";
 import { administers, type Group } from "@open-workspace/core/organization";
 import { useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections } from "@open-workspace/client-core/admin";
+import { PeoplePicker } from "@open-workspace/client-core/people";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -114,8 +116,10 @@ function fromText(setting: Setting, text: string): unknown {
 /** The scopes below a place, which a lock there keeps from changing a setting. */
 const below: Record<Place["scope"], string[]> = { organization: ["group", "installation", "user"], group: ["installation", "user"] };
 
-function SettingRow({ setting, onSaved, workspace, place = { scope: "organization" }, groupName = (id) => id }: {
+function SettingRow({ setting, onSaved, workspace, place = { scope: "organization" }, groupName = (id) => id, member }: {
   setting: Setting; onSaved: () => void; workspace?: string; place?: Place; groupName?: (id: string) => string;
+  /** What the setting is for one member, when Admin is asked about them (WSA-064). */
+  member?: { name: string; explained?: SettingExplanation };
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -186,6 +190,10 @@ function SettingRow({ setting, onSaved, workspace, place = { scope: "organizatio
           {localization && !own && setting.scopes.length > 0 && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
           {localization && own && <span>{t("admin.settingVersion", { version: own.version })}</span>}
         </div>
+        {member?.explained && <div className="ad-source ad-member">{t("admin.forMember", {
+          name: member.name, value: shown(setting, member.explained.value, t),
+          source: member.explained.source === "group" && member.explained.group ? t("admin.source.groupNamed", { name: groupName(member.explained.group) }) : t(sources[member.explained.source]),
+        })}</div>}
         {editable && <div className="ad-actions">
           <button type="button" className="ad-button" disabled={busy} onClick={() => {
             setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setAfter(undefined); setEditing(true);
@@ -315,6 +323,16 @@ export default function Admin({ app, route }: AppPageProps) {
   }, [placeGroup]);
   useEffect(loadGroup, [loadGroup]);
 
+  // A member asked about: what each setting is for them, and where it comes from (WSA-064).
+  const [member, setMember] = useState<{ entry: DirectoryEntry; explained: Map<string, SettingExplanation> }>();
+  useEffect(() => setMember(undefined), [module]);
+  const explainFor = (entry: DirectoryEntry) => {
+    const keys = (settings ?? []).filter((setting) => setting.module === module && setting.type !== "secret").map((setting) => setting.key);
+    void Promise.all(keys.map((key) => capability<SettingExplanation>("admin.setting.explain", { key, userId: entry.id }).then((answer) => [key, answer] as const)))
+      .then((answers) => setMember({ entry, explained: new Map(answers) }))
+      .catch(() => setMember({ entry, explained: new Map() }));
+  };
+
   const words = query.trim().toLowerCase();
   const shownSettings = place.scope === "group" ? groupSettings?.group === placeGroup ? groupSettings.settings : undefined : settings;
   const listed = (shownSettings ?? []).filter((setting) => words
@@ -376,10 +394,16 @@ export default function Admin({ app, route }: AppPageProps) {
             {perGroup && !words && <PlaceColumn module={module} groups={groups} place={place} organizationWide={organizationWide}/>}
             <div className="ad-settings">
               {place.scope === "group" && !words && <p className="ad-lead">{t("admin.groupLead", { name: place.name })}</p>}
+              {perGroup && !words && place.scope === "organization" && organizationWide && <div className="ad-member-pick">
+                {member ? <span className="ad-chip">{t("admin.forMemberShown", { name: member.entry.name })}
+                  <button type="button" className="ad-chip-remove" aria-label={t("admin.forMemberClear")} onClick={() => setMember(undefined)}>×</button></span>
+                  : <PeoplePicker label={t("admin.checkMember")} placeholder={t("admin.checkMember")} kinds={["person"]} onPick={explainFor}/>}
+              </div>}
               {place.scope === "group" && groupSettings?.failure && <p className="ad-message" role="alert">{groupSettings.failure}</p>}
               {place.scope === "group" && !shownSettings && !groupSettings?.failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
               {shownSettings && (listed.length ? listed.map((setting) => <SettingRow key={`${place.scope === "group" ? place.group : ""}:${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-                setting={setting} onSaved={place.scope === "group" ? loadGroup : load} workspace={principal?.workspace?.id} place={place} groupName={groupName}/>)
+                setting={setting} onSaved={place.scope === "group" ? loadGroup : load} workspace={principal?.workspace?.id} place={place} groupName={groupName}
+                member={member && place.scope === "organization" ? { name: member.entry.name, explained: member.explained.get(setting.key) } : undefined}/>)
                 : <p className="ad-message">{t("admin.noSettings")}</p>)}
             </div>
           </div>

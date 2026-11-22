@@ -93,3 +93,9 @@
   .ad-placed { flex-direction: column; }
   .ad-place { width: 100%; }
 }
+/* A member's settings (WSA-064): a picker above the rows, and a line in each row with what the member gets. */
+.ad-member-pick { max-width: 480px; margin: 0 0 16px; }
+.ad-member { color: #0b57d0; }
+.ad-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 12px; border: 1px solid #747775; border-radius: 16px; font-size: 14px; }
+.ad-chip-remove { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: #444746; cursor: pointer; font-size: 16px; }
+.ad-chip-remove:hover { background: rgb(31 31 31 / 8%); }

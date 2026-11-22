@@ -494,7 +494,7 @@ test("an encrypted whole recording is refused upon headers alone, before the cli
 });
 
 test("the two listening places belong to the same person across organizations, with each audit and device end scoped to its own tenant", async context => {
-  const { person, organization, database, call } = await accountsServer(context, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "admin,models,modelsfixture" });
+  const { person, organization, database, call } = await accountsServer(context, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "admin,organization,models,modelsfixture" });
   const ada = await person("ada", "owner");
   await organization("second", "Second");
   await database.organization.putMember("second", "ada", "owner", "active", "test", Date.now());

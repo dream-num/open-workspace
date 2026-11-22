@@ -3,9 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Flows across modules on the server: starters from events, steps from capabilities, runs as tasks",
+  "description": "Flows across modules on the server: flows kept as files, checked before they run, run step by step as tasks",
   "exports": {
     ".": "./index.ts",
+    "./fixture": "./fixture.ts",
+    "./flows": "./flows.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"
@@ -20,6 +22,11 @@
       {
         "export": "automation",
         "order": 155
+      },
+      {
+        "export": "flowsFixture",
+        "from": "./fixture",
+        "order": 156
       }
     ]
   }

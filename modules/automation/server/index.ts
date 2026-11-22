@@ -1,21 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { legacyFlowOperations } from "@open-workspace/automation-contracts";
+import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
+import { matchesFilter, startRunner } from "./runner.ts";
 
 /*
- * Flows across modules (W7; docs/design/automation.md). A flow is a starter, an event some module declares, and a
- * step, a capability of another module, both from the registry, so a module that follows the rules is a starter
- * or a step without anyone editing a list (AG-06). Flows run as the person who made them, with the permission they
- * have when the flow runs (AG-08); the engine is in engine.ts. With F1 a flow becomes a file with several steps,
- * conditions and AI steps, and gets its builder.
+ * Flows across modules (W7, F1; docs/design/automation.md). A flow's starter is an event some module declares or
+ * a person; its steps are capabilities of other modules, both from the registry, so a module that follows the rules
+ * is a starter or a step without anyone editing a list (AG-06). Flows run as the person who turned them on, with the
+ * permission they have when each step runs (AG-08).
+ *
+ * W7's flows of one starter and one step stay as they were (engine.ts). F1's are kept as files of Drive: an Open
+ * Workflow document drawn as a flowchart, checked before it is turned on (verify.ts), run step by step as tasks with
+ * each step's state kept (runner.ts).
  */
 
 const base = {
@@ -25,7 +34,28 @@ const base = {
 const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
 
-export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow): Capability[] {
+/** The organization's settings of Flows (FLW-041), with published defaults where there are some. */
+export const automationSettings: ServerConfigDefinition[] = [
+  { key: "automation.allowFlows", version: 1, type: "boolean", default: true, scopes: ["organization"], narrows: true, effect: "live",
+    label: "People may make flows", description: "Whether the organization's people may make flows. Flows already on keep running; an administrator pauses them from the list of flows." },
+  { key: "automation.blockedModules", version: 1, type: "list", default: [], scopes: ["organization"], effect: "live",
+    label: "Modules kept from flows", description: "Modules whose starters and steps flows may not use, by id (mail, chat). Flows that use one fail their checks until it is allowed again." },
+  { key: "automation.stepsPerRun", version: 1, type: "integer", default: 500, minimum: 1, maximum: 5000, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Steps in a flow", description: "The most steps a flow may have and a run may take. 500 is Microsoft Power Automate's limit of actions per workflow." },
+  { key: "automation.loopItems", version: 1, type: "integer", default: 5000, minimum: 1, maximum: 100000, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Items a loop goes through", description: "The most items one loop of a run goes through. 5,000 is Power Automate's limit for an Apply to each in the low performance profile." },
+  { key: "automation.aiStepsPerRun", version: 1, type: "integer", default: 50, minimum: 0, maximum: 500, scopes: ["organization"], narrows: true, effect: "live",
+    label: "AI steps in a run", description: "The most AI steps (Ask, Extract, Summarize, Classify, Write, Decide) a run takes. No published default exists; 50 keeps a run's model calls bounded." },
+  { key: "automation.runsPerDay", version: 1, type: "integer", default: 6000, minimum: 1, maximum: 1000000, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Runs of a flow in a day", description: "The most runs one flow starts in 24 hours; further events are recorded and not run. 6,000 is the Power Platform's daily request limit for a Microsoft 365 licence." },
+  { key: "automation.pauseAfterFailedRuns", version: 1, type: "integer", default: 0, minimum: 0, maximum: 10000, scopes: ["organization"], effect: "live",
+    label: "Pause after failed runs in a row", description: "A flow whose live runs fail this many times in a row is paused with the reason. 0 leaves it to the days below." },
+  { key: "automation.pauseAfterFailingDays", version: 1, type: "integer", default: 14, minimum: 0, maximum: 365, scopes: ["organization"], effect: "live",
+    label: "Pause after days of failing", description: "A flow whose live runs have failed for this many days without one that succeeded is paused, as Power Automate turns off a flow that fails for 14 days. 0 never pauses by time." },
+];
+
+export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow,
+  flows?: DocumentFlows & { remove(id: string, context: ExecutionContext): Promise<{ deleted: string }> }): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const mine = async (context: ExecutionContext, id: string) => {
     const flow = await repository.flow(context.workspace, id);
@@ -33,12 +63,19 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     if (!flow || (flow.owner.id !== context.actor.id && context.role !== "owner" && context.role !== "admin")) throw new WorkspaceError("not_found", "There is no such flow of yours.");
     return flow;
   };
+  const documents = () => {
+    if (!flows) throw new WorkspaceError("not_configured", "Flows kept as files need Drive, which this server has not loaded.");
+    return flows;
+  };
+  const ops = flowOperations;
   return [
-    capability<{ name: string; starter: Starter; step: Step }>({
-      ...command, id: "automation.flow.create", idempotent: false,
-      description: "Makes a flow that runs as the caller: when an event of the starter's type happens in the organization, it calls the step's capability with the step's input, filled from the event. Answers with the flow, switched on.",
-      ...legacyFlowOperations.create,
-    }, async ({ name, starter, step }, context) => {
+    capability<{ name?: string; starter?: Starter; step?: Step; definition?: FlowDocument }>({
+      ...command, id: ops.create.id, idempotent: false, input: ops.create.input, output: ops.create.output,
+      description: "Makes a flow that runs as the caller. Give definition alone, an Open Workflow document, to save a new flow as a file of Drive that is off, to check and turn on; or name, starter and step together for a flow of one step that is on at once: when an event of the starter's type happens, it calls the step's capability with the step's input, filled from the event.",
+    }, async (input, context) => {
+      checkFlowCreate(input);
+      if (input.definition) return documents().create(input.definition, input.name, context);
+      const { name, starter, step } = input as { name: string; starter: Starter; step: Step };
       if (!name.trim()) throw new WorkspaceError("invalid_input", "A flow needs a name.");
       const flow = checked({
         id: randomUUID(), workspace: context.workspace, name: name.trim(), owner: { id: context.actor.id, name: context.actor.name },
@@ -47,48 +84,125 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       await repository.putFlow(flow);
       return flow;
     }),
-    capability<Record<string, never>>({
-      ...query, id: "automation.flow.list",
-      description: "The organization's flows: each with its starter, its step, who it runs as and whether it is switched on.",
-      ...legacyFlowOperations.list,
-    }, (_input, context) => repository.flows(context.workspace)),
-    capability<{ id: string; enabled: boolean }>({
-      ...command, id: "automation.flow.update", idempotent: true,
-      description: "Switches a flow on or off. A flow that is off is not set off by its starter; runs already waiting do nothing.",
-      ...legacyFlowOperations.update,
-    }, async ({ id, enabled }, context) => {
-      const flow = { ...await mine(context, id), enabled };
+    capability<{ format?: "document"; starter?: "manual" | "event" }>({
+      ...query, id: ops.list.id, input: ops.list.input, output: ops.list.output,
+      description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs.",
+    }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
+    capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
+      ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
+      description: "Saves a new draft of a flow kept as a file: give id, the definition and expectedRevision, the draft revision it was made from; what runs does not change until the new revision is checked and turned on. Or switch a flow of one step on or off with id and enabled.",
+    }, async (input, context) => {
+      checkFlowUpdate(input);
+      if (input.definition) return documents().update(input.id, input.definition, input.expectedRevision!, context);
+      const flow = { ...await mine(context, input.id), enabled: input.enabled! };
       await repository.putFlow(flow);
       return flow;
     }),
     capability<{ id: string }>({
-      ...command, id: "automation.flow.delete", idempotent: true, effect: "destructive",
-      description: "Deletes a flow for good, by the id automation.flow.list gives, so that its starter no longer sets it off. Its runs stay in the history. Answers with the id.",
-      ...legacyFlowOperations.delete,
+      ...command, id: ops.delete.id, idempotent: true, effect: "destructive", input: ops.delete.input, output: ops.delete.output,
+      description: "Deletes a flow by its id, so that its starter no longer sets it off; a flow kept as a file goes to Drive's Trash with it. Its runs stay in the history. Answers with the id.",
     }, async ({ id }, context) => {
-      await mine(context, id);
-      await repository.removeFlow(context.workspace, id);
-      return { deleted: id };
+      if (await repository.flow(context.workspace, id)) {
+        await mine(context, id);
+        await repository.removeFlow(context.workspace, id);
+        return { deleted: id };
+      }
+      return documents().remove(id, context);
     }),
-    capability<{ flow?: string; limit?: number }>({
-      ...query, id: "automation.run.list",
-      description: "The times flows were set off, newest first: each run with the event that started it and how it went, or why it was suppressed.",
-      ...legacyFlowOperations.listRuns,
-    }, async ({ flow, limit }, context) => Promise.all((await repository.runs(context.workspace, { ...(flow ? { flow } : {}), limit: limit ?? 50 })).map(async (run) => {
-      const shown = { id: run.id, flow: run.flow, event: run.event, at: run.at };
-      if (run.suppressed) return { ...shown, state: "suppressed", reason: run.suppressed };
-      const task = run.task ? await tasks.get(run.task) : undefined;
-      return { ...shown, ...(run.task ? { task: run.task } : {}), state: task?.state ?? "queued", ...(task?.error ? { error: task.error } : {}), ...(task?.output !== undefined ? { output: task.output } : {}) };
-    }))),
+    capability<{ flow?: string; limit?: number; format?: "document"; state?: FlowRunState; after?: number; before?: number }>({
+      ...query, id: ops.listRuns.id, input: ops.listRuns.input, output: ops.listRuns.output,
+      description: "The times flows were set off, newest first: each run with the event that started it and how it went, or why it was suppressed. With format document, the runs of the flows kept as files the caller may see and of those that ran as them, filtered by flow, state and time: Activity.",
+    }, async (input, context) => {
+      if (input.format === "document") return documents().documentRuns(input, context);
+      const { flow, limit } = input;
+      return Promise.all((await repository.runs(context.workspace, { ...(flow ? { flow } : {}), limit: limit ?? 50 })).map(async (run) => {
+        const shown = { id: run.id, flow: run.flow, event: run.event, at: run.at };
+        if (run.suppressed) return { ...shown, state: "suppressed", reason: run.suppressed };
+        const task = run.task ? await tasks.get(run.task) : undefined;
+        return { ...shown, ...(run.task ? { task: run.task } : {}), state: task?.state ?? "queued", ...(task?.error ? { error: task.error } : {}), ...(task?.output !== undefined ? { output: task.output } : {}) };
+      }));
+    }),
   ];
 }
 
 export const automation: ServerModule = {
-  manifest: { id: "automation", version: "0.1.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES] },
+  manifest: {
+    id: "automation", version: "0.2.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION],
+    events: Object.values(flowEvents), configuration: automationSettings,
+  },
   start(_context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
     const tasks = services.get(TASKS);
-    const engine = startEngine({ repository, events: services.get(EVENTS), tasks, registry: services.get(CAPABILITIES) });
-    return { capabilities: automationCapabilities(repository, tasks, engine.checked) };
+    const events = services.get(EVENTS);
+    const registry = services.get(CAPABILITIES);
+    const configuration = services.find(CONFIGURATION);
+    const documents = services.find(DOCUMENTS);
+    const engine = startEngine({ repository, events, tasks, registry });
+    const value = async <T extends ConfigValue>(key: string, workspace: string): Promise<T> =>
+      (await configuration?.value<T>(key, { organization: workspace })) ?? automationSettings.find((setting) => setting.key === key)!.default as T;
+    const settings: Settings = {
+      async limits(workspace) {
+        const [steps, loop, aiSteps, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays] = await Promise.all(
+          ["stepsPerRun", "loopItems", "aiStepsPerRun", "runsPerDay", "pauseAfterFailedRuns", "pauseAfterFailingDays"].map((key) => value<number>(`automation.${key}`, workspace)));
+        return { steps, loop, aiSteps, runsPerDay, pauseAfterFailedRuns, pauseAfterFailingDays };
+      },
+      allowed: (workspace) => value<boolean>("automation.allowFlows", workspace),
+      blocked: (workspace) => value<string[]>("automation.blockedModules", workspace),
+    };
+    const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits });
+    const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings });
+
+    // Events start the runs of the flows kept as files whose active revision they match.
+    events.subscribe({
+      name: "automation.documents", types: ["*"],
+      async wants(event) {
+        for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
+          const revision = flow.activeRevision !== undefined ? await repository.revision(flow.workspace, flow.id, flow.activeRevision) : undefined;
+          const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
+          if (filter && matchesFilter(filter, event)) return true;
+        }
+        return false;
+      },
+      handle: (event) => runner.starting(event),
+    });
+    // A flow whose file went to Trash or was deleted for good is off: its definition is no longer there to run.
+    events.subscribe({
+      name: "automation.files", types: ["files.file.changed", "files.file.deleted"],
+      async wants(event) {
+        const data = event.data as { id?: string; ids?: string[]; kind?: string; fields?: string[] };
+        if (event.type === "files.file.changed") return data.kind === FLOW_KIND && Boolean(data.fields?.includes("trashedAt"));
+        for (const id of data.ids ?? []) if (await repository.documentFlow(event.workspace, id)) return true;
+        return false;
+      },
+      async handle(event) {
+        const data = event.data as { id?: string; ids?: string[] };
+        for (const id of data.ids ?? (data.id ? [data.id] : [])) {
+          const flow = await repository.documentFlow(event.workspace, id);
+          if (!flow) continue;
+          const trashed = event.type === "files.file.changed" ? Boolean((await documents?.entry(event.workspace, id))?.trashedAt) : true;
+          if (trashed && flow.enabled) await repository.putDocumentFlow({ ...flow, enabled: false });
+          if (event.type === "files.file.deleted") await repository.removeDocumentFlow(event.workspace, id);
+        }
+      },
+    });
+
+    const remove = async (id: string, context: ExecutionContext) => {
+      await flows.editable(context, id);
+      // The file goes to Trash through Drive's own capability, as the caller: who may not trash it may not delete it.
+      const { idempotencyKey: _key, ...asked } = context;
+      await registry.execute("drive.file.trash", { id }, asked);
+      await repository.atomically(async (store) => {
+        await store.removeDocumentFlow(context.workspace, id);
+        await events.publish(context, flowEvents.deleted.type, { id }, { subject: id });
+      });
+      return { deleted: id };
+    };
+    const withRemove = { ...flows, remove };
+    return {
+      capabilities: [
+        ...automationCapabilities(repository, tasks, engine.checked, documents ? withRemove : undefined),
+        ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
+      ],
+    };
   },
 };

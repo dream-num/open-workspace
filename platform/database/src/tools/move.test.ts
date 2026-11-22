@@ -7,6 +7,8 @@ import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
+import { postgresGlossaries } from "../postgres/glossaries.ts";
+import { sqliteGlossaries } from "../sqlite/glossaries.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
@@ -110,6 +112,7 @@ async function seeded(context: TestContext) {
   await sites.putBlob("default", "h1", Buffer.from("<h1>Team</h1>").toString("base64"), 13);
   await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
   // A conversation with Copilot, with one turn that read the sheet.
+  await sqliteGlossaries(database).put("default", { id: "terms", from: "en", to: "fr", version: 3, terms: [{ source: "Workshop", target: "Atelier" }] });
   const copilot = sqliteCopilot(database);
   await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
   await copilot.putRun({
@@ -141,12 +144,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "models_usage", rows: 2 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
-    { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
+    { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "organization_glossaries", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
+  assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));

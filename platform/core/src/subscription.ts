@@ -183,14 +183,14 @@ export const callbackSchema: JsonSchema = {
   description: "An https address to send one signed delivery to when the task ends: workspace.task.completed, failed or cancelled, signed like a subscription's deliveries. The answer carries the callback and the secret it is signed with, once.",
 };
 
-const common = { version: 1, module: "workspace", channels: ["http", "mcp", "cli", "automation"], execution: "inline" } as const;
+const common = { version: 1, module: "workspace", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 const query = { ...common, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...common, kind: "command", requires: { scopes: ["write"] } } as const;
 const byId = { type: "object", additionalProperties: false, required: ["id"], properties: { id } } as const;
 
 export const subscriptionCapabilities = {
   create: {
-    ...command, id: "workspace.subscription.create", effect: "external", idempotent: false,
+    ...command, id: "workspace.subscription.create", effect: "external", idempotent: false, openWorld: true,
     description: "Subscribes an address to kinds of event, optionally only those about one resource, such as the files made in a folder. Each event is POSTed to the address in the CloudEvents envelope, signed by Standard Webhooks (webhook-id, webhook-timestamp, webhook-signature), at least once, as long as the subscriber may read what it is about. Apps subscribe for the person who gave them access; otherwise only the organization's administrators subscribe. Answers the subscription with its secret, shown this once.",
     input: {
       type: "object", additionalProperties: false, required: ["address", "types"],
@@ -213,7 +213,7 @@ export const subscriptionCapabilities = {
     input: byId, output: subscriptionSchema,
   },
   update: {
-    ...command, id: "workspace.subscription.update", effect: "external", idempotent: true,
+    ...command, id: "workspace.subscription.update", effect: "external", idempotent: true, openWorld: true,
     description: "Changes a subscription's address, kinds of event, resource or description, or pauses and resumes it. Resuming one that was paused delivers what happens from then on; read what it missed with workspace.event.list from its last delivered event.",
     input: {
       type: "object", additionalProperties: false, required: ["id"],
@@ -236,7 +236,7 @@ export const subscriptionCapabilities = {
     input: byId, output: withSecret,
   },
   test: {
-    ...command, id: "workspace.subscription.test", effect: "external", idempotent: false, execution: "task",
+    ...command, id: "workspace.subscription.test", effect: "external", idempotent: false, execution: "task", openWorld: true,
     description: `Sends one test delivery to a subscription's address, signed like the others, with an event of the type ${TEST_EVENT} that no other subscriber receives. Runs as a task: its output says whether the address took it, with the HTTP status. The log of deliveries keeps it too.`,
     input: byId,
     output: {
@@ -278,9 +278,9 @@ const subscriptionEvent = (verb: string, description: string, properties: Record
 
 /** What happens to subscriptions. Their owner, and the organization's administrators, may read them. */
 export const subscriptionEvents: EventDefinition[] = [
-  subscriptionEvent("created", "A subscription was made."),
+  subscriptionEvent("created", "A subscription was made: an address now receives the kinds of event it names."),
   subscriptionEvent("changed", "A subscription was changed, paused, resumed or given a new secret. `fields` names what changed.", { fields: { type: "array", items: { type: "string" } } }),
-  subscriptionEvent("deleted", "A subscription was deleted."),
+  subscriptionEvent("deleted", "A subscription was deleted, with its log: its address receives nothing more."),
   subscriptionEvent("paused", "A subscription stopped delivering: its deliveries kept failing, its address answered 410 Gone, or the access of whoever owns it lapsed. It delivers again once resumed.", {
     reason: { enum: ["failing", "gone", "lapsed"] }, message: { type: "string" },
   }),

@@ -201,7 +201,7 @@ export function serveOrigin({ context: server, repository, drafts, access, ticke
       const { ticket, expiresAt } = (await tickets()).issue({ w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host });
       const info: SiteInfo = {
         site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
-        navigation: version.settings.navigation, logo: version.settings.logo,
+        navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
       };
       const opened = request.body.page?.replace(/^\/+/, "") ?? "";
       return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
@@ -236,7 +236,7 @@ export function serveOrigin({ context: server, repository, drafts, access, ticke
       }
       const info: SiteInfo = {
         site: ticket.s, name: entry.name, version: ticket.v, release: release ? release.number : null,
-        theme: version.settings.theme ?? defaultTheme, navigation: version.settings.navigation, logo: version.settings.logo,
+        theme: version.settings.theme ?? defaultTheme, navigation: await access.navigation(who, version.settings.navigation), logo: version.settings.logo,
       };
       return reply.header("Cache-Control", "no-store").send(info);
     } catch (error) {

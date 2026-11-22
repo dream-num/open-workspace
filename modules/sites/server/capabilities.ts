@@ -157,7 +157,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     if (!shown) throw new WorkspaceError("not_found", "There is no published version of this Site.");
     return {
       id, name: entry.name, address: project.address, version: shown.version, files: shown.files,
-      theme: shown.settings.theme ?? defaultTheme, navigation: shown.settings.navigation, logo: shown.settings.logo, editorsPublish: project.editorsPublish,
+      theme: shown.settings.theme ?? defaultTheme, navigation: rights.canEdit ? shown.settings.navigation : await access.navigation(context, shown.settings.navigation), logo: shown.settings.logo, editorsPublish: project.editorsPublish,
       published: release ? releaseOf(release) : null, updatedAt: canPreview ? project.updatedAt : release!.publishedAt,
       updatedBy: canPreview ? project.updatedBy : release!.publishedBy, access: rights,
       ...(entry.driveId ? { driveId: entry.driveId } : {}),
@@ -213,9 +213,9 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     if (!value.id) throw new WorkspaceError("invalid_input", "A user or a group is named by its id.");
     return { kind: value.kind as "user" | "group", id: value.id };
   };
-  const accessList = async (context: ExecutionContext, id: string, list: Promise<{ owner: string; grants: { subject: Subject; role: Role }[] }>) => {
+  const accessList = async (context: ExecutionContext, id: string, load: () => Promise<{ owner: string; grants: { subject: Subject; role: Role }[] }>) => {
     await access.view(context, id);
-    const { owner, grants } = await list;
+    const { owner, grants } = await load();
     return { owner, grants: grants.map(({ subject, role }) => ({ subject, role })) };
   };
   const shareLeftOut = {
@@ -461,13 +461,13 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       description: "Who sees a Site's published site and who publishes it: each grant on it with its role (viewer sees, editor publishes and restores, manager decides both). The draft's editors are the Site's Drive file's, which drive.access.get lists.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
       output: accessListSchema,
-    }, ({ site: id }, context) => accessList(context, id, authorization.access(context, siteRef(context.workspace, id)))),
+    }, ({ site: id }, context) => accessList(context, id, () => authorization.access(context, siteRef(context.workspace, id)))),
     capability<{ site: string; subject: { kind: string; id?: string }; role: Role }>({
       ...command, id: "sites.access.grant", idempotent: true, channels: ["http", "cli"], leftOut: shareLeftOut,
       description: "Lets a person, a group or everyone in the organization see a Site's published site (viewer) or also publish it (editor), or changes what they have. Needs the Site's sharing permission; nobody gives more than they have. The draft's editors are shared in Drive.",
       input: { type: "object", required: ["site", "subject", "role"], additionalProperties: false, properties: { site, subject: subjectSchema, role: { enum: ["viewer", "editor", "manager"] } } },
       output: accessListSchema,
-    }, ({ site: id, subject, role }, context) => accessList(context, id, authorization.grant(context, siteRef(context.workspace, id), subjectOf(subject), role))),
+    }, ({ site: id, subject, role }, context) => accessList(context, id, () => authorization.grant(context, siteRef(context.workspace, id), subjectOf(subject), role))),
     capability<{ site: string; subject: { kind: string; id?: string } }>({
       ...command, id: "sites.access.revoke", idempotent: true, channels: ["http", "cli"], leftOut: shareLeftOut,
       description: "Takes away what a person, a group or everyone in the organization was given on a Site's published site. Their open pages stop at the next request. Needs the Site's managing permission, except for one's own.",
@@ -475,7 +475,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       output: accessListSchema,
     }, async ({ site: id, subject }, context) => {
       const list = await authorization.revoke(context, siteRef(context.workspace, id), subjectOf(subject));
-      return list.owner ? accessList(context, id, Promise.resolve(list)) : { owner: "", grants: [] };
+      return list.owner ? accessList(context, id, () => Promise.resolve(list)) : { owner: "", grants: [] };
     }),
   ];
 }

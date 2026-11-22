@@ -198,6 +198,37 @@ test(`${database}: a Site is made, changed from a version over HTTP and MCP, pre
   assert.equal(link.headers.location, "/#/sites/view/equipment-borrowing");
 });
 
+test(`${database}: resource links in released metadata follow the caller's current access`, async (context) => {
+  const { capability, person, call, frame } = await server(context, database);
+  const owner = await person("owner", "member");
+  const reader = await person("reader", "member");
+  const { id: accessible } = (await capability("drive.folder.create", { name: "Handbooks" }, owner)).body;
+  const { id: hidden } = (await capability("drive.folder.create", { name: "Budget" }, owner)).body;
+  const { id: site } = (await capability("sites.project.create", { name: "Directory" }, owner)).body;
+  const navigation = [
+    { label: "Home", target: { page: "index.html" } },
+    { label: "Handbooks", target: { resource: { workspace: "default", type: "drive.file", id: accessible } } },
+    { label: "Budget", target: { resource: { workspace: "default", type: "drive.file", id: hidden } } },
+    { label: "Other organization", target: { resource: { workspace: "other", type: "drive.file", id: accessible } } },
+  ];
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 1, settings: { navigation } }, owner)).status, 200);
+  const grant = { subject: { kind: "user", id: "reader" }, role: "viewer" };
+  await capability("drive.access.grant", { id: accessible, ...grant }, owner);
+  await capability("sites.access.grant", { site, ...grant }, owner);
+  await capability("sites.release.publish", { site }, owner);
+  assert.deepEqual((await capability("sites.project.get", { site }, owner)).body.navigation, navigation);
+  assert.deepEqual((await frame({ site, version: 2 }, owner)).body.info.navigation, navigation.slice(0, 3));
+  assert.deepEqual((await capability("sites.project.get", { site }, reader)).body.navigation, navigation.slice(0, 2));
+  const opened = (await frame({ site }, reader)).body;
+  assert.deepEqual(opened.info.navigation, navigation.slice(0, 2));
+  const info = () => call("POST", "/workspace-api/sites/frame-info", { site, ticket: new URL(opened.url).pathname.split("/")[2] }, reader);
+  assert.deepEqual((await info()).body.navigation, navigation.slice(0, 2));
+  await capability("drive.access.revoke", { id: accessible, subject: grant.subject }, owner);
+  assert.deepEqual((await info()).body.navigation, navigation.slice(0, 1));
+  assert.deepEqual((await frame({ site }, reader)).body.info.navigation, navigation.slice(0, 1));
+  assert.deepEqual((await capability("sites.project.get", { site }, reader)).body.navigation, navigation.slice(0, 1));
+});
+
 test(`${database}: proposals from agents change nothing until a person accepts them (SAT-14 step 3)`, async (context) => {
   const { capability, person, app, tool } = await server(context, database);
   const ada = await person("ada", "member");

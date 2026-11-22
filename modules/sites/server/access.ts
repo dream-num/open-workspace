@@ -2,7 +2,7 @@ import type { Role } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import { PUBLISHED_SITE, SITE_KIND, type SiteAccess } from "@open-workspace/sites-contracts";
+import { PUBLISHED_SITE, SITE_KIND, type SiteAccess, type SiteNavigationItem } from "@open-workspace/sites-contracts";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { SitesRepository } from "./repository.ts";
@@ -62,6 +62,22 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
 
   return {
     entryOf,
+    async navigation(context: ExecutionContext, items: SiteNavigationItem[]): Promise<SiteNavigationItem[]> {
+      const visible: SiteNavigationItem[] = [];
+      for (const item of items) {
+        if (!("resource" in item.target)) {
+          visible.push(item);
+          continue;
+        }
+        const resource = item.target.resource;
+        if (resource.workspace && resource.workspace !== context.workspace) continue;
+        const ref = { ...resource, workspace: context.workspace };
+        if (await authorization.check(context, ref, "read").then(() => true, () => false)) {
+          visible.push({ label: item.label, target: { resource: ref } });
+        }
+      }
+      return visible;
+    },
     /** What the caller may do with a Site, or `undefined` when they have no access at all. */
     async of(context: ExecutionContext, id: string): Promise<SiteAccess | undefined> {
       const draft = await documents.capabilities(callerOf(context), id).catch(() => undefined);

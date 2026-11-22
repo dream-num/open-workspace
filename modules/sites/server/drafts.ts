@@ -221,11 +221,11 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
   }
 
   /** An address of its own for a Site published for the first time, made from its name. */
-  async function freeAddress(workspace: string, name: string) {
+  async function freeAddress(store: SitesRepository, workspace: string, name: string) {
     const stem = addressFrom(name);
     for (let attempt = 1; ; attempt++) {
       const candidate = attempt === 1 ? stem : `${stem}-${attempt}`;
-      if (!await repository.projectAt(workspace, candidate)) return candidate;
+      if (!await store.projectAt(workspace, candidate)) return candidate;
     }
   }
 
@@ -235,12 +235,12 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
       const problem = addressProblem(address);
       if (problem) throw new WorkspaceError("invalid_input", problem);
     }
-    const current = await project(context, id);
-    const chosen = address ?? current.address ?? await freeAddress(context.workspace, name);
+    await project(context, id);
     return repository.atomically(async (store) => {
       const now_ = now();
       const latest = await store.project(context.workspace, id);
       if (!latest) throw new WorkspaceError("not_found", "There is no such Site.");
+      const chosen = address ?? latest.address ?? await freeAddress(store, context.workspace, name);
       let versionNumber: number;
       let restoredFrom: StoredRelease | undefined;
       if ("restore" in what) {

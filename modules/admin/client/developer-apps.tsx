@@ -88,7 +88,7 @@ export function DeveloperApps({ workspace, accounts }: { workspace: string; acco
       {clients && (clients.length ? <ul className="ad-developer-apps">{clients.map(client => <li key={client.id}>
         <button type="button" className="ad-button" aria-expanded={selected === client.id} onClick={() => setSelected(selected === client.id ? undefined : client.id)}>{client.name}</button>
         <span className="ad-hint">{t("admin.developer.activeGrants", { count: client.people })}</span>
-        {client.policy && <span className="ad-status">{t("admin.developer.policy." + client.policy)}</span>}
+        {client.policy && <span className="ad-status">{t(`admin.developer.policy.${client.policy}`)}</span>}
         {selected === client.id && <AppGrants key={client.id} client={client} workspace={workspace} refresh={() => setRevision(n => n + 1)}/>}
       </li>)}</ul> : <p className="ad-message">{t("admin.developer.noApps")}</p>)}
     </>}

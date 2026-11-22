@@ -142,7 +142,7 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
         onChange={(event) => void act(() => callCapability("sites.project.update", { site: project.id, editorsPublish: event.target.checked }))}/>{t("sites.share.editorsCanPublish")}</label>
       {!canManage && <p className="ss-note">{t("sites.share.onlyOwners")}</p>}
     </div> : view === "published" ? <>
-      <AddPeople placeholder={t("sites.share.addViewers")} except={new Set(sitePeople.map((grant) => keyOf(grant.subject)))} disabled={!project.access.canShare || busy}
+      <AddPeople key="published" placeholder={t("sites.share.addViewers")} except={new Set(sitePeople.map((grant) => keyOf(grant.subject)))} disabled={!project.access.canShare || busy}
         roles={[{ value: "viewer", label: roleName("viewer") }, { value: "editor", label: roleName("editor") }]}
         onAdd={(people, role) => act(async () => { for (const entry of people) await grantSite({ kind: entry.kind, id: entry.id }, role); })}/>
       <h3>{t("sites.share.publishedPeople")}</h3>
@@ -155,7 +155,7 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
       </ul>
       <div className="dialog-actions"><button type="button" className="primary" onClick={() => setView("people")}>{t("sites.share.done")}</button></div>
     </> : <>
-      <AddPeople placeholder={t("sites.share.addEditors")} except={new Set(draftPeople.map((grant) => keyOf(grant.subject)))} disabled={!project.access.canManage || busy}
+      <AddPeople key="draft" placeholder={t("sites.share.addEditors")} except={new Set(draftPeople.map((grant) => keyOf(grant.subject)))} disabled={!project.access.canManage || busy}
         roles={[{ value: "editor", label: roleName("editor") }]}
         onAdd={(people, role) => act(async () => { for (const entry of people) await grantDraft({ kind: entry.kind, id: entry.id }, role); })}/>
       <h3>{t("sites.share.peopleWithAccess")}</h3>

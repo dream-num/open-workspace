@@ -52,4 +52,5 @@ The rule for following a Google product, and the screens to capture, are in [doc
 - **Decide before an action outside**: the policy's confirmation by a person is an approval, F3; until then such a step is a warning on its card and test runs ask before it.
 - **Notifying a failing flow's owner** is the event `automation.flow.failing`, once per failing spell, and the notice in My flows; delivering it as a notification waits for the notification centre.
 - **Defaults with no published source**: AI steps in a run (50). The others follow Microsoft Power Automate's published limits: 500 actions per workflow, 5,000 items per loop, 6,000 requests a day, turned off after 14 days of failing.
+- **A flow's button in a document's or a space's menu** (FLW-002) is not offered yet: a manual flow runs from the Flows app, its panel beside every page, Copilot's @ through `automation.flow.run`, and programs.
 - **Stand-ins**: the test fixture `flowsfixture` stands in for Mail's received event, a sheet's Add row with named columns and Chat's message, which the modules being built will offer; the real ones replace it in the scenarios.

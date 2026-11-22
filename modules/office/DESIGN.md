@@ -63,3 +63,12 @@ The document tools use the current user's file permissions and the existing coll
 The export capability returns a workspace task. Its worker uses the existing exchange queue and the SDK file service, then publishes the generated file and the Office export event in one Drive transaction. A retried task can recover the file reference from this event.
 
 Collaboration has a separate database. Before a program submits a changeset, the service records its SDK session id and starting revision in a durable event-delivery task. If the workspace outbox is unavailable after the SDK commits, a worker finds the exact confirmed changeset and publishes the Office event under its original id. On deployments without collaboration, the event joins the Drive save transaction.
+
+## T5 acceptance scenarios
+
+1. Start the workspace with no cover service on SQLite and PostgreSQL. Create or open an Office file and return to Drive. The ordinary file miniature remains visible. Settings explains that the optional service is off. The workspace and its editors stay ready.
+2. Configure `WORKSPACE_COVERS_URL` for the optional browser service. A cover requested after saving and leaving a file returns a PNG. Base covers retain their crop rectangle. An unreachable service leaves the miniature visible and a later request succeeds after the service returns.
+3. Submit a conversion and a document tool that needs headless Univer. The client receives a task handle, sees its progression and can cancel queued work. Restart the worker and check that the task runs under its original actor and current file permissions, and that a retry produces one change. Exercise the SQLite and PostgreSQL queues.
+4. Build the main image before and after separating the renderer with the same editor selection and base image. Record both image sizes in bytes. Verify that the new main image starts without a browser or a Playwright runtime and that the optional image can draw a real cover.
+
+The renderer serves `GET health/ready` and `POST cover/{unit}` relative to its configured base URL. Readiness returns JSON with `ready: true` (HTTP 200), or `ready: false` and reason `page` or `browser` (HTTP 503). Rendering accepts the saved snapshot as JSON for the five units listed in `coverUnits`. It returns `image/png` with an optional `X-Cover-Crop` header containing left, top, width and height in pixels. HTTP 422 indicates an undrawable snapshot. HTTP 503 indicates a temporary renderer failure. The workspace checks the caller's ordinary permission before sending a render request.

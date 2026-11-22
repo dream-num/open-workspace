@@ -28,6 +28,10 @@ Needs: W5, W6.
 
 Proves: A scenario of its own.
 
+## W16 delegated settings
+
+Directory › Groups uses `organization.group.admin.groups` to limit delegated administrators to their own groups. Select a group to read its rules, preview a change or save against its current version. The same operations run over HTTP and, where the organization has opened administration to apps, MCP. The group change, version history and event commit together.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

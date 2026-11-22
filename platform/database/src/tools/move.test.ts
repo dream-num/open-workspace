@@ -12,6 +12,7 @@ import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresSites } from "../postgres/sites.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
@@ -21,7 +22,10 @@ import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteSites } from "../sqlite/sites.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
+import { sqliteOrganization } from "../sqlite/organization.ts";
+import { postgresOrganization } from "../postgres/organization.ts";
 import { moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -57,6 +61,9 @@ async function seeded(context: TestContext) {
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
+  const organization = sqliteOrganization(database);
+  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
+  await organization.addGroupAdministrator("default", "sales", "u-ada");
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -86,6 +93,18 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  // A Site with one version of one page, whose bytes are kept once by their hash.
+  const sites = sqliteSites(database);
+  const ada = { id: "u-ada", name: "Ada" };
+  await files.put("default", "u-ada", { id: "site", name: "Team site", kind: "site", parentId: null, createdAt: now + 4, modifiedAt: now + 4 });
+  await files.put("default", "u-ada", { id: "photo", name: "Badge.svg", kind: "upload", parentId: null, createdAt: now + 5, modifiedAt: now + 5, mediaType: "image/svg+xml" });
+  const media = { path: "badge.svg", driveFile: "photo", hash: "h2", type: "image/svg+xml", size: 11 };
+  await files.putContent("default", "photo", { kind: "bytes", blob: "photo.v1", sha256: media.hash, size: media.size, mediaType: media.type });
+  assert.equal(await sites.retainFile("default", "site", { source: "photo", key: "photo.v1", hash: media.hash }), true);
+  await sites.addRelease({ workspace: "default", id: "first", site: "site", number: 1, version: 1, publishedAt: now, publishedBy: ada, via: null, restoredFrom: null, media: [media] });
+  await sites.addProject({ workspace: "default", id: "site", version: 1, address: "team", editorsPublish: false, release: "first", createdAt: now, createdBy: ada, updatedAt: now, updatedBy: ada });
+  await sites.putBlob("default", "h1", Buffer.from("<h1>Team</h1>").toString("base64"), 13);
+  await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false,
@@ -105,10 +124,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
-    { table: "workspaces", rows: 1 }, { table: "files", rows: 4 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 6 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
-    { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
+    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -118,6 +137,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
+    { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },
@@ -142,6 +163,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
+  assert.deepEqual(await postgresOrganization(target).administeredGroups("default", "u-ada"), [{ id: "sales", name: "Sales" }]);
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");
@@ -161,6 +183,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
   assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
+  const [sitesBefore, sitesMoved] = [sqliteSites(source), postgresSites(target)];
+  assert.deepEqual(await sitesMoved.project("default", "site"), await sitesBefore.project("default", "site"));
+  assert.deepEqual(await sitesMoved.version("default", "site", 1), await sitesBefore.version("default", "site", 1));
+  assert.deepEqual(await sitesMoved.release("default", "first"), await sitesBefore.release("default", "first"));
+  assert.equal(await sitesMoved.retainedFile("default", "site", "photo", "h2"), "photo.v1");
+  assert.deepEqual(await sitesMoved.blobs("default", ["h1"]), await sitesBefore.blobs("default", ["h1"]));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

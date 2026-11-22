@@ -24,12 +24,15 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { toolChanges } from "./tool-changes.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import type { UnitAction } from "@univerjs/protocol";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
-import { queuedConversions } from "./conversions.ts";
+import { additionalExports } from "./additional-exports.ts";
+import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 
 /**
@@ -57,14 +60,15 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS],
-    provides: [COLLABORATION], configuration: settings,
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, TASKS, EVENTS],
+    provides: [COLLABORATION, DOCUMENT_EXPORT], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
     const documents = services.find(DOCUMENTS);
     const memberships = services.find(MEMBERSHIPS);
     const tasks = services.find(TASKS);
+    const events = services.find(EVENTS);
     const configuration = services.get(CONFIGURATION);
     const workers = await configuration.value<number>("exchange.unitWorkers") ?? 0;
     const runtime = await configuration.value<string>("exchange.unitRuntime") === "in-process"
@@ -90,8 +94,6 @@ export const exchange: ServerModule = {
       // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
       blobStore: storage.fileBlobs?.(fileDirectory) ?? new LocalFileBlobStore({ directory: fileDirectory }),
     });
-    // Exports materialize documents where the collaboration service works on them.
-    const exchangeService = new UniverExchangeService({ collabService: service, fileService, runtime });
     // Versions and comments: names and pictures come from the organization the request works in.
     const userProvider = {
       async getUsers(userIDs: string[], { customData }: { customData: Record<string, unknown> }) {
@@ -131,9 +133,11 @@ export const exchange: ServerModule = {
     const endpoint = new UniverCollabEndpoint(service);
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships,
+      toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
     });
     services.provide(COLLABORATION, collaborating.collaboration);
+    const exchangeService = new UniverExchangeService({ collabService: collaborating.exportSource, fileService, runtime });
     // A conversion of a document reads it as the person who asked, and needs their right to take a copy out.
     exchangeService.use("export", async (context, next) => {
       const unitID = ("unitID" in context.request ? context.request.unitID : undefined) ?? context.snapshot?.snapshot.unitID;
@@ -151,7 +155,11 @@ export const exchange: ServerModule = {
     // Exchange stores its source files and results through File: register File first.
     transport.register(new UniverFileEndpoint(fileService));
     // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
-    const conversions = tasks ? queuedConversions(exchangeService, tasks, { concurrency: workers || 2 }) : exchangeService;
+    const conversions = tasks ? queuedConversions(exchangeService, tasks, {
+      concurrency: workers || 2,
+      additionalExport: documents ? additionalExports(documents, collaborating.collaboration, fileService) : undefined,
+    }) : exchangeService;
+    services.provide(DOCUMENT_EXPORT, { convert: tasks ? documentExporter(conversions, fileService, tasks) : undefined });
     transport.register(new UniverExchangeEndpoint(conversions));
     transport.attach(http);
 
@@ -238,12 +246,12 @@ export const exchange: ServerModule = {
       async close() {
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and
         // is closed after the modules.
-        // What waits to be written to Drive is written before anything closes.
-        await collaborating.close();
         await transport.dispose();
         await historyService.dispose();
         await commentService.dispose();
         await exchangeService.dispose();
+        // Exchange and Drive share the document materializer. Finish exports before its final Drive mirrors.
+        await collaborating.close();
         await fileService.dispose();
         await service.dispose();
       },

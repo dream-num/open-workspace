@@ -57,6 +57,10 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `office.sheet.reshape` | `office_sheet_reshape` | Inserts or deletes rows and columns; adds, renames or deletes a sheet |
 | `office.doc.read` | `office_doc_read` | Reads a document's text, a paragraph per line, headings marked with `#` |
 | `office.doc.write` | `office_doc_write` | Adds paragraphs at the end, or replaces everything (Markdown for a smart doc) |
+| `office.slide.read`, `.add`, `.change` | `office_slide_read`, `office_slide_add`, `office_slide_change` | Read layouts, elements and notes, add slides and edit or reorder them. Open editors receive the changes. |
+| `office.base.read`, `.write`, `.reshape` | `office_base_read`, `office_base_write`, `office_base_reshape` | Read a smart table’s fields and records, insert or update records by id, and change the tables and fields. |
+| `office.board.read`, `.add`, `.change` | `office_board_read`, `office_board_add`, `office_board_change` | Read whiteboard elements, add sticky notes, shapes and connectors, and edit or remove existing elements by id. |
+| `office.document.export` | `office_document_export` | Queue conversion of the current document into a downloadable file in Drive. Follow the returned task with `workspace.task.get`, or use `office document export --wait` from the CLI. Sheets and smart tables support Excel, CSV and TSV, documents support Word, and presentations and boards support PowerPoint. The caller needs permission to export the source and add a file in the destination. |
 | `organization.organization.get` | `organization_organization_get` | The organization the caller works in, its join policy and the caller's role |
 | `organization.member.list` | `organization_member_list` | The organization's members with their roles and states. Not for guests |
 | `organization.group.list` | `organization_group_list` | The organization's groups. Not for guests |

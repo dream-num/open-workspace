@@ -35,9 +35,9 @@ export interface Events {
   definitions(): EventDefinition[];
   /**
    * Publishes an event of a declared type, for the context's organization and actor, in the chain of work the
-   * context belongs to. Called inside a repository's `atomically`, it is kept with that change or not at all.
+   * context belongs to. A producer replaying a durable change may give its stable event id. Called inside a repository's `atomically`, it is kept with that change or not at all.
    */
-  publish<Data>(context: ExecutionContext, type: string, data: Data, options?: { subject?: string }): Promise<EventEnvelope<Data>>;
+  publish<Data>(context: ExecutionContext, type: string, data: Data, options?: { subject?: string; id?: string }): Promise<EventEnvelope<Data>>;
   subscribe(subscriber: Subscriber): void;
   /**
    * Calls `listener` with each event published in this process once the transaction it was published in has
@@ -137,14 +137,28 @@ export function createEvents(options: {
       if (!found.valid(data)) throw new Error(`${type}: its data does not fit its declaration: ${ajv.errorsText(found.valid.errors)}`);
       const at = now();
       const event: EventEnvelope<typeof data> = {
-        specversion: "1.0", id: randomUUID(), source: `/workspaces/${context.workspace}/modules/${found.module}`, type,
+        specversion: "1.0", id: publishOptions.id ?? randomUUID(), source: `/workspaces/${context.workspace}/modules/${found.module}`, type,
         ...(publishOptions.subject ? { subject: publishOptions.subject } : {}), time: new Date(at).toISOString(),
         datacontenttype: "application/json", data: JSON.parse(JSON.stringify(data)), typeversion: found.definition.version,
         workspace: context.workspace, module: found.module, ...(found.definition.resource ? { resourcetype: found.definition.resource } : {}),
         actorid: context.actor.id, actorkind: context.actor.kind, requestid: context.requestId,
         correlationid: context.correlationId ?? context.requestId, causationid: context.causationId ?? context.requestId,
       };
-      await outbox.add(event, at);
+      if (publishOptions.id) {
+        const previous = await outbox.atomically(async (store) => {
+          const kept = await store.get(event.id);
+          if (kept) {
+            if (kept.workspace !== event.workspace || kept.type !== type || kept.subject !== event.subject || kept.actorid !== event.actorid) {
+              throw new Error("That event id already belongs to another change.");
+            }
+            return kept;
+          }
+          await store.add(event, at);
+        });
+        if (previous) return previous as typeof event;
+      } else {
+        await outbox.add(event, at);
+      }
       if (listeners.size) {
         unconfirmed.push(event);
         confirmLater();

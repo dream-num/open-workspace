@@ -1,5 +1,6 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.module.models": "Models",
   "admin.deploymentLanguages": "Deployment language and region",
   "admin.organizationLanguages": "Organization language and region",
   "admin.settingLockReason": "Lock for members with a reason",

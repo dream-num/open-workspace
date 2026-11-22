@@ -1,5 +1,6 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.module.models": "模型",
   "admin.deploymentLanguages": "部署的语言和地区",
   "admin.organizationLanguages": "组织的语言和地区",
   "admin.settingLockReason": "为成员锁定并注明原因",

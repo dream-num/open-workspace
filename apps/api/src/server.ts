@@ -17,7 +17,7 @@ import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { describeCapabilities, serveCapabilities, type OpenApiDocument } from "@open-workspace/protocol-http";
-import { serveTools } from "@open-workspace/protocol-mcp";
+import { loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
@@ -265,6 +265,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     return report;
   }
 
+  // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
+  const guidance = loadSkills(version);
+
   // The host's own capabilities: what the server can do, and which modules it has.
   const hostQuery: CapabilityDefinition = {
     id: "", version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true, openWorld: false,
@@ -340,7 +343,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   }];
   try {
-    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
+    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -410,7 +413,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
-  serveTools(context, registry);
+  serveTools(context, registry, { version, ...guidance });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.

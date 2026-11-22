@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import { writeVoiceSessionAudit } from "./voice-audit.ts";
 import type { ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
 
 /* What every store of the models module does, run against each (memory here, both databases in platform/database). */
@@ -109,5 +111,23 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
       await inside.putModel(model("c1", "small"));
     });
     assert.deepEqual((await store.models()).map((entry) => entry.model), ["small"]);
+  });
+}
+
+export function voiceAuditContract(name: string, make: () => AuditRepository | Promise<AuditRepository>) {
+  test(`${name}: voice duration outside the wire range cannot add an audit record`, async () => {
+    const store = await make();
+    const context = { workspace: "default", actor: { id: "reader", name: "Reader", kind: "person" as const },
+      requestId: "voice-request", scopes: [], channel: "page" as const };
+    const session = { use: "copilot.voice", engine: "device" as const };
+    for (const seconds of [0, 3600]) {
+      await writeVoiceSessionAudit(store, context, { ...session, id: `valid-${seconds}` }, { seconds, outcome: "reviewed" });
+    }
+    for (const seconds of [-0.1, 3600.01, Number.MAX_VALUE, Infinity, NaN]) {
+      await assert.rejects(writeVoiceSessionAudit(store, context, { ...session, id: "invalid" }, { seconds, outcome: "reviewed" }),
+        /Invalid voice session audit metadata/);
+    }
+    const rows = await store.list({ workspace: "default", limit: 10 });
+    assert.deepEqual(rows.map(row => [row.id, row.operation?.seconds]), [["valid-3600", 3600], ["valid-0", 0]]);
   });
 }

@@ -50,6 +50,8 @@ export const VOICE_PROTOCOL = "open-workspace.voice.v1";
 export const VOICE_AUDIO = { format: "pcm16", sampleRate: 16_000, channels: 1, bytesPerSecond: 32_000 } as const;
 
 export const VOICE_LIMITS = {
+  /** Longest duration a client may report at the end of a session, in seconds. */
+  reportedSeconds: 3600,
   /** The most one binary message may hold. */
   frameBytes: 64 * 1024,
   /** How long a ticket can be redeemed. */
@@ -263,7 +265,7 @@ export const voiceSessionStartSchema: JsonSchema = {
 export const voiceSessionEndSchema: JsonSchema & { type: "object" } = {
   type: "object", required: ["outcome", "seconds"], additionalProperties: false,
   properties: {
-    outcome: { enum: [...voiceOutcomes] }, seconds: { type: "number", minimum: 0, maximum: 3600 },
+    outcome: { enum: [...voiceOutcomes] }, seconds: { type: "number", minimum: 0, maximum: VOICE_LIMITS.reportedSeconds },
     error: { type: "string", maxLength: 80, description: "The kind of failure, as the recognizer names it; never what was said." },
   },
 };

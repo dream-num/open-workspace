@@ -1,6 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { errorCodes } from "@open-workspace/core/errors";
-import { voiceEngines, voiceOutcomes, type VoiceEngine, type VoiceOutcome } from "@open-workspace/core/voice";
+import { VOICE_LIMITS, voiceEngines, voiceOutcomes, type VoiceEngine, type VoiceOutcome } from "@open-workspace/core/voice";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 
 export const VOICE_AUDIT = "models.voice.session";
@@ -17,7 +17,7 @@ export interface VoiceAuditSession {
 /** Project a finished session onto the same operation metadata that Admin reads for other services. */
 export async function writeVoiceSessionAudit(store: AuditRepository, context: ExecutionContext, session: VoiceAuditSession,
   end: { outcome: VoiceOutcome; seconds: number; error?: string }, at = Date.now()): Promise<void> {
-  if (!voiceEngines.includes(session.engine) || !voiceOutcomes.includes(end.outcome) || !Number.isFinite(end.seconds) || end.seconds < 0) {
+  if (!voiceEngines.includes(session.engine) || !voiceOutcomes.includes(end.outcome) || !Number.isFinite(end.seconds) || end.seconds < 0 || end.seconds > VOICE_LIMITS.reportedSeconds) {
     throw new Error("Invalid voice session audit metadata.");
   }
   // A recognizer's message can include what the speaker said. Only a public error code belongs in the log.

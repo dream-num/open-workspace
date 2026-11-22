@@ -10,7 +10,7 @@ import { openDatabase } from "./database.ts";
 import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./work.ts";
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { sqliteAutomation } from "./automation.ts";
-import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
+import { modelsRepositoryContract, voiceAuditContract } from "@open-workspace/models-server/testing";
 import { sqliteModels } from "./models.ts";
 
 /* The platform's stores in SQLite keep the contracts their memory stores keep. */
@@ -30,4 +30,5 @@ outboxContract("sqlite", () => sqliteOutbox(database()));
 auditContract("sqlite", () => sqliteAudit(database()));
 idempotencyContract("sqlite", () => sqliteIdempotency(database()));
 automationRepositoryContract("sqlite", () => sqliteAutomation(database()));
+voiceAuditContract("sqlite", () => sqliteAudit(database()));
 modelsRepositoryContract("sqlite", () => sqliteModels(database()));

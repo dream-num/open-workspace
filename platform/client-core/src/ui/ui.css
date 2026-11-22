@@ -30,6 +30,9 @@
 .editor-tool:disabled { color: var(--g-ink-disabled, rgb(31 31 31 / 38%)); }
 /* Google's "View only" pill, for someone who may read and not change the file. */
 .editor-view-only { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 8px; padding: 0 12px 0 8px; border-radius: 14px; background: var(--g-surface-container, #e9eef6); color: var(--g-ink-variant); font: 500 14px/20px "Google Sans", Roboto, sans-serif; white-space: nowrap; }
+/* The way back to the page a file was opened from, such as a Chat thread (CHAT-043): a tonal pill like the view-only mark. */
+.editor-return { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 8px; padding: 0 12px 0 8px; border-radius: 14px; background: var(--g-surface-container, #e9eef6); color: var(--g-ink-variant); font: 500 14px/20px "Google Sans", Roboto, sans-serif; white-space: nowrap; text-decoration: none; }
+.editor-return:hover { background: var(--g-surface-container-high, #dde3ea); }
 .save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; translate: 0 1.5px; padding: 0 5px; color: var(--g-ink-variant); font-size: 14px; white-space: nowrap; }
 .save-status .icon-button { display: inline-flex; gap: 4px; }
 .editor-titleblock .ow-menubar { height: 24px; margin: 0 0 2px; padding: 0; }

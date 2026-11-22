@@ -4,6 +4,7 @@ import { FileAppHome } from "@open-workspace/client-core/home";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Monitor, Pencil, RectangleVertical, Smartphone, X } from "@open-workspace/client-core/ui/icons";
 import { getProject, type Project } from "./api";
+import { listBindings, type Bound } from "./Bindings";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 
@@ -22,6 +23,9 @@ function Preview({ site, version }: { site: string; version: number }) {
   const t = useT();
   const [device, setDevice] = useState<Device>("large");
   const [name, setName] = useState("");
+  const [repairs, setRepairs] = useState<Bound[]>([]);
+  // The preview names the bindings that need repair before anything is published (SITE-14).
+  useEffect(() => { void listBindings(site).then((found) => setRepairs(found.filter((entry) => entry.state === "broken")), () => undefined); }, [site]);
   const width = devices[device];
   const back = () => { if (history.length > 1) history.back(); else location.hash = `#/file/${site}`; };
   return <div className="ss-preview">
@@ -30,6 +34,8 @@ function Preview({ site, version }: { site: string; version: number }) {
         <SiteFrame target={{ site, version }} title={t("sites.previewOf", { name })} className="ss-preview-frame" onOpened={(frame) => setName(frame.info.name)}/>
       </div>
     </div>
+    {repairs.length > 0 && <p className="ss-banner ss-preview-banner" role="alert"><strong>{t("sites.bind.repairBanner", { count: repairs.length })}</strong>{" "}
+      {repairs.map((entry) => `${entry.name}: ${entry.reason ?? ""}`).join(" · ")}</p>}
     <div className="ss-preview-bar" role="toolbar" aria-label={t("sites.previewTools")}>
       {(Object.keys(devices) as Device[]).map((choice) => {
         const Icon = choice === "phone" ? Smartphone : choice === "tablet" ? RectangleVertical : Monitor;

@@ -186,7 +186,7 @@ export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: W
 }
 
 /** Publish to the web: the address, the version, who can see it; Google Sites' search setting is shown off, with why. */
-export function PublishDialog({ project, onClose, onPublished }: { project: Project; onClose: () => void; onPublished: (url: string) => void }) {
+export function PublishDialog({ project, repairs = [], onClose, onPublished }: { project: Project; repairs?: string[]; onClose: () => void; onPublished: (url: string) => void }) {
   const t = useT();
   const title = useId();
   const suggested = useMemo(() => project.address ?? (project.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "site"), [project]);
@@ -201,7 +201,7 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
     setBusy(true);
     setFailure("");
     try {
-      const done = await publish({ site: project.id, version, address });
+      const done = await publish({ site: project.id, version, address, ...(repairs.length ? { acknowledgeRepairs: true } : {}) });
       onPublished(new URL(done.url, location.href).toString());
     } catch (error) { setFailure(errorText(error)); } finally { setBusy(false); }
   }
@@ -217,13 +217,14 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
       {(versions.length ? versions : [{ version: project.version } as SiteVersion]).map((entry) => <option key={entry.version} value={entry.version}>
         {entry.createdBy ? t("sites.versionBy", { version: entry.version, name: entry.createdBy.name, via: entry.via ?? "" }) : String(entry.version)}</option>)}
     </select>
+    {repairs.length > 0 && <p className="ss-banner" role="alert">{t("sites.bind.publishWithRepairs", { names: repairs.join(", ") })}</p>}
     <h3>{t("sites.whoCanView")}</h3>
     <p className="ss-note">{t("sites.whoCanViewHint")}</p>
     <h3>{t("sites.searchSettings")}</h3>
     <label className="ss-check disabled" title={t("sites.searchUnavailable")}><input type="checkbox" checked disabled/>{t("sites.notInSearch")}</label>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go()}>{t("sites.publish")}</button>
+      <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go()}>{repairs.length ? t("sites.bind.publishAnyway") : t("sites.publish")}</button>
     </div>
   </Modal>;
 }

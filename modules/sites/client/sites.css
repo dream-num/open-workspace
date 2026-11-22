@@ -129,3 +129,21 @@
   .ss-status, .ss-bar .ss-icon:nth-of-type(1), .ss-bar .ss-icon:nth-of-type(2) { display: none; }
   .ss-canvas { padding: 8px; }
 }
+
+/* Bindings (S2) */
+.ss-banner { margin: 0; padding: 10px 24px; background: #fef7e0; color: #3c2a00; border-bottom: 1px solid #f9e4a5; }
+.ss-preview-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 5; }
+.ss-bound { grid-column: 1 / -1; }
+.ss-bound h3 { margin: 16px 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/20px var(--ow-font-family-display); }
+.ss-bound ul { list-style: none; margin: 0; padding: 0; }
+.ss-binding button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: var(--ow-radius-8); background: transparent; text-align: left; cursor: pointer; }
+.ss-binding button:hover { background: var(--ow-color-state-hover); }
+.ss-binding.broken svg { color: var(--ow-color-error); }
+.ss-binding.ok svg { color: #188038; }
+.ss-bind { width: min(720px, calc(100vw - 32px)); }
+.ss-bind select { height: 40px; width: 100%; padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); }
+.ss-pick { margin: 16px 0 0; padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.ss-fields { width: 100%; border-collapse: collapse; }
+.ss-fields th, .ss-fields td { padding: 6px 8px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: left; font-size: 13px; }
+.ss-fields select { height: 32px; }
+.ss-choices { display: block; width: 100%; margin-top: 4px; padding: 4px 6px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); }

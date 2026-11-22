@@ -13,6 +13,7 @@ import {
 import { appById } from "@open-workspace/client-core/apps";
 import { getProject, readFile, updateDraft, type Project } from "./api";
 import { EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
+import { BindDialog, BindingLine, listBindings, type Bound } from "./Bindings";
 import { HistoryPanel, ProposalsPanel } from "./History";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
@@ -28,7 +29,7 @@ import "./sites.css";
 
 type Panel = "insert" | "pages" | "themes";
 type Status = "saved" | "saving" | "conflict" | "failed";
-type Dialog = "share" | "publish" | "embed" | "image" | "page" | "settings" | "history" | "proposals" | undefined;
+type Dialog = "share" | "publish" | "embed" | "image" | "page" | "settings" | "history" | "proposals" | "bind" | undefined;
 
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -58,7 +59,7 @@ export const newPage = (title: string) => `<!doctype html>
 </html>
 `;
 
-export default function SiteEditor({ file }: FileViewProps) {
+export default function SiteEditor({ file, files }: FileViewProps) {
   const t = useT();
   const site = file.id;
   const [project, setProject] = useState<Project>();
@@ -72,6 +73,8 @@ export default function SiteEditor({ file }: FileViewProps) {
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
   const version = useRef(0);
+  const [bindings, setBindings] = useState<Bound[]>([]);
+  const [editingBinding, setEditingBinding] = useState<Bound>();
 
   const load = useCallback(async () => {
     try {
@@ -79,6 +82,7 @@ export default function SiteEditor({ file }: FileViewProps) {
       version.current = found.version;
       setProject(found);
       setFailure("");
+      if (found.access.canEdit || found.access.canPublish) void listBindings(site).then(setBindings, () => setBindings([]));
       return found;
     } catch (error) {
       setFailure(errorText(error));
@@ -143,7 +147,7 @@ export default function SiteEditor({ file }: FileViewProps) {
     { id: "embed", icon: FileCode, open: "embed" },
     { id: "button", icon: Plus, piece: `<p><a class="button" href="index.html">${escaped(t("sites.insert.buttonLabel"))}</a></p>` },
     { id: "divider", icon: SeparatorHorizontal, piece: "<hr>" },
-    { id: "sheets", icon: Table, unavailable: "sites.insert.bindingLater" },
+    { id: "sheets", icon: Table, open: "bind" },
     { id: "docs", icon: FileText, unavailable: "sites.insert.driveLater" },
     { id: "slides", icon: Presentation, unavailable: "sites.insert.driveLater" },
     { id: "calendar", icon: CalendarDays, unavailable: "sites.insert.driveLater" },
@@ -190,6 +194,8 @@ export default function SiteEditor({ file }: FileViewProps) {
       </span>
     </header>
     {notice && <p className="ss-toast" role="status">{notice}</p>}
+    {bindings.some((entry) => entry.state === "broken") && <p className="ss-banner" role="alert"><strong>{t("sites.bind.repairBanner", { count: bindings.filter((entry) => entry.state === "broken").length })}</strong>{" "}
+      {bindings.filter((entry) => entry.state === "broken").map((entry) => `${entry.name}: ${entry.reason ?? ""}`).join(" · ")}</p>}
 
     <div className="ss-body">
       <section className="ss-canvas" aria-label={t("sites.page")}>
@@ -222,6 +228,10 @@ export default function SiteEditor({ file }: FileViewProps) {
             onClick={() => item.open ? setDialog(item.open) : item.piece && void insert(item.piece)}>
             <item.icon size={28}/><span>{t(`sites.insert.${item.id}`)}</span>
           </button>)}
+          {bindings.length > 0 && <div className="ss-bound">
+            <h3>{t("sites.bind.bound")}</h3>
+            <ul>{bindings.map((entry) => <BindingLine key={entry.id} binding={entry} onOpen={() => { setEditingBinding(entry); setDialog("bind"); }}/>)}</ul>
+          </div>}
         </div>}
         {panel === "pages" && <div className="ss-pages" role="tabpanel">
           <ul>
@@ -261,7 +271,10 @@ export default function SiteEditor({ file }: FileViewProps) {
     </div>
 
     {dialog === "share" && <ShareSiteDialog file={file} project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
-    {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }}/>}
+    {dialog === "bind" && <BindDialog site={site} files={files} editing={editingBinding} onClose={() => { setDialog(undefined); setEditingBinding(undefined); }}
+      onChanged={() => void listBindings(site).then(setBindings, () => undefined)}
+      onInsert={(piece) => { setDialog(undefined); setEditingBinding(undefined); void insert(piece); }}/>}
+    {dialog === "publish" && <PublishDialog project={project} repairs={bindings.filter((entry) => entry.state === "broken").map((entry) => entry.name)} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }}/>}
     {(dialog === "embed" || dialog === "image") && <EmbedDialog mode={dialog} onClose={() => setDialog(undefined)} onInsert={(piece) => { setDialog(undefined); void insert(piece); }}/>}
     {dialog === "page" && <NewPageDialog taken={pages} onClose={() => setDialog(undefined)} onCreate={(path, title) => {
       setDialog(undefined);

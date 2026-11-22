@@ -1,6 +1,6 @@
 # Chat, compared with Google Chat
 
-The chat module ([modules/chat](../../modules/chat/README.md)) has no interface yet. This page holds Google Chat's measures for whoever builds it.
+The chat module ([modules/chat](../../modules/chat/README.md)) follows these measures in `modules/chat/client/chat.css`: the bar, the search field, the drawer's pills, the white panels and the list's rows and title take the values below. What was not measured is said at the end.
 
 Read from Google Chat on 2026-11-20 at chat.google.com, in a window 2560×1313 CSS pixels, light theme, with the drawer folded to its rail. Nothing was changed in the account and none of its content is recorded here.
 
@@ -24,6 +24,15 @@ For M1.4, the current conversation action preselects that conversation in the sh
 
 These behaviors come from the published help. Search layout, focus treatment and spacing still need a live comparison at the desktop and narrow widths.
 
+## Built from these measures
+
+| Part | Built |
+| --- | --- |
+| Page and bar | `#f8fafd` page; the bar 64px high with the main menu and the launcher as 48px round buttons; the search field up to 722px wide, 48px high, radius 28px on the surface container color |
+| Drawer | Unfolded at 900px and wider, 256px: New chat, then Home, Mentions and Starred as pills with the current one `#c2e7ff`, then Direct messages, Spaces and Apps. Narrower, it opens over the page with a scrim. Google Chat's folded 88px rail is not built: the drawer folds away instead |
+| Panels | White, radius 28px, 16px apart; the list's title 24px/32px/400 with the Unread switch on its row; rows 60px high with radius 8px and a 40px picture |
+| Open conversation | Its name and people at the top with search, threads, files, add people, star, notifications and more; the timeline grouped by day with an Unread line; the composer at the bottom; a thread in a panel beside the timeline, over it below 900px |
+
 ## Not measured
 
-An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They are measured with the owner when the module is built.
+An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They follow the scale above and Material 3, and are measured with the owner against Google Chat; until then their sizes are the workspace's tokens, not Google's.

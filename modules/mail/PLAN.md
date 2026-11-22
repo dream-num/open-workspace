@@ -2,7 +2,7 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md) and the [requirements](../../docs/requirements-mail.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
-## E1: The contract, Stalwart and the local test
+## E1: The contract, Stalwart and the local test (done)
 
 Needs: W4, W5, W6, W14; N0 for `open-workspace add`.
 
@@ -15,7 +15,7 @@ Needs: W4, W5, W6, W14; N0 for `open-workspace add`.
 
 Proves: MAT-01.
 
-## E2: Web Mail and shared mailboxes
+## E2: Web Mail and shared mailboxes (done; step 1 not done: Gmail's screens left unmeasured were not captured)
 
 Needs: E1.
 
@@ -28,7 +28,7 @@ Needs: E1.
 
 Proves: MAT-02; MAT-04's switching.
 
-## E3: Gmail, Microsoft 365, IMAP with SMTP
+## E3: Gmail, Microsoft 365, IMAP with SMTP (done, against stand-ins)
 
 Needs: E2.
 
@@ -39,7 +39,7 @@ Needs: E2.
 
 Proves: MAT-06, MAT-07, MAT-08.
 
-## E4: Delivery, original messages, sheet cards, privacy
+## E4: Delivery, original messages, sheet cards, privacy (done; Stalwart's delivery log beyond submission status waits for a running release)
 
 Needs: E2.
 
@@ -60,7 +60,7 @@ Needs: E1 to E4.
 
 Proves: MAT-05.
 
-## E8: Bringing old mail in
+## E8: Bringing old mail in (done, by the workspace's own importer: decision 0048; the MX switch waits for E5)
 
 Needs: E2, W14; E5 for the switch on the internet. [Decision 0046](../../docs/decisions/0046-old-mail-brought-in-with-vandelay.md).
 

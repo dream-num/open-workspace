@@ -1,6 +1,6 @@
 # Mail, compared with Gmail
 
-The mail module ([modules/mail](../../modules/mail/README.md)) has no interface yet. This page holds Gmail's measures for whoever builds it, so that the first version starts from the reference instead of from memory.
+The mail module ([modules/mail](../../modules/mail/README.md)) draws Web Mail from these measures (`modules/mail/client/mail.css`): the bar, the side column, the list and its rows, the conversation and the composer take the values below. What the reference did not give, and Web Mail sets of its own, is said under "Not measured".
 
 Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, default density. Nothing was changed in the account, and none of its content is recorded here. Positions are from the window's left edge; the list, the conversation and the composer keep their sizes at other widths, and what stretches is said.
 
@@ -41,3 +41,5 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 ## Not measured
 
 The reading pane beside the list, the settings, search results and a narrow window. Opening an unread conversation would have marked it read, so only a read one was opened.
+
+Web Mail sets these of its own until they are measured: the menu of mailboxes (360px wide, radius 16px, on `#e9eef6`, entries on white with radius 12px, the current one `#d3e3fd`), the advanced search panel under the search box, the search chips (32px, radius 8px, `#d3e3fd` when set), a file card (240px wide with a 135px cover), and the composer when minimized (280×40). Gmail's category tabs and the side panel of other apps are not drawn. A conversation opens in place of the list, as Gmail does by default.

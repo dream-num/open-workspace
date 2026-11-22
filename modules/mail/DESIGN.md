@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`contracts/` (models, `MailProvider`, capability and event definitions), `server/` (the service and `providers/stalwart`, `providers/gmail`, `providers/microsoft`, `providers/imap`), `client/` (Web Mail and the Admin page).
+`contracts/` (the models page and server share, and the routes of what is not JSON), `server/` (the service, `instance.ts`, `bindings.ts`, `importer.ts`, and `providers/stalwart`, `providers/gmail`, `providers/microsoft`, `providers/imap` behind `providers/provider.ts`), `client/` (Web Mail and the Admin page). Its records are JSON beside their keys in both databases (`platform/database/src/schema/mail.ts`, migration 100): `mail_instances`, `mail_mailboxes`, `mail_access`, `mail_sends` with each recipient's delivery inside, `mail_providers`, `mail_imports`, `mail_import_items`, `mail_pending`.
 
 ## Contracts
 
@@ -55,6 +55,11 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- How a workspace account signs in to Stalwart: Stalwart signing people in through the workspace by OpenID Connect, which its Community edition supports, or the workspace keeping a credential per person. To settle in E1.
-- Which delivery history the pinned Community release keeps.
-- Which platforms the local test supports after macOS ARM64.
+- **How a workspace account signs in to Stalwart.** Taken for E1: the workspace makes each account with a long random secret it seals and signs in with it; a shared mailbox is an account the workspace holds, its members' rights the workspace's, carried over to Stalwart by JMAP sharing ([decision 0047](../../docs/decisions/0047-mail-accounts-kept-by-the-workspace.md)). Signing in through the workspace by OpenID Connect comes with E5, for mail programs.
+- **Stalwart's management calls and configuration** (`x:Domain`, `x:Account`, `x:NetworkListener`, a `config.json` naming the SQLite store, `STALWART_RECOVERY_ADMIN` and a first start in recovery mode) were written from the 1.1.1 sources and schema: the machine E1 was built on could not fetch the release. Recovery mode listens on every interface for the moments of the first setup; the listeners made then are on the loopback address. To check on the release before E5, with its checksums recorded in `server/local.ts`.
+- **Mail outside the demonstration domain in test mode** is refused by the workspace before submission; Stalwart's own refusal (an MTA rule) is to be added once checked on the release.
+- **Which delivery history the pinned Community release keeps.** E4 reads JMAP's submission status per recipient; Stalwart's delivery log is not read yet.
+- **Sending once on providers without submissions.** Gmail and SMTP have no submission to find again; a retry looks for the Message-ID in Sent, and a submission that timed out before the copy reached Sent can still go twice. Microsoft 365 finds it by `internetMessageId` in Sent Items.
+- **The page's address for the providers' sign-in** is `WORKSPACE_URL`, or the page's own origin where the deployment has none; the organization registers `<that address>/workspace-api/mail/oauth/<gmail|microsoft>/callback` with Google and Microsoft.
+- **Numbers taken:** a send waits 30 seconds for its submission (RFC 5321 lets a server take minutes; a person does not wait that long), delivery records are kept 90 days (MAIL-031), an attachment is up to 25 MB (Gmail's limit), files waiting to be attached are kept a day, a remote picture is up to 10 MB and 10 seconds; each is a setting where an administrator would change it.
+- **Which platforms the local test supports after macOS ARM64.** Linux x64 and ARM64 and macOS x64 are in the release table; Windows is not.

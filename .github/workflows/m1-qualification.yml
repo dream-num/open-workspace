@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3d3170a4f94c23f39e31218b29230977c874683e
+          ref: ba6cc016976bf8d5b912ede27a2ccf95b49ad707
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -35,12 +35,22 @@ jobs:
           git rev-parse HEAD
           node --version
           pnpm --version
-          test "$(git rev-parse HEAD)" = 3d3170a4f94c23f39e31218b29230977c874683e
+          test "$(git rev-parse HEAD)" = ba6cc016976bf8d5b912ede27a2ccf95b49ad707
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_MATRIX: tuwunel
+      - name: Create the separate database for signed-in browser accounts
+        run: createdb -h 127.0.0.1 -U workspace workspace_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Exercise chosen mentions, undo and redo with PostgreSQL and the released Matrix server
+        run: pnpm test:e2e tests/chat.spec.ts --grep "CHAT-011" --retries=0
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
           WORKSPACE_TEST_MATRIX: tuwunel
       - if: failure()
         uses: actions/upload-artifact@v4

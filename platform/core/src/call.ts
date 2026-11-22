@@ -161,7 +161,7 @@ export const actionsOf = (role: ParticipantRole, policy: CallPolicy = defaultCal
  * private artifact: an artifact has an owner and explicit grants, and nothing else reaches it.
  */
 export const recordingActions = ["recording.start", "recording.stop", "recording.read", "recording.export", "recording.share"] as const;
-export const transcriptActions = ["transcript.create", "transcript.read", "transcript.edit", "transcript.export"] as const;
+export const transcriptActions = ["transcript.create", "transcript.read", "transcript.edit", "transcript.export", "transcript.share"] as const;
 export const minutesActions = ["minutes.generate", "minutes.read", "minutes.edit", "minutes.share"] as const;
 export type ArtifactAction = (typeof recordingActions)[number] | (typeof transcriptActions)[number] | (typeof minutesActions)[number];
 
@@ -176,7 +176,7 @@ const neededRole: Record<ArtifactAction, ArtifactRole | "call"> = {
   // Starting and stopping are acts on the call, decided by its role there (artifactAllows does not answer them).
   "recording.start": "call", "recording.stop": "call",
   "recording.read": "viewer", "recording.export": "editor", "recording.share": "manager",
-  "transcript.create": "editor", "transcript.read": "viewer", "transcript.edit": "editor", "transcript.export": "editor",
+  "transcript.create": "editor", "transcript.read": "viewer", "transcript.edit": "editor", "transcript.export": "editor", "transcript.share": "manager",
   "minutes.generate": "editor", "minutes.read": "viewer", "minutes.edit": "editor", "minutes.share": "manager",
 };
 /** The role a person has on an artifact: its owner manages it; anyone else has what they were granted, or nothing. */
@@ -435,4 +435,61 @@ export const joinGrantSchema = {
   properties: { v: { const: 1 }, aud: { const: JOIN_GRANT_AUDIENCE }, org: text, call: text, participant: text, endpoint: text, sub: text,
     actions: { type: "array", items: { enum: [...callActions] }, uniqueItems: true },
     iat: { ...integer, minimum: 0 }, exp: { ...integer, minimum: 0 }, jti: text, policy: { ...integer, minimum: 0 }, epoch: { ...integer, minimum: 0 } },
+} as const;
+
+/** Control-plane records (RTC-015–017). Provider handles remain inside the server and never enter a join answer. */
+export interface RtcRoomBinding {
+  callId: string;
+  providerId: string;
+  nodeId: string;
+  roomHandle: string;
+  mediaEpoch: number;
+  leaseExpiresAt: number;
+}
+export interface EndpointSession extends EndpointView {
+  participantId: string;
+  deviceRef: string;
+  protocolVersion: number;
+  connectionEpoch: number;
+  publishSeat: boolean;
+}
+export interface Participant extends ParticipantView {
+  callId: string;
+  permissionRevision: number;
+}
+export interface CallInvitation extends InvitationView { revision: number }
+export const trackStates = ["live", "paused", "ended"] as const;
+export interface TrackRef {
+  id: string;
+  endpointId: string;
+  source: TrackSource;
+  kind: "audio" | "video";
+  providerHandle: string;
+  mediaEpoch: number;
+  state: typeof trackStates[number];
+}
+const revision = { ...integer, minimum: 0 };
+export const rtcRoomBindingSchema = {
+  type: "object", required: ["callId", "providerId", "nodeId", "roomHandle", "mediaEpoch", "leaseExpiresAt"],
+  properties: { callId: text, providerId: text, nodeId: text, roomHandle: text, mediaEpoch: revision, leaseExpiresAt: revision },
+} as const;
+export const endpointSessionSchema = {
+  type: "object", required: [...endpointViewSchema.required, "participantId", "deviceRef", "protocolVersion", "connectionEpoch", "publishSeat"],
+  properties: { ...endpointViewSchema.properties, participantId: text, deviceRef: text, protocolVersion: { ...integer, minimum: 1 },
+    connectionEpoch: revision, publishSeat: { type: "boolean" } },
+} as const;
+export const participantSchema = {
+  type: "object", required: [...participantViewSchema.required, "callId", "permissionRevision"],
+  properties: { ...participantViewSchema.properties, callId: text, permissionRevision: revision },
+} as const;
+export const callInvitationSchema = {
+  type: "object", required: [...invitationViewSchema.required, "revision"],
+  properties: { ...invitationViewSchema.properties, revision },
+} as const;
+export const trackRefSchema = {
+  type: "object", required: ["id", "endpointId", "source", "kind", "providerHandle", "mediaEpoch", "state"],
+  properties: { id: text, endpointId: text, source: { enum: [...trackSources] }, kind: { enum: ["audio", "video"] },
+    providerHandle: text, mediaEpoch: revision, state: { enum: [...trackStates] } },
+  oneOf: [{ properties: { source: { enum: ["microphone", "screen-audio"] }, kind: { const: "audio" } } },
+    { properties: { source: { enum: ["camera", "screen"] }, kind: { const: "video" } } }],
 } as const;

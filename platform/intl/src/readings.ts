@@ -15,9 +15,9 @@
 /** A full reading of Han text: each syllable of a character, in order. Supplied by the server's dictionary. */
 export type PinyinReader = (text: string, options: { surname: boolean }) => string[];
 
-const han = /[㐀-䶿一-鿿豈-﫿]/;
-const hangul = /[가-힣]/;
-const kana = /[ぁ-ゖァ-ヺー]/;
+const han = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+const hangul = /[\uac00-\ud7a3]/;
+const kana = /[\u3041-\u3096\u30a1-\u30fa\u30fc]/;
 
 /** Lower case, compatibility forms folded, accents, marks and apostrophes dropped: "Zoë" and "ZOE" are one, "O'Brien" is "obrien". */
 export const fold = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").normalize("NFKC").toLowerCase().replace(/['\u2019]/g, "");
@@ -29,7 +29,7 @@ function initialOf(character: string): string | undefined {
   pinyinOrder ??= new Intl.Collator("zh-u-co-pinyin");
   let found: string | undefined;
   for (const letter of indexLetters) {
-    if (pinyinOrder.compare(`﷐${letter}`, character) <= 0) found = letter;
+    if (pinyinOrder.compare(`\ufdd0${letter}`, character) <= 0) found = letter;
     else break;
   }
   return found?.toLowerCase();
@@ -96,7 +96,7 @@ export function readingsOf(name: string, options: { pinyin?: PinyinReader; surna
     const syllables = options.pinyin?.(characters.filter((character) => han.test(character)).join(""), { surname: options.surname ?? true }) ?? [];
     if (syllables.length) {
       forms.add(syllables.join("").toLowerCase());
-      // Given name first, as Latin script writes it: "wei zhang" for 张伟.
+      // Given name first, as Latin script writes it: "wei zhang" for zhang wei.
       if (syllables.length > 1) forms.add([...syllables.slice(1), syllables[0]].join("").toLowerCase());
       for (const each of syllables) forms.add(each.toLowerCase());
       forms.add(syllables.map((each) => each[0]).join("").toLowerCase());
@@ -123,7 +123,7 @@ export function readingsOf(name: string, options: { pinyin?: PinyinReader; surna
 export function matchesReading(query: string, forms: readonly string[]): boolean {
   const wanted = fold(query).replace(/\s+/g, "");
   if (!wanted) return true;
-  // Characters as typed also match inside a name: 伟 finds 张伟.
+  // Characters as typed also match inside a name: the given name's character finds the whole name.
   return forms.some((form) => form.startsWith(wanted) || (!/^[a-z0-9]+$/.test(wanted) && form.includes(wanted)));
 }
 

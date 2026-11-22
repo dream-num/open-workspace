@@ -8,7 +8,7 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
   await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /^Budget tracker/ }).click();
   await saved(page);
-  const grid = page.locator(".univer-host canvas").last();
+  const grid = page.locator(".univer-host canvas:visible").last();
   await grid.click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Revised category");
   await page.keyboard.press("Enter");
@@ -35,7 +35,7 @@ test("edits a document with the custom toolbar and saves on navigation", async (
   await openProduct(page, "Docs");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await saved(page);
-  await page.locator(".univer-host canvas").last().click({ position: { x: 320, y: 100 } });
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 320, y: 100 } });
   await page.getByRole("button", { name: "Bold", exact: true }).click();
   await page.keyboard.type("Workspace draft");
   // The toolbar shows the format at the cursor: the paragraph style, the font, the size and the pressed Bold.
@@ -47,7 +47,7 @@ test("edits a document with the custom toolbar and saves on navigation", async (
   expect(exported.data.body.dataStream).toContain("Workspace draft");
   expect(exported.data.body.textRuns.some((run: { ts: { bl?: number } }) => run.ts.bl === 1)).toBe(true);
   const editorURL = page.url();
-  await page.locator(".univer-host canvas").last().click({ position: { x: 550, y: 100 } });
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 550, y: 100 } });
   await page.keyboard.type(" saved");
   // The product icon leads to the product home page, where the saved document is the most recent one.
   await page.getByRole("link", { name: "Docs home" }).click();
@@ -116,7 +116,7 @@ test("builds a paged document with a table, a code block and a word count", asyn
   await openProduct(page, "Docs");
   await page.getByRole("button", { name: /Blank document/ }).click();
   await saved(page);
-  await page.locator(".univer-host canvas").last().click({ position: { x: 600, y: 200 } });
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
   await page.keyboard.type("Launch plan for the workspace");
   await page.keyboard.press("Enter");
   await menu(page, "Insert", "Table", "2 × 2");
@@ -139,7 +139,7 @@ test("writes a smart doc on one page without page-only entries", async ({ page }
   await expect(page).toHaveTitle("Open Smart Docs");
   await page.getByRole("button", { name: /Blank smart doc/ }).click();
   await saved(page);
-  await page.locator(".univer-host canvas").last().click({ position: { x: 600, y: 200 } });
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 600, y: 200 } });
   await page.keyboard.type("Notes that flow without page breaks");
   // Columns need a document without pages; footnotes and breaks need pages and are left out here.
   await menu(page, "Format", "Columns", "Two columns");
@@ -206,7 +206,7 @@ test("takes typing after a menu was used while the spreadsheet was still opening
   // Straight to a menu, before the editor has taken the keyboard. It used to stay deaf to typing after that.
   await page.goto(`/#/file/${book.id}`);
   await downloadSnapshot(page);
-  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed after the menu");
   await page.keyboard.press("Enter");
   await expect.poll(() => read("A1:A1")).toBe("Typed after the menu");
@@ -216,16 +216,16 @@ test("opening a spreadsheet does not save it, so a second tab does not stand in 
   const { book, read, entry } = await madeSheet(request);
   const before = (await entry()).modifiedAt;
   await page.goto(`/#/file/${book.id}`);
-  await expect(page.locator(".univer-host canvas").last()).toBeVisible();
+  await expect(page.locator(".univer-host canvas:visible").last()).toBeVisible();
   // The file opens in a second tab too, and both have settled: neither has saved anything.
   const second = await page.context().newPage();
   await second.goto(`/#/file/${book.id}`);
-  await expect(second.locator(".univer-host canvas").last()).toBeVisible();
+  await expect(second.locator(".univer-host canvas:visible").last()).toBeVisible();
   await second.waitForTimeout(1500);
   expect((await entry()).modifiedAt).toBe(before);
   // What is typed in the first is saved, where the second tab's opening used to make it a change from elsewhere.
   await page.bringToFront();
-  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed in the first tab");
   await page.keyboard.press("Enter");
   await expect.poll(() => read("A1:A1")).toBe("Typed in the first tab");

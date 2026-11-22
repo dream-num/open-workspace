@@ -1,4 +1,4 @@
-name: Combined W12 and R1 verification
+name: T1 content tools verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1cc3234cbd4280802cdb7aa4415600b17e34f3ac
+          ref: 828c95dec344fff222ea2ddbdf61c3020fccc70c
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 1cc3234cbd4280802cdb7aa4415600b17e34f3ac
+      - run: test "$(git rev-parse HEAD)" = 828c95dec344fff222ea2ddbdf61c3020fccc70c
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
@@ -36,15 +36,15 @@ jobs:
       - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
           PGPASSWORD: workspace
-      - name: Exercise the suite on PostgreSQL
-        run: pnpm test:e2e
+      - name: Check content tools and exports on PostgreSQL in Chrome
+        run: pnpm test:e2e tests/office-tools.spec.ts tests/programs.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: w12-r1-playwright
+          name: T1-157-playwright
           path: |
             test-results/
             playwright-report/

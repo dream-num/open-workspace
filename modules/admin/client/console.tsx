@@ -89,6 +89,7 @@ const serviceNames: Record<string, string> = {
   identity: "Accounts", organization: "Organizations", authorization: "Permissions", localization: "Language and region", region: "Data regions",
   media: "Image and video editors", mail: "Mail", calendar: "Calendar", chat: "Chat", meet: "Meet", contacts: "Contacts", sites: "Sites",
   automation: "Flows", copilot: "Copilot", models: "AI models", modelsfixture: "AI models test fixture",
+  rtc: "Calls", recording: "Recordings", transcription: "Transcripts", minutes: "Meeting notes",
 };
 const serviceName = (id: string) => translateText(`admin.service.${id}`, serviceNames[id] ?? id);
 

@@ -1,4 +1,4 @@
-name: Integrated voice keyboard and reader acceptance
+name: X7 scoped MCP results and CLI entry points
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 901747e049592d9b126d90c7158d7015de111b11
+          ref: 0d8f9a635d9325b19f31e9a8e757fbeba852b6c3
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 901747e049592d9b126d90c7158d7015de111b11
+      - run: test "$(git rev-parse HEAD)" = 0d8f9a635d9325b19f31e9a8e757fbeba852b6c3
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/voice-composer.spec.ts
+        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts tests/programs.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

@@ -89,6 +89,10 @@ Every answer carries `x-request-id`: the one a proxy in front sent, when it is u
 
 `https://<workspace>/d/<id>` is the link to a file, folder or project: the server answers it with the page, which opens it at its own address. iOS and Android apps that the deployment names in `WORKSPACE_APPLE_APPS` and `WORKSPACE_ANDROID_APPS` open these links themselves, once the system has read `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` from the workspace's address. A proxy in front passes `/d/` and `/.well-known/` to the server with the rest.
 
+## Sites
+
+Sites' pages are served from an origin apart from the workspace's own, `WORKSPACE_SITES_ORIGIN`, such as `https://sites.example.com`, pointed at the same server ([design/sites.md](../design/sites.md), section 4). The server answers requests for that host with Sites' pages and nothing else of the workspace, and the workspace's cookies are never sent there. Without it Sites keep drafts, and nothing is previewed or published; the server says so when it starts. The proxy in front sends that host to the server as it does the workspace's, and passes `/s/` and `/company` of the workspace's own address to the server too: they are the addresses of published Sites and of the company home.
+
 ## Setting up PostgreSQL
 
 Make a role and an empty database it owns:

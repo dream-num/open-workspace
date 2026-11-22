@@ -29,7 +29,7 @@ test("a flow runs when its event happens, and Admin's reports show its run, the 
     const navigation = page.getByRole("navigation", { name: "Admin" });
     await navigation.getByRole("link", { name: "Tasks", exact: true }).click();
     const tasks = page.getByRole("table", { name: "Tasks" });
-    await expect(tasks.getByRole("row").filter({ hasText: "automation.flow.run" }).first()).toContainText("Done");
+    await expect(tasks.getByRole("row").filter({ hasText: "automation.run.execute" }).first()).toContainText("Done");
     await expect(tasks.getByRole("row").filter({ hasText: "workspace.event.deliver" }).first()).toContainText("Done");
     const queues = page.getByRole("table", { name: "Queues" });
     await expect(queues.getByRole("row").filter({ hasText: "automation" })).toContainText("4 at once, 2 per organization");

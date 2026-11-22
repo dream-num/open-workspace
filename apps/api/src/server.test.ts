@@ -265,7 +265,7 @@ test("a flow runs another module's capability when an event happens, once, and d
   // The document the step made set the flow off again, in the run's own chain: that run was stopped, with the reason.
   const runs = (await call("automation.run.list", {})).body;
   assert.deepEqual(runs.map((run: { state: string; reason?: string }) => run.reason ?? run.state).sort(), ["done", "loop"]);
-  assert.deepEqual(await names(), ["Budget", "Notes for Budget"]);
+  assert.deepEqual(await names(), ["Budget", "Notes for Budget", "Notes for every new file"]);
   // The step ran as the flow's owner, through the pipeline: the audit log has it, in the event's chain.
   const records = await call("admin.audit.list", {});
   const step = records.body.find((record: { capability: string; channel: string }) => record.capability === "office.document.create");
@@ -275,7 +275,7 @@ test("a flow runs another module's capability when an event happens, once, and d
   await call("automation.flow.update", { id: made.body.id, enabled: false });
   await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "sheet", name: "Ledger", parentId: null } });
   await new Promise((resolve) => setTimeout(resolve, 400));
-  assert.deepEqual(await names(), ["Budget", "Ledger", "Notes for Budget"]);
+  assert.deepEqual(await names(), ["Budget", "Ledger", "Notes for Budget", "Notes for every new file"]);
 });
 
 test("a change is kept when handing on its event fails, and the event is handed on again until it is taken (AT-21)", async (context) => {

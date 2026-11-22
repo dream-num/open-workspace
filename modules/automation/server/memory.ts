@@ -3,15 +3,37 @@ import type { AutomationRepository, DocumentFlow, DocumentRun, Flow, FlowRevisio
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
   let state = {
-    flows: new Map<string, Flow>(), runs: [] as FlowRun[],
+    adopted: new Set<string>(), flows: new Map<string, Flow>(), runs: [] as FlowRun[],
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
   const store: AutomationRepository = {
-    async flows(workspace) { return [...state.flows.values()].filter((flow) => flow.workspace === workspace).sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy); },
-    async flow(workspace, id) { const found = state.flows.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
-    async starting(workspace, event) { return (await store.flows(workspace)).filter((flow) => flow.enabled && flow.starter.event === event); },
+    async trashFlowFile() {},
+    async adoptFlow(workspace, id) {
+      const flow = await store.flow(workspace, id);
+      if (!flow) throw new Error("Missing W7 flow.");
+      const { steps, starter, ...document } = flow;
+      await store.putDocumentFlow({ ...document, activeRevision: flow.createdAt, enabledBy: flow.owner, starterEvent: starter.event });
+      await store.putRevision({ flow: id, workspace, revision: flow.createdAt, savedAt: flow.createdAt, verified: flow.enabled, by: flow.owner,
+        definition: { document: { dsl: "1.0.0", namespace: "workspace", name: "workflow", title: flow.name, version: "1.0.0" },
+          schedule: { on: { one: { with: { type: starter.event, data: starter.where ?? {} } } } },
+          do: steps.map((step, index) => ({ [`step${index + 1}`]: { call: `${step.capability}:1@default`, with: step.input } })) } });
+      state.adopted.add(id);
+    },
+    async isFileBacked(workspace, id) { return state.adopted.has(id) && state.flows.get(id)?.workspace === workspace; },
+    async flows(workspace) {
+      const flows = await Promise.all([...state.flows.keys()].map((id) => store.flow(workspace, id)));
+      return flows.filter((flow): flow is Flow => !!flow).sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+    },
+    async flow(workspace, id) {
+      const flow = state.flows.get(id);
+      if (flow?.workspace !== workspace) return undefined;
+      if (!state.adopted.has(id)) return copy(flow);
+      const current = state.documents.get(id);
+      return current && copy({ ...flow, name: current.name, enabled: current.enabled });
+    },
+    async starting(workspace, event) { return (await store.flows(workspace)).filter((flow) => flow.enabled && !state.adopted.has(flow.id) && flow.starter.event === event); },
     async putFlow(flow) { state.flows.set(flow.id, copy(flow)); },
     async removeFlow(workspace, id) { if (state.flows.get(id)?.workspace === workspace) state.flows.delete(id); },
     async addRun(run) {

@@ -25,7 +25,7 @@ for (const database of ["sqlite", "postgres"] as const) {
     async function call<T>(name: string, input: object) {
       const result = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${name}`, payload: input });
       assert.equal(result.statusCode, 200, result.body);
-      return result.json<T>();
+      return result.json() as T;
     }
     try {
       const { id } = await call<{ id: string }>("office.document.create", { kind: "doc", name: "Minutes", text: "Begin" });

@@ -88,6 +88,13 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
     { name: "archive.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) },
   ]);
   await expect(page.getByRole("status")).toContainText("3 files uploaded");
+  // A generic thumbnail keeps its paper colors while the card header follows the theme.
+  const archive = cell(page, "archive.bin");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await expect(archive.locator(".dr-card-thumb")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(archive.locator(".dr-card-glyph .dr-mark")).toHaveCSS("color", "rgb(68, 71, 70)");
+  await expect(archive.locator(".dr-card-head .dr-mark")).toHaveCSS("color", "rgb(196, 199, 197)");
+  await page.evaluate(() => { delete document.documentElement.dataset.theme; });
   // The picture is its own thumbnail, and the Type chip narrows the list to pictures.
   await expect(cell(page, "pixel.png").locator(".dr-card-thumb img")).toBeVisible();
   await page.getByRole("button", { name: "Type", exact: true }).click();

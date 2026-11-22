@@ -59,6 +59,10 @@
   --ow-font-line-44: 44px;
   --ow-font-line-48: 48px;
   --ow-font-line-64: 64px;
+  --ow-font-line-prose: 1.7;
+  --ow-font-line-prose-heading: 1.3;
+  --ow-font-line-code: 1.6;
+  --ow-font-scale-inline-code: 0.9;
   --ow-font-weight-regular: 400;
   --ow-font-weight-medium: 500;
   --ow-font-weight-bold: 700;
@@ -79,6 +83,7 @@
   --ow-radius-pill: 9999px;
   --ow-radius-circle: 50%;
   --ow-control-height-14: 14px;
+  --ow-control-height-16: 16px;
   --ow-control-height-18: 18px;
   --ow-control-height-20: 20px;
   --ow-control-height-24: 24px;
@@ -105,6 +110,25 @@
   --ow-color-on-paper-tab: var(--ow-palette-neutral-600);
   --ow-color-primary-shade: var(--ow-palette-neutral-1000);
   --ow-color-on-avatar: var(--ow-palette-neutral-0);
+  --ow-color-file-icon-document: var(--ow-palette-primary-400);
+  --ow-color-file-icon-sheet: #0f9d58;
+  --ow-color-file-icon-slide: #e37400;
+  --ow-color-file-icon-media: #d93025;
+  --ow-color-preview-stage: var(--ow-palette-neutral-800);
+  --ow-color-on-preview-stage: var(--ow-palette-neutral-200);
+  --ow-color-on-preview-stage-variant: var(--ow-palette-neutral-300);
+  --ow-color-preview-focus: var(--ow-palette-primary-200);
+  --ow-color-preview-outline: var(--ow-palette-neutral-500);
+  --ow-color-preview-control: #2d2f31;
+  --ow-color-preview-control-hover: #3c4043;
+  --ow-color-preview-hover: rgb(227 227 227 / 0.12);
+  --ow-color-preview-video: var(--ow-palette-neutral-1000);
+  --ow-color-preview-document-text: var(--ow-palette-neutral-800);
+  --ow-color-preview-document-muted: var(--ow-palette-neutral-600);
+  --ow-color-preview-document-border: var(--ow-palette-neutral-300);
+  --ow-color-preview-document-divider: var(--ow-palette-neutral-200);
+  --ow-color-preview-document-panel: var(--ow-palette-neutral-100);
+  --ow-color-preview-document-link: var(--ow-palette-primary-600);
   --ow-color-scrim: rgb(0 0 0 / 0.32);
   --ow-elevation-control: 0px 1px 2px 0px var(--ow-palette-overlay-shadow), 0px 1px 3px 1px var(--ow-palette-overlay-shadow-soft);
   --ow-elevation-menu: 0px 1px 2px 0px var(--ow-palette-overlay-shadow), 0px 2px 6px 2px var(--ow-palette-overlay-shadow-soft);
@@ -146,6 +170,15 @@
   --ow-color-divider-subtle: #ebebeb;
   --ow-color-switch-track: rgb(11 87 208 / 0.45);
   --ow-color-thumbnail-hover: var(--ow-palette-primary-400);
+  --ow-color-menu-bar-hover: #ededed;
+  --ow-color-item-highlight: rgb(31 31 31 / 0.1);
+  --ow-color-swatch-outline: #dadce0;
+  --ow-color-swatch-ring: rgb(31 31 31 / 0.25);
+  --ow-color-raised-surface-hover: #edf2fa;
+  --ow-color-tonal-surface-hover: #e1e5ea;
+  --ow-color-track: #e1e3e1;
+  --ow-color-inverse-primary: var(--ow-palette-primary-200);
+  --ow-color-inverse-hover: rgb(255 255 255 / 0.1);
   --ow-color-icon-shade: var(--ow-palette-neutral-1000);
 }
 
@@ -183,5 +216,14 @@
   --ow-color-divider-subtle: #444746;
   --ow-color-switch-track: rgb(168 199 250 / 0.45);
   --ow-color-thumbnail-hover: var(--ow-palette-primary-200);
+  --ow-color-menu-bar-hover: var(--ow-color-surface-container);
+  --ow-color-item-highlight: rgb(232 234 237 / 0.1);
+  --ow-color-swatch-outline: var(--ow-color-outline);
+  --ow-color-swatch-ring: rgb(232 234 237 / 0.25);
+  --ow-color-raised-surface-hover: var(--ow-color-surface-container);
+  --ow-color-tonal-surface-hover: #393b3f;
+  --ow-color-track: var(--ow-color-divider-soft);
+  --ow-color-inverse-primary: var(--ow-palette-primary-700);
+  --ow-color-inverse-hover: rgb(0 0 0 / 0.1);
   --ow-color-icon-shade: var(--ow-palette-neutral-0);
 }

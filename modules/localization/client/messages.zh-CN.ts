@@ -11,6 +11,7 @@ export default {
   "localization.inherit": "使用继承的值",
   "localization.source.default": "继承自产品默认设置",
   "localization.source.deployment": "继承自部署设置",
+  "localization.source.group": "继承自你的群组",
   "localization.source.organization": "继承自你的组织",
   "localization.source.installation": "继承自安装设置",
   "localization.source.user": "已保存在个人偏好中",

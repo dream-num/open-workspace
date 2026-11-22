@@ -139,6 +139,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   try {
     configuration = createConfiguration({
       definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
+      groupsOf(workspace, user, transactional) {
+        const lookup = () => database.organization.groupsOf(workspace, user);
+        return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
+      },
     });
   } catch (error) {
     await closeData();

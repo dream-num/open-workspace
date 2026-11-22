@@ -1,3 +1,4 @@
+import type { AdministeredGroup, GroupAdministrator } from "@open-workspace/core/group-administration";
 import type {
   Group, GroupMember, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
@@ -55,6 +56,11 @@ export interface OrganizationRepository {
   group(workspace: string, id: string): Promise<Group | undefined>;
   putGroup(group: Omit<Group, "memberCount">): Promise<void>;
   removeGroup(workspace: string, id: string): Promise<void>;
+  groupAdministrators(workspace: string, group: string): Promise<GroupAdministrator[]>;
+  /** Effective delegations for an active member. They never inherit through nested groups. */
+  administeredGroups(workspace: string, userId: string): Promise<AdministeredGroup[]>;
+  addGroupAdministrator(workspace: string, group: string, userId: string): Promise<boolean>;
+  removeGroupAdministrator(workspace: string, group: string, userId: string): Promise<boolean>;
   groupMembers(workspace: string, group: string): Promise<GroupMember[]>;
   addGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
   removeGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;

@@ -27,7 +27,7 @@ export interface ProjectionDeps {
  */
 export async function rolesBefore(repository: ChatRepository, roles: ProjectionDeps["roles"], workspace: string, conversations: string[]): Promise<ProjectionDeps["roles"]> {
   const users = new Set<string>();
-  for (const id of new Set(conversations)) for (const member of await repository.members(workspace, id)) if (member.state === "active") users.add(member.user);
+  for (const id of new Set(conversations)) for (const user of await repository.activeMemberIds(workspace, id)) users.add(user);
   const known = users.size ? await roles(workspace, [...users]) : new Map<string, string>();
   return async (_workspace, asked) => new Map(asked.filter((user) => known.has(user)).map((user) => [user, known.get(user)!]));
 }
@@ -56,10 +56,16 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
     const position = await store.nextPosition(workspace);
     const sender = event.sender ?? "";
-    const members = (await store.members(workspace, conversation.id)).filter((member) => member.state === "active");
+    const follows = thread ? await store.followers(workspace, conversation.id, thread) : [];
+    const rootMessage = thread ? (root?.id === thread ? root : await store.message(workspace, thread)) : undefined;
+    const mentioned = [...new Set(event.message.mentions.map(mention => mention.user))];
+    const selected = conversation.kind === "space" && !event.message.everyone
+      ? [...mentioned, ...(thread ? [sender, rootMessage?.sender ?? "", ...follows.filter(follow => follow.following).map(follow => follow.user)] : [])]
+      : undefined;
+    const members = await store.projectionMembers(workspace, conversation.id, selected);
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
-    const mentions = [...new Set(event.message.mentions.map((mention) => mention.user))].filter((user) => memberIds.has(user));
+    const mentions = mentioned.filter((user) => memberIds.has(user));
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
@@ -75,9 +81,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     }
     // Following (CHAT-022): the root's author, whoever replies and whoever is mentioned in a thread follow it, unless
     // they chose not to.
-    const follows = thread ? await store.followers(workspace, conversation.id, thread) : [];
     if (thread) {
-      const rootMessage = await store.message(workspace, thread);
       for (const user of new Set([rootMessage?.sender, sender, ...mentions].filter((user): user is string => Boolean(user) && memberIds.has(user!)))) {
         if (!follows.some((follow) => follow.user === user)) {
           const follow = { workspace, conversation: conversation.id, thread, user, following: true, at: deps.now() };

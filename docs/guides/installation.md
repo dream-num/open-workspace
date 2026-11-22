@@ -72,6 +72,8 @@ The image holds every feature; `docker build --build-arg WORKSPACE_FEATURES=offi
 
 Both examples open the port on the machine itself only. A workspace without accounts (`WORKSPACE_AUTH=local`) lets whoever reaches it in as its owner, so a server for other people sets up accounts first ([accounts.md](accounts.md)), sits behind a proxy with TLS, and has `WORKSPACE_URL` set to the address they open.
 
+To run Chat alongside this deployment, use the [private Chat Compose profile](../../tests/verification/chat/README.md#start-the-optional-container-service). It starts the released Tuwunel image on a separate internal network and stores its data in a dedicated volume.
+
 ## Health and request ids
 
 Whatever runs the server asks it, without signing in:

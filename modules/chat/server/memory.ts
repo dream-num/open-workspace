@@ -73,6 +73,15 @@ export function memoryChat(): ChatRepository {
       member: async (workspace, conversation, user) => copy(t().members.get(key(workspace, conversation, user))),
       members: async (workspace, conversation) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
         .sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1))),
+      activeMemberIds: async (workspace, conversation) => [...t().members.values()]
+        .filter(entry => entry.workspace === workspace && entry.conversation === conversation && entry.state === "active").map(entry => entry.user),
+      projectionMembers: async (workspace, conversation, selected) => {
+        const users = selected && new Set(selected);
+        return [...t().members.values()]
+          .filter(entry => entry.workspace === workspace && entry.conversation === conversation && entry.state === "active" &&
+            (!users || users.has(entry.user) || (entry.notify === "all" && !entry.muted)))
+          .map(({ user, notify, muted }) => ({ user, notify, muted }));
+      },
       memberships: async (workspace, user) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user)),
       async putMember(entry) { t().members.set(key(entry.workspace, entry.conversation, entry.user), copy(entry)); },
       async nextPosition(workspace) {

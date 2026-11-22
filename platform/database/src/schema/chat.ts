@@ -286,6 +286,21 @@ export const chatStatements: ChatStatements = {
   *members(workspace, conversation) {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? ORDER BY added_at, user_id", workspace, conversation)).map(memberRow);
   },
+  *activeMemberIds(workspace, conversation) {
+    const rows = yield q("SELECT user_id FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'", workspace, conversation);
+    return rows.map(row => String(row.user_id));
+  },
+  *projectionMembers(workspace, conversation, selected) {
+    const wanted = selected && new Set(selected);
+    // Large follower/mention lists use the room scan, keeping SQL parameters and cached statement shapes bounded.
+    const users = wanted && wanted.size <= 100 ? [...wanted] : undefined;
+    const filters = ["notify = 'all' AND muted = 0"];
+    if (users?.length) filters.push(`user_id IN (${list(users)})`);
+    const selection = users ? ` AND (${filters.join(" OR ")})` : "";
+    const rows = yield q(`SELECT user_id, notify, muted FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'${selection}`, workspace, conversation, ...(users ?? []));
+    const candidates = wanted && !users ? rows.filter(row => wanted.has(String(row.user_id)) || (row.notify === "all" && !Number(row.muted))) : rows;
+    return candidates.map(row => ({ user: String(row.user_id), notify: row.notify as StoredMember["notify"], muted: Boolean(Number(row.muted)) }));
+  },
   *memberships(workspace, user) {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND user_id = ? ORDER BY conversation_id", workspace, user)).map(memberRow);
   },

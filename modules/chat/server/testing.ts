@@ -55,6 +55,24 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.memberships("other", "grace"), []);
   });
 
+  test(`${name}: notification candidates include selected active members and unmuted All subscribers`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    for (const user of ["ordinary", "mentioned", "subscribed", "muted", "removed"]) {
+      await store.putMember(member("c1", user, {
+        notify: ["subscribed", "muted", "removed"].includes(user) ? "all" : "default",
+        muted: user === "muted", state: user === "removed" ? "removed" : "active",
+      }));
+    }
+    const users = async (selected?: string[]) => (await store.projectionMembers("default", "c1", selected)).map(entry => entry.user).sort();
+    assert.deepEqual((await store.activeMemberIds("default", "c1")).sort(), ["mentioned", "muted", "ordinary", "subscribed"]);
+    assert.deepEqual(await users(), ["mentioned", "muted", "ordinary", "subscribed"]);
+    assert.deepEqual(await users(["mentioned", "muted", "removed", "unknown"]), ["mentioned", "muted", "subscribed"]);
+    assert.deepEqual(await users([]), ["subscribed"]);
+    assert.deepEqual(await users(["mentioned", ...Array.from({ length: 600 }, (_, i) => "unknown-" + i)]), ["mentioned", "subscribed"]);
+    assert.deepEqual(await store.projectionMembers("other", "c1", ["mentioned"]), []);
+  });
+
   test(`${name}: positions rise, messages are indexed by id and event, and timelines page in order`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

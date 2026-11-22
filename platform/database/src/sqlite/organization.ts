@@ -1,5 +1,5 @@
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
-import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
+import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
@@ -27,6 +27,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const byName = "ORDER BY users.name COLLATE NOCASE, users.id";
   const members = sql(`${workspaceMembers} ${byName}`);
   const selectedMembers = sql(`${workspaceMembers} AND memberships.user_id IN (SELECT value FROM json_each(?)) ${byName}`);
+  const activeRoles = sql(`SELECT user_id AS userId, role FROM memberships
+    WHERE workspace_id = ? AND state = 'active' AND user_id IN (SELECT value FROM json_each(?))`);
   const putMember = sql(`
     INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
@@ -115,6 +117,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const rows = userIds ? selectedMembers.all(workspace, JSON.stringify(userIds)) : members.all(workspace);
       return (rows as MemberRow[]).map(memberRow);
     },
+    activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now) => void putMember.run(workspace, userId, role, state, source, now),
     removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,

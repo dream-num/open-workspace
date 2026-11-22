@@ -24,3 +24,27 @@ Time starts when the client submits each request. The HTTP flush rate measures w
 Reproduce with the two commands in `chat-deployment.mts` and a built client. The test exits unsuccessfully when the measured latency exceeds the requirement. A six-user harness check with three people per space and six sends at two per second observed all three messages on the open page within 50 ms.
 
 Both columns used the same assembled M1 server source tree, `51c7d9be6fc452377b892107becf1f7a7abd7c15`, before applying the isolated projection change in the second column. The before/after Git blobs for `projection.ts` were `db5d260b563afa004cfe4c4fc60269330d055545` and `7266e1675b79934855a297d7f44d59a5e64eeec5`. For `rules.ts` they were `03ba45f3868edb9ed74a51bcc71f742139937c71` and `42a6f993dc9afc64762f420bf791a71ac80219fc`. Both used the CI client built at `38d76b3f87fc77624f5a5e6f5d2f252aaa57855c`; its `Chat-ZG7y7KDF.js` had SHA-256 `7e739fd9013ecd9b05fd8109bfd6ed06d5f82ab49ccc19fbaf89969c5a98ac6f`. Each sender had logged in and joined their Matrix room before the timed burst.
+
+## Integrated candidate 3209a187
+
+The API and tests used PR #138 commit `3209a187312811a28967c8a65a395e5ace493d05`, tree `1100ba3e528726d65468869edc43068cc74c09dd`. The client came from Verify run `45057843707`, artifact `14768495878`, ZIP SHA-256 `3ef1d91c78bfbe5fb9bb81f5d611b51162c220d151224d473e2769e3bf247788`. This includes the bulk roster lookup and coalesced browser reads. Each column below is a separate fresh deployment with the same people, room sizes and ten-second send schedule as above. The deep-history seeder was paused for both runs.
+
+| Measurement | One open timeline | With two more open pages for read and removal |
+| --- | ---: | ---: |
+| Send attempts / second | 99.97 | 100.00 |
+| HTTP request bodies flushed / second | 100.04 | 100.07 |
+| Sends acknowledged | 1,000/1,000 | 1,000/1,000 |
+| Sends acknowledged / second over burst and drain | 56.33 | 47.92 |
+| Send acknowledgement p95 | 10,687 ms | 11,196 ms |
+| Timeline insertions within 1 s | 110/500 | 91/500 |
+| Timeline insertion p95 | 11,623 ms | 12,427 ms |
+| Mention notifications visible via recipient API within 5 s | 2/10 | 1/10 |
+| Slowest sampled mention notification | 10,990 ms | 13,533 ms |
+| Post-burst read through second session | 13 ms | 16 ms |
+| Post-burst removal to denied lookup | 60 ms | 60 ms |
+
+Both timelines inserted all 500 messages. With `CHAT_LOAD_DEVICE_PROBE=1`, the generator also marked a message read and removed a member of a separate three-person space 5,000 ms into the burst. The read badge on the second session's open Chat page cleared after 11,126 ms. The removed member's open page showed the restricted state after 11,063 ms. The service confirmed both state changes. The measured times exceed CHAT-120 and CHAT-121. Notification sampling measures the recipient API. The local headless Chromium did not grant native desktop notification permission.
+
+## Narrow membership reads
+
+On the same client artifact, a candidate based on the preceding commit used projected-member selection and an active-role-only lookup (combined source tree `e00e8245dd5775dcf115c572a40e3f777a1251a8`). Both runs acknowledged all 1,000 sends and inserted all 500 messages in the open timeline. The single-page run completed 84.08 sends/s; 145 timeline insertions were within 1 s and p95 was 4,514 ms. All ten notification samples were visible within 5 s. With the two additional open pages, throughput was 69.84 sends/s, 131 insertions were within 1 s, timeline p95 was 10,486 ms, and six of ten notifications appeared within 5 s. The read badge cleared in 182 ms and the removed member's page changed in 623 ms after actions halfway through the burst. CHAT-120 remains open.

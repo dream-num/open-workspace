@@ -1,5 +1,5 @@
 import type { GroupMember } from "@open-workspace/core/organization";
-import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
+import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
@@ -50,6 +50,9 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         userIds ? [workspace, userIds] : [workspace]);
       return result.rows.map(memberRow);
     },
+    activeRoles: async (on, workspace, userIds) => (await on.query<ActiveMemberRole>(`
+      SELECT user_id AS "userId", role FROM memberships WHERE workspace_id = $1 AND state = 'active' AND user_id = ANY($2::text[])
+    `, [workspace, userIds])).rows,
     async putMember(on, workspace, userId, role, state, source, now) {
       await on.query(`
         INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ($1, $2, $3, $4, $5, $6)

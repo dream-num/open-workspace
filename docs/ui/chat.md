@@ -36,3 +36,7 @@ These behaviors come from the published help. Search layout, focus treatment and
 ## Not measured
 
 An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They follow the scale above and Material 3, and are measured with the owner against Google Chat; until then their sizes are the workspace's tokens, not Google's.
+
+### An open conversation
+
+The 2026-11-23 handoff still needs read-only measurements in the owner's signed-in Google Chat at **1440 × 900** and **390 × 844**, in the light theme. Capture the populated conversation, thread, composer, Drive chip, upload control, unread marker, members and search. Record the viewport, typography, spacing, color and control dimensions, then compare the matching workspace views. The current session could not reach the originating Chrome context. No account content or screenshots were collected.

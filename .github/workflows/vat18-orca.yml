@@ -12,7 +12,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - run: git show -s --format="Product %H tree %T" HEAD^1 && git diff --exit-code HEAD^1 HEAD -- apps modules platform tests
+      - run: |
+          product=66698c23319e08b906f5835c9a9ed98ac637b279
+          git fetch --no-tags --depth=1 origin "$product"
+          git show -s --format="Product %H tree %T" "$product"
+          git diff --exit-code "$product" HEAD -- apps modules platform tests
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.4

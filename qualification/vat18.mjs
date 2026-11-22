@@ -10,18 +10,18 @@ const wait = ms => new Promise(r=>setTimeout(r,ms));
 const file = process.env.VAT18_LOG;
 const output = file.replace(/orca\.log$/, "speech-evidence.txt");
 const evidence = [];
+const wanted = ["Opening microphone", "Listening", "Transcribing", "Transcript ready to review", "Opening microphone", "Listening", "Voice input cancelled"];
 const child = fork(resolve("tests/support/voice-server.mjs"), { execArgv:["--experimental-strip-types"], stdio:["ignore","inherit","inherit","ipc"] });
 let browser, proxy;
 // Drive the states through the public UI. Orca buffers its debug file, so read speech only after a normal shutdown.
 async function checkSpeech() {
   // The reader may buffer a partially filled debug block. Stop this isolated process and let it flush.
   process.kill(Number(process.env.VAT18_ORCA_PID), "SIGTERM");
-  const wanted = ["Opening microphone", "Listening", "Transcribing", "Transcript ready to review", "Opening microphone", "Listening", "Voice input cancelled"];
   let lines = [];
   for (let i=0;i<40;i++) {
     const log=await readFile(file,"utf8");
     lines=log.split("\n").filter(line=>/SPEECH OUTPUT/i.test(line));
-    if(lines.some(l=>l.includes("Voice input cancelled"))) break;
+    if(lines.some(l=>l.toLowerCase().includes(wanted.at(-1).toLowerCase()))) break;
     await wait(200);
   }
   let n=0;
@@ -46,7 +46,7 @@ try {
     }catch(err){res.writeHead(500);res.end(String(err));}
   });
   await new Promise(r=>proxy.listen(0,"127.0.0.1",r));
-  const {id}=await call("models.connection.create",{name:"Synthetic speech",preset:"openai-compatible",address:"http://127.0.0.1:"+proxy.address().port,key:"stub-speech-key-for-tests"});
+  const {id}=await call("models.connection.create",{name:"Synthetic speech",preset:"openai-compatible",address:"http://127.0.0.1:"+proxy.address().port,private:false,key:"stub-speech-key-for-tests"});
   assert.equal((await call("models.connection.test",{id})).ok,true);
   await call("models.default.set",{kind:"transcription",model:{connection:id,model:"whisper-1"}});
   await call("models.voice.set",{use:"modelsfixture.voice",language:"en-US",ending:"review",silenceSeconds:0});
@@ -98,6 +98,52 @@ try {
   key("Escape"); await state("Voice input cancelled");
   assert.equal(await page.getByRole("listitem").count(),0);
   await wait(1800);
+  async function announced(part) {
+    await expect(status).toContainText(part,{timeout:12000});
+    wanted.push(part); console.log("Workspace state:",part); await wait(1750);
+  }
+  async function start() { await focusEditor(); key("ctrl+shift+s"); }
+  const use="modelsfixture.voice";
+  const prefer=values=>call("models.voice.set",{use,...values});
+  const set=(key,value,expectedVersion=0)=>call("admin.setting.change",{key,value,expectedVersion});
+  const toggle=async enabled=>{
+    const entry=(await call("models.use.list",{})).uses.find(u=>u.id===use);
+    await call("models.use.update",{use,expectedVersion:entry.version,enabled});
+  };
+  // Use the real socket, policy resolution and browser permission manager for the terminal and refusal states.
+  await prefer({ending:"send"});
+  await start(); await state("Listening"); await wait(1400); key("ctrl+shift+s"); await announced("Sent");
+  assert.equal(await page.getByRole("listitem").count(),1);
+  await start(); await state("Listening"); child.send("disconnect"); await announced("The connection was lost");
+  const cdp=await context.newCDPSession(page);
+  const {targetInfo}=await cdp.send("Target.getTargetInfo");
+  const permission=setting=>cdp.send("Browser.setPermission",{permission:{name:"microphone"},setting,origin,browserContextId:targetInfo.browserContextId});
+  await start(); await state("Listening"); await permission("denied"); await announced("The microphone stopped");
+  await start(); await announced("Microphone access was denied");
+  await permission("granted");
+  // Emulate a missing input device at the browser device boundary. The user and screen reader use the normal page.
+  await page.evaluate(()=>{
+    const media=navigator.mediaDevices;
+    const get=media.getUserMedia.bind(media);
+    Object.defineProperty(media,"getUserMedia",{configurable:true,value:async constraints=>{
+      Object.defineProperty(media,"getUserMedia",{configurable:true,value:get});
+      throw new DOMException("No input device","NotFoundError");
+    }});
+  });
+  await start(); await announced("No microphone is available");
+  await set("models.voice.maxSeconds",5);
+  await start(); await announced("Voice input reached its time limit");
+  async function refused(code,words) {
+    const current=await call("models.voice.get",{use});
+    assert.equal(current.refusal,code,JSON.stringify(current));
+    await start(); await announced(words);
+    assert.equal(await page.getByRole("listitem").count(),1);
+  }
+  await toggle(false); await refused("off","turned off"); await toggle(true);
+  await call("models.default.set",{kind:"transcription",model:null}); await refused("no_engine","No model is chosen");
+  await call("models.default.set",{kind:"transcription",model:{connection:id,model:"whisper-1"}});
+  await set("models.voice.companyOnly",true); await refused("policy","keeps speech in the company"); await set("models.voice.companyOnly",false,1);
+  await set("models.voice.monthlySeconds",1); await refused("budget","speech budget for this month is used up");
   await checkSpeech();
 
 } finally {

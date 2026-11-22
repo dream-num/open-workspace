@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type ReactNode } from "react";
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
 import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
 import { readFlow, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
@@ -12,8 +12,8 @@ import { Bolt, ChevronDown, ChevronRight, CircleAlert, GitBranch, GripVertical, 
  * a card with its icon, its app and a line of what it does; a Check if's paths side by side, joining again below; a
  * loop's steps inside a frame. Nothing is placed by hand: the same definition is the same picture for everyone. It is
  * an ordered list of steps, with each path a list of its own, so a screen reader reads it in order (FLW-051).
- * Editing happens only at the + points between cards: a click asks what to add there, and a card dragged onto one
- * moves there (FLW-012).
+ * Editing happens only at the + points between cards: a click asks what to add there, and a card dragged by its handle
+ * onto one moves there (FLW-012). The drag follows the pointer, so a mouse, a pen and a finger drag alike.
  */
 
 export interface ChartProps {
@@ -99,20 +99,35 @@ export function Chart(props: ChartProps) {
   const findings = findingsByCard(nodes, props.findings ?? []);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [over, setOver] = useState<string>();
+  const [dragging, setDragging] = useState<string>();
   const fold = (pointer: string) => setFolded((current) => { const next = new Set(current); if (next.has(pointer)) next.delete(pointer); else next.add(pointer); return next; });
+
+  /** Drags a card by its handle: the + under the pointer is where it goes when let go. */
+  const drag = (event: ReactPointerEvent, pointer: string) => {
+    if (!props.onMove || event.button !== 0) return;
+    event.preventDefault();
+    setDragging(pointer);
+    const target = (x: number, y: number) => (document.elementFromPoint(x, y)?.closest(".fl-plus") as HTMLElement | null)?.dataset.slot;
+    const move = (moved: PointerEvent) => setOver(target(moved.clientX, moved.clientY));
+    const up = (released: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const key = target(released.clientX, released.clientY);
+      setOver(undefined);
+      setDragging(undefined);
+      if (!key) return;
+      const at = key.lastIndexOf("#");
+      props.onMove!(pointer, { sequence: key.slice(0, at), index: Number(key.slice(at + 1)) });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   const plus = (slot: Slot, last = false) => {
     if (!props.onInsert) return null;
     const key = `${slot.sequence}#${slot.index}`;
-    const drop = (event: DragEvent) => {
-      event.preventDefault();
-      setOver(undefined);
-      const pointer = event.dataTransfer.getData("text/plain");
-      if (pointer && props.onMove) props.onMove(pointer, slot);
-    };
-    return <li role="none" key={`plus-${key}`} className={`fl-plus ${last ? "last" : ""} ${over === key ? "over" : ""}`}
-      onDragOver={(event) => { if (props.onMove) { event.preventDefault(); setOver(key); } }} onDragLeave={() => setOver(undefined)} onDrop={drop}>
-      <button type="button" aria-label={t("flows.chart.add")} title={t("flows.chart.add")} data-slot={key} onClick={() => props.onInsert!(slot)}><Plus size={16}/></button>
+    return <li role="none" key={`plus-${key}`} data-slot={key} className={`fl-plus ${last ? "last" : ""} ${over === key ? "over" : ""} ${dragging ? "dropping" : ""}`}>
+      <button type="button" aria-label={t("flows.chart.add")} title={t("flows.chart.add")} onClick={() => props.onInsert!(slot)}><Plus size={16}/></button>
     </li>;
   };
 
@@ -128,8 +143,7 @@ export function Chart(props: ChartProps) {
     const problems = findings.get(node.pointer) ?? [];
     const errors = problems.filter((finding) => finding.severity === "error");
     const shown = state(node.pointer);
-    return <div className={`fl-card ${props.selected === node.pointer ? "selected" : ""} ${errors.length ? "invalid" : problems.length ? "warned" : ""} ${shown ? `run ${shown.className}` : ""}`}
-      draggable={Boolean(props.onMove)} onDragStart={(event) => { event.dataTransfer.setData("text/plain", node.pointer); event.dataTransfer.effectAllowed = "move"; }}>
+    return <div className={`fl-card ${props.selected === node.pointer ? "selected" : ""} ${errors.length ? "invalid" : problems.length ? "warned" : ""} ${shown ? `run ${shown.className}` : ""} ${dragging === node.pointer ? "dragging" : ""}`}>
       <button type="button" className="fl-card-main" aria-pressed={props.selected === node.pointer} onClick={() => props.onSelect?.(node.pointer)} data-pointer={node.pointer}>
         <span className="fl-card-icon" aria-hidden>{icon}</span>
         <span className="fl-card-text">
@@ -141,7 +155,7 @@ export function Chart(props: ChartProps) {
         {errors.length > 0 && <span className="fl-card-problem" title={errors[0].message}><CircleAlert size={18}/><span className="sr-only">{errors[0].message}</span></span>}
         {!errors.length && problems.length > 0 && <span className="fl-card-warning" title={problems[0].message}><Info size={18}/><span className="sr-only">{problems[0].message}</span></span>}
       </button>
-      {props.onMove && <span className="fl-grip" aria-hidden><GripVertical size={16}/></span>}
+      {props.onMove && <span className="fl-grip" aria-hidden onPointerDown={(event) => drag(event, node.pointer)}><GripVertical size={16}/></span>}
       {errors.length > 0 && <p className="fl-card-finding" role="note">{errors[0].message} {errors[0].fix}</p>}
     </div>;
   };

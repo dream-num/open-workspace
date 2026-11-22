@@ -107,7 +107,7 @@
 .fl-card.selected { border-color: var(--ow-color-primary); box-shadow: 0 0 0 1px var(--ow-color-primary); }
 .fl-card.invalid { border-color: var(--ow-color-error); }
 .fl-card.starter { border-top: 4px solid var(--ow-color-primary); }
-.fl-card[draggable="true"] { cursor: grab; }
+.fl-card.dragging { opacity: .5; }
 .fl-card-main { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 32px 12px 12px; border: 0; border-radius: var(--ow-radius-12); background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .fl-card-main:focus-visible { outline: 2px solid var(--ow-color-primary); }
 .fl-card-icon { display: inline-flex; flex: none; justify-content: center; align-items: center; width: 32px; height: 32px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
@@ -119,7 +119,9 @@
 .fl-card-problem, .fl-card-warning { flex: none; align-self: center; color: var(--ow-color-error); }
 .fl-card-warning { color: var(--ow-color-on-surface-variant); }
 .fl-card-finding { margin: 0; padding: 8px 12px; border-top: 1px solid var(--ow-color-divider-subtle); color: var(--ow-color-error); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
-.fl-grip { position: absolute; top: 14px; right: 8px; color: var(--ow-color-on-surface-muted); }
+.fl-grip { position: absolute; top: 10px; right: 4px; display: inline-flex; padding: 4px; border-radius: var(--ow-radius-4); color: var(--ow-color-on-surface-muted); cursor: grab; touch-action: none; }
+.fl-grip:hover { background: var(--ow-color-state-hover); }
+.fl-plus.dropping button { border-style: dashed; opacity: 1; }
 .fl-card.run.skipped { opacity: .55; }
 .fl-card.run.failed, .fl-card.run.confirm { border-color: var(--ow-color-error); }
 .fl-branch-head { display: flex; align-items: center; gap: 4px; }

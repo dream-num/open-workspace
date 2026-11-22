@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,13 +77,16 @@ for (const kind of ["sqlite", "postgres"] as const) {
         contentType: "application/octet-stream", content: Readable.from([Buffer.from(bytes)]) });
       const legacy = await previous.createFile(file("preexisting bytes"), owner);
       assert.equal(legacy.blobKey, legacy.fileID);
-      const files = new UniverFileService({ database: storage.files, blobStore: storage.fileBlobs!(local), cleanup: false });
+      const files = new UniverFileService({ database: storage.files, blobStore: storage.fileBlobs!(localPath), cleanup: false });
       assert.equal(await text((await files.openDownload({ fileID: legacy.fileID }, owner)).content), "preexisting bytes");
       const legacyKey = `${objects.prefix}/univer/files/${legacy.fileID}`;
       await client.send(new PutObjectCommand({ Bucket: bucket, Key: legacyKey, Body: await readFile(join(localPath, legacy.fileID)) }));
       await rm(join(localPath, legacy.fileID)); // Model a second server which has only the shared object.
       assert.equal(await text((await files.openDownload({ fileID: legacy.fileID }, owner)).content), "preexisting bytes");
-      const created = await files.createFile(file("new bytes"), owner);
+      const emptyLocalPath = join(directory, "absent", "files");
+      const remoteNode = new UniverFileService({ database: storage.files, blobStore: storage.fileBlobs!(emptyLocalPath), cleanup: false });
+      const created = await remoteNode.createFile(file("new bytes"), owner);
+      assert.equal(existsSync(emptyLocalPath), false);
       assert.equal(created.blobKey, `${objects.prefix}/univer/files/${created.fileID}`);
       assert.equal((await client.send(new HeadObjectCommand({ Bucket: bucket, Key: created.blobKey }))).ContentLength, 9);
       assert.equal((await files.signUrl({ fileID: created.fileID }, owner)).direct, undefined);

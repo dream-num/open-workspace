@@ -84,11 +84,11 @@ export const exchange: ServerModule = {
     // starts then: files are edited and kept as before, and exports run on the free tier.
     if (refused) await configureExchange({});
     const service = new UniverCollabService({ dbAdapter: storage.database, runtime, ...(refused ? {} : { license, licenseKey }) });
-    const local = new LocalFileBlobStore({ directory: resolve(config.data, "files") });
+    const fileDirectory = resolve(config.data, "files");
     const fileService = new UniverFileService({
       database: storage.files,
       // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
-      blobStore: storage.fileBlobs?.(local) ?? local,
+      blobStore: storage.fileBlobs?.(fileDirectory) ?? new LocalFileBlobStore({ directory: fileDirectory }),
     });
     // Exports materialize documents where the collaboration service works on them.
     const exchangeService = new UniverExchangeService({ collabService: service, fileService, runtime });

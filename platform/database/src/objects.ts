@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
 import type { S3Client } from "@aws-sdk/client-s3";
 import { FileError, type IFileBlobStore } from "@univerjs-pro/collaboration-file-service";
 import { S3FileBlobStore } from "@univerjs-pro/collaboration-file-blob-s3";
@@ -20,10 +22,10 @@ export const univerPrefix = (objects: CollaborationObjects, name: "files" | "blo
  * Before S3, file records held the file id as their blob key. Moving the bytes keeps those records intact.
  * The SDK writes new records with the complete object key. Both kinds download through the File Endpoint.
  */
-export function univerFileBlobs(objects: CollaborationObjects): (local: IFileBlobStore) => IFileBlobStore {
+export function univerFileBlobs(objects: CollaborationObjects): (directory: string) => IFileBlobStore {
   const prefix = univerPrefix(objects, "files");
   const remote = new S3FileBlobStore({ client: objects.client, bucket: objects.bucket, prefix });
-  return (local) => ({
+  return (directory) => ({
     put: (input, context) => remote.put(input, context),
     async open(key, context) {
       if (key.includes("/")) return remote.open(key, context);
@@ -32,14 +34,15 @@ export function univerFileBlobs(objects: CollaborationObjects): (local: IFileBlo
       } catch (error) {
         // During a move the original server can still serve a local file that has yet to be copied.
         if (!(error instanceof FileError && error.code === "FILE_NOT_FOUND")) throw error;
-        return local.open(key, context);
+        if (!existsSync(directory)) throw error;
+        return new LocalFileBlobStore({ directory }).open(key, context);
       }
     },
     async delete(key, context) {
       if (key.includes("/")) return remote.delete(key, context);
       await remote.delete(`${prefix}/${key}`, context);
-      await local.delete(key, context);
+      if (existsSync(directory)) await new LocalFileBlobStore({ directory }).delete(key, context);
     },
-    async dispose() { await remote.dispose(); await local.dispose(); },
+    dispose: () => remote.dispose(),
   });
 }

@@ -21,7 +21,7 @@ export interface CollaborationStorage {
   /** Comment threads: their text and state. Their anchors are in the documents. */
   comments: ICommentDatabaseAdapter;
   /** Where the files the SDK converts are kept, when not in the data directory's `files` folder. */
-  fileBlobs?(local: IFileBlobStore): IFileBlobStore;
+  fileBlobs?(directory: string): IFileBlobStore;
   /** What the deployment's administrator should know of where the SDK keeps its data. */
   notes?: string[];
 }

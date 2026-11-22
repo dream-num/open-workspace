@@ -26,6 +26,7 @@ const cursors = new Map<string, Cursor>();
 const earlierIds = [];
 const joinedIds = [];
 const historySize = 25;
+const recentHistorySize = 20;
 const pageSize = 7;
 
 async function createRoom(name: string) {
@@ -56,9 +57,12 @@ async function workspaceSession(name: string, earlier?: number) {
   return token;
 }
 
-for (let i = 0; i < historySize; i += 1) earlierIds.push(await send(roomId, "earlierhistory sharedhistory " + i));
+for (let i = 0; i < historySize; i += 1) {
+  const boundaryTerm = i < historySize - recentHistorySize || i >= historySize - pageSize ? " boundarycase" : "";
+  earlierIds.push(await send(roomId, "earlierhistory sharedhistory " + i + boundaryTerm));
+}
 const noHistory = await workspaceSession("none", 0);
-const recent = await workspaceSession("recent", 20);
+const recent = await workspaceSession("recent", recentHistorySize);
 const full = await workspaceSession("full", historySize);
 const outsider = await workspaceSession("outsider");
 for (let i = 0; i < 2; i += 1) joinedIds.push(await send(roomId, "sharedhistory after join " + i));
@@ -154,8 +158,12 @@ try {
   };
   async function collect(token: string, term: string) {
     const ids: string[] = [];
+    const pageLimit = Math.ceil(positions.size / pageSize);
+    let pages = 0;
     let next: string | undefined;
     do {
+      pages += 1;
+      assert.ok(pages <= pageLimit, "workspace search exceeded the fixture page limit");
       const { status, body } = await query(token, term, next);
       assert.equal(status, 200);
       assert.deepEqual(Object.keys(body), body.nextCursor === undefined ? ["hits"] : ["hits", "nextCursor"]);
@@ -166,7 +174,10 @@ try {
         ids.push(hit.eventId);
       }
       next = body.nextCursor;
-      if (next !== undefined) assert.match(next, /^[0-9a-f]{48}$/);
+      if (next !== undefined) {
+        assert.equal(body.hits.length, pageSize);
+        assert.match(next, /^[0-9a-f]{48}$/);
+      }
       assert.ok(ids.length <= positions.size);
     } while (next);
     return ids;
@@ -176,11 +187,18 @@ try {
   const lastTwenty = await collect(recent, "earlierhistory");
   const all = await collect(full, "earlierhistory");
   assert.deepEqual(none, []);
-  assert.deepEqual(lastTwenty, earlierIds.slice(-20).reverse());
+  assert.deepEqual(lastTwenty, earlierIds.slice(-recentHistorySize).reverse());
   assert.deepEqual(all, earlierIds.slice().reverse());
   for (const [token, earlier] of [[noHistory, none], [recent, lastTwenty], [full, all]] as const) {
     assert.deepEqual(await collect(token, "sharedhistory"), [...joinedIds.slice().reverse(), ...earlier]);
   }
+  const hiddenBoundaryIds = earlierIds.slice(0, historySize - recentHistorySize);
+  const visibleBoundaryIds = earlierIds.slice(-pageSize);
+  assert.deepEqual(await collect(full, "boundarycase"), [...hiddenBoundaryIds, ...visibleBoundaryIds].reverse());
+  const exactPage = await query(recent, "boundarycase");
+  assert.equal(exactPage.status, 200);
+  assert.deepEqual(exactPage.body.hits.map((hit: Hit) => hit.eventId), visibleBoundaryIds.reverse());
+  assert.deepEqual(Object.keys(exactPage.body), ["hits"], "hidden matches must leave no cursor after an exactly full page");
   assert.equal((await query(outsider)).status, 404);
   assert.equal((await query(full, "sharedhistory", undefined, outsideRoomId)).status, 404);
   assert.equal((await query("unauthenticated")).status, 401);
@@ -203,6 +221,7 @@ try {
     visiblePreJoin: [none.length, lastTwenty.length, all.length],
     visiblePostJoin: joinedIds.length,
     upstreamCountExposed: false,
+    hiddenMatchesProducedCursor: false,
     ingressRawSearchDenied: true,
     unauthorizedRoomDenied: true,
     cursorScopeEnforced: true,

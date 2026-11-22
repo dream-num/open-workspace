@@ -1,0 +1,43 @@
+name: N1 qualification
+on:
+  push:
+    branches: [verify/n1-integration]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b74f182e9d8c65e348da74a0aa3e501b3c1012ea
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = b74f182e9d8c65e348da74a0aa3e501b3c1012ea
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: n1-qualification-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

@@ -78,7 +78,10 @@ export function exampleOf(schema: JsonSchema | undefined, name = "value", depth 
     case "object": {
       const properties = (schema.properties ?? {}) as Record<string, JsonSchema>;
       const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
-      return Object.fromEntries(Object.entries(properties).filter(([key]) => required.has(key)).map(([key, value]) => [key, exampleOf(value, key, depth + 1)]));
+      // The required fields, and as many others as the schema asks an object to have at least.
+      const least = Math.max(required.size, Number(schema.minProperties ?? 0));
+      const chosen = [...Object.keys(properties).filter((key) => required.has(key)), ...Object.keys(properties).filter((key) => !required.has(key))].slice(0, least);
+      return Object.fromEntries(chosen.map((key) => [key, exampleOf(properties[key], key, depth + 1)]));
     }
     case "array": return Number(schema.minItems ?? 0) > 0 ? [exampleOf(schema.items as JsonSchema | undefined, name, depth + 1)] : [];
     case "integer": case "number": return typeof schema.minimum === "number" ? schema.minimum : 1;
@@ -87,8 +90,11 @@ export function exampleOf(schema: JsonSchema | undefined, name = "value", depth 
       if (schema.format === "uri" || schema.format === "url") return "https://example.com/hooks/workspace";
       if (schema.format === "date-time") return "2026-11-22T09:00:00Z";
       if (schema.format === "email") return "ada@example.com";
-      const text = /^(id|.*Id)$/.test(name) ? "f_2Jq8sYbW" : name;
-      return text.padEnd(Number(schema.minLength ?? 0), "x");
+      const text = (/^(id|.*Id)$/.test(name) ? "f_2Jq8sYbW" : name).padEnd(Number(schema.minLength ?? 0), "x");
+      if (typeof schema.pattern !== "string") return text;
+      // A value the pattern takes, among the kinds the workspace's patterns are written for.
+      const pattern = new RegExp(schema.pattern, "u");
+      return [text, "f_2Jq8sYbW", "drive.file.created", "*", "B2", "A1:C10", "en-US", "Europe/Berlin", "2026-11-22", "#1a73e8", "example", "a"].find((candidate) => pattern.test(candidate)) ?? text;
     }
     case "null": return null;
     default: return null;

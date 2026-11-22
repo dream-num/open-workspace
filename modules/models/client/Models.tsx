@@ -38,8 +38,8 @@ interface Usage {
 
 const tabs = ["connections", "models", "uses", "policies", "usage"] as const;
 type Tab = (typeof tabs)[number];
-const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech"];
-const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"] };
+const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation"];
+const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"] };
 const same = (left?: Ref, right?: Ref) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 const keyOf = (ref: Ref) => `${ref.connection}/${ref.model}`;
 const refOf = (key: string): Ref | null => { const at = key.indexOf("/"); return at < 0 ? null : { connection: key.slice(0, at), model: key.slice(at + 1) }; };
@@ -335,7 +335,7 @@ function UsesTab({ deployment }: { deployment: boolean }) {
   // A switch shows its new position at once, until the server's answer is read again.
   const [turning, setTurning] = useState<Record<string, boolean>>({});
   useEffect(() => setTurning({}), [uses.answer]);
-  const usable = (kind: string, needs: string[] = []) => (models.answer ?? []).filter((model) => model.enabled && [...kindNeeds[kind] ?? [], ...needs].every((need) => model.capabilities.includes(need)));
+  const usable = (kind: string, needs: string[] = []) => (models.answer ?? []).filter((model) => model.enabled && [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind] ?? []), ...needs].every((need) => model.capabilities.includes(need)));
   const label = (ref: Ref) => { const model = models.answer?.find((each) => same(each, ref)); return model ? `${model.name} · ${model.connectionName}` : ref.model; };
   const act = (work: Promise<unknown>) => {
     setFailure("");

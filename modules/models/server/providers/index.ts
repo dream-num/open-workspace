@@ -1,8 +1,10 @@
+import { ProviderFailure, failureOf } from "./failures.ts";
+import { deepLRequest } from "./translation.ts";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, embedMany, generateText, jsonSchema, Output, RetryError, streamText, type JSONValue, type ModelMessage, type ToolSet } from "ai";
+import { APICallError, embedMany, generateText, jsonSchema, Output, streamText, type JSONValue, type ModelMessage, type ToolSet } from "ai";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import type { GenerateResult, Message, MessagePart, ToolDefinition } from "@open-workspace/server-core/models";
 
@@ -15,13 +17,13 @@ import type { GenerateResult, Message, MessagePart, ToolDefinition } from "@open
  */
 
 /** Which of the SDK's providers speaks a connection's protocol. */
-export type Family = "openai" | "anthropic" | "google" | "openai-compatible";
+export type Family = "openai" | "anthropic" | "google" | "openai-compatible" | "deepl";
 
 /** How a connection is reached: its protocol, its address and its key, unsealed only for the call. */
 export interface Endpoint { family: Family; address: string; key?: string }
 
 /** A model a connection lists, with what its listing says about it. */
-export interface FoundModel { id: string; name?: string; contextLength?: number; embeds?: boolean }
+export interface FoundModel { id: string; name?: string; contextLength?: number; embeds?: boolean; translates?: boolean }
 
 export interface GenerateRequest {
   messages: Message[];
@@ -32,53 +34,14 @@ export interface GenerateRequest {
   onText?(delta: string): void;
 }
 
-/** Why a provider did not answer. `refused` and `failed` are its answer; `rate_limited` asks to come back later. */
-export class ProviderFailure extends Error {
-  readonly kind: "rate_limited" | "refused" | "failed" | "aborted";
-  readonly status?: number;
-  readonly retryAfterMs?: number;
-  constructor(kind: ProviderFailure["kind"], message: string, options: { status?: number; retryAfterMs?: number } = {}) {
-    super(message);
-    this.name = "ProviderFailure";
-    this.kind = kind;
-    this.status = options.status;
-    this.retryAfterMs = options.retryAfterMs;
-  }
-}
-
-/** `Retry-After` in seconds or as a date, or the `retry-after-ms` some providers send. */
-export function retryAfterOf(headers: Record<string, string | undefined> | undefined, now = Date.now()): number | undefined {
-  const lower = Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
-  const milliseconds = Number(lower["retry-after-ms"]);
-  if (lower["retry-after-ms"] && Number.isFinite(milliseconds)) return Math.max(0, milliseconds);
-  const value = lower["retry-after"]?.trim();
-  if (!value) return undefined;
-  if (/^\d+(\.\d+)?$/.test(value)) return Math.round(Number(value) * 1000);
-  const date = Date.parse(value);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
-}
-
-/** What went wrong, in the module's terms. The key is never part of a message. */
-export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure {
-  if (error instanceof ProviderFailure) return error;
-  if (RetryError.isInstance(error)) return failureOf(error.lastError, signal);
-  if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return new ProviderFailure("aborted", "The call was stopped.");
-  if (APICallError.isInstance(error)) {
-    const status = error.statusCode;
-    if (status === 429) return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(error.responseHeaders) });
-    if (status === 401 || status === 403) return new ProviderFailure("refused", `The provider refused the key (${status}).`, { status });
-    if (status !== undefined && status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
-    if (status !== undefined) return new ProviderFailure("failed", `The provider failed (${status}).`, { status });
-    return new ProviderFailure("failed", "The provider could not be reached.");
-  }
-  return new ProviderFailure("failed", "The provider could not complete the request.");
-}
+export { ProviderFailure, failureOf, retryAfterOf } from "./failures.ts";
 
 const trimmed = (address: string) => address.replace(/\/+$/, "");
 
 function languageModel(endpoint: Endpoint, model: string) {
   const baseURL = trimmed(endpoint.address);
   switch (endpoint.family) {
+    case "deepl": throw new ProviderFailure("refused", "DeepL serves translation only.");
     case "openai": return createOpenAI({ baseURL, apiKey: endpoint.key ?? "" }).chat(model);
     case "anthropic": return createAnthropic({ baseURL, apiKey: endpoint.key ?? "" }).languageModel(model);
     case "google": return createGoogleGenerativeAI({ baseURL, apiKey: endpoint.key ?? "" }).languageModel(model);
@@ -90,6 +53,7 @@ function languageModel(endpoint: Endpoint, model: string) {
 function embeddingModel(endpoint: Endpoint, model: string) {
   const baseURL = trimmed(endpoint.address);
   switch (endpoint.family) {
+    case "deepl": throw new ProviderFailure("refused", "DeepL serves translation only.");
     case "openai": return createOpenAI({ baseURL, apiKey: endpoint.key ?? "" }).embeddingModel(model);
     case "google": return createGoogleGenerativeAI({ baseURL, apiKey: endpoint.key ?? "" }).embeddingModel(model);
     case "openai-compatible": return createOpenAICompatible({ name: "connection", baseURL, apiKey: endpoint.key }).embeddingModel(model);
@@ -130,6 +94,10 @@ export interface Provider {
 export function providerFor(endpoint: Endpoint): Provider {
   return {
     async listModels(signal) {
+      if (endpoint.family === "deepl") {
+        await deepLRequest(endpoint, "usage", signal);
+        return [{ id: "deepl-translation", name: "DeepL Translate", translates: true }];
+      }
       const base = trimmed(endpoint.address);
       const headers: Record<string, string> = endpoint.family === "anthropic" ? { "x-api-key": endpoint.key ?? "", "anthropic-version": "2023-06-01" }
         : endpoint.family === "google" ? { "x-goog-api-key": endpoint.key ?? "" }

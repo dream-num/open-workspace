@@ -57,7 +57,7 @@ async function localServer(context: TestContext) {
 test("one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)", async (context) => {
   const { data, call, capability, seen } = await localServer(context);
   const presets = (await capability("models.preset.list")).body as { id: string; key: string }[];
-  assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "openrouter", "deepseek", "qwen", "openai-compatible"]);
+  assert.deepEqual(presets.map((preset) => preset.id), ["openai", "anthropic", "google", "deepl", "openrouter", "deepseek", "qwen", "openai-compatible"]);
   // Before anything is connected, the fixture's feature says why it cannot run.
   const before = ((await call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[]).find((entry) => entry.id === "modelsfixture.text.summarize")!;
   assert.deepEqual(before.availability, { state: "not_configured", reason: "No model is chosen for Test summaries, and no chat model is the default. An administrator chooses one in Admin › Apps › AI models." });

@@ -56,6 +56,17 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         scripts.set(model, [...(scripts.get(model) ?? []), ...responses]);
         return json(response, 200, {});
       }
+      // The translation fixture implements the same two routes a hosted DeepL connection calls; no external key is used.
+      if (url.pathname === "/v2/usage" || url.pathname === "/v2/translate") {
+        const auth = request.headers.authorization === `DeepL-Auth-Key ${key}`;
+        requests.push({ path: url.pathname, model: "deepl-translation", at: Date.now(), keyed: auth });
+        if (!auth) return json(response, 403, {});
+        if (url.pathname === "/v2/usage" && request.method === "GET") return json(response, 200, { character_count: 0, character_limit: 100000 });
+        if (url.pathname !== "/v2/translate" || request.method !== "POST") return json(response, 405, {});
+        const { text, target_lang } = await read(request);
+        if (!Array.isArray(text) || !target_lang) return json(response, 400, {});
+        return json(response, 200, { translations: text.map(segment => ({ text: segment.startsWith("<r>") ? segment.replace("<r>", "<r>" + target_lang + ": ") : target_lang + ": " + segment })) });
+      }
       if (url.pathname === "/v1/models" && request.method === "GET") {
         requests.push({ path: url.pathname, at: Date.now(), keyed });
         if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
@@ -87,7 +98,12 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");
-      const content = schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`;
+      const translation = body.messages?.some(message => message.role === "system" && textOf(message.content).startsWith("Translate the supplied text segments"));
+      let content = schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`;
+      if (translation) {
+        const { target, texts } = JSON.parse(prompt);
+        content = JSON.stringify({ translations: texts.map(text => target + ": " + text) });
+      }
       const calls = tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
       const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;

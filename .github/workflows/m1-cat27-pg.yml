@@ -1,12 +1,12 @@
-name: M1 PostgreSQL post-lookup qualification
+name: M1 PostgreSQL qualification after the credential lookup change
 on:
   push:
-    branches: [verify/m1-cat27-post-lookup]
+    branches: [verify/m1-cat27-post205]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-post-lookup
+  group: m1-cat27-post205
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1f82c477a5959b51f1dae640fdbdc3cb642f2169
+          ref: 6a8c01a7057e1d075c86ba1d61d158215f3d855f
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 2215ef24c6a0c94ae796020d906f1afbe328f80d
+          test "$(git rev-parse HEAD^{tree})" = 19a8e5cd06b9bb9aee09be3c940bed182bfbd176
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -78,8 +78,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14773679868/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo '3345f1d39ef9fc786deb9de7e56819f4ae3a154687ce2287a8a54ceab88d2be2  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14777908725/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '5ae1142cb8283982a3ba6791e601284528e6d57afdbae29edcc7ce2a4c2b3a87  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -157,5 +157,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-post-lookup
+          name: cat27-postgres-post205
           path: ${{ runner.temp }}/evidence

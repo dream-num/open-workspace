@@ -11,6 +11,7 @@ import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
@@ -19,6 +20,7 @@ import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { moveToPostgres } from "./move.ts";
 
@@ -84,6 +86,16 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  // Something Ada was told, what she chose for one app, her phone, and that it was sent there.
+  const notifications = sqliteNotifications(database);
+  await notifications.add({
+    id: "n1", workspace: "default", user: "u-ada", key: "place:drive.file:f1:comment:c1", app: "office", category: "mention",
+    title: { id: "notifications.mention.title", params: { actor: { person: "u-ada" }, where: "comment" } }, link: "/d/f1", resource: { type: "drive.file", id: "f1" },
+    actor: { id: "u-ada", name: "Ada" }, urgency: "normal", at: now,
+  });
+  await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
+  await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
+  await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
   database.close();
   return { directory, now };
 }
@@ -106,6 +118,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "source_connections", rows: 0 },
+    { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -139,6 +152,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
   assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
+  const [toldBefore, toldMoved] = [sqliteNotifications(source), postgresNotifications(target)];
+  assert.deepEqual(await toldMoved.list("default", "u-ada", { limit: 10 }), await toldBefore.list("default", "u-ada", { limit: 10 }));
+  assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
+  assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
+  assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

@@ -108,6 +108,11 @@ export interface AppManifest {
   Page: ComponentType<AppPageProps>;
   /** Opened from the account menu when available, in place of a tile in the launcher. */
   account?: () => boolean;
+  /**
+   * A control the app keeps in every product's header, before the launcher, as the bell of notifications is. It is
+   * shown with the first page, so the app wraps it in `lazy` and it draws nothing until it knows it has something.
+   */
+  header?: ComponentType;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileApp;
   /** The home app also answers every address that no app claims. One app is the home app. */

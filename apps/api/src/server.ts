@@ -14,6 +14,7 @@ import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/reposit
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { DRIVE_PROVIDERS } from "@open-workspace/drive-server/sources";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
+import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
@@ -226,6 +227,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(NOTIFICATIONS_REPOSITORY, database.notifications)
     .bind(BLOB_STORAGE, storage.stores)
     // The outside sources of files people may connect their own accounts at: Nextcloud, read-only for now (W11).
     .bind(DRIVE_PROVIDERS, [nextcloudDrive()])

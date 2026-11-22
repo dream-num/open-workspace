@@ -100,14 +100,21 @@ export function AppsLauncher({ current }: { current: string }) {
   const principal = who?.principal;
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && administers(principal?.workspace?.role))));
-  return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  // What apps keep in every header stands before the launcher, as Google's bell does: wherever the launcher is, they are.
+  const parts = apps().filter((app) => app.header && !turnedOff(app, who?.servicesOff));
+  return <>{parts.map((app) => <Suspense key={app.id} fallback={null}><HeaderPart app={app}/></Suspense>)}<Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}
         className={app.state === "planned" ? "planned" : undefined} title={app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
         <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
       </a>)}
     </div>
-  </Popover>;
+  </Popover></>;
+}
+
+function HeaderPart({ app }: { app: AppManifest }) {
+  const Part = app.header!;
+  return <Part/>;
 }
 
 export type Action = { type: "name"; file: WorkspaceFile } | { type: "move"; files: WorkspaceFile[] } | { type: "purge"; files: WorkspaceFile[] }

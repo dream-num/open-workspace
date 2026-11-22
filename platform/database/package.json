@@ -13,6 +13,7 @@
     "./postgres/database": "./src/postgres/database.ts",
     "./postgres/files": "./src/postgres/files.ts",
     "./postgres/models": "./src/postgres/models.ts",
+    "./postgres/notifications": "./src/postgres/notifications.ts",
     "./postgres/organization": "./src/postgres/organization.ts",
     "./postgres/work": "./src/postgres/work.ts",
     "./schema": "./src/schema/index.ts",
@@ -23,6 +24,7 @@
     "./sqlite/database": "./src/sqlite/database.ts",
     "./sqlite/files": "./src/sqlite/files.ts",
     "./sqlite/models": "./src/sqlite/models.ts",
+    "./sqlite/notifications": "./src/sqlite/notifications.ts",
     "./sqlite/organization": "./src/sqlite/organization.ts",
     "./sqlite/work": "./src/sqlite/work.ts",
     "./testing/postgres": "./src/testing/postgres.ts",
@@ -35,6 +37,7 @@
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
+    "@open-workspace/notifications-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*"

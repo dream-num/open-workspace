@@ -1,0 +1,90 @@
+import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
+import {
+  deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, notificationColumns, notificationRow, notificationValues, preferenceRow, preferenceValues,
+  type DeliveryRow, type DeviceRow, type NotificationRow, type PreferenceRow,
+} from "../schema/notifications.ts";
+import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
+
+/* Notifications in PostgreSQL (schema/notifications.ts). Joins a transaction it is called in, as the outbox does. */
+export function postgresNotifications(database: PostgresDatabase): NotificationsRepository {
+  const marks = (count: number, from = 1) => Array.from({ length: count }, (_, index) => `$${from + index}`).join(", ");
+  /** Removes these notifications with their deliveries. */
+  const drop = async (on: Queryable, ids: string[]) => {
+    if (!ids.length) return;
+    await on.query("DELETE FROM notification_deliveries WHERE notification_id = ANY($1)", [ids]);
+    await on.query("DELETE FROM notifications WHERE id = ANY($1)", [ids]);
+  };
+  return repositoryOf<NotificationsRepository>(database, {
+    add: async (on, entry) => (await on.query(`INSERT INTO notifications (${notificationColumns}) VALUES (${marks(17)})
+      ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`, notificationValues(entry))).rowCount === 1,
+    get: async (on, workspace, id) => { const row = (await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && notificationRow(row); },
+    list: async (on, workspace, user, { before, unread, app, limit }) => {
+      const where = ["workspace_id = $1", "user_id = $2"];
+      const values: unknown[] = [workspace, user];
+      if (before !== undefined) {
+        values.push(before);
+        where.push(`(at, id) < (SELECT at, id FROM notifications WHERE id = $${values.length} AND workspace_id = $1 AND user_id = $2)`);
+      }
+      if (unread) where.push("read_at IS NULL");
+      if (app) { values.push(app); where.push(`app = $${values.length}`); }
+      values.push(limit);
+      return (await on.query<NotificationRow>(`SELECT * FROM notifications WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(notificationRow);
+    },
+    unread: async (on, workspace, user) => Number((await on.query<{ n: string }>("SELECT COUNT(*) AS n FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL", [workspace, user])).rows[0].n),
+    mark: async (on, workspace, user, ids, readAt) => {
+      if (ids && !ids.length) return [];
+      const values: unknown[] = [workspace, user];
+      let which = "";
+      if (ids) { values.push(ids); which = ` AND id = ANY($${values.length})`; }
+      if (readAt === null) {
+        return (await on.query<{ id: string }>(`UPDATE notifications SET read_at = NULL WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NOT NULL${which} RETURNING id`, values)).rows.map((row) => row.id);
+      }
+      values.push(readAt);
+      return (await on.query<{ id: string }>(`UPDATE notifications SET read_at = $${values.length} WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL${which} RETURNING id`, values)).rows.map((row) => row.id);
+    },
+    remove: async (on, workspace, user, ids) => {
+      if (!ids.length) return [];
+      const found = (await on.query<{ id: string }>("SELECT id FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = ANY($3)", [workspace, user, ids])).rows.map((row) => row.id);
+      await drop(on, found);
+      return found;
+    },
+    withdraw: async (on, workspace, key, users) => {
+      if (users && !users.length) return [];
+      const found = (users
+        ? await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND notification_key = $2 AND read_at IS NULL AND user_id = ANY($3) ORDER BY id", [workspace, key, users])
+        : await on.query<NotificationRow>("SELECT * FROM notifications WHERE workspace_id = $1 AND notification_key = $2 AND read_at IS NULL ORDER BY id", [workspace, key])).rows.map(notificationRow);
+      await drop(on, found.map((entry) => entry.id));
+      return found;
+    },
+    sweep: async (on, workspace, before) => {
+      await on.query("DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE workspace_id = $1 AND at < $2)", [workspace, before]);
+      // The records of stopped ringing belong to no notification any more; they go by their own age.
+      await on.query("DELETE FROM notification_deliveries WHERE notification_id LIKE 'stop:%' AND at < $1", [before]);
+      return (await on.query("DELETE FROM notifications WHERE workspace_id = $1 AND at < $2", [workspace, before])).rowCount ?? 0;
+    },
+    preferences: async (on, workspace, user) => (await on.query<PreferenceRow>("SELECT * FROM notification_preferences WHERE workspace_id = $1 AND user_id = $2 ORDER BY app", [workspace, user])).rows.map(preferenceRow),
+    async putPreference(on, entry) {
+      await on.query(`INSERT INTO notification_preferences (workspace_id, user_id, app, in_app, push, changed_at) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (workspace_id, user_id, app) DO UPDATE SET in_app = excluded.in_app, push = excluded.push, changed_at = excluded.changed_at`, preferenceValues(entry));
+    },
+    devices: async (on, workspace, user) => (await on.query<DeviceRow>("SELECT * FROM notification_devices WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at, id", [workspace, user])).rows.map(deviceRow),
+    device: async (on, workspace, id) => { const row = (await on.query<DeviceRow>("SELECT * FROM notification_devices WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && deviceRow(row); },
+    deviceByToken: async (on, workspace, service, token) => {
+      const row = (await on.query<DeviceRow>("SELECT * FROM notification_devices WHERE workspace_id = $1 AND service = $2 AND token = $3", [workspace, service, token])).rows[0];
+      return row && deviceRow(row);
+    },
+    async putDevice(on, entry) {
+      // A token registered again under another device is that device's now.
+      await on.query("DELETE FROM notification_devices WHERE workspace_id = $1 AND service = $2 AND token = $3 AND id <> $4", [entry.workspace, entry.service, entry.token, entry.id]);
+      await on.query(`INSERT INTO notification_devices (${deviceColumns}) VALUES (${marks(14)})
+        ON CONFLICT (id) DO UPDATE SET workspace_id = excluded.workspace_id, user_id = excluded.user_id, service = excluded.service, token = excluded.token,
+          voip_token = excluded.voip_token, app_id = excluded.app_id, name = excluded.name, environment = excluded.environment, client = excluded.client,
+          created_at = excluded.created_at, seen_at = excluded.seen_at, revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by`, deviceValues(entry));
+    },
+    deliveries: async (on, notification) => (await on.query<DeliveryRow>("SELECT * FROM notification_deliveries WHERE notification_id = $1 ORDER BY at, device_id", [notification])).rows.map(deliveryRow),
+    async putDelivery(on, entry) {
+      await on.query(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`, deliveryValues(entry));
+    },
+  }, { joins: true });
+}

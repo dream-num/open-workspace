@@ -1,0 +1,122 @@
+import type { NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredNotification, StoredPreference } from "@open-workspace/notifications-server/repository";
+import type { Migration } from "./migration.ts";
+
+/*
+ * The notifications module's tables (modules/notifications, K3). A notification is one row per organization, person
+ * and business key, which is what telling once rests on; its texts are message ids with parameters, as JSON. A device
+ * is one row per organization, service and token. A delivery says one notification went to one device; the stop of a
+ * call's ringing is recorded under a name of its own, so the table does not reference the notifications.
+ */
+
+const tables = (big: string) => `
+  CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    user_id TEXT NOT NULL,
+    notification_key TEXT NOT NULL,
+    app TEXT NOT NULL,
+    category TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    link TEXT,
+    resource_type TEXT,
+    resource_id TEXT,
+    actor TEXT,
+    urgency TEXT NOT NULL,
+    call_data TEXT,
+    expires_at ${big},
+    at ${big} NOT NULL,
+    read_at ${big},
+    UNIQUE (workspace_id, user_id, notification_key)
+  );
+  CREATE INDEX notifications_reader ON notifications (workspace_id, user_id, at);
+  CREATE TABLE notification_preferences (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    user_id TEXT NOT NULL,
+    app TEXT NOT NULL,
+    in_app INTEGER NOT NULL,
+    push INTEGER NOT NULL,
+    changed_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, app)
+  );
+  CREATE TABLE notification_devices (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    user_id TEXT NOT NULL,
+    service TEXT NOT NULL,
+    token TEXT NOT NULL,
+    voip_token TEXT,
+    app_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    environment TEXT,
+    client TEXT,
+    created_at ${big} NOT NULL,
+    seen_at ${big} NOT NULL,
+    revoked_at ${big},
+    revoked_by TEXT,
+    UNIQUE (workspace_id, service, token)
+  );
+  CREATE INDEX notification_devices_owner ON notification_devices (workspace_id, user_id);
+  CREATE TABLE notification_deliveries (
+    notification_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    at ${big} NOT NULL,
+    detail TEXT,
+    PRIMARY KEY (notification_id, device_id)
+  );
+`;
+
+export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+
+const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
+const number = (value: number | string | null) => value === null ? undefined : Number(value);
+
+export const notificationColumns = "id, workspace_id, user_id, notification_key, app, category, title, body, link, resource_type, resource_id, actor, urgency, call_data, expires_at, at, read_at";
+export interface NotificationRow {
+  id: string; workspace_id: string; user_id: string; notification_key: string; app: string; category: string; title: string; body: string | null; link: string | null;
+  resource_type: string | null; resource_id: string | null; actor: string | null; urgency: string; call_data: string | null;
+  expires_at: number | string | null; at: number | string; read_at: number | string | null;
+}
+export const notificationValues = (entry: StoredNotification) => [
+  entry.id, entry.workspace, entry.user, entry.key, entry.app, entry.category, JSON.stringify(entry.title), json(entry.body), entry.link ?? null,
+  entry.resource?.type ?? null, entry.resource?.id ?? null, json(entry.actor), entry.urgency, json(entry.call), entry.expiresAt ?? null, entry.at, entry.readAt ?? null,
+];
+export const notificationRow = (row: NotificationRow): StoredNotification => ({
+  id: row.id, workspace: row.workspace_id, user: row.user_id, key: row.notification_key, app: row.app, category: row.category, title: JSON.parse(row.title) as NotificationText,
+  ...(row.body !== null ? { body: JSON.parse(row.body) as NotificationText } : {}), ...(row.link !== null ? { link: row.link } : {}),
+  ...(row.resource_type !== null && row.resource_id !== null ? { resource: { type: row.resource_type, id: row.resource_id } } : {}),
+  ...(row.actor !== null ? { actor: JSON.parse(row.actor) as { id: string; name: string } } : {}), urgency: row.urgency as NotificationUrgency,
+  ...(row.call_data !== null ? { call: JSON.parse(row.call_data) as NotificationCall } : {}),
+  ...(row.expires_at !== null ? { expiresAt: number(row.expires_at)! } : {}), at: Number(row.at), ...(row.read_at !== null ? { readAt: number(row.read_at)! } : {}),
+});
+
+export interface PreferenceRow { workspace_id: string; user_id: string; app: string; in_app: number | boolean; push: number | boolean; changed_at: number | string }
+export const preferenceValues = (entry: StoredPreference) => [entry.workspace, entry.user, entry.app, entry.inApp ? 1 : 0, entry.push ? 1 : 0, entry.changedAt];
+export const preferenceRow = (row: PreferenceRow): StoredPreference => ({
+  workspace: row.workspace_id, user: row.user_id, app: row.app, inApp: Boolean(row.in_app), push: Boolean(row.push), changedAt: Number(row.changed_at),
+});
+
+export const deviceColumns = "id, workspace_id, user_id, service, token, voip_token, app_id, name, environment, client, created_at, seen_at, revoked_at, revoked_by";
+export interface DeviceRow {
+  id: string; workspace_id: string; user_id: string; service: string; token: string; voip_token: string | null; app_id: string; name: string; environment: string | null;
+  client: string | null; created_at: number | string; seen_at: number | string; revoked_at: number | string | null; revoked_by: string | null;
+}
+export const deviceValues = (entry: StoredDevice) => [
+  entry.id, entry.workspace, entry.user, entry.service, entry.token, entry.voipToken ?? null, entry.appId, entry.name, entry.environment ?? null, json(entry.client),
+  entry.createdAt, entry.seenAt, entry.revokedAt ?? null, entry.revokedBy ?? null,
+];
+export const deviceRow = (row: DeviceRow): StoredDevice => ({
+  id: row.id, workspace: row.workspace_id, user: row.user_id, service: row.service as PushService, token: row.token, ...(row.voip_token !== null ? { voipToken: row.voip_token } : {}),
+  appId: row.app_id, name: row.name, ...(row.environment !== null ? { environment: row.environment as "production" | "development" } : {}),
+  ...(row.client !== null ? { client: JSON.parse(row.client) as { id: string; name: string; grant: string } } : {}),
+  createdAt: Number(row.created_at), seenAt: Number(row.seen_at),
+  ...(row.revoked_at !== null ? { revokedAt: number(row.revoked_at)! } : {}), ...(row.revoked_by !== null ? { revokedBy: row.revoked_by as DeviceRevocation } : {}),
+});
+
+export interface DeliveryRow { notification_id: string; device_id: string; state: string; at: number | string; detail: string | null }
+export const deliveryValues = (entry: StoredDelivery) => [entry.notification, entry.device, entry.state, entry.at, entry.detail ?? null];
+export const deliveryRow = (row: DeliveryRow): StoredDelivery => ({
+  notification: row.notification_id, device: row.device_id, state: row.state as StoredDelivery["state"], at: Number(row.at), ...(row.detail !== null ? { detail: row.detail } : {}),
+});

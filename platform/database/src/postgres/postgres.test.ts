@@ -27,7 +27,9 @@ import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } fro
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { postgresAutomation } from "./automation.ts";
 import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
+import { notificationsRepositoryContract } from "@open-workspace/notifications-server/testing";
 import { postgresModels } from "./models.ts";
+import { postgresNotifications } from "./notifications.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -90,6 +92,11 @@ modelsRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresModels(database);
+});
+notificationsRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresNotifications(database);
 });
 auditContract("postgres", async () => {
   const database = await fresh();

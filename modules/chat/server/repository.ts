@@ -51,6 +51,9 @@ export interface StoredMember {
   changedAt: number;
 }
 
+/** Pending Matrix transactions contain only ids. Retention seals the row before looking up remote edits. */
+export interface EditState { retaining: boolean; pending: string[] }
+
 export interface StoredMessage {
   workspace: string;
   conversation: string;
@@ -114,10 +117,12 @@ export interface ChatRepository {
   messageByEvent(workspace: string, eventId: string): Promise<StoredMessage | undefined>;
   /** The messages these events wrote or last edited. */
   messagesByEvents(workspace: string, eventIds: string[]): Promise<StoredMessage[]>;
+  editState(workspace: string, id: string): Promise<EditState | undefined>;
+  putEditState(workspace: string, id: string, state: EditState): Promise<void>;
   /** Adds or replaces a message, with its mentions and files. */
   putMessage(entry: StoredMessage): Promise<void>;
   /** Forgets messages for good, with their reactions, mentions, files and notifications: retention's work. */
-  deleteMessages(workspace: string, ids: string[]): Promise<void>;
+  deleteMessages(workspace: string, ids: string[]): Promise<StoredMessage[]>;
   /**
    * The messages of the main timeline (`thread` "") or of a thread, from `from` on, before or after a position,
    * newest first or oldest first.

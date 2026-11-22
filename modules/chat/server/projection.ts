@@ -135,7 +135,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     return target;
   }
   const target = await store.messageByEvent(workspace, event.target);
-  if (!target || target.removedAt) return undefined;
+  if (!target || target.removedAt || (await store.editState(workspace, target.id))?.retaining) return undefined;
   const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
   const removed: StoredMessage = { ...target, removedAt: event.at, removedBy: by };
   await store.putMessage(removed);

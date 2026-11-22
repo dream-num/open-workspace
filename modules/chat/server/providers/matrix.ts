@@ -277,7 +277,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
         msgtype: "m.text", body: `* ${message.text}`, "m.new_content": replacement, "m.relates_to": { rel_type: "m.replace", event_id: target },
       });
       const at = Date.now();
-      remember(`${workspace}\u0000${answer.event_id}`, { room: roomId, eventId: answer.event_id, at, sender, type: "edit", target, message });
+      // A retention worker may have already settled this transaction and redacted it.
+      cache.delete(`${workspace}\u0000${answer.event_id}`);
       return { eventId: answer.event_id, at };
     },
     async react(workspace, roomId, user, target, emoji, transaction) {
@@ -285,10 +286,35 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
         { "m.relates_to": { rel_type: "m.annotation", event_id: target, key: emoji } });
       return { eventId: answer.event_id, at: Date.now() };
     },
+    async settleEdit(workspace, roomId, sender, target, transaction) {
+      // Matrix makes a PUT idempotent on (device, endpoint, transaction). If an edit was interrupted before Matrix
+      // accepted it, this harmless replacement takes its place. A delayed writer therefore cannot add text after cleanup.
+      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT",
+        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
+          msgtype: "m.notice", body: "", "m.new_content": { msgtype: "m.notice", body: "" },
+          "m.relates_to": { rel_type: "m.replace", event_id: target },
+        });
+      return answer.event_id;
+    },
+    async edits(workspace, roomId, target) {
+      const ids = new Set<string>();
+      const cursors = new Set<string>();
+      let from: string | undefined;
+      do {
+        const page: { chunk: { event_id: string }[]; next_batch?: string } =
+          await call(workspace, service(workspace), "GET", `${room(roomId)}/relations/${encodeURIComponent(target)}/m.replace`,
+            undefined, { limit: "100", ...(from ? { from } : {}) }, { prefix: "/_matrix/client/v1" });
+        for (const event of page.chunk) ids.add(event.event_id);
+        from = page.next_batch;
+        if (from && cursors.has(from)) throw new WorkspaceError("unavailable", "Chat's message server repeated its edit history page.");
+        if (from) cursors.add(from);
+      } while (from);
+      return [...ids];
+    },
     async redact(workspace, roomId, target, reason) {
       // The service account removes what the workspace decided may be removed: an author's own, or a manager's choice.
       await call(workspace, service(workspace), "PUT", `${room(roomId)}/redact/${encodeURIComponent(target)}/${encodeURIComponent(`r-${target}`)}`, reason ? { reason } : {})
-        .catch((error: unknown) => { if (statusOf(error) !== 404) throw error; });
+        .catch((error: unknown) => { if (statusOf(error) !== 404 || errcodeOf(error) !== "M_NOT_FOUND") throw error; });
       cache.delete(`${workspace}\u0000${target}`);
     },
     async read(workspace, roomId, eventIds) {

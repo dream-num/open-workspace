@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type {
-  ChatRepository, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+  ChatRepository, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
 } from "./repository.ts";
 
 /*
@@ -13,6 +13,7 @@ interface Tables {
   members: Map<string, StoredMember>;
   messages: Map<string, StoredMessage>;
   reactions: Map<string, StoredReaction>;
+  edits: Map<string, EditState>;
   reads: Map<string, ReadPosition>;
   follows: Map<string, Follow>;
   notifications: Map<string, StoredNotification>;
@@ -36,7 +37,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 
 export function memoryChat(): ChatRepository {
   let tables: Tables = {
-    conversations: new Map(), members: new Map(), messages: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
+    conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
     notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
@@ -83,17 +84,27 @@ export function memoryChat(): ChatRepository {
       messageByEvent: async (workspace, eventId) => copy(messagesOf(workspace).find((entry) => entry.eventId === eventId)),
       messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId) || (entry.editEvent && eventIds.includes(entry.editEvent)))
         .sort((left, right) => left.position - right.position)),
+      async editState(workspace, id) {
+        const k = key(workspace, id);
+        return t().messages.has(k) ? copy(t().edits.get(k) ?? { retaining: false, pending: [] }) : undefined;
+      },
+      async putEditState(workspace, id, state) {
+        if (t().messages.has(key(workspace, id))) t().edits.set(key(workspace, id), copy(state));
+      },
       async putMessage(entry) {
         const clash = messagesOf(entry.workspace).find((other) => other.eventId === entry.eventId && other.id !== entry.id);
         if (clash) throw new Error("UNIQUE constraint failed: chat_messages.event_id");
         t().messages.set(key(entry.workspace, entry.id), copy(entry));
       },
       async deleteMessages(workspace, ids) {
+        const deleted = messagesOf(workspace).filter((message) => ids.includes(message.id));
         for (const id of ids) {
           t().messages.delete(key(workspace, id));
+          t().edits.delete(key(workspace, id));
           for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
         }
+        return copy(deleted);
       },
       async timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
         const found = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === thread && entry.position >= from
@@ -188,7 +199,7 @@ export function memoryChat(): ChatRepository {
       async expired(workspace, kinds, before, limit) {
         return copy(messagesOf(workspace).filter((entry) => {
           const conversation = t().conversations.get(key(workspace, entry.conversation));
-          return conversation && kinds.includes(conversation.kind) && entry.sentAt < before;
+          return conversation && kinds.includes(conversation.kind) && (entry.sentAt < before || t().edits.get(key(workspace, entry.id))?.retaining);
         }).sort((left, right) => left.position - right.position).slice(0, limit));
       },
       async stats(workspace) {

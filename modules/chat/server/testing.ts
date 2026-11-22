@@ -79,7 +79,13 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await page({ thread: "m2", order: "asc" }), ["r1", "r2"]);
     assert.deepEqual(await store.threads("default", "c1", ["m2", "m3"], 0), [{ root: "m2", replies: 1, lastAt: 60, lastPosition: 6, repliers: ["grace"] }]);
     assert.deepEqual((await store.withFiles("default", "c1", { from: 0, limit: 5 })).map((entry) => entry.files), [["f1", "f2"]]);
-    await store.deleteMessages("default", ["m1", "r1"]);
+    assert.deepEqual(await store.editState("default", "m1"), { retaining: false, pending: [] });
+    await store.putEditState("default", "m1", { retaining: true, pending: ["edit-1"] });
+    await store.putMessage(message("m1", 1));
+    assert.deepEqual(await store.editState("default", "m1"), { retaining: true, pending: ["edit-1"] });
+    assert.deepEqual((await store.deleteMessages("default", ["m1", "r1"])).map((entry) => entry.id).sort(), ["m1", "r1"]);
+    assert.deepEqual(await store.deleteMessages("default", ["m1", "r1"]), []);
+    assert.equal(await store.editState("default", "m1"), undefined);
     assert.equal(await store.message("default", "m1"), undefined);
     assert.deepEqual((await store.expired("default", ["space"], 45, 10)).map((entry) => entry.id), ["m2", "m3", "m4"]);
     assert.deepEqual((await store.expired("default", ["direct", "group"], 45, 10)), []);

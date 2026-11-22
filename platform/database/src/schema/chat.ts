@@ -165,7 +165,14 @@ const tables = (big: string) => `
   );
 `;
 
-export const chatMigrations: Migration[] = [{ id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+const guardEdits = `
+  ALTER TABLE chat_messages ADD COLUMN retaining INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE chat_messages ADD COLUMN pending_edits TEXT NOT NULL DEFAULT '[]';
+`;
+export const chatMigrations: Migration[] = [
+  { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
+];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
@@ -309,6 +316,14 @@ export const chatStatements: ChatStatements = {
     return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND (event_id IN (${list(eventIds)}) OR edit_event IN (${list(eventIds)})) ORDER BY position`,
       workspace, ...eventIds, ...eventIds)).map(messageRow);
   },
+  *editState(workspace, id) {
+    const [row] = yield q("SELECT retaining, pending_edits FROM chat_messages WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && { retaining: Boolean(Number(row.retaining)), pending: JSON.parse(String(row.pending_edits)) as string[] };
+  },
+  *putEditState(workspace, id, state) {
+    yield q("UPDATE chat_messages SET retaining = ?, pending_edits = ? WHERE workspace_id = ? AND id = ?",
+      flag(state.retaining), JSON.stringify(state.pending), workspace, id);
+  },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
         mentions, everyone, files, meeting, notice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -328,11 +343,11 @@ export const chatStatements: ChatStatements = {
     }
   },
   *deleteMessages(workspace, ids) {
-    if (!ids.length) return;
+    if (!ids.length) return [];
     for (const table of ["chat_mentions", "chat_files", "chat_reactions", "chat_notifications"]) {
       yield q(`DELETE FROM ${table} WHERE workspace_id = ? AND message_id IN (${list(ids)})`, workspace, ...ids);
     }
-    yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)})`, workspace, ...ids);
+    return (yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) RETURNING *`, workspace, ...ids)).map(messageRow);
   },
   *timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
     const where = ["workspace_id = ?", "conversation_id = ?", "thread_id = ?", "position >= ?"];
@@ -480,7 +495,7 @@ export const chatStatements: ChatStatements = {
   *expired(workspace, kinds, before, limit) {
     if (!kinds.length) return [];
     return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
-      WHERE m.workspace_id = ? AND c.kind IN (${list(kinds)}) AND m.sent_at < ? ORDER BY m.position LIMIT ?`, workspace, ...kinds, before, limit)).map(messageRow);
+      WHERE m.workspace_id = ? AND c.kind IN (${list(kinds)}) AND (m.sent_at < ? OR m.retaining = 1) ORDER BY m.position LIMIT ?`, workspace, ...kinds, before, limit)).map(messageRow);
   },
   *stats(workspace) {
     const [conversations] = yield q("SELECT COUNT(*) AS n FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL", workspace);

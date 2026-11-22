@@ -787,8 +787,21 @@ export function createChat(deps: ChatDeps) {
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
       const draft = await checkDraft(context, conversation, member, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
       const message: ProviderMessage = { id: stored.id, ...draft };
-      const sent = await provider.edit(context.workspace, room(conversation), context.actor.id, stored.eventId, message, `edit-${randomUUID()}`);
-      await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "edit", target: stored.eventId, message });
+      const transaction = `edit-${randomUUID()}`;
+      await repository.atomically(async (store) => {
+        const state = await store.editState(context.workspace, stored.id);
+        if (!state || state.retaining) throw messageNotFound();
+        await store.putEditState(context.workspace, stored.id, { ...state, pending: [...state.pending, transaction] });
+      });
+      const sent = await provider.edit(context.workspace, room(conversation), context.actor.id, stored.eventId, message, transaction);
+      const roles = await rolesBefore(repository, rolesOf, context.workspace, [conversation.id]);
+      await repository.atomically(async (store) => {
+        const state = await store.editState(context.workspace, stored.id);
+        if (!state || state.retaining) throw messageNotFound();
+        await project(store, { events, roles, now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
+          sender: context.actor.id, type: "edit", target: stored.eventId, message }, context);
+        await store.putEditState(context.workspace, stored.id, { ...state, pending: state.pending.filter((id) => id !== transaction) });
+      });
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
@@ -1029,22 +1042,42 @@ export function createChat(deps: ChatDeps) {
       const { directDays, spaceDays } = await settings.retention(workspace);
       let removed = 0;
       for (const [kinds, days] of [[["direct", "group"], directDays], [["space"], spaceDays]] as const) {
-        if (!days) continue;
-        const before = now() - days * 24 * 60 * 60 * 1000;
+        // A sweep already started must finish even if the administrator subsequently extends the retention period.
+        const before = days ? now() - days * 24 * 60 * 60 * 1000 : 0;
         for (;;) {
           const expired = await repository.expired(workspace, [...kinds], before, 200);
           if (!expired.length) break;
-          for (const message of expired.filter((entry) => !entry.notice && !entry.removedAt)) {
-            const conversation = await repository.conversation(workspace, message.conversation);
-            if (conversation?.room) await provider.redact(workspace, conversation.room, message.eventId, "Removed by the organization's retention policy.").catch(() => undefined);
-          }
-          await repository.atomically(async (store) => {
-            await store.deleteMessages(workspace, expired.map((message) => message.id));
-            for (const message of expired.filter((entry) => !entry.notice && !entry.removedAt)) {
-              await events?.publish(systemContext(workspace), "chat.message.removed", { conversation: message.conversation, message: message.id, thread: message.thread || null, by: "retention" }, { subject: message.conversation });
+          for (const message of expired) {
+            if (!message.notice) {
+              const conversation = await repository.conversation(workspace, message.conversation);
+              if (!conversation) throw notFound();
+              const roomId = room(conversation);
+              // The index only names the latest edit. Older edits, even of manually removed messages, can still hold text.
+              const state = await repository.atomically(async (store) => {
+                const fresh = await store.editState(workspace, message.id);
+                if (fresh && !fresh.retaining) await store.putEditState(workspace, message.id, { ...fresh, retaining: true });
+                return fresh;
+              });
+              if (!state) continue;
+              const edits = new Set<string>();
+              for (const transaction of state.pending) {
+                edits.add(await provider.settleEdit(workspace, roomId, message.sender, message.eventId, transaction));
+              }
+              for (const event of await provider.edits(workspace, roomId, message.eventId)) edits.add(event);
+              if (message.editEvent) edits.add(message.editEvent);
+              for (const event of [...edits, message.eventId]) {
+                await provider.redact(workspace, roomId, event, "Removed by the organization's retention policy.");
+              }
             }
-          });
-          removed += expired.length;
+            // A failed provider request leaves the index for the next pass. Overlapping workers report only the rows they removed.
+            removed += await repository.atomically(async (store) => {
+              const deleted = await store.deleteMessages(workspace, [message.id]);
+              for (const entry of deleted) if (!entry.notice && !entry.removedAt) {
+                await events?.publish(systemContext(workspace), "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention" }, { subject: entry.conversation });
+              }
+              return deleted.length;
+            });
+          }
           if (expired.length < 200) break;
         }
       }

@@ -96,3 +96,5 @@ The scratch directory holds generated keys, session state and build output. Keep
 ## Recover a limited room timeline
 
 From the repository root, start the pinned Tuwunel in a disposable test directory using `WORKSPACE_TEST_MATRIX=tuwunel MATRIX_DATA=<temporary-directory> node tests/support/matrix.mjs`. Then run `node --experimental-strip-types tests/verification/chat/probe-provider-gap.mts` against that process. Set the same `PORT` and `MATRIX_JWT_KEY` in both terminals if overriding the fixture defaults. The production provider creates a private room, records a sync checkpoint, sends 425 messages and an edit without consuming updates, and verifies the next sync returns every event in order. Stop the fixture and remove its temporary data after the run.
+
+The same disposable fixture also supports `node --experimental-strip-types tests/verification/chat/probe-provider-retention.mts`. This probe reads 103 edits across pages, verifies an accepted edit transaction survives a fresh login on the same device, and replays a delayed edit after retention has redacted it. All three provider instances use synthetic identities in a new workspace.

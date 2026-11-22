@@ -45,6 +45,10 @@ export interface ChatProvider {
   send(workspace: string, room: string, sender: string, message: ProviderMessage, transaction: string): Promise<{ eventId: string; at: number }>;
   edit(workspace: string, room: string, sender: string, target: string, message: ProviderMessage, transaction: string): Promise<{ eventId: string; at: number }>;
   react(workspace: string, room: string, user: string, target: string, emoji: string, transaction: string): Promise<{ eventId: string; at: number }>;
+  /** Finish a pending edit transaction during retention: an existing edit wins, otherwise an empty replacement does. */
+  settleEdit(workspace: string, room: string, sender: string, target: string, transaction: string): Promise<string>;
+  /** All replacement event ids of a message, including superseded edits whose text the provider still holds. */
+  edits(workspace: string, room: string, target: string): Promise<string[]>;
   /** Removes an event for everyone: a message, an edit or a reaction. The workspace decided who may. */
   redact(workspace: string, room: string, target: string, reason?: string): Promise<void>;
   /** The messages of these events, as the room's administrator reads them; one the provider cannot give is left out. */

@@ -80,3 +80,48 @@ test("a program makes the slides of a presentation and changes them, over HTTP a
   assert.match(wrong.output, /There is no slide 9\. The presentation has 2 slides/);
   assert.match((await mcp("office.slide.add", { id: deck, slides: [{ layout: "title_only", body: "x" }] })).output, /has no place for body text/);
 });
+
+test("a program keeps the records of a smart table, by field and option names, over HTTP and MCP (T1)", async (context) => {
+  const { http, mcp, made } = await workspace(context);
+  const tracker = await made("base", "Orders");
+
+  // The fields a person would add in the grid: a select with its options, a number, a date and a checkbox.
+  const first = await http("office.base.read", { id: tracker });
+  assert.equal(first.tables.length, 1);
+  assert.deepEqual(first.fields.map((field: { name: string; primary?: boolean }) => [field.name, field.primary ?? false]), [["Name", true]]);
+  await http("office.base.reshape", { id: tracker, change: "add_field", name: "Status", type: "singleSelect", options: ["Open", "Shipped"] });
+  await http("office.base.reshape", { id: tracker, change: "add_field", name: "Amount", type: "number" });
+  await mcp("office.base.reshape", { id: tracker, change: "add_field", name: "Due", type: "date" });
+  const shape = await mcp("office.base.reshape", { id: tracker, change: "add_field", name: "Paid", type: "checkbox" });
+  assert.deepEqual(shape.output.fields.map((field: { name: string; type: string }) => `${field.name}:${field.type}`), ["Name:text", "Status:singleSelect", "Amount:number", "Due:date", "Paid:checkbox"]);
+
+  const written = await http("office.base.write", { id: tracker, records: [
+    { values: { Name: "Paper", Status: "Open", Amount: 12.5, Due: "2026-11-30" } },
+    { values: { Name: "Ink", status: "shipped", Amount: "7", Paid: true } },
+  ] });
+  assert.deepEqual(written.records.map((entry: { values: object }) => entry.values), [
+    { Name: "Paper", Status: "Open", Amount: 12.5, Due: "2026-11-30" },
+    { Name: "Ink", Status: "Shipped", Amount: 7, Paid: true },
+  ]);
+  const [paper, ink] = written.records.map((entry: { id: string }) => entry.id);
+
+  // An assistant changes one field of one record and deletes another.
+  const changed = await mcp("office.base.write", { id: tracker, records: [{ id: paper, values: { Status: "Shipped", Due: null } }], delete: [ink] });
+  assert.deepEqual(changed.output.records[0].values, { Name: "Paper", Status: "Shipped", Amount: 12.5 });
+  const read = await mcp("office.base.read", { id: tracker });
+  assert.equal(read.output.total, 1);
+  assert.deepEqual(read.output.records, [{ id: paper, values: { Name: "Paper", Status: "Shipped", Amount: 12.5 } }]);
+
+  // A value the field cannot hold is refused before anything is written, and says what it takes.
+  const refused = await mcp("office.base.write", { id: tracker, records: [{ values: { Name: "Glue" } }, { values: { Status: "Lost" } }] });
+  assert.equal(refused.refused, true);
+  assert.match(refused.output, /Status has no option "Lost"\. Its options are: Open, Shipped/);
+  assert.equal((await http("office.base.read", { id: tracker })).total, 1);
+  assert.match((await mcp("office.base.write", { id: tracker, records: [{ values: { Due: "next week" } }] })).output, /Due takes a date such as 2026-11-22/);
+
+  // Tables come and go as a person adds them beside the first.
+  const added = await http("office.base.reshape", { id: tracker, change: "add_table", name: "Suppliers" });
+  assert.deepEqual(added.tables.map((entry: { name: string }) => entry.name), ["Table 1", "Suppliers"]);
+  await http("office.base.write", { id: tracker, table: "Suppliers", records: [{ values: { Name: "Acme" } }] });
+  assert.deepEqual((await http("office.base.read", { id: tracker, table: "Suppliers" })).records.map((entry: { values: object }) => entry.values), [{ Name: "Acme" }]);
+});

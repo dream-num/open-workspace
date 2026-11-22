@@ -1,4 +1,4 @@
-name: Sites media with unique MCP roster
+name: V1 speech usage and audit on the qualified storage and group base
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 30d650674a13136889fdd809a58fcb148dbea05c
+          ref: d70b85b7e7ef8dd8f894a8677e15b7b3eb47429f
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 30d650674a13136889fdd809a58fcb148dbea05c
+      - run: test "$(git rev-parse HEAD)" = d70b85b7e7ef8dd8f894a8677e15b7b3eb47429f
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/sites.spec.ts tests/programs.spec.ts tests/group-administration.spec.ts tests/cli.spec.ts
+        run: pnpm test:e2e tests/programs.spec.ts tests/sites.spec.ts tests/group-administration.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

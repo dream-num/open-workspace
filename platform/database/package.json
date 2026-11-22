@@ -12,8 +12,11 @@
     "./postgres/collaboration": "./src/postgres/collaboration.ts",
     "./postgres/database": "./src/postgres/database.ts",
     "./postgres/files": "./src/postgres/files.ts",
+    "./postgres/meet": "./src/postgres/meet.ts",
     "./postgres/models": "./src/postgres/models.ts",
     "./postgres/organization": "./src/postgres/organization.ts",
+    "./postgres/recording": "./src/postgres/recording.ts",
+    "./postgres/rtc": "./src/postgres/rtc.ts",
     "./postgres/work": "./src/postgres/work.ts",
     "./schema": "./src/schema/index.ts",
     "./sqlite/access": "./src/sqlite/access.ts",
@@ -22,8 +25,11 @@
     "./sqlite/collaboration": "./src/sqlite/collaboration.ts",
     "./sqlite/database": "./src/sqlite/database.ts",
     "./sqlite/files": "./src/sqlite/files.ts",
+    "./sqlite/meet": "./src/sqlite/meet.ts",
     "./sqlite/models": "./src/sqlite/models.ts",
     "./sqlite/organization": "./src/sqlite/organization.ts",
+    "./sqlite/recording": "./src/sqlite/recording.ts",
+    "./sqlite/rtc": "./src/sqlite/rtc.ts",
     "./sqlite/work": "./src/sqlite/work.ts",
     "./testing/postgres": "./src/testing/postgres.ts",
     "./tools/move": "./src/tools/move.ts"
@@ -34,9 +40,12 @@
     "@open-workspace/core": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
+    "@open-workspace/meet-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
+    "@open-workspace/recording-server": "workspace:*",
+    "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   }
 }

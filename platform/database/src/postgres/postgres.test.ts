@@ -28,6 +28,12 @@ import { automationRepositoryContract } from "@open-workspace/automation-server/
 import { postgresAutomation } from "./automation.ts";
 import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
 import { postgresModels } from "./models.ts";
+import { rtcRepositoryContract } from "@open-workspace/rtc-server/testing";
+import { postgresRtc } from "./rtc.ts";
+import { meetRepositoryContract } from "@open-workspace/meet-server/testing";
+import { postgresMeet } from "./meet.ts";
+import { recordingRepositoryContract } from "@open-workspace/recording-server/testing";
+import { postgresRecording } from "./recording.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -91,6 +97,13 @@ modelsRepositoryContract("postgres", async () => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresModels(database);
 });
+rtcRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresRtc(database);
+});
+meetRepositoryContract("postgres", async () => postgresMeet(await fresh()));
+recordingRepositoryContract("postgres", async () => postgresRecording(await fresh()));
 auditContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");

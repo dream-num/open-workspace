@@ -1,4 +1,5 @@
-import type { ICellData, IDocumentData, IWorkbookData } from "@univerjs/core";
+import { deserializeRangeWithSheet } from "@univerjs/engine-formula";
+import type { ICellData, IRange, IDocumentData, IWorkbookData } from "@univerjs/core";
 import type { ISlideData, ISlidePageBase } from "@univerjs-pro/slides";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { collectDocument, TranslationText } from "./text.ts";
@@ -18,8 +19,33 @@ function richText(plan: TranslationText, rich: IDocumentData | null | undefined,
 function cells(plan: TranslationText, workbook: IWorkbookData) {
   for (const sheet of Object.values(workbook.sheets)) {
     if (!sheet) continue;
-    for (const row of Object.values(sheet.cellData ?? {})) {
-      for (const cell of Object.values(row as Record<number, ICellData>)) {
+    const rows = Object.entries(sheet.cellData ?? {}) as Array<[string, Record<number, ICellData>]>;
+    // XLSX writes the array/spill reference only on the anchor. Other cached cells look like ordinary text.
+    // Index rectangles rather than expanding them: an imported reference can span a million empty rows.
+    const ranges: IRange[] = [];
+    for (const [, row] of rows) {
+      for (const cell of Object.values(row)) {
+        if (typeof cell?.ref !== "string") continue;
+        const { range } = deserializeRangeWithSheet(cell.ref);
+        if (![range.startRow, range.endRow, range.startColumn, range.endColumn].every(n => Number.isSafeInteger(n) && n >= 0)
+          || range.startRow > range.endRow || range.startColumn > range.endColumn) {
+          throw new WorkspaceError("invalid_input", "The spreadsheet has an invalid formula range.");
+        }
+        ranges.push(range);
+      }
+    }
+    ranges.sort((a, b) => a.startRow - b.startRow);
+    let next = 0;
+    let active: IRange[] = [];
+    for (const [rowIndex, row] of rows) {
+      const r = Number(rowIndex);
+      while (next < ranges.length && ranges[next].startRow <= r) active.push(ranges[next++]);
+      active = active.filter(range => range.endRow >= r).sort((a, b) => a.startColumn - b.startColumn);
+      let columnRange = 0;
+      for (const [column, cell] of Object.entries(row)) {
+        const c = Number(column);
+        while (columnRange < active.length && active[columnRange].endColumn < c) columnRange++;
+        if (columnRange < active.length && active[columnRange].startColumn <= c) continue;
         // A formula's cached display, including shared, array and dynamic formulas, also belongs to the formula.
         if (!cell || cell.f != null || cell.si != null || cell.ft != null || cell.fd || cell.ref != null || cell.xf != null) continue;
         // STRING (1) and FORCE_STRING (4) are the SDK's text cell types. Old snapshots can omit the type.

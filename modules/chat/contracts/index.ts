@@ -1,0 +1,297 @@
+import type { EventDefinition } from "@open-workspace/core/event";
+import type { Mention } from "./text.ts";
+
+/*
+ * Chat's contract between its server and its page, and what programs read in its capabilities' schemas (M1;
+ * docs/requirements-chat.md). Conversations are resources of the workspace: who belongs and with which role is
+ * decided here and carried over to the message provider, never the other way round (CHAT-002). Messages are kept by
+ * the provider; the workspace keeps what it needs to decide and to tell: who wrote what where and when, mentions,
+ * files, threads, read positions and notifications, never the text (CHAT-127).
+ */
+
+export type { Mention } from "./text.ts";
+
+/** Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and settings. */
+export const conversationKinds = ["direct", "group", "space"] as const;
+export type ConversationKind = (typeof conversationKinds)[number];
+export type ConversationRole = "member" | "manager";
+/**
+ * What notifies a person in a conversation (CHAT-032): `all`, every message and reply; `default`, mentions, followed
+ * threads and, in direct and group conversations, every message; `none`, nothing, a mention still marked.
+ */
+export const notifyLevels = ["all", "default", "none"] as const;
+export type NotifyLevel = (typeof notifyLevels)[number];
+
+/** How much of what was written before someone was added they may read (CHAT-004). */
+export const historyModes = ["none", "last", "all"] as const;
+export type HistoryMode = (typeof historyModes)[number];
+export interface HistoryGrant { mode: HistoryMode; count?: number }
+
+/** The resource types Chat registers with the authorization service. */
+export const CONVERSATION = "chat.conversation";
+/** A person's own part of Chat: their read positions, notifications and preferences, which only they read (CHAT-081). */
+export const INBOX = "chat.inbox";
+/** The subject kind of a grant to a conversation, so that access follows its membership (decision 0026). */
+export const CONVERSATION_SUBJECT = "chat.conversation";
+
+/** A person as Chat shows them. A guest of the organization is `external`, labeled so wherever their name appears (CHAT-063). */
+export interface ChatPerson { id: string; name: string; email?: string; picture?: string; external?: boolean }
+
+/** A Drive file in a message, as Drive resolves it for the reader (CHAT-040). A restricted card says nothing of the file. */
+export interface FileCard {
+  id: string;
+  state: "ok" | "restricted" | "trashed" | "deleted";
+  name?: string;
+  kind?: string;
+  mediaType?: string;
+  size?: number;
+  /** Whether the reader may share it, and so grant it to the conversation. */
+  canShare?: boolean;
+}
+
+/** A meeting in a message (CHAT-073): it starts or joins a meeting where Meet provides one. */
+export interface MeetingCard { title?: string; link?: string; code?: string }
+
+export interface Reaction { emoji: string; count: number; mine: boolean; people: string[] }
+
+/** A thread as its root shows it to one reader (CHAT-021, CHAT-022). */
+export interface ThreadState {
+  replies: number;
+  /** Replies this reader has not read. */
+  unread: number;
+  /** Unread replies that mention this reader. */
+  mentions: number;
+  repliers: ChatPerson[];
+  lastAt?: number;
+  following: boolean;
+}
+
+/** Something that happened to the conversation, shown in its timeline: "Mei was added and can see the last 50 messages". */
+export type Notice =
+  | { kind: "created"; by: string }
+  | { kind: "added"; by: string; people: string[]; history: HistoryGrant }
+  | { kind: "removed"; by: string; people: string[] }
+  | { kind: "left"; people: string[] }
+  | { kind: "renamed"; by: string; name: string }
+  | { kind: "space"; by: string; name: string }
+  | { kind: "guests_off"; by: string };
+
+export interface ChatMessage {
+  id: string;
+  conversation: string;
+  /** The root of the thread this message replies in; absent for the main timeline. */
+  thread?: string;
+  /** The order of messages in the organization: later is larger. */
+  position: number;
+  sender: ChatPerson;
+  /** The server's time it was written (G7). */
+  sentAt: number;
+  text: string;
+  mentions: Mention[];
+  everyone: boolean;
+  files: FileCard[];
+  meeting?: MeetingCard;
+  edited?: number;
+  removed?: { at: number; by: "author" | "manager" | "administrator" | "retention" };
+  reactions: Reaction[];
+  /** For a message of the main timeline: its thread. */
+  replies?: ThreadState;
+  notice?: Notice;
+  /** The provider could not give its text just now. */
+  unavailable?: boolean;
+}
+
+/**
+ * A permission in a conversation, with the reason when it is not given (CAT-31): in English, and as `why`, a stable
+ * name the page translates (`chat.why.<why>`).
+ */
+export type Permission = { allowed: true } | { allowed: false; reason: string; why: string };
+export const allowed: Permission = { allowed: true };
+export const refused = (why: string, reason: string): Permission => ({ allowed: false, reason, why });
+
+/** What the caller may do in a conversation, each with its reason: the page disables what is refused and says why. */
+export interface ConversationPermissions {
+  post: Permission;
+  addMembers: Permission;
+  addGuests: Permission;
+  removeMembers: Permission;
+  rename: Permission;
+  changeSettings: Permission;
+  mentionEveryone: Permission;
+  enableApps: Permission;
+  startTask: Permission;
+  deleteSpace: Permission;
+  manageRoles: Permission;
+  leave: Permission;
+}
+
+/** What may be given to someone added, by the organization's settings (CHAT-004, CHAT-064). */
+export interface HistoryPolicy { offers: HistoryMode[]; mode: HistoryMode; count: number; maxCount: number; locked: boolean }
+
+export interface SpaceSettings {
+  /** Whether members, and not only managers, may add people. */
+  membersMayAdd: boolean;
+  /** Who may mention everyone. */
+  everyone: "members" | "managers";
+}
+export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyone: "members" };
+
+export interface ConversationView {
+  id: string;
+  kind: ConversationKind;
+  /** A space's name; empty for direct and group conversations, which the page names after their people. */
+  name: string;
+  description?: string;
+  /** The members, up to 50, the caller first: enough to name the conversation and offer mentions. */
+  people: ChatPerson[];
+  memberCount: number;
+  role: ConversationRole;
+  /** Whether a guest is a member: the list and the conversation's top say so (CHAT-063). */
+  external: boolean;
+  allowsGuests: boolean;
+  discoverable: boolean;
+  settings: SpaceSettings;
+  starred: boolean;
+  muted: boolean;
+  notify: NotifyLevel;
+  /** Unread messages of the main timeline. */
+  unread: number;
+  /** Followed threads with unread replies. */
+  threadUnread: number;
+  /** Unread messages that mention the caller, in the timeline and in threads. */
+  mentions: number;
+  readPosition: number;
+  createdAt: number;
+  lastActivityAt: number;
+  last?: { id: string; sender: ChatPerson; sentAt: number; snippet: string };
+  may: ConversationPermissions;
+  history: { member: HistoryPolicy; guest: HistoryPolicy };
+}
+
+/** A notification as its recipient reads it (CHAT-032 to CHAT-034). */
+export interface ChatNotification {
+  id: string;
+  conversation: string;
+  thread?: string;
+  message: string;
+  reason: "direct" | "mention" | "thread" | "all";
+  at: number;
+  read: boolean;
+}
+
+/** Why a notification was made, for each recipient. */
+export type NotificationReason = ChatNotification["reason"];
+
+// ---------------------------------------------------------------------------------------------------------------
+// Links (CHAT-013, CHAT-023). A link names the conversation, the thread's root where there is one, and the message;
+// opening it checks access then.
+
+export interface ChatLink { conversation: string; thread?: string; message?: string }
+
+/** The page's address of a conversation, a thread, or a message in either. */
+export function chatRoute(link: ChatLink) {
+  const parts = ["/chat/c", encodeURIComponent(link.conversation)];
+  if (link.thread) parts.push("t", encodeURIComponent(link.thread));
+  if (link.message) parts.push("m", encodeURIComponent(link.message));
+  return parts.join("/");
+}
+
+export type ChatPlace =
+  | { view: "home" } | { view: "mentions" } | { view: "starred" } | { view: "browse" } | { view: "threads" }
+  | { view: "search"; query: string; conversation?: string; sender?: string; after?: string; before?: string }
+  | ({ view: "conversation" } & ChatLink);
+
+/** What an address of the Chat app shows. */
+export function chatPlace(route: string): ChatPlace {
+  const [path, search = ""] = route.split("?");
+  const parts = path.split("/").filter(Boolean).slice(1).map((part) => { try { return decodeURIComponent(part); } catch { return part; } });
+  if (parts[0] === "c" && parts[1]) {
+    const link: ChatLink = { conversation: parts[1] };
+    for (let index = 2; index + 1 < parts.length; index += 2) {
+      if (parts[index] === "t") link.thread = parts[index + 1];
+      if (parts[index] === "m") link.message = parts[index + 1];
+    }
+    return { view: "conversation", ...link };
+  }
+  if (parts[0] === "search") {
+    const query = new URLSearchParams(search);
+    const value = (name: string) => query.get(name) || undefined;
+    return { view: "search", query: query.get("q") ?? "", conversation: value("conversation"), sender: value("sender"), after: value("after"), before: value("before") };
+  }
+  if (parts[0] === "mentions" || parts[0] === "starred" || parts[0] === "browse" || parts[0] === "threads") return { view: parts[0] };
+  return { view: "home" };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Events (EVT-05). Each refers to what changed and does not carry it; the text of a message is read through
+// `chat.message.get` under the reader's own access (CHAT-081). Notifications and read positions are about the
+// person's inbox, which only they read: K3 delivers `chat.notification.created` to phones.
+
+const conversationEvent = (type: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): EventDefinition =>
+  ({ type, version: 1, description, resource: CONVERSATION, data: { type: "object", required, properties, additionalProperties: false } });
+const inboxEvent = (type: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): EventDefinition =>
+  ({ type, version: 1, description, resource: INBOX, data: { type: "object", required, properties, additionalProperties: false } });
+const id = (description: string) => ({ type: "string", description });
+const conversation = id("The conversation, as chat.conversation.list gives it.");
+const message = id("The message, as chat.message.list gives it.");
+const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
+
+export const chatEvents: EventDefinition[] = [
+  conversationEvent("chat.conversation.created", "A direct message, group conversation or space was made. Its first members are in chat.member.added events.",
+    { conversation, kind: { type: "string", enum: [...conversationKinds] } }),
+  conversationEvent("chat.conversation.changed", "A conversation's name, description or settings changed, or a group conversation became a space. `fields` names what changed.",
+    { conversation, fields: { type: "array", items: { type: "string" } } }),
+  conversationEvent("chat.conversation.deleted", "A space was deleted, with its messages, by a manager or an administrator.", { conversation }),
+  conversationEvent("chat.member.added", "Someone was added to a conversation or joined it, with how much earlier history they may read.",
+    { conversation, user: id("Who was added."), role: { type: "string", enum: ["member", "manager"] }, history: { type: "string", enum: [...historyModes] }, count: { type: ["integer", "null"] } }),
+  conversationEvent("chat.member.removed", "Someone left a conversation, was removed from it, or lost it with their membership of the organization.",
+    { conversation, user: id("Who is no longer a member."), reason: { type: "string", enum: ["left", "removed", "membership", "guests_off"] } }),
+  conversationEvent("chat.member.changed", "A member's role in a space changed.", { conversation, user: id("Whose role changed."), role: { type: "string", enum: ["member", "manager"] } }),
+  conversationEvent("chat.message.created", "A message was posted, in the main timeline or as a reply in a thread. Read its text with chat.message.get.",
+    { conversation, message, thread, sender: id("Who wrote it.") }),
+  conversationEvent("chat.message.edited", "A message's text was changed by its author.", { conversation, message, thread }),
+  conversationEvent("chat.message.removed", "A message was removed by its author, a manager, an administrator or the retention policy.",
+    { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] } }),
+  conversationEvent("chat.reaction.changed", "Someone added or took back an emoji reaction to a message.", { conversation, message, thread }),
+  inboxEvent("chat.read.changed", "The person read a conversation's main timeline or a thread up to a message, on one of their devices.",
+    { conversation, thread }),
+  inboxEvent("chat.notification.created", "Something in Chat should reach the person: a direct message, a mention, a reply in a thread they follow, or any message where they chose All. K3 delivers it to their phone.",
+    { notification: id("The notification, as chat.notification.list gives it."), conversation, thread, message, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] } }),
+  inboxEvent("chat.preference.changed", "The person starred, muted or chose what notifies them in a conversation, followed or unfollowed a thread, or paused notifications.",
+    { conversation: { type: ["string", "null"] }, thread: { type: ["string", "null"] } }),
+  inboxEvent("chat.membership.changed", "The person was added to a conversation, or no longer belongs to one: their list of conversations changed.",
+    { conversation, member: { type: "boolean" } }),
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+// History when adding people (CHAT-004, CHAT-064, CAT-26).
+
+/** What the organization's settings for history allow when adding people, members or guests. */
+export interface HistorySettings { mode: HistoryMode; count: number; maxCount: number; locked: boolean }
+
+/** The choices offered when adding someone, and the one a request may make. */
+export function historyPolicy(settings: HistorySettings): HistoryPolicy {
+  const maxCount = Math.max(0, settings.maxCount);
+  const count = Math.min(Math.max(1, settings.count), Math.max(1, maxCount));
+  const all: HistoryMode[] = ["none", ...(maxCount > 0 ? ["last" as const] : []), "all"];
+  const mode = settings.mode === "last" && maxCount === 0 ? "none" : settings.mode;
+  return { offers: settings.locked ? [mode] : all, mode, count, maxCount, locked: settings.locked };
+}
+
+/** The grant a request makes under a policy, or why it may not. */
+export function chosenHistory(policy: HistoryPolicy, asked: HistoryGrant | undefined): HistoryGrant | string {
+  const wanted = asked ?? { mode: policy.mode, ...(policy.mode === "last" ? { count: policy.count } : {}) };
+  if (!policy.offers.includes(wanted.mode)) {
+    return policy.locked ? `Your organization sets what new people read: ${describeHistory({ mode: policy.mode, count: policy.count })}.`
+      : `${wanted.mode} is not offered here.`;
+  }
+  if (wanted.mode !== "last") return { mode: wanted.mode };
+  const count = wanted.count ?? policy.count;
+  if (!Number.isInteger(count) || count < 1) return "Say how many earlier messages, 1 or more.";
+  if (count > policy.maxCount) return `Your organization lets new people read at most the last ${policy.maxCount} messages.`;
+  return { mode: "last", count };
+}
+
+export function describeHistory(grant: HistoryGrant) {
+  return grant.mode === "none" ? "no earlier messages" : grant.mode === "all" ? "all earlier messages" : `the last ${grant.count} messages`;
+}

@@ -864,6 +864,12 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/intl
 
+  modules/chat/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/chat/server:
     dependencies:
       '@open-workspace/core':

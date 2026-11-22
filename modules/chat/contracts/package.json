@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/chat-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Chat's model, links, events and message text, shared by its server and its page",
+  "exports": {
+    ".": "./index.ts",
+    "./text": "./text.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chatEvents, chatPlace, chatRoute, CONVERSATION, INBOX } from "./index.ts";
+import { blocks, mentionsFit, mentionsIn } from "./text.ts";
+
+test("a Chat link reopens the same conversation, thread and message, including reserved characters", () => {
+  const conversation = "space/项目", thread = "$root:matrix.test", message = "answer?x=#1%";
+  for (const link of [{ conversation }, { conversation, message }, { conversation, thread }, { conversation, thread, message }]) {
+    assert.deepEqual(chatPlace(chatRoute(link)), { view: "conversation", ...link });
+  }
+  assert.equal(chatRoute({ conversation: "sales", message: "a/b" }), "/chat/c/sales/m/a%2Fb");
+  assert.deepEqual(chatPlace("/chat/search?q=design+%26+QA&conversation=sales&sender=ada&after=2026-05-01"), {
+    view: "search", query: "design & QA", conversation: "sales", sender: "ada", after: "2026-05-01", before: undefined,
+  });
+});
+
+test("picked names use UTF-16 ranges across emoji, newlines and repeated display names", () => {
+  const text = "😀\n- @李🦉 and @李🦉";
+  const picked = [{ user: "first", name: "李🦉" }, { user: "second", name: "李🦉" }, { user: "gone", name: "Ada" }];
+  const mentions = mentionsIn(text, picked);
+  assert.deepEqual(mentions, [{ user: "first", start: 5, length: 4 }, { user: "second", start: 14, length: 4 }]);
+  assert.ok(mentionsFit(text, mentions));
+  assert.equal(mentionsFit(text.slice(0, -1), mentions), false);
+  assert.deepEqual(blocks(text, mentions), [
+    { type: "paragraph", children: [{ type: "text", text: "😀" }] },
+    { type: "list", ordered: false, items: [[
+      { type: "mention", user: "first", text: "@李🦉" }, { type: "text", text: " and " }, { type: "mention", user: "second", text: "@李🦉" },
+    ]] },
+  ]);
+});
+
+test("version 1 Chat events declare only change metadata and keep personal updates scoped to the inbox", () => {
+  const events = Object.fromEntries(chatEvents.map(event => [event.type, event]));
+  const personal = ["chat.read.changed", "chat.notification.created", "chat.preference.changed", "chat.membership.changed"];
+  assert.equal(Object.keys(events).length, chatEvents.length);
+  assert.deepEqual(chatEvents.filter(event => event.resource === INBOX).map(event => event.type).sort(), personal.sort());
+  for (const event of chatEvents) {
+    assert.equal(event.version, 1);
+    assert.equal(event.resource, personal.includes(event.type) ? INBOX : CONVERSATION);
+    assert.equal(event.data.additionalProperties, false);
+  }
+  const fields = (type: string) => Object.keys(events[type].data.properties as object).sort();
+  assert.deepEqual(fields("chat.message.created"), ["conversation", "message", "sender", "thread"]);
+  assert.deepEqual(fields("chat.message.edited"), ["conversation", "message", "thread"]);
+  assert.deepEqual(fields("chat.message.removed"), ["by", "conversation", "message", "thread"]);
+  assert.deepEqual(fields("chat.notification.created"), ["conversation", "message", "notification", "reason", "thread"]);
+});

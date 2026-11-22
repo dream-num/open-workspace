@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DOC-01 to DOC-06, DRV-06, WT-01 to WT-04, GLB-035 to GLB-042 |
 | Read first | [Architecture, section 10](../../docs/architecture.md#10-documents-and-collaboration), [Editors in the default client](../../docs/ui/editor.md), [Decision 0002](../../docs/decisions/0002-document-tools.md) |
 | Depends on | `platform/*`, `modules/drive`, `modules/authorization` |
-| Today | `modules/office/client/` (seven editors), `modules/office/server/exchange.ts`, `modules/office/server/collaboration.ts`, `modules/office/server/conversions.ts`, `modules/office/server/tools/`, `modules/office/server/covers/`. On a workspace server every editor works on the file's unit in the Univer Server SDK's collaboration service (`client/collaboration.ts`), with version history, comments and the person's role through the SDK's permission points; tools change sheets and documents as participants through a headless Univer; conversions are queued tasks. A page without a server saves whole snapshots. On a phone every editor but PDF registers Univer's mobile interface (`client/phone.ts`, one list per product). The Office server registers the disabled document-branch setting and refuses branch writes. |
+| Today | `modules/office/client/` (seven editors), `modules/office/server/exchange.ts`, `modules/office/server/collaboration.ts`, `modules/office/server/conversions.ts`, `modules/office/server/tools/`, `modules/office/server/covers/`. On a workspace server every editor works on the file's unit in the Univer Server SDK's collaboration service (`client/collaboration.ts`), with version history, comments and the person's role through the SDK's permission points; tools change sheets, documents, presentations, smart tables and whiteboards as participants through a headless Univer; conversions are queued tasks. A page without a server saves whole snapshots. On a phone every editor but PDF registers Univer's mobile interface (`client/phone.ts`, one list per product). The Office server registers the disabled document-branch setting and refuses branch writes. |
 
 ## Office storage
 
@@ -23,7 +23,7 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 - The seven editors and their menus
 - Document tools on the headless Univer
 - The collaboration service and the one write path
-- Covers, import and export
+- Covers, import and export, including permission-checked document exports into Drive
 
 ## Offers to others
 
@@ -34,7 +34,7 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 | Step | Delivers | State |
 | --- | --- | --- |
 | Done | Editors, import and export, covers, tools for sheets and documents | done |
-| T1 | Tools for presentations, smart tables and whiteboards; an export tool | planned |
+| T1 | Presentation, smart table and whiteboard content tools; export into Drive | in progress ([#157](https://github.com/dream-num/open-workspace/pull/157)) |
 | W5c | Editors follow the file's capabilities through the SDK's permission points (AT-05) | done, with W8 |
 | W8 | Editors and tools write through collaboration; restore after restart (AT-08, AT-09) | done |
 | W12 | Worktree stays off (AT-10, AT-47) | done ([#154](https://github.com/dream-num/open-workspace/pull/154)). Verified across the browser, HTTP, CLI, MCP and queued tasks on both databases. |

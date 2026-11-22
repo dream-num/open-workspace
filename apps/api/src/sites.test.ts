@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { installed } from "./server.ts";
+import { SITES_REPOSITORY, type SitesRepository } from "@open-workspace/sites-server/repository";
+import type { Token } from "@open-workspace/server-core/module";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -13,14 +17,23 @@ import { accountsServer, type Headers } from "./testing.ts";
 const ORIGIN = "http://sites.localhost:4998";
 const onOrigin = { host: "sites.localhost:4998" };
 
-async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres") {
+async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>) {
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let made: Awaited<ReturnType<typeof accountsServer>>;
   try {
+    const available = beforeSiteWrite && installed.map((module) => module.manifest.id !== "sites" ? module : {
+      ...module, start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
+        const repository = services.get(SITES_REPOSITORY);
+        const gated: SitesRepository = { ...repository, async atomically(work) { await beforeSiteWrite(); return repository.atomically(work); } };
+        return module.start(host, { ...services, get<T>(token: Token<T>): T {
+          return token.key === SITES_REPOSITORY.key ? gated as T : services.get(token);
+        } });
+      },
+    });
     made = await accountsServer(context, {
       WORKSPACE_MODULES: "files,drive,authorization,organization,admin,sites", WORKSPACE_SITES_ORIGIN: ORIGIN,
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    });
+    }, available);
   } catch (error) {
     await pg?.stop();
     throw error;
@@ -256,6 +269,66 @@ test(`${database}: larger uploads and Drive media retain the released revision u
   assert.equal((await fetchOnOrigin(url)).body, "<svg>first revision</svg>");
   assert.equal((await capability("sites.access.revoke", { site, subject: { kind: "user", id: "eve" } }, ada)).status, 200);
   assert.equal((await fetchOnOrigin(url)).status, 404);
+});
+
+test(`${database}: the Site write transaction rechecks audience grants and program policy after preparation`, async (context) => {
+  let gate: (() => Promise<void>) | undefined;
+  const { person, app, capability, call, database: storage } = await server(context, database, async () => {
+    const wait = gate; gate = undefined; await wait?.();
+  });
+  type Response = Awaited<ReturnType<typeof capability>>;
+  async function withdraw(start: () => Promise<Response>, change: () => Promise<Response>) {
+    function signal() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => { resolve = done; });
+      return { resolve, promise };
+    }
+    const parked = signal(), resume = signal();
+    gate = async () => { parked.resolve(); await resume.promise; };
+    const request = start();
+    try {
+      await Promise.race([parked.promise, request.then((early) => assert.fail(`Expected a pending write; got ${early.status}: ${JSON.stringify(early.body)}`))]);
+      const result = await change();
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    } finally { resume.resolve(); }
+    const denied = await request;
+    assert.ok([403, 404].includes(denied.status), JSON.stringify(denied.body));
+  }
+  const ada = await person("ada", "member"), grace = await person("grace", "member"), admin = await person("hedy", "admin");
+  const subject = { kind: "user", id: "grace" };
+  const site = (await capability("sites.project.create", { name: "Guarded Site" }, ada)).body.id;
+  const grant = (id: string, role: string) => capability("drive.access.grant", { id, subject, role }, ada);
+  assert.equal((await grant(site, "editor")).status, 200);
+  const upload = async (name: string, mediaType: string, bytes: string) => {
+    const made = await call("POST", "/workspace-api/files", { kind: "upload", name, parentId: null, mediaType, size: Buffer.byteLength(bytes) }, ada);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id: string = made.body.id;
+    assert.equal((await call("PUT", `/workspace-api/files/${id}/bytes`, Buffer.from(bytes), { ...ada, "content-type": "application/octet-stream" })).status, 200);
+    assert.equal((await grant(id, "viewer")).status, 200);
+    return id;
+  };
+  const bytes = "<svg>new revision</svg>", digest = createHash("sha256").update(bytes).digest("hex");
+  const image = await upload("photo.svg", "image/svg+xml", bytes);
+  const manifest = await upload("draft.ndjson", "application/x-ndjson", JSON.stringify({ path: "photo.svg", driveFile: image }));
+  const update = () => capability("sites.draft.update", { site, baseVersion: 1, upload: manifest }, grace);
+  const revoke = (id: string) => capability("drive.access.revoke", { id, subject }, ada);
+  await withdraw(update, () => revoke(site));
+  assert.equal((await grant(site, "editor")).status, 200);
+  await withdraw(update, () => revoke(manifest));
+  assert.equal((await grant(manifest, "viewer")).status, 200);
+  await withdraw(update, () => revoke(image));
+  assert.equal((await storage.sites.project("default", site))?.version, 1);
+  assert.equal(await storage.sites.retainedFile("default", site, image, digest), undefined);
+  const first = await capability("sites.release.publish", { site }, ada);
+  assert.equal(first.status, 200);
+  const program = await app("Editorial agent", ada);
+  const setting = (value: boolean, expectedVersion: number) => capability("admin.setting.change", { key: "sites.programsPublish", value, expectedVersion }, admin);
+  assert.equal((await setting(true, 0)).status, 200);
+  await withdraw(() => capability("sites.release.publish", { site }, program.headers), () => setting(false, 1));
+  assert.equal((await capability("sites.access.grant", { site, subject, role: "editor" }, ada)).status, 200);
+  await withdraw(() => capability("sites.release.restore", { site, release: first.body.release.id }, grace),
+    () => capability("sites.access.revoke", { site, subject }, ada));
+  assert.equal((await storage.sites.releases("default", site)).length, 1);
 });
 
 test(`${database}: resource links in released metadata follow the caller's current access`, async (context) => {

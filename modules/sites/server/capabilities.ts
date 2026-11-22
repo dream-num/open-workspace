@@ -127,7 +127,7 @@ export interface CapabilityOptions {
   workspaceUrl?: string;
   limits(context: ExecutionContext): Promise<Limits>;
   origin?: string;
-  programsPublish(context: ExecutionContext): Promise<boolean>;
+  publishing(context: ExecutionContext, site: string): Promise<void>;
   now?(): number;
 }
 
@@ -135,7 +135,7 @@ export interface CapabilityOptions {
 export const fromProgram = (context: ExecutionContext) => context.actor.kind === "agent" || Boolean(context.delegation) || context.channel === "mcp" || context.channel === "automation" || context.channel === "cli";
 
 export function siteCapabilities(options: CapabilityOptions): Capability[] {
-  const { repository, drafts, access, documents, authorization, events } = options;
+  const { repository, drafts, access, documents, authorization, events, publishing } = options;
   const now = options.now ?? Date.now;
   const link = (path: string) => `${options.workspaceUrl?.replace(/\/+$/, "") ?? ""}${path.startsWith("#") ? `/${path}` : path}`;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -180,16 +180,8 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const limits = await options.limits(context);
     if (upload && (change.files || change.put || change.remove)) throw new WorkspaceError("invalid_input", "Send an uploaded draft or inline files.");
     const incoming = upload ? { ...change, files: await options.assets.bundle(context, upload, limits.uploadBytes ?? limits.bytes) } : change;
-    const made = await drafts.change(context, id, baseVersion, incoming, limits, { uploaded: Boolean(upload) });
+    const made = await drafts.change(context, id, baseVersion, incoming, limits, { upload });
     return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)) };
-  }
-
-  async function publishing(context: ExecutionContext, id: string) {
-    await access.publish(context, id);
-    if (!options.origin) throw new WorkspaceError("not_configured", "Set a separate Sites origin before publishing.");
-    if (fromProgram(context) && !await options.programsPublish(context)) {
-      throw new WorkspaceError("forbidden", "Your organization lets programs submit drafts and ask for previews, not publish. Publish from the Sites page, or ask an administrator to let programs publish (Admin › Apps › Sites).");
-    }
   }
 
   const proposalOf = (stored: StoredProposal): SiteProposal => ({

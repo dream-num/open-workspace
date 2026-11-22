@@ -48,7 +48,8 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
         if (!entry) continue;
         const project = projects.get(id);
         // The system's own work, such as delivering an event, has no draft to stand on.
-        const draft = context.actor.kind === "system" ? undefined : await documents.capabilities(callerOf(context), id).catch(() => undefined);
+        const draft = context.actor.kind === "system" ? undefined : await authorization.check(context, { workspace, type: "drive.file", id }, "read")
+          .then((reach) => reach.capabilities, () => undefined);
         const role = fromDraft(draft, project?.editorsPublish ?? false);
         placed.set(id, { owner: entry.accessOwner ?? "", parents: [], boundary: { id, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false } } });
       }

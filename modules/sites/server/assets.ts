@@ -17,7 +17,15 @@ export function siteAssets(documents: Documents, authorization: Authorization, b
     if (!entry) throw absent();
     return entry;
   }
+  async function checkReadable(context: ExecutionContext, id: string) {
+    const entry = await documents.entry(context.workspace, id);
+    if (!entry || entry.trashedAt || entry.inTrash) throw absent();
+    for (const action of ["read", "export"] as const) {
+      await authorization.check(context, { workspace: context.workspace, type: "drive.file", id }, action);
+    }
+  }
   return {
+    checkReadable,
     async prepare(context: ExecutionContext, path: string, id: string) {
       const problem = sitePathProblem(path);
       if (problem) throw new WorkspaceError("invalid_input", problem);
@@ -42,6 +50,7 @@ export function siteAssets(documents: Documents, authorization: Authorization, b
           const ref = { workspace: context.workspace, type: "drive.file", id };
           if (!authorization.checkPublication) throw new WorkspaceError("not_configured", "Drive publication authorization is unavailable.");
           try {
+            await checkReadable(context, id);
             await authorization.checkPublication(context, ref, [
               { workspace: context.workspace, type: PUBLISHED_SITE, id: site }, { workspace: context.workspace, type: "drive.file", id: site },
             ]);

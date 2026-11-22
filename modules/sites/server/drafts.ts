@@ -114,10 +114,11 @@ export interface DraftsOptions {
   repository: SitesRepository;
   events?: Events;
   assets?: SiteAssets;
+  beforeWrite?(context: ExecutionContext, site: string, action: "edit" | "publish", sources: string[]): Promise<void>;
   now?(): number;
 }
 
-export function drafts({ repository, events, assets, now = Date.now }: DraftsOptions) {
+export function drafts({ repository, events, assets, beforeWrite, now = Date.now }: DraftsOptions) {
   const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, site: string) => {
     if (events) await events.publish(context, type, data, { subject: site });
   };
@@ -180,7 +181,7 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
   }
 
   async function change(context: ExecutionContext, id: string, base: number, wanted: DraftChange, limits: Limits,
-    options: { decide?: (store: SitesRepository) => Promise<void>; prepared?: Awaited<ReturnType<typeof prepare>>; uploaded?: boolean } = {}): Promise<StoredVersion> {
+    options: { decide?: (store: SitesRepository) => Promise<void>; prepared?: Awaited<ReturnType<typeof prepare>>; upload?: string } = {}): Promise<StoredVersion> {
     const incoming = options.prepared ?? await prepare(context, wanted);
     for (const path of wanted.remove ?? []) {
       const problem = sitePathProblem(path);
@@ -188,6 +189,9 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
     }
     await project(context, id);
     return repository.atomically(async (store) => {
+      const sources = incoming.flatMap(({ pin }) => pin ? [pin.source] : []);
+      if (options.upload) sources.push(options.upload);
+      await beforeWrite?.(context, id, "edit", sources);
       const current = await store.project(context.workspace, id);
       if (!current) throw new WorkspaceError("not_found", "There is no such Site.");
       if (current.version !== base) {
@@ -202,7 +206,7 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
       for (const { file } of incoming) files.set(file.path, file);
       const list = [...files.values()].sort((left, right) => left.path.localeCompare(right.path));
       const size = list.reduce((sum, file) => sum + (file.driveFile ? 0 : file.size), 0);
-      if (!options.uploaded && (incoming.length > limits.files || incoming.reduce((sum, item) => sum + (item.bytes?.length ?? 0), 0) > limits.bytes)) {
+      if (!options.upload && (incoming.length > limits.files || incoming.reduce((sum, item) => sum + (item.bytes?.length ?? 0), 0) > limits.bytes)) {
         throw new WorkspaceError("invalid_input", `Inline drafts accept up to ${limits.files} files and ${limits.bytes} bytes. Send the larger manifest through an upload.`);
       }
       if (size > (limits.uploadBytes ?? limits.bytes)) throw new WorkspaceError("invalid_input", "The draft exceeds the organization's upload limit.");
@@ -268,6 +272,7 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
       if (file.driveFile) updatedMedia.push(await assets.prepare(context, file.path, file.driveFile));
     }
     return repository.atomically(async (store) => {
+      await beforeWrite?.(context, id, "publish", []);
       const now_ = now();
       const latest = await store.project(context.workspace, id);
       if (!latest) throw new WorkspaceError("not_found", "There is no such Site.");

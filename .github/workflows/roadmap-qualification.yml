@@ -1,4 +1,4 @@
-name: X7 installed private CLI and both signed-in UI sizes
+name: Organization glossary storage and authorization on both databases
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 518cd92c24e8ee332bc62c2d84e18379e673ac69
+          ref: 54deeba344fa66527d5df07a50495477063d8eff
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 518cd92c24e8ee332bc62c2d84e18379e673ac69
+      - run: test "$(git rev-parse HEAD)" = 54deeba344fa66527d5df07a50495477063d8eff
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts tests/programs.spec.ts tests/developer-access.spec.ts tests/voice-composer.spec.ts
+        run: pnpm test:e2e tests/language-and-region.spec.ts tests/programs.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

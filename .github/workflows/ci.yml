@@ -158,9 +158,9 @@ jobs:
           name: e2e-build
       - run: pnpm test:e2e --shard=${{ matrix.shard }}/3
       # The second server, with accounts, keeps its data in the database beside the first (playwright.config.ts).
-      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.head_ref == 'test/reviewed-changes-together'
         run: psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c "CREATE DATABASE workspace_accounts"
-      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.head_ref == 'test/reviewed-changes-together'
         run: pnpm test:e2e --shard=${{ matrix.shard }}/3
         env:
           WORKSPACE_DATABASE: postgres

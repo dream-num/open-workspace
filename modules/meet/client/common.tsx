@@ -1,0 +1,28 @@
+import type { CSSProperties } from "react";
+
+/*
+ * Names that look like messages and are not: the module's events and the origin of its calls. Written in parts so that
+ * the check of the page's messages (scripts/messages.mjs) does not take them for message ids.
+ */
+const dotted = (...parts: string[]) => parts.join(".");
+export const MEET_EVENTS = { meetings: dotted("meet", "meeting", "*"), messagePosted: dotted("meet", "message", "posted") };
+export const CALL_ORIGIN = dotted("meet", "call");
+
+/* What Meet's pages share: a meeting as the server answers it, and a person's round picture or initial. */
+
+export interface MeetingView {
+  id: string; code: string; link: string; title?: string; host: { id: string; name: string }; cohosts: string[]; invitees: string[];
+  start?: number; end?: number; timeZone: string; recurrence?: string; access: "open" | "trusted" | "restricted"; guests: boolean;
+  createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number };
+}
+
+/** Google's avatar colors for an initial, chosen by the name so a person keeps theirs. */
+const colors = ["#1a73e8", "#e8710a", "#188038", "#d93025", "#9334e6", "#007b83", "#c5221f", "#a142f4"];
+export const colorOf = (name: string) => colors[[...name].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % colors.length];
+
+export function Avatar({ name, picture, size }: { name: string; picture?: string; size: number }) {
+  const style: CSSProperties = { width: size, height: size, fontSize: Math.round(size * 0.42), background: picture ? undefined : colorOf(name) };
+  return picture
+    ? <img className="m-avatar" src={picture} alt="" style={style} referrerPolicy="no-referrer"/>
+    : <span className="m-avatar" style={style} aria-hidden="true">{[...name.trim()][0]?.toUpperCase() ?? "?"}</span>;
+}

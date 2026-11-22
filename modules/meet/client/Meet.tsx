@@ -1,0 +1,272 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { useSession } from "@open-workspace/client-core/account";
+import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { useFormFactor } from "@open-workspace/client-core/form-factor";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { AppsLauncher, errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { ChevronLeft, ChevronRight, Keyboard, Link, Phone, Plus, Search, Users, Video, VideoCall } from "@open-workspace/client-core/ui/icons";
+import { meetingCodeOf, type CallView, type InvitationView } from "@open-workspace/core/call";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { Avatar, CALL_ORIGIN, MEET_EVENTS, type MeetingView } from "./common";
+import "./meet.css";
+
+/*
+ * Meet in the page (R2; RTC-057, RTC-058), following Google Meet: the home page with its rail of Meetings and Calls, a
+ * field for a code and New meeting; the green room before joining; the call with its tiles, its bar of controls and
+ * its side panels (Room.tsx). Calls ring here while the page is open (RTC-058). Every action calls a capability, and
+ * the server decides who may do what whatever this page shows.
+ */
+
+const Room = lazy(() => import("./Room"));
+
+/** The parts of the address after `#/meet`. */
+const partsOf = (route: string) => route.replace(/^\/+/, "").split("/").slice(1).filter(Boolean);
+export const go = (path: string) => { location.hash = `#/meet${path ? `/${path}` : ""}`; };
+
+export default function Meet(props: AppPageProps & { phone?: boolean }) {
+  const factor = useFormFactor();
+  const phone = props.phone ?? factor === "mobile";
+  // `?answer=1` follows the call's id when the person accepted it from the ringing card.
+  const [first, second] = partsOf(props.route.split("?")[0]);
+  const code = first ? meetingCodeOf(first) : undefined;
+  let page;
+  if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
+  else if (code && first !== "calls") page = <Room key={code} kind="meeting" id={code} phone={phone}/>;
+  else page = <Home tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;
+  return <div className={`meet ${phone ? "meet-phone" : ""}`}>
+    <Suspense fallback={<div className="meet-loading"/>}>{page}</Suspense>
+    <Ringer/>
+  </div>;
+}
+
+/** The phone's part of Meet (RTC-058): the same page, one column, with controls in reach. */
+export function MeetPhone(props: AppPageProps) { return <Meet {...props} phone/>; }
+
+function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; app: AppPageProps["app"] }) {
+  const t = useT();
+  const locale = useLocale();
+  const [code, setCode] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const valid = meetingCodeOf(code);
+  const join = (event: FormEvent) => {
+    event.preventDefault();
+    if (valid) go(valid);
+    else setProblem(t("meet.home.badCode"));
+  };
+  return <div className="mh">
+    <header className="mh-bar">
+      <a className="mh-logo" href="#/meet"><ProductIcon kind={app.id} size={40}/><span>{t("meet.home.product")}</span></a>
+      <form className="mh-code" onSubmit={join}>
+        <label className="mh-code-field">
+          <Keyboard size={20}/>
+          <input value={code} onChange={(event) => { setCode(event.target.value); setProblem(undefined); }} placeholder={t("meet.home.codePlaceholder")} aria-label={t("meet.home.codePlaceholder")}/>
+        </label>
+        <button type="submit" className="mh-join" disabled={!code.trim()}>{t("meet.home.join")}</button>
+      </form>
+      <NewMeeting/>
+      <div className="mh-bar-end">
+        <AppsLauncher current={app.id}/>
+        <AccountMenu/>
+      </div>
+    </header>
+    {problem && <p className="mh-problem" role="alert">{problem}</p>}
+    <div className="mh-body">
+      <nav className="mh-rail" aria-label={t("meet.home.rail")}>
+        <a href="#/meet" className={tab === "meetings" ? "current" : ""} aria-current={tab === "meetings" ? "page" : undefined}><Video size={24}/><span>{t("meet.home.meetings")}</span></a>
+        <a href="#/meet/calls" className={tab === "calls" ? "current" : ""} aria-current={tab === "calls" ? "page" : undefined}><Phone size={24}/><span>{t("meet.home.calls")}</span></a>
+      </nav>
+      <main className="mh-main">{tab === "calls" ? <Calls/> : <Meetings locale={locale} phone={phone}/>}</main>
+    </div>
+  </div>;
+}
+
+/** New meeting: for later, now, or scheduled; scheduling in Calendar waits for the calendar module (L1). */
+function NewMeeting() {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState<MeetingView>();
+  const [problem, setProblem] = useState<string>();
+  const holder = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => { if (!holder.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const later = async () => {
+    setOpen(false);
+    try { setLink((await callCapability<{ meeting: MeetingView }>("meet.meeting.create", {})).meeting); } catch (error) { setProblem(errorText(error)); }
+  };
+  const now = async () => {
+    setOpen(false);
+    try { go((await callCapability<{ meeting: MeetingView }>("meet.session.create", {})).meeting.code); } catch (error) { setProblem(errorText(error)); }
+  };
+  return <div className="mh-new" ref={holder}>
+    <button type="button" className="mh-pill mh-pill-new" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><VideoCall size={20}/>{t("meet.home.newMeeting")}</button>
+    {open && <div className="mh-menu" role="menu">
+      <button type="button" role="menuitem" onClick={later}><Link size={20}/>{t("meet.home.forLater")}</button>
+      <button type="button" role="menuitem" onClick={now}><Plus size={20}/>{t("meet.home.instant")}</button>
+      <button type="button" role="menuitem" disabled title={t("meet.home.scheduleWhy")}><Video size={20}/>{t("meet.home.schedule")}</button>
+    </div>}
+    {link && <div className="mh-dialog" role="dialog" aria-labelledby="mh-link-title">
+      <h2 id="mh-link-title">{t("meet.home.linkTitle")}</h2>
+      <p>{t("meet.home.linkText")}</p>
+      <div className="mh-link"><span data-testid="meeting-link">{`${location.origin}${location.pathname}#/meet/${link.code}`}</span>
+        <button type="button" onClick={() => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#/meet/${link.code}`)}>{t("meet.home.copy")}</button></div>
+      <div className="mh-dialog-actions">
+        <button type="button" onClick={() => setLink(undefined)}>{t("meet.close")}</button>
+        <button type="button" className="mh-primary" onClick={() => go(link.code)}>{t("meet.home.joinNow")}</button>
+      </div>
+    </div>}
+    {problem && <p className="mh-problem" role="alert">{problem}</p>}
+  </div>;
+}
+
+const dayStart = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+
+function Meetings({ locale, phone }: { locale: string; phone: boolean }) {
+  const t = useT();
+  const [meetings, setMeetings] = useState<MeetingView[]>();
+  const [day, setDay] = useState(() => dayStart(new Date()));
+  const today = dayStart(new Date());
+  const read = useCallback(() => { void callCapability<{ meetings: MeetingView[] }>("meet.meeting.list", {}).then((answer) => setMeetings(answer.meetings), () => setMeetings([])); }, []);
+  useEffect(read, [read]);
+  useLiveEvents([MEET_EVENTS.meetings, "rtc.call.*"], read, read);
+  const week = useMemo(() => {
+    const start = new Date(day);
+    start.setDate(start.getDate() - start.getDay());
+    return Array.from({ length: 7 }, (_, index) => dayStart(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)));
+  }, [day]);
+  const shift = (days: number) => setDay(dayStart(new Date(new Date(day).getFullYear(), new Date(day).getMonth(), new Date(day).getDate() + days)));
+  const dayFormat = new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric" });
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  const onDay = (meetings ?? []).filter((meeting) => meeting.start !== undefined ? dayStart(new Date(meeting.start)) === day : day === today && (meeting.call || dayStart(new Date(meeting.createdAt)) === today));
+  return <section className="mh-day" aria-label={t("meet.home.meetings")}>
+    <div className="mh-day-head">
+      <h1>{dayFormat.format(day)}</h1>
+      <div className="mh-week">
+        <button type="button" className="mh-arrow" aria-label={t("meet.home.previousWeek")} title={t("meet.home.previousWeek")} onClick={() => shift(-7)}><ChevronLeft size={20}/></button>
+        {!phone && week.map((date) => <button key={date} type="button" className={`mh-date ${date === today ? "today" : ""} ${date === day ? "chosen" : ""}`} onClick={() => setDay(date)} aria-pressed={date === day}>
+          <span>{weekday.format(date)}</span><strong>{new Date(date).getDate()}</strong>
+        </button>)}
+        <button type="button" className="mh-arrow" aria-label={t("meet.home.nextWeek")} title={t("meet.home.nextWeek")} onClick={() => shift(7)}><ChevronRight size={20}/></button>
+      </div>
+    </div>
+    <p className="mh-notice">{t("meet.home.notice")}</p>
+    {meetings && !onDay.length && <div className="mh-empty">
+      <div className="mh-illustration" aria-hidden="true"><Video size={64}/></div>
+      <h2>{t("meet.home.nothingToday")}</h2>
+      <p>{t("meet.home.nothingTodayText")}</p>
+    </div>}
+    {onDay.length > 0 && <ul className="mh-list">
+      {onDay.map((meeting) => <li key={meeting.id}>
+        <div className="mh-list-time">{meeting.start !== undefined ? time.format(meeting.start) : meeting.call ? t("meet.home.now") : t("meet.home.anytime")}</div>
+        <div className="mh-list-what"><strong>{meeting.title || t("meet.home.untitled")}</strong><span>{meeting.code}{meeting.call ? ` · ${t("meet.home.inProgress")}` : ""}</span></div>
+        <button type="button" className="mh-pill mh-pill-join" onClick={() => go(meeting.code)}>{t("meet.home.join")}</button>
+      </li>)}
+    </ul>}
+  </section>;
+}
+
+interface Member { userId: string; name: string; email?: string; picture?: string; role: string; state: string }
+
+/** Calls: ring people of the organization directly, as Google Meet's Calls does, and the calls one had. */
+function Calls() {
+  const t = useT();
+  const locale = useLocale();
+  const me = useSession()?.principal?.user.id;
+  const [query, setQuery] = useState("");
+  const [members, setMembers] = useState<Member[]>([]);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [history, setHistory] = useState<CallView[]>([]);
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    void callCapability<Member[]>("organization.member.list", {}).then((list) => setMembers(list.filter((member) => member.state === "active" && member.userId !== me)), () => setMembers([]));
+  }, [me]);
+  const read = useCallback(() => { void callCapability<{ calls: CallView[] }>("rtc.call.list", { limit: 20 }).then((answer) => setHistory(answer.calls.filter((call) => call.origin.type === CALL_ORIGIN)), () => undefined); }, []);
+  useEffect(read, [read]);
+  useLiveEvents(["rtc.call.*"], read, read);
+  const shown = members.filter((member) => !query.trim() || `${member.name} ${member.email ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const name = (id: string) => members.find((member) => member.userId === id)?.name ?? id;
+  const ring = async () => {
+    try { go(`call/${(await callCapability<{ call: CallView }>("meet.call.start", { users: chosen })).call.id}`); } catch (error) { setProblem(errorText(error)); }
+  };
+  const when = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return <section className="mh-calls" aria-label={t("meet.home.calls")}>
+    <div className="mh-calls-search">
+      <label className="mh-code-field"><Search size={20}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("meet.calls.search")} aria-label={t("meet.calls.search")}/></label>
+      <button type="button" className="mh-pill mh-pill-new" disabled={!chosen.length} onClick={ring}><Phone size={20}/>{chosen.length > 1 ? t("meet.calls.callGroup", { count: chosen.length }) : t("meet.calls.call")}</button>
+    </div>
+    {problem && <p className="mh-problem" role="alert">{problem}</p>}
+    <h2 className="mh-calls-heading"><Users size={20}/>{t("meet.calls.people")}</h2>
+    <ul className="mh-people">
+      {shown.map((member) => <li key={member.userId}>
+        <label>
+          <input type="checkbox" checked={chosen.includes(member.userId)} onChange={(event) => setChosen(event.target.checked ? [...chosen, member.userId] : chosen.filter((id) => id !== member.userId))} aria-label={t("meet.calls.choose", { name: member.name })}/>
+          <Avatar name={member.name} picture={member.picture} size={40}/>
+          <span><strong>{member.name}</strong>{member.email && <small>{member.email}</small>}</span>
+        </label>
+      </li>)}
+    </ul>
+    <h2 className="mh-calls-heading">{t("meet.calls.history")}</h2>
+    {!history.length && <p className="mh-quiet">{t("meet.calls.noHistory")}</p>}
+    <ul className="mh-history">
+      {history.map((call) => <li key={call.id}>
+        <Phone size={20}/>
+        <span><strong>{call.createdBy === me ? t("meet.calls.outgoing") : t("meet.calls.incoming", { name: name(call.createdBy) })}</strong>
+          <small>{when.format(call.createdAt)} · {t(`meet.calls.state.${call.state === "ended" || call.state === "failed" ? "ended" : "live"}`)}</small></span>
+        {call.state !== "ended" && call.state !== "failed" && <button type="button" className="mh-pill mh-pill-join" onClick={() => go(`call/${call.id}`)}>{t("meet.home.join")}</button>}
+      </li>)}
+    </ul>
+  </section>;
+}
+
+/** The calls ringing for the person, while any page of Meet is open (RTC-007, RTC-058). */
+function Ringer() {
+  const t = useT();
+  const [ringing, setRinging] = useState<InvitationView[]>([]);
+  const [caller, setCaller] = useState<Record<string, string>>({});
+  const read = useCallback(() => {
+    void callCapability<{ invitations: InvitationView[] }>("rtc.call.ringing", {}).then((answer) => setRinging(answer.invitations), () => undefined);
+  }, []);
+  useEffect(read, [read]);
+  useLiveEvents(["rtc.invitation.*", "rtc.call.ended"], useCallback((_event: EventEnvelope) => read(), [read]), read);
+  // A ringing call stops by itself when its time runs out, even if no event says so.
+  useEffect(() => {
+    if (!ringing.length) return;
+    const next = Math.min(...ringing.map((entry) => entry.expiresAt)) - Date.now();
+    const timer = setTimeout(read, Math.max(0, next) + 500);
+    return () => clearTimeout(timer);
+  }, [ringing, read]);
+  const current = ringing.find((entry) => !location.hash.includes(entry.call));
+  useEffect(() => {
+    if (!current || caller[current.call]) return;
+    void callCapability<{ participants: { user: { id: string; name: string } }[] }>("rtc.call.get", { call: current.call })
+      .then((answer) => setCaller((known) => ({ ...known, [current.call]: answer.participants.find((entry) => entry.user.id === current.invitedBy)?.user.name ?? current.invitedBy })), () => undefined);
+  }, [current, caller]);
+  useEffect(() => {
+    if (current && "vibrate" in navigator) navigator.vibrate?.([400, 200, 400]);
+  }, [current]);
+  if (!current) return null;
+  const answer = async (accept: boolean) => {
+    if (accept) { go(`call/${current.call}?answer=1`); setRinging([]); return; }
+    try { await callCapability("rtc.call.answer", { call: current.call, accept: false }); } catch (error) { if (!(error instanceof CapabilityRefusal)) throw error; }
+    read();
+  };
+  const name = caller[current.call] ?? "";
+  return <div className="mr" role="alertdialog" aria-labelledby="mr-title" aria-describedby="mr-text">
+    <Avatar name={name || "?"} size={64}/>
+    <div>
+      <h2 id="mr-title">{name}</h2>
+      <p id="mr-text">{t("meet.ring.incoming")}</p>
+    </div>
+    <div className="mr-actions">
+      <button type="button" className="mr-decline" onClick={() => void answer(false)} aria-label={t("meet.ring.decline")} title={t("meet.ring.decline")}><Phone size={24}/></button>
+      <button type="button" className="mr-accept" onClick={() => void answer(true)} aria-label={t("meet.ring.accept")} title={t("meet.ring.accept")}><Video size={24}/></button>
+    </div>
+  </div>;
+}

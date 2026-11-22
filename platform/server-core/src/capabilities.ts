@@ -311,9 +311,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     let given = input ?? {};
     if (!validInput(given)) {
-      throw new WorkspaceError("invalid_input", described(validInput.errors), {
-        detail: faults(validInput.errors), hint: `Send it again with the fields fixed; the input's schema is in the catalog entry of \`${id}\`.`,
-      });
+      // The message names the fields and what each takes; the schema is where every way in lists the capability.
+      throw new WorkspaceError("invalid_input", described(validInput.errors), { detail: faults(validInput.errors) });
     }
     // The address to tell when a task ends is the pipeline's, not the capability's.
     let callback: string | undefined;

@@ -74,8 +74,7 @@ test("a refusal says what is at fault, what to do next and whether to send it ag
   };
   // The fields at fault, with the values one of them may take.
   assert.deepEqual(await advice(registry.execute("notes.note.add", { color: "green" }, person())), {
-    code: "invalid_input", detail: { fields: ["text", "color"], allowed: { color: ["red", "blue"] } },
-    hint: "Send it again with the fields fixed; the input's schema is in the catalog entry of `notes.note.add`.", retryable: undefined, retryAfter: undefined,
+    code: "invalid_input", detail: { fields: ["text", "color"], allowed: { color: ["red", "blue"] } }, hint: undefined, retryable: undefined, retryAfter: undefined,
   });
   // The scope missing, and the reason a channel is left out.
   assert.deepEqual((await advice(registry.execute("notes.note.add", { text: "x" }, person(["read"]))))?.detail, { scopes: ["write"] });

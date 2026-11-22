@@ -93,8 +93,7 @@ test("a refusal carries what is at fault, what to do and whether to retry, and a
   const invalid = await post("notes.note.add", { folderId: "f1", color: "green" });
   assert.equal(invalid.statusCode, 400);
   assert.deepEqual(invalid.json(), {
-    code: "invalid_input", message: "text is needed. color must be one of red, blue.", detail: { fields: ["text", "color"], allowed: { color: ["red", "blue"] } },
-    hint: "Send it again with the fields fixed; the input's schema is in the catalog entry of `notes.note.add`.", retryable: false,
+    code: "invalid_input", message: "text is needed. color must be one of red, blue.", detail: { fields: ["text", "color"], allowed: { color: ["red", "blue"] } }, retryable: false,
   });
   const busy = await post("notes.note.busy", { folderId: "f1", text: "x" });
   assert.equal(busy.statusCode, 429);

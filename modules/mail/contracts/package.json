@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/mail-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What Mail's page and server agree on: mailboxes, folders, messages, sends, delivery and imports, and the addresses of its routes",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

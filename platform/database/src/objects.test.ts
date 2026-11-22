@@ -8,6 +8,8 @@ import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { PostgresFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-postgres";
+import pg from "pg";
 import { LocalFileBlobStore } from "@univerjs-pro/collaboration-file-blob-local";
 import { FileSource, UniverFileService } from "@univerjs-pro/collaboration-file-service";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
@@ -33,23 +35,51 @@ async function storeSheet(storage: CollaborationStorage, unitID: string) {
   return block;
 }
 
-test("N1: adding an object store to existing PostgreSQL documents preserves their sheet blocks", async () => {
+test("N1: adding an object store to a PostgreSQL core v1 deployment upgrades metadata and preserves sheet blocks", async () => {
   const server = await startTestPostgres();
   const options = { directory: "", url: await server.database() };
   // The existing blocks remain in SQL. Reading them works without connecting to this object store.
   const client = new S3Client({ region: "us-east-1", endpoint: "http://127.0.0.1:1" });
+  const pool = new pg.Pool({ connectionString: options.url });
   let db = await openWorkspaceDatabase("postgres", options);
   try {
     const original = await db.collaboration();
     const block = await storeSheet(original, "budget");
     await db.close();
+    // These columns were introduced in core v2. Recreate the previous layout with an existing document.
+    await pool.query(`
+      ALTER TABLE collaboration.units DROP COLUMN metadata;
+      ALTER TABLE collaboration.changesets DROP COLUMN metadata;
+      UPDATE collaboration.schema_versions SET version = 1 WHERE component = 'core';
+    `);
     db = await openWorkspaceDatabase("postgres", options);
     const shared = await db.collaboration({ client, bucket: "workspace" });
+    assert.deepEqual((await pool.query("SELECT version FROM collaboration.schema_versions WHERE component = 'core'")).rows, [{ version: 2 }]);
+    assert.deepEqual((await pool.query("SELECT metadata FROM collaboration.units WHERE unit_id = 'budget'")).rows, [{ metadata: {} }]);
     assert.ok(shared.fileBlobs);
     assert.match(shared.notes?.join(" ") ?? "", /blocks of sheets stay in PostgreSQL/);
     assert.deepEqual((await shared.database.getSheetBlock({ userID: "ada", customData: {}, request: {} }, "budget", block.id))?.data, block.data);
   } finally {
     await db.close();
+    await pool.end();
+    client.destroy();
+    await server.stop();
+  }
+});
+
+test("N1: a PostgreSQL ledger for files alone can initialize document storage", async () => {
+  const server = await startTestPostgres();
+  const url = await server.database();
+  const pool = new pg.Pool({ connectionString: url });
+  const client = new S3Client({ region: "us-east-1" });
+  const db = await openWorkspaceDatabase("postgres", { directory: "", url });
+  try {
+    await PostgresFileDatabaseAdapter.create({ pool });
+    await db.collaboration({ client, bucket: "workspace" });
+    assert.deepEqual((await pool.query("SELECT component FROM collaboration.schema_versions WHERE component IN ('core', 'core-s3')")).rows, [{ component: "core-s3" }]);
+  } finally {
+    await db.close();
+    await pool.end();
     client.destroy();
     await server.stop();
   }

@@ -28,7 +28,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 - Built with W7 (migration 9): `automation_flows` (id, workspace, name, owner, starter, steps, enabled, created) and `automation_runs` (id, flow, workspace, event, chain, task, why it was suppressed, at). A run's state is its task's.
 - Migration 71 makes each existing W7 flow a private Drive file of kind `flow`. Its first revision has the original owner, ID, timestamp, starter filter and ordered steps. W7 stored no function version, so this revision keeps using the registered capability and treats filled input as data. Subsequent revisions use their pinned functions and DSL expressions.
-- W7 clients can still list, switch and delete an imported flow and read its historical runs. The original one-step configuration remains available through that API after a draft is edited. The active file revision determines what runs. A pending W7 task finishes under its original task ID and idempotency keys. A delivery pending at upgrade reaches the document runner, which reserves the same unique flow and event pair as a new subscription.
+- W7 clients can still list, switch and delete an imported flow and read its historical runs. The original one-step configuration remains available through that API after a draft is edited. The active file revision determines what runs. A pending W7 task finishes under its original task ID and idempotency keys. A delivery pending at upgrade reaches the document runner, which reserves the same unique flow and event pair as a new subscription. If an old flow was deleted, the task identifies whose Activity includes its run. When both the flow and its task are gone, its W7 history remains available with its original identifiers.
 
 ## How it works
 

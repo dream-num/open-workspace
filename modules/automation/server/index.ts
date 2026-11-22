@@ -8,7 +8,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
-import { EVENTS } from "@open-workspace/server-core/events";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
@@ -55,7 +55,7 @@ export const automationSettings: ServerConfigDefinition[] = [
 ];
 
 export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow,
-  flows?: DocumentFlows & { remove(id: string, context: ExecutionContext): Promise<{ deleted: string }> }): Capability[] {
+  allowed: Settings["allowed"], events: Events, flows?: DocumentFlows & { remove(id: string, context: ExecutionContext): Promise<{ deleted: string }> }): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const mine = async (context: ExecutionContext, id: string) => {
     const flow = await repository.flow(context.workspace, id);
@@ -74,6 +74,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       description: "Makes a flow that runs as the caller. Give definition alone, an Open Workflow document, to save a new flow as a file of Drive that is off, to check and turn on; or name, starter and step together for a flow of one step that is on at once: when an event of the starter's type happens, it calls the step's capability with the step's input, filled from the event.",
     }, async (input, context) => {
       checkFlowCreate(input);
+      if (!await allowed(context.workspace)) throw new WorkspaceError("forbidden", "Your organization does not let people make flows. An administrator can allow it in Admin › Apps › Flows.");
       if (input.definition) return documents().create(input.definition, input.name, context);
       const { name, starter, step } = input as { name: string; starter: Starter; step: Step };
       if (!name.trim()) throw new WorkspaceError("invalid_input", "A flow needs a name.");
@@ -84,6 +85,9 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       await repository.atomically(async (store) => {
         await store.putFlow(flow);
         await store.adoptFlow(flow.workspace, flow.id);
+        const data = { id: flow.id, revision: flow.createdAt };
+        await events.publish(context, flowEvents.created.type, data, { subject: flow.id });
+        await events.publish(context, flowEvents.enabled.type, data, { subject: flow.id });
       });
       return flow;
     }),
@@ -98,6 +102,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       checkFlowUpdate(input);
       if (input.definition) return documents().update(input.id, input.definition, input.expectedRevision!, context);
       const flow = { ...await mine(context, input.id), enabled: input.enabled! };
+      if (flow.enabled && flow.owner.id !== context.actor.id) throw new WorkspaceError("forbidden", "Only the owner can switch this flow on to run as them.");
       const active = await repository.documentFlow(context.workspace, input.id);
       if (flow.enabled && active && active.activeRevision !== flow.createdAt) {
         if (active.activeRevision === undefined) throw new WorkspaceError("precondition_failed", "Open the flow and turn on a verified revision.");
@@ -109,9 +114,12 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
           const current = await store.documentFlow(context.workspace, input.id);
           if (!current) throw new WorkspaceError("not_found", "The flow was deleted.");
           // The W7 switch controls the active revision. It never promotes an unverified draft or changes its actor.
+          if (current.enabled === flow.enabled) return;
           if (flow.enabled && current.activeRevision !== flow.createdAt) throw new WorkspaceError("conflict", "The active flow changed. Reload it before switching it on.");
           const { paused, failing, ...rest } = current;
           await store.putDocumentFlow({ ...(flow.enabled ? rest : current), enabled: flow.enabled });
+          await events.publish(context, flow.enabled ? flowEvents.enabled.type : flowEvents.disabled.type,
+            { id: flow.id, revision: current.activeRevision ?? 0 }, { subject: flow.id });
         } else await store.putFlow(flow);
       });
       return flow;
@@ -127,6 +135,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
           if (await store.isFileBacked(context.workspace, id)) {
             await store.trashFlowFile(context.workspace, id, Date.now());
             await store.removeDocumentFlow(context.workspace, id);
+            await events.publish(context, flowEvents.deleted.type, { id }, { subject: id });
           }
           await store.removeFlow(context.workspace, id);
         });
@@ -170,7 +179,6 @@ export const automation: ServerModule = {
     const registry = services.get(CAPABILITIES);
     const configuration = services.find(CONFIGURATION);
     const documents = services.find(DOCUMENTS);
-    const engine = startEngine({ repository, events, tasks, registry, migrated: (event) => runner.starting(event, true) });
     const value = async <T extends ConfigValue>(key: string, workspace: string): Promise<T> =>
       (await configuration?.value<T>(key, { organization: workspace })) ?? automationSettings.find((setting) => setting.key === key)!.default as T;
     const settings: Settings = {
@@ -182,6 +190,7 @@ export const automation: ServerModule = {
       allowed: (workspace) => value<boolean>("automation.allowFlows", workspace),
       blocked: (workspace) => value<string[]>("automation.blockedModules", workspace),
     };
+    const engine = startEngine({ repository, events, tasks, registry, blocked: settings.blocked, migrated: (event) => runner.starting(event, true) });
     const runner = startRunner({ repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked });
     const flows = documentCapabilities({ repository, documents, registry, events, tasks, runner, settings });
 
@@ -233,7 +242,7 @@ export const automation: ServerModule = {
     const withRemove = { ...flows, remove };
     return {
       capabilities: [
-        ...automationCapabilities(repository, tasks, engine.checked, documents ? withRemove : undefined),
+        ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
       ],
     };

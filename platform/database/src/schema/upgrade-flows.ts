@@ -15,6 +15,8 @@ export const w7DocumentInserts = (where: string) => [
 function upgrade(postgres: boolean) {
   const obj = postgres ? "jsonb_build_object" : "json_object";
   const ownerId = postgres ? "(owner::jsonb ->> 'id')" : "json_extract(owner, '$.id')";
+  const actorField = (field: string) => postgres ? `t.actor::jsonb ->> '${field}'` : `json_extract(t.actor, '$.${field}')`;
+  const taskActor = `CAST(${obj}('id', ${actorField("id")}, 'name', ${actorField("name")}) AS TEXT)`;
   const data = postgres ? "COALESCE(starter::jsonb -> 'where', '{}'::jsonb)" : "json(COALESCE(json_extract(starter, '$.where'), '{}'))";
   const tasks = postgres
     ? `(SELECT jsonb_agg(jsonb_build_object('step' || n, jsonb_build_object('call', (value->>'capability') || ':1@default', 'with', value->'input')) ORDER BY n)
@@ -48,10 +50,11 @@ function upgrade(postgres: boolean) {
       WHERE l.file_backed = 0 OR (d.id IS NOT NULL AND f.kind = 'flow' AND f.trashed_at IS NULL);
     INSERT INTO automation_document_runs (id, flow_id, workspace_id, revision, mode, state, at, ended_at,
       event_id, correlation_id, task_id, actor, actor_id, reason, error)
-      SELECT r.id, r.flow_id, r.workspace_id, f.created_at, 'live', CASE WHEN r.suppressed IS NOT NULL THEN 'suppressed' ELSE COALESCE(t.state, 'queued') END,
-        r.at, t.ended_at, r.event_id, r.correlation_id, r.task_id, f.owner, f.owner_id, r.suppressed, t.error
-      FROM automation_runs r JOIN automation_w7_definitions f ON f.id = r.flow_id AND f.workspace_id = r.workspace_id
-      LEFT JOIN tasks t ON t.id = r.task_id AND t.workspace_id = r.workspace_id;
+      SELECT r.id, r.flow_id, r.workspace_id, COALESCE(f.created_at, 0), 'live', CASE WHEN r.suppressed IS NOT NULL THEN 'suppressed' ELSE COALESCE(t.state, 'queued') END,
+        r.at, t.ended_at, r.event_id, r.correlation_id, r.task_id, COALESCE(f.owner, ${taskActor}), COALESCE(f.owner_id, ${actorField("id")}), r.suppressed, t.error
+      FROM automation_runs r LEFT JOIN automation_w7_definitions f ON f.id = r.flow_id AND f.workspace_id = r.workspace_id
+      LEFT JOIN tasks t ON t.id = r.task_id AND t.workspace_id = r.workspace_id AND t.kind = 'automation.flow.run'
+      WHERE f.id IS NOT NULL OR (${actorField("kind")} = 'person' AND ${actorField("id")} IS NOT NULL AND ${actorField("name")} IS NOT NULL);
     ${trackTask}
   `;
 }

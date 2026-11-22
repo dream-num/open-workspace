@@ -40,7 +40,7 @@ export function filled(input: unknown, event: EventEnvelope): unknown {
 export const matches = (flow: Flow, event: EventEnvelope) => Object.entries(flow.starter.where ?? {})
   .every(([field, value]) => (event.data as Record<string, unknown> | undefined)?.[field] === value);
 
-export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; migrated?(event: EventEnvelope): Promise<void>; now?: () => number }) {
+export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; blocked(workspace: string): Promise<readonly string[]>; migrated?(event: EventEnvelope): Promise<void>; now?: () => number }) {
   const { repository, events, tasks, registry } = options;
   const now = options.now ?? Date.now;
 
@@ -55,6 +55,9 @@ export function startEngine(options: { repository: AutomationRepository; events:
       if (!event) return { skipped: "The event is no longer kept." };
       const outputs: unknown[] = [];
       for (const [index, step] of flow.steps.entries()) {
+        const blocked = await options.blocked(context.workspace);
+        const module = registry.definitions().find((entry) => entry.id === step.capability)?.module;
+        if (blocked.includes(event.module) || (module && blocked.includes(module))) throw new WorkspaceError("forbidden", "The organization keeps this starter or step module from flows.");
         const call: ExecutionContext = { ...context, channel: "automation", correlationId: event.correlationid, causationId: event.id, idempotencyKey: `${flow.id}:${event.id}:${index}` };
         outputs.push(await registry.execute(step.capability, filled(step.input, event), call));
       }

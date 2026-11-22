@@ -64,7 +64,7 @@ async function setUp(options: { timeoutMs?: number; command?: boolean } = {}) {
   const secrets = memorySecrets();
   const published: { type: string; data: unknown }[] = [];
   const events = { publish: async (_context: unknown, type: string, data: unknown) => { published.push({ type, data }); return {} as never; } } as never;
-  const values: Record<string, unknown> = { "mail.stalwartCommand": `${process.execPath} ${STANDIN}` };
+  const values: Record<string, unknown> = { "mail.stalwartCommand": `"${process.execPath}" "${STANDIN}"` };
   const configuration = { value: async (key: string) => values[key], secret: async () => undefined } as never;
   const instances = createInstances({ repository, secrets, events, configuration, directory: async () => directory });
   const service = createMailService({

@@ -21,7 +21,7 @@ const STANDIN = fileURLToPath(new URL("../../../tests/support/stalwart-standin.m
 async function localServer(context: TestContext) {
   const data = mkdtempSync(join(tmpdir(), "workspace-mail-"));
   const server = await compose(readConfig({
-    WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MAIL_STALWART_COMMAND: `${process.execPath} ${STANDIN}`,
+    WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MAIL_STALWART_COMMAND: `"${process.execPath}" "${STANDIN}"`,
   }));
   context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
   const call = async (method: "GET" | "POST", url: string, payload?: object | Buffer, headers: Record<string, string> = {}) => {

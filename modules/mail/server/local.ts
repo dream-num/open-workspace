@@ -3,7 +3,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { stalwartAdmin } from "./providers/stalwart.ts";
@@ -36,7 +35,16 @@ export const STALWART_RELEASE = {
   } as Record<string, { file: string; sha256: string }>,
 };
 
-export const platformKey = () => `${platform()}-${arch()}`;
+/** This machine, as the release table names it: the archive is chosen by the running platform and processor. */
+export const platformKey = () => `${process.platform}-${process.arch}`;
+
+/**
+ * The words of a command line, where a word in double or single quotes may hold spaces: a program's path on macOS or
+ * Windows often does ("Application Support", "Program Files"). Nothing else of a shell is understood.
+ */
+export function commandWords(line: string): string[] {
+  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+}
 
 export interface LocalOptions {
   /** Where the instance keeps its program, configuration and mail: a folder of the data directory. */

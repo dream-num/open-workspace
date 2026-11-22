@@ -42,7 +42,7 @@ const day = (text: string) => Date.parse(text);
 async function server(context: TestContext) {
   const data = mkdtempSync(join(tmpdir(), "workspace-mail-import-"));
   const composed = await compose(readConfig({
-    WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MAIL_STALWART_COMMAND: `${process.execPath} ${support("stalwart-standin.mjs")}`,
+    WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MAIL_STALWART_COMMAND: `"${process.execPath}" "${support("stalwart-standin.mjs")}"`,
   }));
   context.after(async () => { await composed.close(); rmSync(data, { recursive: true, force: true }); });
   const seen: string[] = [];

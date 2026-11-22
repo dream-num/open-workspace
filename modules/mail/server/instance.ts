@@ -9,7 +9,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { newSecret, startLocal, stopLocal, type LocalOptions } from "./local.ts";
+import { commandWords, newSecret, startLocal, stopLocal, type LocalOptions } from "./local.ts";
 import { shareWith, stalwartAdmin } from "./providers/stalwart.ts";
 import type { AccessRecord, InstanceRecord, MailboxRecord, MailRepository } from "./repository.ts";
 
@@ -164,7 +164,7 @@ export function createInstances(options: InstanceOptions) {
     const sha256 = (await setting<string>("mail.stalwartSha256"))?.trim();
     return {
       directory, releases: (await setting<string>("mail.stalwartReleases")) ?? DEFAULT_RELEASES,
-      ...(command ? { command: command.split(/\s+/) } : {}), ...(sha256 ? { sha256 } : {}),
+      ...(command ? { command: commandWords(command) } : {}), ...(sha256 ? { sha256 } : {}),
     };
   }
 

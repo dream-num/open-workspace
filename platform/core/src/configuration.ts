@@ -7,8 +7,8 @@
  */
 
 /** Where a setting can be given a value through Admin. The deployment's own values come from its environment. */
-export type ConfigScope = "organization" | "installation" | "user";
-export const configScopes: readonly ConfigScope[] = ["organization", "installation", "user"];
+export type ConfigScope = "organization" | "installation" | "group" | "user";
+export const configScopes: readonly ConfigScope[] = ["organization", "installation", "group", "user"];
 
 /** Where a value can come from, in the order they are looked up: a later one overrides an earlier where allowed. */
 export const configLayers = ["default", "file", "environment", "organization", "installation", "group", "user"] as const;

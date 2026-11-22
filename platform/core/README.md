@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, W2, G1, K2, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02, GLB-007, GLB-008, GLB-012, GLB-027 |
+| Work packages | W1, W2, G1, K2, X7, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | CORE-01, CORE-02, CORE-04, CAP-05, MONO-02, AGF-019, GLB-007, GLB-008, GLB-012, GLB-027 |
 | Read first | [Architecture, section 5](../../docs/architecture.md#5-core-contracts) |
 | Depends on | Nothing |
-| Today | `platform/core/src/`: what the page and the server say to each other (`api.ts`), the file model and its rules (`files.ts`), the models every module shares: `ResourceRef`, `ExecutionContext`, the error set, capability definitions and event definitions with their envelope (`event.ts`); who may do what to a file, its roles, actions, P0 settings and capabilities (`access.ts`, W5); the settings' definitions (`configuration.ts`); the localization contracts with the interface languages (`localization.ts`); the live channel's messages, the protocol on which clients receive events (`live.ts`, K2); outside subscriptions, their deliveries, the cursor's page and callbacks, with their capabilities and events (`subscription.ts`, X1), and the events that tell of a task's end (`task.ts`). |
+| Today | `platform/core/src/`: what the page and the server say to each other (`api.ts`), the file model and its rules (`files.ts`), the models every module shares: `ResourceRef`, `ExecutionContext`, the error set with optional guidance and retry timing (X7), capability definitions and event definitions with their envelope (`event.ts`); who may do what to a file, its roles, actions, P0 settings and capabilities (`access.ts`, W5); the settings' definitions (`configuration.ts`); the localization contracts with the interface languages (`localization.ts`); the live channel's messages, the protocol on which clients receive events (`live.ts`, K2); outside subscriptions, their deliveries, the cursor's page and callbacks, with their capabilities and events (`subscription.ts`, X1), and the events that tell of a task's end (`task.ts`). |
 
 ## Owns
 
@@ -31,6 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Later | Versioning rules and the SDK for repositories outside this one (MONO-02) | planned |
 | G1 | `LocaleTag`, `TimeZoneId`, `LocalizationPreferences`, `LocalizationContext` and the five time types with schemas; the context in `ExecutionContext` (GAT-04, GAT-13) | done. The context is optional in `ExecutionContext` until G2 resolves it |
 | K2 | The live channel's messages, their schemas and the reading of a client's message (`live.ts`), published with the other client protocols ([decision 0013](../../docs/decisions/0013-clients.md)) | done |
+| X7.1 | The standard error body, its JSON Schema and the adapter projection (AGF-019) | implemented in `src/errors.ts`, with compatibility tests in `src/errors.test.ts` |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

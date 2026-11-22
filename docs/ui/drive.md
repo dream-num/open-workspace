@@ -98,6 +98,12 @@ A project is a top-level container next to My files. It corresponds to a shared 
 
 A project is the visible entry for an organization-owned Team Drive. Managers use Manage project in the project header to add members, change roles, and edit the project's sharing and copying settings. Locks set in Admin appear with their reason. Moving a folder moves its contents with it, and the displayed owner follows the destination. The navigation and move dialog use the existing Drive controls. The project controls follow the [public shared drive guide](https://support.google.com/a/users/answer/9310249) and reuse the existing Drive styling. The workspace browser scenario exercises the new controls. The measurements of populated Shared drives views in signed-in Google Drive and the owner's naming decision are tracked in [#5](https://github.com/dream-num/open-workspace/issues/5).
 
+The signed-in Google Drive reference on 2026-11-22 had two destinations. Google Projects opened a Gemini source collection created in My Drive. Shared drives opened a separate list with a name filter, hidden drives, list and grid controls, and an empty state. Shared drives is the ownership and membership reference for W15.
+
+The empty list was captured in Chrome at 1440×900 and 390×844. At 2× device scale, the captures were 2880×1800 and 780×1688 pixels. The Shared drives location opened directly even though it was absent from desktop navigation. The list was empty on both viewports, leaving the populated membership and policy panels to measure.
+
+At 390×844 with a mobile user agent, a file's Details page showed its type, location, creation and modification dates, and Who has access. The desktop Share dialog showed the people picker, People with access, General access set to Restricted, Copy link and Done.
+
 A native Office document can still open for viewing under a copy restriction. Previewing a raw upload, or a document without a collaboration unit, can require its original bytes. When those bytes cannot be downloaded, the workspace refuses the raw preview as well.
 
 ## The Share dialog

@@ -24,6 +24,11 @@ export interface AuditRecord {
   taskId?: string;
   /** The app the call came through, when an app acted for the actor (AG-03). */
   delegation?: Delegation;
+  /**
+   * What the record is about beyond its capability, for work that is no single command: a voice input session's use,
+   * engine, seconds and ending (VOI-011). Names and numbers only, never content.
+   */
+  detail?: Record<string, string | number | boolean>;
 }
 
 export interface AuditFilter {

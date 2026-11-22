@@ -121,6 +121,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   try {
     configuration = createConfiguration({
       definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config, secrets,
+      // The settings set per group (W16) apply to a person through the groups the organization module says they are in.
+      groupsOf: async (organization, user) => await started?.find(MEMBERSHIPS)?.groupsOf(organization, user) ?? [],
     });
   } catch (error) {
     await database.close();

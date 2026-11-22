@@ -74,7 +74,7 @@ The open rows of [architecture.md, section 21](architecture.md#21-decisions-and-
 | The entry inside Nextcloud, a Nextcloud app under AGPLv3 in a repository of its own | W11 | W11, with the owner ([decision 0019](decisions/0019-licenses.md#open)) |
 | Whether `api` and `collab` stay one role in a cluster or are split from the start | N5 | Measurements, with the owner ([design/cluster.md](design/cluster.md#open)) |
 | The wrapper of libmediasoupclient the apps start from | R10 | The app repositories |
-| The Temporal implementation | G4 | The support matrix in G4 |
+| The Temporal implementation | G4 | Settled by [decision 0047](decisions/0047-temporal-native-first.md): the runtime's own, `temporal-polyfill` where there is none |
 | Retention of content and trash | Trash rules and version history (W8, W11) | Per delivery tier, with the owner |
 | Performance and recovery targets | W8 | Measurement in W8 |
 

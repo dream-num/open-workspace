@@ -242,15 +242,16 @@ const common = {
   ending: { enum: [...voiceEndings] },
 } as const;
 
-/** The answer to a session's start, as JSON Schema. */
+/** The answer to a session's start, as JSON Schema: one object, whose ticket, expiry and `partials` come with the server's engine. */
 export const voiceSessionStartSchema: JsonSchema = {
-  oneOf: [
-    {
-      type: "object", required: ["engine", "session", "ticket", "expiresAt", "partials", "language", "maxSeconds", "silenceSeconds", "ending"],
-      properties: { engine: { const: "server" }, ticket: { type: "string" }, expiresAt: { type: "number" }, partials: { type: "boolean" }, ...common },
-    },
-    { type: "object", required: ["engine", "session", "language", "maxSeconds", "silenceSeconds", "ending"], properties: { engine: { enum: ["device", "vendor"] }, ...common } },
-  ],
+  type: "object", required: ["engine", "session", "language", "maxSeconds", "silenceSeconds", "ending"],
+  properties: {
+    engine: { enum: [...voiceEngines], description: "server: open the WebSocket with the ticket. device, vendor: recognize on the device and report the end." },
+    ticket: { type: "string", description: "With the server's engine: redeemed once in the WebSocket's start message." },
+    expiresAt: { type: "number", description: "When the ticket stops being accepted, in milliseconds since 1970." },
+    partials: { type: "boolean", description: "Whether words arrive while the person speaks; without it the text comes after stop." },
+    ...common,
+  },
 };
 
 /** The body of `POST voiceSessionEndRoute(session)`, as JSON Schema. */

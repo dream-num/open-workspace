@@ -1,7 +1,7 @@
 import { CellValueType, CommandType, UniverInstanceType, type CellValue, type ICellData, type IMutationInfo, type Nullable } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { BINDING_PROVIDER, BindingBroken, type BindableParts, type BoundCell, type BoundTarget, type BindingProvider } from "@open-workspace/server-core/bindings";
+import { BINDING_PROVIDER, BindingBroken, BindingConflict, type BindableParts, type BoundCell, type BoundTarget, type BindingProvider } from "@open-workspace/server-core/bindings";
 import { DOCUMENTS, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION, type Collaboration } from "./collaboration.ts";
@@ -82,6 +82,25 @@ function locate(workbook: Workbook, bound: BoundTarget): { sheet: Worksheet; blo
 
 function headersOf(sheet: Worksheet, block: Block) {
   return sheet.getRange(block.top, block.left, 1, block.right - block.left + 1).getCellDatas()[0].map((cell) => String(cellValue(cell) ?? "").trim());
+}
+
+/** Two cells hold the same when they read the same: a number kept as text is the number. */
+const same = (left: BoundCell, right: BoundCell) => left === right || (left !== null && right !== null && String(left) === String(right)) || ((left ?? "") === "" && (right ?? "") === "");
+
+/** The record a row of the target holds, by header. */
+function recordAt(sheet: Worksheet, block: Block, headers: string[], row: number): Record<string, BoundCell> {
+  const cells = sheet.getRange(block.top + row, block.left, 1, headers.length).getCellDatas()[0];
+  return Object.fromEntries(headers.map((header, at) => [header, cellValue(cells[at])]));
+}
+
+/** Writes values into a record's cells by header; a header the target lacks is refused. */
+function writeRecord(sheet: Worksheet, block: Block, headers: string[], row: number, values: Record<string, BoundCell>) {
+  if (row < 1 || block.top + row > block.bottom) throw new WorkspaceError("invalid_input", `The bound range has no record ${row}.`);
+  for (const [header, value] of Object.entries(values)) {
+    const at = headers.indexOf(header);
+    if (at < 0) throw new WorkspaceError("invalid_input", `The bound range has no column ${header}.`);
+    sheet.getRange(block.top + row, block.left + at, 1, 1).setValue(value as CellValue);
+  }
 }
 
 /** Runs `work` and gives back the mutations it ran that a document keeps: the ones collaboration carries. */
@@ -180,6 +199,33 @@ export function sheetBindings(documents: Documents, collaboration: Collaboration
         return { row: row + 1 };
       });
       return { row: done.row, revision: done.revision };
+    },
+    async update(caller, bound, row, expected, values) {
+      const done = await inWorkbook(caller, bound.source, true, async (api, workbook) => {
+        const { sheet, block } = locate(workbook, bound);
+        const headers = headersOf(sheet, block);
+        if (row < 1 || block.top + row > block.bottom) throw new WorkspaceError("invalid_input", `The bound range has no record ${row}.`);
+        const before = recordAt(sheet, block, headers, row);
+        const changed = Object.entries(expected).filter(([header, value]) => !same(before[header] ?? null, value));
+        if (changed.length) throw new BindingConflict(`Someone changed ${changed.map(([header]) => header).join(", ")} of this record since you saw it.`, before);
+        writeRecord(sheet, block, headers, row, values);
+        await api.getFormula().onCalculationResultApplied(20_000).catch(() => undefined);
+        return { record: recordAt(sheet, block, headers, row) };
+      });
+      return { record: done.record, revision: done.revision };
+    },
+    async trial(caller, bound, changes) {
+      // Opened, changed and read in a Univer of its own, which is let go of afterwards: nothing is submitted or saved.
+      return inWorkbook(caller, bound.source, false, async (api, workbook) => {
+        const { sheet, block, targetName } = locate(workbook, bound);
+        const headers = headersOf(sheet, block);
+        for (const change of changes) writeRecord(sheet, block, headers, change.row, change.values);
+        await api.getFormula().onCalculationResultApplied(20_000).catch(() => undefined);
+        const rows = block.bottom > block.top
+          ? sheet.getRange(block.top + 1, block.left, block.bottom - block.top, block.right - block.left + 1).getCellDatas().map((line) => line.map(cellValue))
+          : [];
+        return { headers, rows, sheetName: sheet.getSheetName(), targetName, range: rangeText(block) };
+      });
     },
   };
 }

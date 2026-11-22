@@ -35,9 +35,11 @@ export function memoryModels(): ModelsRepository {
     async use(workspace, use) { const found = state.uses.get(`${workspace}\u0000${use}`); return found && copy(found); },
     async putUse(setting) { state.uses.set(`${setting.workspace}\u0000${setting.use}`, copy(setting)); },
     async addUsage(record) { state.usage.push(copy(record)); },
-    async usage(workspace, { use, outcome, before, limit }) {
+    async usage(workspace, { use, outcome, before, beforeId, limit }) {
       return state.usage
-        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (before === undefined || record.at < before))
+        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome))
+        .filter((record) => before === undefined || record.at < before ||
+          (record.at === before && beforeId !== undefined && record.id.localeCompare(beforeId) < 0))
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
     async atomically(change) {

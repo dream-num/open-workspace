@@ -87,6 +87,13 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.deepEqual((await store.usage("default", { limit: 10, outcome: "failed" })).map((entry) => entry.id), ["u3"]);
     assert.deepEqual((await store.usage("default", { limit: 1, before: 300 })).map((entry) => entry.id), ["u2"]);
     assert.deepEqual((await store.usage("other", { limit: 10 })).map((entry) => entry.id), ["u4"]);
+    await store.addUsage(record("u5", { at: 300, outcome: "failed" }));
+    await store.addUsage(record("u6", { at: 300, outcome: "failed" }));
+    const first = await store.usage("default", { outcome: "failed", limit: 2 });
+    assert.deepEqual(first.map((entry) => entry.id), ["u6", "u5"]);
+    const last = first[1];
+    assert.deepEqual((await store.usage("default", { outcome: "failed", before: last.at, beforeId: last.id, limit: 2 })).map((entry) => entry.id), ["u3"]);
+    assert.deepEqual((await store.usage("default", { before: 300, limit: 10 })).map((entry) => entry.id), ["u2", "u1"]);
   });
 
   test(`${name}: what is changed together is kept together, or not at all`, async () => {

@@ -117,6 +117,8 @@ export interface UsageFilter {
   outcome?: UsageOutcome;
   /** Records older than this time, for the next page. */
   before?: number;
+  /** Continue after this id when multiple calls share the cursor timestamp. */
+  beforeId?: string;
   limit: number;
 }
 

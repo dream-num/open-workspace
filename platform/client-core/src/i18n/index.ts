@@ -41,8 +41,10 @@ registerMessages("workspace", { "en-US": () => import("./messages"), "zh-CN": ()
 
 const STORAGE_KEY = "open-workspace:locale";
 function initialLocale(): Locale {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved && locales.includes(saved)) return saved;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved && locales.includes(saved)) return saved;
+  } catch { /* A portal can open a frame with browser storage disabled. */ }
   return negotiate(navigator.languages ?? [navigator.language], locales, FALLBACK_LANGUAGE).locale;
 }
 
@@ -56,7 +58,7 @@ show(current);
 export const getLocale = () => current;
 let catalogFallback = FALLBACK_LANGUAGE;
 export const setCatalogFallback = (locale: Locale) => { if (locales.includes(locale)) catalogFallback = locale; };
-const chainOf = (locale: Locale) => fallbackChain(locale, everyLanguage, catalogFallback);
+export const messageFallbacks = (locale: Locale) => fallbackChain(locale, everyLanguage, catalogFallback);
 
 /**
  * Fetches what a language needs: the message formatter, and the catalogs of every module registered so far along
@@ -66,7 +68,7 @@ const chainOf = (locale: Locale) => fallbackChain(locale, everyLanguage, catalog
 export async function loadLocale(locale: Locale = current) {
   await loadMessageRuntime();
   const pending: Promise<void>[] = [];
-  for (const tag of chainOf(locale)) {
+  for (const tag of messageFallbacks(locale)) {
     for (const [namespace, byLanguage] of loaders) {
       const load = byLanguage[tag];
       const key = `${tag}\u0000${namespace}`;
@@ -123,7 +125,7 @@ function activateLocale(locale: Locale, remember: boolean) {
 const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, "$1 $2");
 
 function lookup(id: string, locale: Locale) {
-  for (const tag of chainOf(locale)) {
+  for (const tag of messageFallbacks(locale)) {
     const text = texts.get(tag)?.get(id);
     if (text !== undefined) return { text, tag };
   }

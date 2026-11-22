@@ -1,0 +1,41 @@
+{
+  "id": "northstar",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "name": {
+    "en-US": "Northstar reviews",
+    "zh-CN": "北辰审阅"
+  },
+  "brand": {
+    "en-US": "Northstar",
+    "zh-CN": "北辰"
+  },
+  "navigation": [
+    {
+      "label": {
+        "en-US": "Review files",
+        "zh-CN": "审阅文件"
+      },
+      "href": "#/files"
+    }
+  ],
+  "fileActions": [
+    {
+      "id": "northstar.review.copy",
+      "label": {
+        "en-US": "Create review copy",
+        "zh-CN": "创建审阅副本"
+      },
+      "description": "Creates a review copy of a permitted document or spreadsheet.",
+      "operation": "copy",
+      "allowedKinds": [
+        "doc",
+        "sheet"
+      ],
+      "copyNamePrefix": {
+        "en-US": "Review —",
+        "zh-CN": "审阅 —"
+      }
+    }
+  ]
+}

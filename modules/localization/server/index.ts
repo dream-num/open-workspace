@@ -1,14 +1,17 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { glossaryChanged } from "@open-workspace/core/glossaries";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   localizationPreferencesCapabilities as definitions, localizationPreferencesChanged as changed, localizationSettingKeys as keys,
   type LocalizationPreferencesChanged, type LocalizationPreferencesInput, type LocalizationPreferencesReset, type LocalizationPreferencesUpdate,
 } from "@open-workspace/core/localization-settings";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { GLOSSARIES, GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCALIZATION, subjectOf } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { manageGlossaries } from "./glossaries.ts";
 import { createPreferences, defaultLanguage, offeredLanguages, places } from "./preferences.ts";
 import { fallbackKey, settings, timeZone } from "./settings.ts";
 
@@ -23,11 +26,13 @@ function person(context: ExecutionContext, input: LocalizationPreferencesInput) 
 export const localization: ServerModule = {
   manifest: {
     id: "localization", version: "0.1.0", platform: PLATFORM_API, essential: true,
-    requires: [CONFIGURATION, EVENTS], provides: [LOCALIZATION], configuration: settings, events: [changed],
+    requires: [CONFIGURATION, EVENTS, GLOSSARY_REPOSITORY], provides: [LOCALIZATION, GLOSSARIES], configuration: settings, events: [changed, glossaryChanged],
   },
   async start(_context, services) {
     const configuration = services.get(CONFIGURATION);
     const events = services.get(EVENTS);
+    const glossaries = services.get(GLOSSARY_REPOSITORY);
+    services.provide(GLOSSARIES, { get: (workspace, id) => glossaries.get(workspace, id) });
     const deployment = await configuration.resolve(keys.allowedUiLocales);
     const configuredLanguage = await configuration.resolve(keys.uiLocale);
     const allowedUiLocales = offeredLanguages(deployment);
@@ -83,6 +88,7 @@ export const localization: ServerModule = {
         return { context: resolved, trace };
       },
     }];
+    capabilities.push(...manageGlossaries(glossaries, events));
     return { capabilities, status: () => ({ allowedUiLocales, fallback }) };
   },
 };

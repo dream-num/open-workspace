@@ -17,6 +17,7 @@
     "./event": "./src/event.ts",
     "./extensions": "./src/extensions.ts",
     "./files": "./src/files.ts",
+    "./glossaries": "./src/glossaries.ts",
     "./group-administration": "./src/group-administration.ts",
     "./license": "./src/license.ts",
     "./live": "./src/live.ts",
@@ -27,6 +28,7 @@
     "./subscription": "./src/subscription.ts",
     "./surface": "./src/surface.ts",
     "./task": "./src/task.ts",
+    "./translation": "./src/translation.ts",
     "./team-drives": "./src/team-drives.ts",
     "./voice": "./src/voice.ts"
   }

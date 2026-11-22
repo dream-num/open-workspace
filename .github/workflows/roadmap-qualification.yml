@@ -1,4 +1,4 @@
-name: W16 group administration acceptance
+name: W16 final delegated administration
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 17aac8c041cdb9c884086518917a58007482e1d1
+          ref: 6b46e410f540a391b60cea37037c07d65f41b8fa
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 17aac8c041cdb9c884086518917a58007482e1d1
+      - run: test "$(git rev-parse HEAD)" = 6b46e410f540a391b60cea37037c07d65f41b8fa
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/group-administration.spec.ts tests/sites.spec.ts tests/programs.spec.ts
+        run: pnpm test:e2e tests/group-administration.spec.ts tests/sites.spec.ts tests/programs.spec.ts tests/languages.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

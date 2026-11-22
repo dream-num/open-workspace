@@ -61,9 +61,6 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_release_list", "sites_release_publish", "sites_release_restore",
     "recording_permission_check",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
-    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_preview_create",
-    "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update", "sites_proposal_accept",
-    "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject", "sites_release_list", "sites_release_publish", "sites_release_restore",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());

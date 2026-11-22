@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compose } from "../apps/api/src/server.ts";
 import { startTestPostgres } from "../platform/database/src/testing/postgres.ts";
 import { readConfig } from "../platform/server-core/src/config.ts";
-import { installedFeatures, without } from "./features.mjs";
+import { choose, installedFeatures, without } from "./features.mjs";
 import { moduleLists } from "./modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -18,6 +19,18 @@ test("removing a prerequisite drops its dependent features and keeps text chat (
   assert.deepEqual(features.filter(id => selected.has(id)), features);
   assert.deepEqual(features.filter(id => without(definitions, selected, "recording").has(id)), ["chat", "meet", "rtc"]);
   assert.deepEqual(features.filter(id => without(definitions, selected, "rtc").has(id)), ["chat"]);
+});
+
+test("the installer tells the person choosing Meet or Recording that it needs Calls (RAT-36)", async () => {
+  const { features: definitions, selected } = installedFeatures(root, { WORKSPACE_FEATURES: "chat" });
+  const stdin = new PassThrough();
+  stdin.setRawMode = () => {};
+  let screen = "";
+  const selection = choose(definitions, selected, { stdin, stdout: { columns: 160, write: text => { screen += text; } } });
+  stdin.end("\r");
+  assert.deepEqual(await selection, selected);
+  assert.match(screen, /Meet \([^)]*needs Calls|会议 \([^)]*需要 通话/);
+  assert.match(screen, /Recording \([^)]*needs Calls|录制 \([^)]*需要 通话/);
 });
 
 for (const engine of ["sqlite", "postgres"]) test(`${engine}: install-time selections compose and publish only their features (RAT-36)`, async context => {

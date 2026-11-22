@@ -1,4 +1,4 @@
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { envName, type ConfigDefinition, type EffectiveSetting, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -35,7 +35,7 @@ export interface AdminSetting extends Omit<ConfigDefinition, "default"> {
   own?: StoredSettingState;
 }
 
-const query = { version: 1, module: "admin", channels: ["http"], requires: { scopes: ["read"] }, execution: "inline", administrative: true } as const;
+const query = { version: 1, module: "admin", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, requires: { scopes: ["read"] }, execution: "inline", administrative: true } as const;
 const anything: JsonSchema = {};
 const effectiveSchema: JsonSchema = {
   type: "object", required: ["key", "source"],

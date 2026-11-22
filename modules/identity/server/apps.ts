@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { routes, type Principal, type Scope, type User } from "@open-workspace/core/api";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -467,8 +467,15 @@ export function appsServer(options: AppsOptions) {
 
 /* ---- the capabilities: a person's apps, and an organization's ---- */
 
-const base = { version: 1, module: "identity", execution: "inline", channels: ["http"] } as const;
-const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false };
+// Which apps act for a person is theirs to see and change: no app or flow is handed the access of apps.
+const base = {
+  version: 1, module: "identity", execution: "inline", channels: ["http", "cli"], openWorld: false,
+  leftOut: {
+    mcp: "Not offered to agents: which apps may act for a person is the person's to see and take back, never another app's.",
+    automation: "Not a step of flows: which apps may act for a person is the person's to see and take back, never a flow's.",
+  },
+} as const;
+const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false, properties: {} };
 const appSchema: JsonSchema = {
   type: "object", required: ["grant", "app", "name", "workspace", "scopes", "grantedAt"],
   properties: {
@@ -516,7 +523,7 @@ export function appCapabilities(repository: AppsRepository): Capability[] {
       return { revoked: true };
     }),
     capability<Record<string, never>>({
-      ...base, administrative: true, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
       description: "The apps the organization's people use, and those its administrators trusted or blocked, with how many people use each.",
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
@@ -526,7 +533,7 @@ export function appCapabilities(repository: AppsRepository): Capability[] {
       }));
     }),
     capability<{ id: string; policy: AppPolicy | null }>({
-      ...base, administrative: true, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       input: {
         type: "object", required: ["id", "policy"], additionalProperties: false,
         properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },

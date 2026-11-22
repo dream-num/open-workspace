@@ -118,9 +118,18 @@ const explanationSchema: JsonSchema = {
 /** Sharing as capabilities (design, section 9): the page's Share dialog calls them, and programs may read. */
 export function accessCapabilities(authorization: Authorization): Capability[] {
   const base = { version: 1, module: "drive", execution: "inline" } as const;
-  const read = { ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp"], requires: { scopes: ["read"] } } as const;
+  const read = {
+    ...base, kind: "query", effect: "none", idempotent: true, openWorld: false, channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
+    leftOut: { automation: "Not a step of flows: who has access is read to decide what to share, and flows do not share (drive.access.grant says why)." },
+  } as const;
   // Writing ones are not offered to programs: an assistant led astray by what a document says must not share it.
-  const write = { ...base, kind: "command", effect: "write", idempotent: true, channels: ["http"], requires: { scopes: ["write"] } } as const;
+  const write = {
+    ...base, kind: "command", effect: "write", idempotent: true, openWorld: false, channels: ["http", "cli"], requires: { scopes: ["write"] },
+    leftOut: {
+      mcp: "Not offered to agents: an assistant led astray by what a document says must not share it. Agents read who has access with drive.access.get.",
+      automation: "Not a step of flows: a flow set off by what a document says must not share it. Sharing is changed by people.",
+    },
+  } as const;
   const id = { type: "string", description: "The id of the file or folder." };
   const subject = (value: { kind: string; id?: string }): Subject => {
     if (value.kind === "members") return { kind: "members" };

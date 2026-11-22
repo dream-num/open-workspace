@@ -1,0 +1,169 @@
+// Checks that every capability and every event is described for programs and agents (AGF-001, AGF-002, AGF-011,
+// decision 0028). A capability needs:
+//   - an input schema: an object that names its fields in `properties`, an empty one when it takes none, each field
+//     with a type or a description;
+//   - an output schema that says what it answers with: an object's fields, a list's items;
+//   - a description written for a model and for a person: what it does, what it answers with, what it needs, in at
+//     least DESCRIPTION_FLOOR characters, which a name alone never is;
+//   - its effect (`none` for a read, `write`, `external`, `destructive`), whether it is idempotent, and whether it
+//     reaches beyond the workspace (`openWorld`), each said, never taken for granted: MCP's annotations come from them;
+//   - for each of HTTP, MCP, the command line and flows that it leaves out, the reason, in `leftOut`.
+// An event needs a schema of its data that names its fields, each with a type or a description.
+//
+// The capabilities are read the way the server has them. The server is put together in this process by the
+// composition `pnpm serve` runs (apps/api/src/server.ts), with every module this copy installs and accounts on, on
+// a SQLite database in a folder of its own, without listening and without its worker, and its registry is read. A
+// module makes its capabilities when it starts, often from shared parts, so reading the sources would miss some.
+//
+// Usage: node --experimental-strip-types scripts/capabilities.mjs [module …]
+// Each file named exports modules to add to the server's, to see what the check says about them.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/** The ways in a capability is served on, or names why not. */
+export const CHANNELS = ["http", "mcp", "cli", "automation"];
+const CHANNEL_NAMES = { http: "HTTP", mcp: "MCP", cli: "the command line", automation: "flows" };
+/** The fewest characters a capability's description has: more than a name, enough to say what it answers with. */
+export const DESCRIPTION_FLOOR = 80;
+/** The fewest characters of a reason for leaving a channel out, or of what an event says happened: a sentence. */
+export const REASON_FLOOR = 30;
+const EFFECTS = ["none", "write", "external", "destructive"];
+
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+/** Whether a schema says something about a value: its type, its values, a reference or a combination. */
+const constrains = (schema) => isObject(schema) && ["type", "enum", "const", "$ref", "oneOf", "anyOf", "allOf", "not"].some((keyword) => keyword in schema);
+/** Whether a field's schema says what the field holds: a constraint, or a description of a value that may be anything. */
+const fieldSays = (schema) => constrains(schema) || (isObject(schema) && typeof schema.description === "string" && schema.description.trim() !== "");
+const typesOf = (schema) => [schema.type].flat().filter((type) => typeof type === "string");
+
+/** What is missing from an object's schema of named fields, such as a capability's input or an event's data. */
+function fieldProblems(schema, what) {
+  if (!isObject(schema) || schema.type !== "object" || !isObject(schema.properties)) {
+    return [`${what} is a JSON Schema of an object that names its fields in properties`];
+  }
+  return Object.entries(schema.properties).filter(([, field]) => !fieldSays(field))
+    .map(([name]) => `${what}'s field ${name} says nothing about its value: give it a type or a description`);
+}
+
+/** What is missing from a capability's output schema. */
+function outputProblems(schema) {
+  if (!constrains(schema)) return ["the output has no schema: say what it answers with"];
+  const types = typesOf(schema);
+  if (types.includes("object") && !["properties", "additionalProperties", "patternProperties"].some((keyword) => keyword in schema)) {
+    return ["the output is an object: name its fields in properties"];
+  }
+  if (types.includes("array") && !constrains(schema.items)) return ["the output is a list: say what its items are"];
+  return [];
+}
+
+/** Every rule one capability's definition breaks, each starting with its id. */
+export function capabilityProblems(definition) {
+  const found = [];
+  const { kind, effect, idempotent, openWorld } = definition;
+  found.push(...fieldProblems(definition.input, "the input"));
+  found.push(...outputProblems(definition.output));
+  const description = typeof definition.description === "string" ? definition.description.trim() : "";
+  if (description.length < DESCRIPTION_FLOOR) {
+    found.push(`the description has ${description.length} characters; it needs at least ${DESCRIPTION_FLOOR}, saying for a model and a person what it does, what it answers with and what it needs`);
+  }
+  if (!EFFECTS.includes(effect)) found.push(`the effect is one of ${EFFECTS.join(", ")}`);
+  else if (kind === "query" && effect !== "none") found.push("a query changes nothing, so its effect is none");
+  else if (kind === "command" && effect === "none") found.push("a command changes something, so its effect is write, external or destructive");
+  if (typeof idempotent !== "boolean") found.push("idempotent says whether running it twice with the same input does what running it once does");
+  else if (kind === "query" && !idempotent) found.push("a query changes nothing, so running it twice is running it once: idempotent is true");
+  if (typeof openWorld !== "boolean") found.push("openWorld says whether it reaches beyond the workspace: the Internet, another system, a mailbox kept elsewhere");
+  else if (effect === "external" && !openWorld) found.push("an external effect reaches beyond the workspace, so openWorld is true");
+  const channels = Array.isArray(definition.channels) ? definition.channels : [];
+  const leftOut = isObject(definition.leftOut) ? definition.leftOut : {};
+  for (const channel of channels) if (!CHANNELS.includes(channel)) found.push(`${channel} is not a channel: they are ${CHANNELS.join(", ")}`);
+  for (const channel of Object.keys(leftOut)) if (!CHANNELS.includes(channel)) found.push(`leftOut names ${channel}, which is not a channel: they are ${CHANNELS.join(", ")}`);
+  for (const channel of CHANNELS) {
+    const reason = typeof leftOut[channel] === "string" ? leftOut[channel].trim() : undefined;
+    if (channels.includes(channel)) {
+      if (reason !== undefined) found.push(`it is served on ${CHANNEL_NAMES[channel]} and gives a reason for leaving it out (leftOut.${channel})`);
+    } else if (reason === undefined) {
+      found.push(`it leaves out ${CHANNEL_NAMES[channel]} without saying why: give the reason in leftOut.${channel}`);
+    } else if (reason.length < REASON_FLOOR) {
+      found.push(`the reason for leaving out ${CHANNEL_NAMES[channel]} is a sentence of at least ${REASON_FLOOR} characters (leftOut.${channel})`);
+    }
+  }
+  // The command line is made from the HTTP catalog (X2): a command calls its capability over HTTP.
+  if (channels.includes("cli") && !channels.includes("http")) found.push("the command line calls capabilities over HTTP, so one served on the command line is served on HTTP too");
+  return found.map((problem) => `${definition.id}: ${problem}`);
+}
+
+/** Every rule one event's definition breaks, each starting with its type. */
+export function eventProblems(definition) {
+  const found = fieldProblems(definition.data, "the data");
+  if (isObject(definition.data?.properties) && !Object.keys(definition.data.properties).length) {
+    found.push("the data names no field: an event refers to what changed, at least by its id");
+  }
+  if (!Number.isInteger(definition.version) || definition.version < 1) found.push("the version is a whole number from 1");
+  const description = typeof definition.description === "string" ? definition.description.trim() : "";
+  if (description.length < REASON_FLOOR) found.push(`the description says what happened in at least ${REASON_FLOOR} characters`);
+  return found.map((problem) => `${definition.type}: ${problem}`);
+}
+
+/** Whether an export is a server module: a manifest and a start. */
+const isModule = (value) => isObject(value) && isObject(value.manifest) && typeof value.start === "function";
+
+/**
+ * The capabilities and events of a server with every module this copy installs, `extra` besides, and accounts on, as
+ * its registry and its events have them once it has started. Needs Node to run TypeScript (--experimental-strip-types).
+ */
+export async function loadCatalog(extra = []) {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const from = (path) => import(pathToFileURL(join(root, path)).href);
+  const [{ readConfig }, { compose, installed }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }] = await Promise.all([
+    from("platform/server-core/src/config.ts"), from("apps/api/src/server.ts"), from("platform/server-core/src/capabilities.ts"),
+    from("platform/server-core/src/events/bus.ts"), from("platform/server-core/src/module.ts"),
+  ]);
+  let registry;
+  let events;
+  // Started like any module, it is handed the registry and the events the server built.
+  const reader = {
+    manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS] },
+    start(_context, services) {
+      registry = services.get(CAPABILITIES);
+      events = services.get(EVENTS);
+      return {};
+    },
+  };
+  const data = mkdtempSync(join(tmpdir(), "workspace-capabilities-"));
+  try {
+    // Accounts on, so that the capabilities only a workspace with accounts has are read too. Nothing is asked of the
+    // issuer while the server starts.
+    const server = await compose(readConfig({
+      WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4999", WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9",
+      WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
+    }), [...installed, ...extra, reader]);
+    try {
+      return { capabilities: registry.definitions(), events: events.definitions() };
+    } finally {
+      await server.close();
+    }
+  } finally {
+    rmSync(data, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const extra = [];
+  for (const file of process.argv.slice(2)) extra.push(...Object.values(await import(pathToFileURL(resolve(file)).href)).filter(isModule));
+  let catalog;
+  try {
+    catalog = await loadCatalog(extra);
+  } catch (error) {
+    // The server refuses to start with a capability that breaks the registry's own rules, and says why.
+    console.error(`The server did not start, so its capabilities could not be checked:\n  ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+  const problems = [...catalog.capabilities.flatMap(capabilityProblems), ...catalog.events.flatMap(eventProblems)];
+  if (problems.length) {
+    console.error(`${problems.length} rule${problems.length === 1 ? " is" : "s are"} broken by capabilities or events, which programs and agents need described (docs/requirements-agent-friendly.md, AGF-011):\n  ${problems.join("\n  ")}`);
+    process.exit(1);
+  }
+  console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
+}

@@ -26,7 +26,10 @@ export const taskSchema: JsonSchema = {
   },
 };
 
-const base = { version: 1, module: "workspace", channels: ["http", "mcp"], execution: "inline", requires: { scopes: ["read"] } } as const;
+const base = {
+  version: 1, module: "workspace", channels: ["http", "mcp", "cli"], execution: "inline", requires: { scopes: ["read"] }, openWorld: false,
+  leftOut: { automation: "Not a step of flows: a person and the apps that act for them follow and cancel their own tasks, and a flow's own runs are in automation.run.list." },
+} as const;
 const mayRead = (context: ExecutionContext, task: TaskView | undefined): task is TaskView =>
   Boolean(task && task.workspace === context.workspace && (task.actor.id === context.actor.id || administers(context.role) || context.scopes.includes("admin")));
 
@@ -44,7 +47,7 @@ export function taskCapabilities(tasks: Tasks): Capability[] {
     },
     list: {
       ...base, id: "workspace.task.list", kind: "query", effect: "none", idempotent: true,
-      description: "The caller's tasks, newest first, optionally only those in some states.",
+      description: "Lists the caller's own tasks, newest first, each with where it stands as workspace.task.get tells it. states keeps only the tasks in those states; limit is how many come back, 50 unless given.",
       input: { type: "object", additionalProperties: false, properties: { states: { type: "array", items: { enum: [...taskStates] } }, limit: { type: "integer", minimum: 1, maximum: 200 } } },
       output: { type: "array", items: taskSchema },
     },

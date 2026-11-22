@@ -44,8 +44,9 @@ export const covers: ServerModule = {
 
     const render: Capability<{ unit: CoverUnit; content: Record<string, unknown> }> = {
       definition: {
-        id: "office.page.render", version: 1, module: "office", kind: "query", effect: "none", idempotent: true,
-        channels: ["http", "mcp"], execution: "inline", requires: { scopes: ["read"] },
+        id: "office.page.render", version: 1, module: "office", kind: "query", effect: "none", idempotent: true, openWorld: false,
+        channels: ["http", "mcp", "cli"], execution: "inline", requires: { scopes: ["read"] },
+        leftOut: { automation: "Not a step of flows: a flow's steps hand nothing on to one another, so a picture drawn in one would go nowhere." },
         description: "Draws the first page of a spreadsheet, document, presentation, whiteboard or smart table as a PNG, exactly as the editor shows it. Give the content as a Univer snapshot, the JSON drive.file.read answers with for an editor's file.",
         input: {
           type: "object", required: ["unit", "content"],

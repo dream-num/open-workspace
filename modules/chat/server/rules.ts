@@ -1,0 +1,77 @@
+import {
+  allowed, refused, type ConversationPermissions, type HistoryPolicy, type NotificationReason, type NotifyLevel,
+} from "@open-workspace/chat-contracts";
+import type { WorkspaceRole } from "@open-workspace/core/organization";
+import type { StoredConversation, StoredMember } from "./repository.ts";
+
+/*
+ * Who may do what in a conversation (CHAT-003, CHAT-062 to CHAT-064) and who is told of a message (CHAT-032), as
+ * pure functions the service and its tests share. Each refusal says why, in words and as a name the page translates.
+ */
+
+export interface GuestRules { allowed: boolean; whoMayAdd: "none" | "managers" | "members"; directMessages: boolean; createSpaces: boolean }
+
+export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules): ConversationPermissions {
+  const guest = role === "guest";
+  const manager = member.role === "manager";
+  const space = conversation.kind === "space";
+  const direct = conversation.kind === "direct";
+  const onlyManagers = (why: string, reason: string) => manager ? allowed : refused(why, reason);
+  return {
+    post: allowed,
+    addMembers: direct ? refused("direct", "People can't be added to a direct message. Start a group conversation instead.")
+      : guest ? refused("guest", "Guests can't add people.")
+      : space && !manager && !conversation.settings.membersMayAdd ? refused("managers", "Only the space's managers add people.") : allowed,
+    addGuests: !space ? refused("noGuests", "Only a space that allows guests can have guests.")
+      : !conversation.allowsGuests ? refused("spaceNoGuests", "This space doesn't allow guests. That is chosen when a space is made.")
+      : !guests.allowed ? refused("guestsOff", "Your organization doesn't let guests use Chat.")
+      : guest ? refused("guest", "Guests can't add people.")
+      : guests.whoMayAdd === "none" ? refused("guestsNobody", "Your organization doesn't let anyone add guests.")
+      : guests.whoMayAdd === "managers" ? onlyManagers("guestsManagers", "Only the space's managers add guests.") : allowed,
+    removeMembers: direct ? refused("direct", "Nobody can be removed from a direct message.")
+      : guest ? refused("guest", "Guests can't remove people.")
+      : space ? onlyManagers("managers", "Only the space's managers remove people.") : allowed,
+    rename: !space ? refused("notSpace", "Only a space has a name. Make the conversation a space to name it.")
+      : guest ? refused("guest", "Guests can't rename a space.") : onlyManagers("managers", "Only the space's managers rename it."),
+    changeSettings: !space ? refused("notSpace", "Only a space has settings.")
+      : guest ? refused("guest", "Guests can't change a space's settings.") : onlyManagers("managers", "Only the space's managers change its settings."),
+    mentionEveryone: guest ? refused("guest", "Guests can't mention everyone.")
+      : direct ? refused("direct", "A direct message has only the two of you.")
+      : space && conversation.settings.everyone === "managers" && !manager ? refused("managers", "Only the space's managers mention everyone here.") : allowed,
+    enableApps: guest ? refused("guest", "Guests can't add apps.")
+      : refused("later", "Apps in conversations come with Chat's integrations, after the first release (CHAT-080)."),
+    startTask: guest ? refused("guest", "Guests can't start agent tasks.")
+      : refused("later", "Agent tasks from a thread come after the first release (CHAT-100)."),
+    deleteSpace: !space ? refused("notSpace", "Only a space can be deleted.")
+      : guest ? refused("guest", "Guests can't delete a space.") : onlyManagers("managers", "Only the space's managers delete it."),
+    manageRoles: !space ? refused("notSpace", "Only a space has managers.")
+      : guest ? refused("guest", "Guests can't change who manages a space.") : onlyManagers("managers", "Only the space's managers change roles."),
+    leave: direct ? refused("direct", "A direct message can't be left.") : allowed,
+  };
+}
+
+/** Whether a guest may be in this conversation at all (CHAT-062). */
+export const admitsGuests = (conversation: StoredConversation) => conversation.kind === "direct" || (conversation.kind === "space" && conversation.allowsGuests);
+
+/**
+ * Why a new message notifies a member, or nothing (CHAT-032): direct and group messages, mentions, and replies in
+ * threads they follow, unless they chose None or muted the conversation; with All, every message. A paused person
+ * is told nothing until the pause ends.
+ */
+export function notificationReason(input: {
+  kind: StoredConversation["kind"]; notify: NotifyLevel; muted: boolean; paused: boolean;
+  mentioned: boolean; reply: boolean; following: boolean;
+}): NotificationReason | undefined {
+  if (input.muted || input.paused || input.notify === "none") return undefined;
+  if (input.mentioned) return "mention";
+  if (input.kind !== "space") return "direct";
+  if (input.reply && input.following) return "thread";
+  if (input.notify === "all") return "all";
+  return undefined;
+}
+
+/** The policy for someone being added: a guest's or a member's. */
+export const policyFor = (history: { member: HistoryPolicy; guest: HistoryPolicy }, role: WorkspaceRole | undefined) => role === "guest" ? history.guest : history.member;
+
+/** The key of a direct message: its two people in order. */
+export const directKey = (left: string, right: string) => [left, right].sort().join("|");

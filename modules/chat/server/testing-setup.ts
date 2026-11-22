@@ -1,0 +1,144 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import type { FileCapabilities } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { WorkspaceRole } from "@open-workspace/core/organization";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import { createRegistry } from "@open-workspace/server-core/capabilities";
+import type { Documents } from "@open-workspace/server-core/documents";
+import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import { chatCapabilities } from "./capabilities.ts";
+import { startConsumer } from "./consumer.ts";
+import { memoryChat } from "./memory.ts";
+import { matrixProvider } from "./providers/matrix.ts";
+import { chatSearch } from "./search.ts";
+import { createChat } from "./service.ts";
+import { chatSettingsOf } from "./settings.ts";
+
+/*
+ * What the module's own tests share: the Matrix stand-in of tests/support started as a program of its own, and Chat put
+ * together around it with the memory store and stand-ins for the organization, Drive and the events, behind the
+ * capability pipeline with every output checked against its schema.
+ */
+
+export const KEY = "chat-unit-test-key";
+
+/** Starts the stand-in homeserver on a free port; `data` keeps its state across a restart. */
+export async function startHomeserver(data?: string): Promise<{ url: string; stop(): Promise<void> }> {
+  const script = fileURLToPath(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url));
+  const child: ChildProcess = spawn(process.execPath, [script], {
+    env: { ...process.env, PORT: "0", MATRIX_JWT_KEY: KEY, MATRIX_JWT_ISSUER: "open-workspace", MATRIX_JWT_AUDIENCE: "open-workspace-chat", MATRIX_SERVER_NAME: "chat.test", ...(data ? { MATRIX_DATA: data } : {}) },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const url = await new Promise<string>((resolve, reject) => {
+    child.stdout!.on("data", (chunk: Buffer) => { const found = /(http:\/\/\S+)/.exec(chunk.toString()); if (found) resolve(found[1]); });
+    child.once("exit", (code) => reject(new Error(`The stand-in stopped with ${code}.`)));
+  });
+  return { url, stop: () => new Promise((resolve) => { child.once("exit", () => resolve()); child.kill(); }) };
+}
+
+export interface Person { id: string; name: string; email: string; role: WorkspaceRole }
+export const people: Person[] = [
+  { id: "ada", name: "Ada Lovelace", email: "ada@example.com", role: "owner" },
+  { id: "grace", name: "Grace Hopper", email: "grace@example.com", role: "member" },
+  { id: "bob", name: "Bob Kahn", email: "bob@example.com", role: "member" },
+  { id: "mei", name: "Mei Lin", email: "mei@example.com", role: "member" },
+  { id: "lee", name: "Lee Chen", email: "lee@example.com", role: "member" },
+  { id: "hedy", name: "Hedy Guest", email: "hedy@partner.test", role: "guest" },
+];
+
+export const as = (id: string, workspace = "acme"): ExecutionContext => {
+  const person = people.find((entry) => entry.id === id)!;
+  return { workspace, role: person?.role ?? "member", actor: { id, name: person?.name ?? id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: `r-${id}` };
+};
+
+/** A small Drive: files each with an owner and who else may read them. */
+export function fakeDrive() {
+  const files = new Map<string, WorkspaceFile & { owner: string; readers: Set<string>; trashed?: boolean }>();
+  const conversationGrants = new Map<string, Set<string>>();
+  let membersOf: (conversation: string) => Promise<string[]> = async () => [];
+  const reads = async (user: string, id: string) => {
+    const file = files.get(id);
+    if (!file) return false;
+    if (file.owner === user || file.readers.has(user)) return true;
+    for (const conversation of conversationGrants.get(id) ?? []) if ((await membersOf(conversation)).includes(user)) return true;
+    return false;
+  };
+  const capabilities = (owner: boolean): FileCapabilities => ({
+    canRead: true, canComment: true, canEdit: owner, canCreateChild: owner, canMove: owner, canTrash: owner, canDelete: owner, canSeeAccess: true, canShare: owner,
+    canManageAccess: owner, canCopy: true, canDuplicate: true, canPrint: true, canDownload: true, canExport: true, canReadHistory: owner,
+  });
+  const documents: Documents = {
+    async find(caller, id) { const file = files.get(id); return file && !file.trashed && await reads(caller.user, id) ? file : undefined; },
+    async read() { return { snapshot: undefined, revision: 0 }; },
+    async create(caller, file) {
+      const made = { ...file, createdAt: 1, modifiedAt: 1, owner: caller.user, readers: new Set<string>() } as WorkspaceFile & { owner: string; readers: Set<string> };
+      files.set(file.id, made);
+      return made;
+    },
+    async save() { throw new Error("not here"); },
+    allowed: async (caller, id) => reads(caller.user, id),
+    async capabilities(caller, id) { return await reads(caller.user, id) ? capabilities(files.get(id)!.owner === caller.user) : undefined; },
+    async entry(_workspace, id) { return files.get(id); },
+    async mirror() {},
+  };
+  const authorization = {
+    async grant(_context: ExecutionContext, resource: { id: string }, subject: { kind: string; id?: string }) {
+      if (subject.kind === "chat.conversation") conversationGrants.set(resource.id, new Set([...conversationGrants.get(resource.id) ?? [], subject.id!]));
+      else files.get(resource.id)?.readers.add(subject.id!);
+      return { owner: "", grants: [], settings: [] };
+    },
+    register() {},
+    registerSubjects() {},
+  } as unknown as Authorization;
+  return {
+    files, documents, authorization,
+    add(id: string, owner: string, name: string, readers: string[] = []) {
+      files.set(id, { id, name, kind: "sheet", parentId: null, createdAt: 1, modifiedAt: 1, owner, readers: new Set(readers) } as never);
+    },
+    follow(members: (conversation: string) => Promise<string[]>) { membersOf = members; },
+  };
+}
+
+export function fakeEvents() {
+  const published: EventEnvelope[] = [];
+  const events = {
+    async publish(context: ExecutionContext, type: string, data: unknown, options?: { subject?: string }) {
+      const event = { id: `e${published.length + 1}`, type, data, subject: options?.subject, workspace: context.workspace, actorid: context.actor.id } as unknown as EventEnvelope;
+      published.push(event);
+      return event;
+    },
+    declare() {}, definitions: () => [], subscribe() {}, listen: () => () => {}, dispatch: async () => 0, get: async () => undefined, list: async () => [],
+  } as unknown as Events;
+  return { events, published, of: (type: string) => published.filter((event) => event.type === type) };
+}
+
+/** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
+export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole> } = {}) {
+  const repository = memoryChat();
+  const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
+  const settings = chatSettingsOf({
+    value: async (key) => settingsValues[key] as never,
+    secret: async (key) => key === "chat.matrix.jwtKey" ? KEY : undefined,
+  });
+  const roles = options.roles ?? new Map(people.map((person) => [person.id, person.role]));
+  const memberships = {
+    of: async () => [], admit: async () => {}, invitations: async () => [], answer: async () => undefined, local: async () => ({ id: "acme", name: "Acme", role: "owner" }),
+    groupsOf: async () => [], roles: async (_workspace: string, ids: string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id)!])),
+    people: async (_workspace: string, ids: string[]) => people.filter((person) => ids.includes(person.id) && roles.has(person.id)).map(({ id, name, email }) => ({ id, name, email })),
+  } as unknown as Memberships;
+  const drive = fakeDrive();
+  const { events, published, of } = fakeEvents();
+  const provider = matrixProvider((workspace) => settings.matrix(workspace));
+  const chat = createChat({ repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events, ...(options.now ? { now: options.now } : {}) });
+  drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
+  const registry = createRegistry({ checkOutputs: true });
+  const search = chatSearch(chat, repository, provider);
+  registry.register(chatCapabilities(chat, { search, settings, provider, repository }));
+  const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
+  const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
+  return { chat, call, repository, provider, published, of, drive, settingsValues, roles, consumer, registry };
+}

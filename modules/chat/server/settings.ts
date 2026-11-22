@@ -1,0 +1,110 @@
+import { historyPolicy, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
+import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
+import type { Role } from "@open-workspace/core/access";
+import type { MatrixSettings } from "./providers/matrix.ts";
+
+/*
+ * Chat's settings (CHAT-061, CHAT-004, CHAT-071, CHAT-015). The deployment sets them for every organization with
+ * WORKSPACE_CHAT_…; an organization's administrators change theirs in Admin › Apps › Chat. Where the documents leave a
+ * number open it takes Google Workspace's published default, named beside it.
+ */
+
+const organization = ["organization"] as const;
+const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effect"> & Partial<Pick<ConfigDefinition, "scopes" | "effect">>): ConfigDefinition =>
+  ({ version: 1, scopes: [...organization], effect: "live", ...definition });
+
+export const chatSettings: ConfigDefinition[] = [
+  setting({ key: "chat.matrix.url", type: "url", label: "Message server",
+    description: "The address of the organization's Matrix homeserver (Tuwunel), reachable from the workspace server only. Without it the organization has no Chat. Each organization has a homeserver of its own." }),
+  setting({ key: "chat.matrix.jwtKey", type: "secret", label: "Message server key",
+    description: "The key the homeserver checks the workspace's logins with: its [global.jwt] key. People never sign in to the homeserver themselves." }),
+  setting({ key: "chat.matrix.jwtIssuer", type: "string", default: "open-workspace", label: "Login issuer",
+    description: "The issuer the homeserver expects in the workspace's logins ([global.jwt] issuer)." }),
+  setting({ key: "chat.matrix.jwtAudience", type: "string", default: "open-workspace-chat", label: "Login audience",
+    description: "The audience the homeserver expects in the workspace's logins ([global.jwt] audience)." }),
+  setting({ key: "chat.guests.allowed", type: "boolean", default: true, narrows: true, label: "Guests in Chat",
+    description: "Whether the organization's guests may use Chat at all. Turned off, every guest loses Chat at once and the members keep the conversations (CHAT-066). On by default, as Google Workspace's external chat is." }),
+  setting({ key: "chat.guests.whoMayAdd", type: "enum", options: ["none", "managers", "members"], default: "members", label: "Who adds guests",
+    description: "Who may add a guest to a space that allows guests: nobody, its managers, or any of its members (CHAT-061). Members by default, as in Google Chat's spaces." }),
+  setting({ key: "chat.guests.domains", type: "list", default: [], label: "Guests' domains",
+    description: "The addresses' domains guests may be added from, such as partner.example. Empty: any domain the organization admits guests from." }),
+  setting({ key: "chat.guests.directMessages", type: "boolean", default: true, label: "Guests start direct messages",
+    description: "Whether a guest may start a direct message with a member of the organization (CHAT-061)." }),
+  setting({ key: "chat.guests.createSpaces", type: "boolean", default: false, label: "Guests make spaces",
+    description: "Whether guests may make spaces of their own (CHAT-061). Off by default." }),
+  setting({ key: "chat.guests.fileRole", type: "enum", options: ["viewer", "commenter", "editor"], default: "viewer", label: "Guests' role on shared files",
+    description: "The highest role a guest gets on a file granted to a conversation they are in (CHAT-065). A grant to the conversation never gives a guest more." }),
+  setting({ key: "chat.history.mode", type: "enum", options: ["none", "last", "all"], default: "all", label: "History for new members",
+    description: "What someone added to a group conversation or a space may read of what was written before, unless the one adding chooses otherwise: nothing, the last messages, or all of it (CHAT-004). All by default, as Google Chat's spaces with history on." }),
+  setting({ key: "chat.history.count", type: "integer", default: 50, minimum: 1, label: "Earlier messages offered",
+    description: "How many earlier messages are offered when the last messages are chosen for a new member." }),
+  setting({ key: "chat.history.maxCount", type: "integer", default: 1000, minimum: 0, narrows: true, label: "Most earlier messages",
+    description: "The most earlier messages anyone may give a new member when choosing the last messages (CHAT-004, CAT-26). Google Chat has no such limit; 1,000 keeps a choice that pages in one sitting." }),
+  setting({ key: "chat.history.locked", type: "boolean", default: false, label: "Lock history for new members",
+    description: "Whether whoever adds people must give the history set here and may not choose (CHAT-004)." }),
+  setting({ key: "chat.history.guestMode", type: "enum", options: ["none", "last", "all"], default: "none", label: "History for guests",
+    description: "What a guest added to a space may read of what was written before (CHAT-064). Nothing by default." }),
+  setting({ key: "chat.history.guestCount", type: "integer", default: 20, minimum: 1, label: "Earlier messages offered to guests",
+    description: "How many earlier messages are offered when the last messages are chosen for a guest." }),
+  setting({ key: "chat.history.guestMaxCount", type: "integer", default: 1000, minimum: 0, narrows: true, label: "Most earlier messages for guests",
+    description: "The most earlier messages anyone may give a guest." }),
+  setting({ key: "chat.history.guestLocked", type: "boolean", default: false, label: "Lock history for guests",
+    description: "Whether whoever adds a guest must give the history set here for guests and may not choose (CAT-26)." }),
+  setting({ key: "chat.retention.directDays", type: "integer", default: 0, minimum: 0, label: "Keep direct messages",
+    description: "How many days messages of direct and group conversations are kept; 0 keeps them, Google Workspace's default (CHAT-071). Older ones are removed for everyone." }),
+  setting({ key: "chat.retention.spaceDays", type: "integer", default: 0, minimum: 0, label: "Keep messages in spaces",
+    description: "How many days messages of spaces are kept; 0 keeps them, Google Workspace's default (CHAT-071). Older ones are removed for everyone." }),
+  setting({ key: "chat.messages.perMinute", type: "integer", default: 60, minimum: 1, narrows: true, label: "Messages a minute",
+    description: "How many messages one person may send in a minute (CHAT-015): 60, the Google Chat API's limit of writes a minute in a space." }),
+  setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
+    description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
+];
+
+/** How a module reads a setting for an organization. */
+export interface SettingsReader {
+  value<T extends ConfigValue>(key: string, at: { organization: string }): Promise<T | undefined>;
+  secret(key: string, at: { organization: string }): Promise<string | undefined>;
+}
+
+const defaults = new Map(chatSettings.map((definition) => [definition.key, definition.default]));
+
+export function chatSettingsOf(reader: SettingsReader) {
+  const value = async <T extends ConfigValue>(workspace: string, key: string) =>
+    (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
+  return {
+    value,
+    async matrix(workspace: string): Promise<MatrixSettings | undefined> {
+      const url = await value<string>(workspace, "chat.matrix.url");
+      const jwtKey = await reader.secret("chat.matrix.jwtKey", { organization: workspace });
+      if (!url || !jwtKey) return undefined;
+      return { url: url.replace(/\/+$/, ""), jwtKey, issuer: await value<string>(workspace, "chat.matrix.jwtIssuer"), audience: await value<string>(workspace, "chat.matrix.jwtAudience") };
+    },
+    async guests(workspace: string) {
+      return {
+        allowed: await value<boolean>(workspace, "chat.guests.allowed"),
+        whoMayAdd: await value<"none" | "managers" | "members">(workspace, "chat.guests.whoMayAdd"),
+        domains: (await value<string[]>(workspace, "chat.guests.domains")).map((domain) => domain.trim().toLowerCase()).filter(Boolean),
+        directMessages: await value<boolean>(workspace, "chat.guests.directMessages"),
+        createSpaces: await value<boolean>(workspace, "chat.guests.createSpaces"),
+        fileRole: await value<Role>(workspace, "chat.guests.fileRole"),
+      };
+    },
+    async history(workspace: string): Promise<{ member: HistoryPolicy; guest: HistoryPolicy }> {
+      return {
+        member: historyPolicy({
+          mode: await value<HistoryMode>(workspace, "chat.history.mode"), count: await value<number>(workspace, "chat.history.count"),
+          maxCount: await value<number>(workspace, "chat.history.maxCount"), locked: await value<boolean>(workspace, "chat.history.locked"),
+        }),
+        guest: historyPolicy({
+          mode: await value<HistoryMode>(workspace, "chat.history.guestMode"), count: await value<number>(workspace, "chat.history.guestCount"),
+          maxCount: await value<number>(workspace, "chat.history.guestMaxCount"), locked: await value<boolean>(workspace, "chat.history.guestLocked"),
+        }),
+      };
+    },
+    async retention(workspace: string) {
+      return { directDays: await value<number>(workspace, "chat.retention.directDays"), spaceDays: await value<number>(workspace, "chat.retention.spaceDays") };
+    },
+    perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
+  };
+}
+export type ChatSettings = ReturnType<typeof chatSettingsOf>;

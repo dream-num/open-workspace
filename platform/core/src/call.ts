@@ -453,3 +453,64 @@ export function meetingCodeOf(text: string): string | undefined {
   if (letters.length !== 10 || /[^a-z-]/.test(tail)) return undefined;
   return `${letters.slice(0, 3)}-${letters.slice(3, 7)}-${letters.slice(7)}`;
 }
+
+/*
+ * The runtime schemas of the shapes above, as capabilities declare their output and programs read them (JSON Schema).
+ * An optional field is listed and not required; a client accepts fields beyond these.
+ */
+const text = { type: "string" } as const;
+const integer = { type: "integer" } as const;
+const policySchema = {
+  type: "object", required: ["locked", "publish", "endsWithStarter"],
+  properties: {
+    locked: { type: "boolean", description: "Nobody new comes in without a host letting them." },
+    publish: {
+      type: "object", description: "Who may publish each kind of media: everyone, or only the hosts.",
+      properties: { audio: { enum: ["everyone", "hosts"] }, video: { enum: ["everyone", "hosts"] }, screen: { enum: ["everyone", "hosts"] } },
+    },
+    endsWithStarter: { type: "boolean", description: "A group call ends when the one who started it leaves." },
+  },
+} as const;
+export const callViewSchema = {
+  type: "object", required: ["id", "workspace", "origin", "mode", "state", "createdBy", "createdAt", "policy", "policyRevision", "revision", "mediaEpoch"],
+  properties: {
+    id: { type: "string", description: "The call's id." }, workspace: text,
+    origin: { type: "object", description: "What the call was started from: a meeting, a conversation, a direct call.", properties: { type: text, id: text } },
+    mode: { enum: [...callModes] }, state: { enum: [...callStates] }, title: text, createdBy: text, createdAt: integer, startedAt: integer, endedAt: integer,
+    policy: policySchema, policyRevision: integer, revision: integer, mediaEpoch: integer,
+  },
+} as const;
+export const participantViewSchema = {
+  type: "object", required: ["id", "user", "role", "admission", "endpoints", "stopped"],
+  properties: {
+    id: { type: "string", description: "The participant's id in the call." },
+    user: { type: "object", properties: { id: text, name: text, picture: text } },
+    role: { enum: [...participantRoles] }, admission: { enum: [...admissionStates] },
+    endpoints: { type: "array", items: { type: "object", properties: { id: text, clientKind: { enum: [...clientKinds] }, mode: { enum: [...endpointModes] }, state: { enum: [...endpointStates] } } } },
+    hand: { type: "integer", description: "When the hand was raised, in milliseconds since 1970." },
+    stopped: { type: "object", description: "What a host stopped.", properties: { audio: { type: "boolean" }, video: { type: "boolean" }, screen: { type: "boolean" } } },
+    joinedAt: integer,
+  },
+} as const;
+export const invitationViewSchema = {
+  type: "object", required: ["call", "invitee", "invitedBy", "state", "offeredAt", "expiresAt"],
+  properties: {
+    call: text, invitee: { type: "object", properties: { id: text, name: text } }, invitedBy: text, state: { enum: [...invitationStates] },
+    offeredAt: integer, expiresAt: integer, answeredAt: integer, answeredEndpoint: text,
+  },
+} as const;
+export const admissionSchema = {
+  type: "object", required: ["outcome", "role", "reason", "source"],
+  properties: { outcome: { enum: ["admit", "wait", "deny"] }, role: { enum: [...participantRoles] }, reason: text, source: text },
+} as const;
+export const joinAnswerSchema = {
+  type: "object", required: ["admission", "call", "participant", "media"],
+  properties: {
+    admission: admissionSchema, call: callViewSchema, participant: text,
+    endpoint: { type: "string", description: "The device's endpoint, once admitted: name it to join again after a refresh." },
+    grant: { type: "string", description: "The join grant, for session.open on the signaling connection, within a minute and once." },
+    signaling: { type: "string", description: "The path of the signaling WebSocket, on the workspace's own address." },
+    iceServers: { type: "array", items: { type: "object", properties: { urls: { type: "array", items: text }, username: text, credential: text } } },
+    media: { type: "object", properties: { state: { enum: ["ready", "not_configured", "unavailable"] }, reason: text } },
+  },
+} as const;

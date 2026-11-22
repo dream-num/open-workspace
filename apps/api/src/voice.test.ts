@@ -1,0 +1,352 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, test, type TestContext } from "node:test";
+import { VOICE_PROTOCOL, VOICE_ROUTE, VOICE_SESSIONS_ROUTE, VOICE_TRANSCRIPTIONS_ROUTE, voiceSessionEndRoute, type VoiceServerMessage, type VoiceSessionStart } from "@open-workspace/core/voice";
+import { readConfig } from "@open-workspace/server-core/config";
+// @ts-expect-error A stand-in written as a plain script, shared with the end-to-end tests.
+import { SPEECH_KEY, startSpeechStub } from "../../../tests/support/speech-stub.mjs";
+import { compose } from "./server.ts";
+
+/*
+ * Voice input through the server's ways in (V1, V4): the session's start over HTTP, the audio over the WebSocket, a
+ * whole recording, the device's sessions, the settings as capabilities over HTTP and MCP, usage and the audit. The
+ * speech service is the stand-in of tests/support: no real provider is called, no real key is used, and the audio is
+ * silence the stand-in is told the words of.
+ */
+
+const USE = "modelsfixture.voice";
+let stub: { port: number; url: string; close(): Promise<void> };
+before(async () => { stub = await startSpeechStub(); });
+after(() => stub.close());
+beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
+const post = (path: string, body: object) => fetch(`http://127.0.0.1:${stub.port}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const asked = async () => await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; model?: string; language?: string; seconds?: number; committed?: boolean; rate?: number; turnDetection?: unknown; prompt?: string }[];
+
+/** Seconds of 16-bit PCM at 16 kHz: silence, which the stand-in takes for speech. */
+const audio = (seconds: number) => Buffer.alloc(Math.round(seconds * 32_000));
+
+async function localServer(context: TestContext) {
+  const data = mkdtempSync(join(tmpdir(), "workspace-voice-"));
+  const server = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "admin,models,modelsfixture" }));
+  await server.app.listen({ port: 0, host: "127.0.0.1" });
+  const port = (server.app.server.address() as AddressInfo).port;
+  context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
+  const seen: string[] = [];
+  const call = async (method: "GET" | "POST", url: string, payload?: object | Buffer, headers: Record<string, string> = {}) => {
+    const response = await server.app.inject({ method, url, payload, headers });
+    seen.push(response.body);
+    return { status: response.statusCode, body: response.body ? response.json() : undefined };
+  };
+  const capability = (id: string, input: object = {}) => call("POST", `/workspace-api/capabilities/${id}`, input);
+  const mcp = async (method: string, params: object) => {
+    const response = await server.app.inject({
+      method: "POST", url: "/workspace-api/mcp?toolsets=all", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
+    });
+    seen.push(response.body);
+    return response.json().result as { tools: { name: string }[]; nextCursor?: string; content: { text: string }[]; isError?: boolean };
+  };
+  /** A connection to the stand-in, tested, whose model becomes the default for speech recognition. */
+  async function connect(preset: "openai" | "openai-compatible", model: string, extra: object = {}) {
+    const made = await capability("models.connection.create", { preset, name: preset === "openai" ? "Cloud speech" : "Own speech server", address: stub.url, key: SPEECH_KEY, ...extra });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    assert.equal((await capability("models.connection.test", { id: made.body.id })).body.ok, true);
+    assert.equal((await capability("models.default.set", { kind: "transcription", model: { connection: made.body.id, model } })).status, 200);
+    return made.body.id as string;
+  }
+  const setting = async (key: string, value: unknown) => {
+    const own = ((await capability("admin.setting.list", { scope: "organization" })).body as { key: string; own?: { version: number } }[]).find((entry) => entry.key === key);
+    const changed = await capability("admin.setting.change", { key, value, expectedVersion: own?.own?.version ?? 0 });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  };
+  const start = (body: object = {}) => call("POST", VOICE_SESSIONS_ROUTE, { use: USE, ...body });
+  const audit = async () => ((await capability("admin.audit.list", { capability: "models.voice.session" })).body as { outcome: string; actor: { id: string }; detail: Record<string, unknown> }[]);
+  const usage = async () => (await capability("models.usage.list", { use: USE })).body as { operation: string; connection: string; model: string; audioSeconds?: number; outcome: string }[];
+
+  /** One session on the WebSocket: what the server sent, and the ways to speak into it. */
+  async function listen(session: VoiceSessionStart, protocolVersion = 1) {
+    assert.equal(session.engine, "server");
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${VOICE_ROUTE}`, [VOICE_PROTOCOL]);
+    socket.binaryType = "arraybuffer";
+    const messages: VoiceServerMessage[] = [];
+    let wake = () => {};
+    let closed = false;
+    socket.onmessage = (event) => { messages.push(JSON.parse(String(event.data)) as VoiceServerMessage); seen.push(String(event.data)); wake(); };
+    const ended = new Promise<void>((resolve) => { socket.onclose = () => { closed = true; wake(); resolve(); }; });
+    await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The WebSocket did not open.")); });
+    socket.send(JSON.stringify({ type: "start", ticket: (session as { ticket: string }).ticket, format: "pcm16", version: protocolVersion }));
+    const until = async <T extends VoiceServerMessage["type"]>(type: T) => {
+      for (;;) {
+        const found = messages.find((message) => message.type === type || message.type === "error");
+        if (found) return found as Extract<VoiceServerMessage, { type: T }>;
+        if (closed) throw new Error(`The socket closed before ${type} came: ${JSON.stringify(messages)}`);
+        await new Promise<void>((resolve) => { wake = resolve; });
+      }
+    };
+    /** Audio in frames of 100 ms, as a client sends it. */
+    const say = (seconds: number) => { const pcm = audio(seconds); for (let at = 0; at < pcm.length; at += 3200) socket.send(pcm.subarray(at, at + 3200)); };
+    return { socket, messages, until, say, ended, send: (message: object) => socket.send(JSON.stringify(message)) };
+  }
+  return { server, port, call, capability, mcp, connect, setting, start, audit, usage, listen, seen };
+}
+
+test("without a speech model the microphone says why; an administrator adds one and the next try works, with no restart (VAT-05)", async (context) => {
+  const { capability, start, connect, listen } = await localServer(context);
+  const before = (await capability("models.voice.get", { use: USE })).body;
+  assert.deepEqual([before.state, before.refusal], ["unavailable", "no_engine"]);
+  assert.match(before.reason, /No model is chosen for Test voice input.*An administrator chooses one in Admin › Apps › AI models/);
+  assert.deepEqual([before.engines, before.ending, before.silenceSeconds, before.maxSeconds], [["server", "device"], "send", 0, 120]);
+  const refused = await start();
+  assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [503, "not_configured", { voice: "no_engine" }]);
+
+  await connect("openai-compatible", "whisper-1");
+  assert.deepEqual([(await capability("models.voice.get", { use: USE })).body.state, (await capability("models.voice.get", { use: USE })).body.engine], ["ready", "server"]);
+  const started = await start();
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  // A model that answers at the end: no words while speaking.
+  assert.deepEqual([started.body.engine, started.body.partials, started.body.maxSeconds, started.body.ending, started.body.silenceSeconds], ["server", false, 120, "send", 0]);
+  const session = await listen(started.body);
+  await session.until("ready");
+  session.say(1);
+  session.send({ type: "stop" });
+  assert.equal((await session.until("done")).text, "Remind the team about the review on Friday.");
+  await session.ended;
+  assert.equal((await start({ use: "modelsfixture.summary" })).status, 400, "a use of another kind is not a microphone's");
+  assert.equal((await start({ use: "chat.voice" })).status, 404);
+});
+
+test("a streaming session gives words while audio arrives and the text at the end; usage counts seconds and the audit names no word (VAT-16)", async (context) => {
+  const { start, connect, listen, usage, audit, seen } = await localServer(context);
+  const connection = await connect("openai", "gpt-realtime-whisper");
+  await post("/stub/say", { text: "Budget numbers for Hedy Lamarr are ready." });
+  const started = await start({ language: "en-GB", hints: ["Hedy Lamarr"] });
+  assert.deepEqual([started.status, started.body.partials, started.body.language], [200, true, "en-GB"]);
+  const session = await listen(started.body);
+  assert.equal((await session.until("ready")).session, started.body.session);
+  session.say(2);
+  const partial = await session.until("partial");
+  assert.ok("Budget numbers for Hedy Lamarr are ready.".startsWith(partial.text), partial.text);
+  session.send({ type: "stop", ending: "review" });
+  const done = await session.until("done");
+  assert.deepEqual([done.text, done.seconds, done.limit], ["Budget numbers for Hedy Lamarr are ready.", 2, undefined]);
+  assert.deepEqual(session.messages.filter((message) => message.type === "final").map((message) => message.text), ["Budget numbers for Hedy Lamarr are ready."]);
+  await session.ended;
+
+  // The engine was asked for the language, at its rate, with its own turn detection off: the page decides the end.
+  const [realtime] = (await asked()).filter((entry) => entry.path === "/v1/realtime");
+  assert.deepEqual([realtime.model, realtime.language, realtime.rate, realtime.turnDetection, realtime.committed], ["gpt-realtime-whisper", "en", 24_000, null, true]);
+  assert.ok(Math.abs(realtime.seconds! - 2) < 0.01, String(realtime.seconds));
+
+  const [used] = await usage();
+  assert.deepEqual([used.operation, used.connection, used.model, used.audioSeconds, used.outcome], ["transcribe", connection, "gpt-realtime-whisper", 2, "done"]);
+  const [record] = await audit();
+  assert.deepEqual([record.outcome, record.actor.id], ["done", "local-user"]);
+  assert.deepEqual(record.detail, { session: started.body.session, use: USE, engine: "server", ending: "reviewed", seconds: 2, connection, connectionName: "Cloud speech", model: "gpt-realtime-whisper" });
+  // Neither the audit nor the usage holds what was said, and the key reached no answer.
+  const kept = JSON.stringify([await audit(), await usage()]);
+  assert.ok(!kept.includes("Budget") && !kept.includes("Hedy"));
+  assert.ok(!seen.join("\n").includes(SPEECH_KEY));
+});
+
+test("cancel sends nothing more; a ticket opens one session, once, in time; a third session is refused (VOI-005, VOI-052)", async (context) => {
+  const { start, connect, listen, audit, usage } = await localServer(context);
+  await connect("openai", "gpt-realtime-whisper");
+  const begun = await start();
+  assert.equal(begun.status, 200, JSON.stringify(begun.body));
+  const first = begun.body as VoiceSessionStart;
+  const session = await listen(first);
+  await session.until("ready");
+  session.say(1);
+  await session.until("partial");
+  session.send({ type: "cancel" });
+  await session.ended;
+  assert.ok(!session.messages.some((message) => message.type === "final" || message.type === "done"));
+  assert.deepEqual([(await audit())[0].detail.ending, (await audit())[0].detail.seconds, (await usage())[0].outcome], ["cancelled", 1, "cancelled"]);
+
+  // The ticket was used: a second socket with it is told so.
+  const again = await listen(first);
+  const refused = await again.until("ready");
+  assert.deepEqual([refused.type, (refused as { code?: string }).code], ["error", "forbidden"]);
+  await again.ended;
+  // Another version of the protocol is said to be another.
+  const next = await start();
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  const other = await listen(next.body, 2);
+  assert.match((await other.until("ready") as unknown as { message: string }).message, /version 1/);
+  await other.ended;
+
+  const one = await listen((await start()).body);
+  const two = await listen((await start()).body);
+  await Promise.all([one.until("ready"), two.until("ready")]);
+  const third = await start();
+  assert.deepEqual([third.status, third.body.code, third.body.detail.voice], [429, "rate_limited", "too_many"]);
+  one.send({ type: "cancel" });
+  await one.ended;
+  assert.equal((await start()).status, 200, "a place came free");
+  two.send({ type: "cancel" });
+  await two.ended;
+});
+
+test("speech kept in the company never reaches a cloud model, and a private server serves it (VAT-10, VAT-06)", async (context) => {
+  const { capability, start, connect, listen, setting, usage } = await localServer(context);
+  const cloud = await connect("openai", "gpt-realtime-whisper");
+  await setting("models.voice.companyOnly", true);
+  const state = (await capability("models.voice.get", { use: USE })).body;
+  assert.deepEqual([state.state, state.refusal], ["unavailable", "policy"]);
+  assert.match(state.reason, /keeps speech in the company, and Cloud speech is not one of its own servers/);
+  const refused = await start();
+  assert.deepEqual([refused.status, refused.body.code, refused.body.detail.voice], [403, "forbidden", "policy"]);
+  assert.deepEqual((await asked()).filter((entry) => entry.path !== "/v1/models"), [], "the cloud engine was never called");
+
+  // The use moves to the company's own server: the same call works, and usage shows the new connection.
+  const own = await connect("openai-compatible", "whisper-1", { private: true });
+  const use = ((await capability("models.use.list")).body.uses as { id: string; version: number }[]).find((entry) => entry.id === USE)!;
+  assert.equal((await capability("models.use.update", { use: USE, expectedVersion: use.version, model: { connection: own, model: "whisper-1" }, fallbacks: [{ connection: cloud, model: "gpt-realtime-whisper" }] })).status, 200);
+  const session = await listen((await start()).body);
+  await session.until("ready");
+  session.say(1.5);
+  session.send({ type: "stop" });
+  await session.until("done");
+  await session.ended;
+  assert.deepEqual((await usage()).map((entry) => [entry.connection, entry.model, entry.audioSeconds]), [[own, "whisper-1", 1.5]]);
+  assert.deepEqual((await asked()).filter((entry) => entry.path === "/v1/realtime"), []);
+});
+
+test("a speech budget that is used up refuses voice input with the reason (VAT-12)", async (context) => {
+  const { capability, start, connect, listen, setting } = await localServer(context);
+  await connect("openai", "gpt-realtime-whisper");
+  await setting("models.voice.monthlySeconds", 2);
+  const session = await listen((await start()).body);
+  await session.until("ready");
+  session.say(2);
+  session.send({ type: "stop" });
+  await session.until("done");
+  await session.ended;
+  const refused = await start();
+  assert.deepEqual([refused.status, refused.body.code, refused.body.detail.voice], [429, "rate_limited", "budget"]);
+  assert.match(refused.body.message, /speech budget for this month is used up \(2 of 2 seconds\)\. Typing still works/);
+  assert.equal((await capability("models.voice.get", { use: USE })).body.refusal, "budget");
+  // The budget is of speech alone: another kind of use is not held to it.
+  assert.notEqual((await capability("modelsfixture.text.summarize", { text: "x" })).status, 429);
+});
+
+test("the longest duration ends the session with what was said; Chinese is joined without spaces; a use turned off refuses (VOI-004, VAT-13)", async (context) => {
+  const { capability, start, connect, listen, setting, audit } = await localServer(context);
+  await connect("openai", "gpt-realtime-whisper");
+  await setting("models.voice.maxSeconds", 5);
+  await post("/stub/say", { language: "zh", text: "我们明天用 React 写页面，然后开会。" });
+  const started = (await start({ language: "zh-CN" })).body;
+  assert.equal(started.maxSeconds, 5);
+  const session = await listen(started);
+  await session.until("ready");
+  session.say(7);
+  const done = await session.until("done");
+  assert.deepEqual([done.text, done.seconds, done.limit], ["我们明天用 React 写页面，然后开会。", 5, true]);
+  await session.ended;
+  assert.equal((await asked()).find((entry) => entry.path === "/v1/realtime")!.language, "zh");
+  assert.deepEqual([(await audit())[0].detail.ending, (await audit())[0].detail.seconds], ["limit", 5]);
+
+  const use = ((await capability("models.use.list")).body.uses as { id: string; version: number }[]).find((entry) => entry.id === USE)!;
+  await capability("models.use.update", { use: USE, expectedVersion: use.version, enabled: false });
+  const off = await start();
+  assert.deepEqual([off.status, off.body.code, off.body.detail.voice], [403, "not_enabled", "off"]);
+  assert.equal((await capability("models.voice.get", { use: USE })).body.refusal, "off");
+});
+
+test("an engine that fails in the middle ends the session with the reason, and what it heard is usage", async (context) => {
+  const { start, connect, listen, audit, usage } = await localServer(context);
+  await connect("openai", "gpt-realtime-whisper");
+  await post("/stub/script", { responses: [{ realtime: "error", afterSeconds: 1 }] });
+  const session = await listen((await start()).body);
+  await session.until("ready");
+  session.say(2);
+  const failed = await session.until("done");
+  assert.deepEqual([failed.type, (failed as unknown as { code: string }).code], ["error", "unavailable"]);
+  await session.ended;
+  assert.ok(session.messages.some((message) => message.type === "partial"), "what was recognized before reached the client");
+  assert.deepEqual([(await audit())[0].outcome, (await audit())[0].detail.ending, (await usage())[0].outcome], ["unavailable", "failed", "failed"]);
+});
+
+test("a whole recording is turned into text under the same checks, by the route for clients without a WebSocket", async (context) => {
+  const { call, connect, usage, audit } = await localServer(context);
+  const route = `${VOICE_TRANSCRIPTIONS_ROUTE}?use=${USE}&language=en-US&hints=Ada,Grace`;
+  assert.equal((await call("POST", route, audio(1), { "content-type": "audio/L16;rate=16000" })).status, 503);
+  await connect("openai-compatible", "whisper-1");
+  const answer = await call("POST", route, audio(3), { "content-type": "audio/L16;rate=16000" });
+  assert.deepEqual([answer.status, answer.body], [200, { text: "Remind the team about the review on Friday.", seconds: 3, language: "en-US" }]);
+  const [request] = (await asked()).filter((entry) => entry.path === "/v1/audio/transcriptions");
+  assert.deepEqual([request.model, request.language, request.prompt, request.seconds], ["whisper-1", "en", "Ada, Grace", 3]);
+  assert.deepEqual([(await usage())[0].audioSeconds, (await audit())[0].detail.ending, (await audit())[0].detail.seconds], [3, "sent", 3]);
+  // A provider that fails is the answer's reason, and the audit's.
+  await post("/stub/script", { responses: [{ status: 500 }] });
+  assert.equal((await call("POST", route, audio(1), { "content-type": "audio/L16;rate=16000" })).status, 503);
+  assert.equal((await audit())[0].detail.ending, "failed");
+});
+
+test("an encrypted conversation is heard on the device only, and the device's session is audited without audio (VAT-11, V4)", async (context) => {
+  const { call, capability, start, connect, setting, audit } = await localServer(context);
+  await connect("openai", "gpt-realtime-whisper");
+  // Only the server's engines are allowed: the microphone of an encrypted conversation says why it is disabled.
+  await setting("models.voice.engines", ["server"]);
+  const none = await start({ encrypted: true, recognizers: ["device"] });
+  assert.deepEqual([none.status, none.body.detail.voice], [403, "device_only"]);
+  assert.match(none.body.message, /end-to-end encrypted.*does not allow recognition on the device/);
+  assert.equal((await capability("models.voice.get", { use: USE, encrypted: true })).body.refusal, "device_only");
+
+  await setting("models.voice.engines", ["server", "device"]);
+  // A browser without a recognizer on the device has none to offer.
+  assert.equal((await start({ encrypted: true })).body.detail.voice, "device_only");
+  const started = await start({ encrypted: true, recognizers: ["device", "vendor"] });
+  assert.deepEqual([started.status, started.body.engine, started.body.ticket, started.body.maxSeconds], [200, "device", undefined, 120]);
+  assert.equal((await capability("models.voice.get", { use: USE, encrypted: true, recognizers: ["device"] })).body.engine, "device");
+  const ended = await call("POST", voiceSessionEndRoute(started.body.session), { outcome: "sent", seconds: 4.2 });
+  assert.equal(ended.status, 200);
+  assert.equal((await call("POST", voiceSessionEndRoute(started.body.session), { outcome: "sent", seconds: 1 })).status, 404, "a session ends once");
+  const [record] = await audit();
+  assert.deepEqual(record.detail, { session: started.body.session, use: USE, engine: "device", ending: "sent", seconds: 4.2 });
+  assert.deepEqual(await asked(), (await asked()).filter((entry) => entry.path === "/v1/models"), "no audio reached the server's engine");
+
+  // The vendor's service is a separate switch, off unless allowed, and a person may prefer the device where both are.
+  assert.equal((await start({ recognizers: ["vendor"] })).body.engine, "server");
+  assert.equal((await capability("models.voice.set", { use: USE, engine: "device" })).status, 200);
+  assert.equal((await capability("models.voice.get", { use: USE, recognizers: ["device"] })).body.engine, "device");
+  const preferred = await start({ recognizers: ["device"] });
+  assert.equal(preferred.body.engine, "device");
+  await call("POST", voiceSessionEndRoute(preferred.body.session), { outcome: "cancelled", seconds: 0 });
+  assert.equal((await start({})).body.engine, "server", "a client without a recognizer falls back to the server's");
+});
+
+test("a person's choices are capabilities over HTTP and MCP, and nothing offered to programs starts a session (VOI-040, VOI-042)", async (context) => {
+  const { capability, mcp, connect, setting, start } = await localServer(context);
+  await connect("openai", "gpt-realtime-whisper");
+  const set = await capability("models.voice.set", { use: USE, ending: "review", silenceSeconds: 2, language: "zh-CN" });
+  assert.deepEqual([set.status, set.body.ending, set.body.silenceSeconds, set.body.language, set.body.may], [200, "review", 2, "zh-CN", { ending: true, silence: true }]);
+  const started = (await start()).body;
+  assert.deepEqual([started.ending, started.silenceSeconds, started.language], ["review", 2, "zh-CN"]);
+  assert.equal((await capability("models.voice.set", { use: USE, language: "not a language" })).status, 400);
+  // null takes the organization's again.
+  assert.deepEqual((await capability("models.voice.set", { use: USE, ending: null, silenceSeconds: null })).body.ending, "send");
+
+  const tools: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await mcp("tools/list", cursor ? { cursor } : {});
+    tools.push(...page.tools.map((tool) => tool.name));
+    cursor = page.nextCursor;
+  } while (cursor);
+  assert.ok(tools.includes("models_voice_get") && tools.includes("models_voice_set"), tools.filter((name) => name.includes("voice")).join());
+  assert.deepEqual(tools.filter((name) => /voice.*(session|start|listen|transcri)/.test(name)), []);
+  const over = await mcp("tools/call", { name: "models_voice_get", arguments: { use: USE } });
+  assert.ok(!over.isError, over.content[0].text);
+  assert.deepEqual([JSON.parse(over.content[0].text).state, JSON.parse(over.content[0].text).silenceSeconds], ["ready", 0]);
+  const changed = await mcp("tools/call", { name: "models_voice_set", arguments: { use: USE, silenceSeconds: 3 } });
+  assert.equal(JSON.parse(changed.content[0].text).silenceSeconds, 3);
+
+  // The settings are the organization's like every setting, with where each value comes from.
+  const listed = ((await capability("admin.setting.list", { scope: "organization" })).body as { key: string; effective: { value: unknown; source: string } }[]).filter((entry) => entry.key.startsWith("models.voice."));
+  assert.deepEqual(listed.map((entry) => entry.key).sort(), ["models.voice.companyOnly", "models.voice.ending", "models.voice.engine", "models.voice.engines", "models.voice.language", "models.voice.maxSeconds", "models.voice.messageMaxSeconds", "models.voice.monthlySeconds", "models.voice.silence"]);
+  await setting("models.voice.silence", 2);
+  assert.deepEqual(listed.find((entry) => entry.key === "models.voice.engines")!.effective, { key: "models.voice.engines", value: ["server", "device"], source: "default" });
+});

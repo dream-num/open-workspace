@@ -143,9 +143,12 @@ test("a use without a model takes its kind's default; one turned off, without a 
   await assert.rejects(service.generate(ask(), context), (error: WorkspaceError) => error.code === "not_enabled");
   // Another organization's choice is its own.
   assert.equal((await service.available("minutes.summary", { ...context, workspace: "other" })).state, "not_configured");
-  assert.equal((await service.available("copilot.voice", context)).state, "unsupported");
+  // Speech recognition is a use like the others since voice input (V1): without a model it says so.
+  assert.equal((await service.available("copilot.voice", context)).state, "not_configured");
   assert.equal((await service.available("nobody.declared", context)).state, "unsupported");
-  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: new Uint8Array(), mediaType: "audio/wav" } }, context), (error: WorkspaceError) => error.code === "unsupported");
+  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: new Uint8Array(64), mediaType: "audio/L16;rate=16000" } }, context), (error: WorkspaceError) => error.code === "not_configured");
+  // A recording kept as a resource is read by the package that keeps recordings.
+  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { workspace: "default", type: "drive.file", id: "f1" } }, context), (error: WorkspaceError) => error.code === "unsupported");
 });
 
 test("a call that waits its turn longer than its use may goes on to the next model, and says so in usage", async () => {

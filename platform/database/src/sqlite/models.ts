@@ -32,7 +32,8 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
       changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const addUsage = sql(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
-    duration_ms, outcome, detail, request_id, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    duration_ms, outcome, detail, request_id, attempt, audio_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
   return repositoryOf<ModelsRepository>(database, {
     connections: () => (connections.all() as ConnectionRow[]).map(connectionRow),
     connection: (id) => { const row = connection.get(id) as ConnectionRow | undefined; return row && connectionRow(row); },
@@ -56,5 +57,6 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       if (before !== undefined) { where.push("at < ?"); values.push(before); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);
     },
+    audioSeconds: (workspace, since) => Number((audioSeconds.get(workspace, since) as { seconds: number }).seconds),
   });
 }

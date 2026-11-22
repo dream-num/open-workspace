@@ -10,7 +10,11 @@ import { token } from "@open-workspace/server-core/module";
  */
 
 /** What a model can do. The module's catalog fills them when a connection's models are fetched; an administrator corrects them. */
-export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech"] as const;
+/**
+ * `streaming-transcription` is a transcription model that gives words while audio arrives (design/voice-input.md,
+ * section 2); one without it answers at the end.
+ */
+export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "streaming-transcription", "speech"] as const;
 export type ModelCapability = (typeof modelCapabilities)[number];
 
 /** A model of a connection, as a use points at it. */
@@ -97,9 +101,11 @@ export interface UsageRecord {
   use: string;
   connection: string;
   model: string;
-  operation: "generate" | "embed";
+  operation: "generate" | "embed" | "transcribe";
   inputTokens?: number;
   outputTokens?: number;
+  /** The seconds of audio heard, for speech: how speech is counted and priced. */
+  audioSeconds?: number;
   /** The estimated cost, in millionths of a US dollar, from the model's price. */
   costMicros?: number;
   durationMs: number;
@@ -139,6 +145,8 @@ export interface ModelsRepository {
   addUsage(record: UsageRecord): Promise<void>;
   /** An organization's usage, newest first. */
   usage(workspace: string, filter: UsageFilter): Promise<UsageRecord[]>;
+  /** The seconds of audio an organization had turned into text since a time: what its speech budget is held against. */
+  audioSeconds(workspace: string, since: number): Promise<number>;
   atomically<T>(change: (store: ModelsRepository) => Promise<T>): Promise<T>;
 }
 

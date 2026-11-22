@@ -86,6 +86,7 @@ const usageSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, at: { type: "number" }, actor: { type: "object" }, module: { type: "string" }, use: { type: "string" }, connection: { type: "string" },
     connectionName: { type: "string" }, model: { type: "string" }, operation: { type: "string" }, inputTokens: { type: "integer" }, outputTokens: { type: "integer" },
+    audioSeconds: { type: "number", description: "The seconds of audio heard, for speech." },
     costMicros: { type: "integer", description: "The estimated cost, in millionths of a US dollar." }, durationMs: { type: "integer" },
     outcome: { enum: ["done", "failed", "rate_limited", "timeout", "waited", "cancelled"] }, detail: { type: "string" }, requestId: { type: "string" },
     attempt: { type: "integer", description: "0 for the use's first model, then its fallbacks in order." },
@@ -462,7 +463,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; before?: number; limit?: number }>({
       ...look, id: "models.usage.list",
-      description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, the tokens in and out, the estimated cost, how long it took and how it ended. Prompts and answers are not kept. Page with `before`, the time of the last one shown.",
+      description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, the tokens in and out, the estimated cost, how long it took and how it ended; speech in seconds of audio. Prompts, answers, audio and transcripts are not kept. Page with `before`, the time of the last one shown.",
       input: {
         type: "object", additionalProperties: false,
         properties: {

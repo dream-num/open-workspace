@@ -36,9 +36,13 @@ export function memoryModels(): ModelsRepository {
     async putUse(setting) { state.uses.set(`${setting.workspace}\u0000${setting.use}`, copy(setting)); },
     async addUsage(record) { state.usage.push(copy(record)); },
     async usage(workspace, { use, outcome, before, limit }) {
-      return state.usage
-        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (before === undefined || record.at < before))
-        .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+      // Newest first; records of the same millisecond in the order they were made, the later one first.
+      return state.usage.map((record, index) => ({ record, index }))
+        .filter(({ record }) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (before === undefined || record.at < before))
+        .sort((left, right) => right.record.at - left.record.at || right.index - left.index).slice(0, limit).map(({ record }) => copy(record));
+    },
+    async audioSeconds(workspace, since) {
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since).reduce((sum, record) => sum + (record.audioSeconds ?? 0), 0);
     },
     async atomically(change) {
       const before = structuredClone(state);

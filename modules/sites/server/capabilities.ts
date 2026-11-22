@@ -147,7 +147,15 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const entry = await access.entryOf(context.workspace, id);
     const rights = entry && await access.of(context, id);
     if (!entry || !rights) throw new WorkspaceError("not_found", "There is no such Site, or it has not been shared with you.");
-    const project = await drafts.project(context, id);
+    let project = await drafts.project(context, id);
+    // A Site made from Drive's New menu or the Sites home is an entry alone: its first editor starts it from its template.
+    if (project.version === 0 && rights.canEdit) {
+      const template = (templateIds as readonly string[]).includes(entry.templateId ?? "") ? entry.templateId as TemplateId : "blank";
+      const start = templateFiles(template, entry.name);
+      await drafts.change(context, id, 0, { files: start.files, ...(start.navigation.length ? { settings: { navigation: start.navigation } } : {}) }, await options.limits(context))
+        .catch((error: unknown) => { if (!(error instanceof WorkspaceError && error.code === "conflict")) throw error; });
+      project = await drafts.project(context, id);
+    }
     const draft = (await drafts.version(context.workspace, id, project.version))!;
     const release = project.release ? await repository.release(context.workspace, project.release) : undefined;
     const settings = draft.settings;

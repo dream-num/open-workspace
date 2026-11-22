@@ -112,19 +112,31 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
     });
   }
 
+  const lastFocused = useRef<Element | null>(null);
   const handleKey = useRef<(event: KeyboardEvent) => void>(() => {});
   handleKey.current = event => {
     if (event.isComposing || event.repeat || event.defaultPrevented) return;
     const focused = document.activeElement;
-    if (focused !== editor.current && !root.current?.contains(focused)) return;
+    // Chrome can return focus to the document after its microphone notification. Keep the active
+    // composer's Stop and Cancel shortcuts until another control receives focus.
+    const owner = active.current && focused === document.body ? lastFocused.current : focused;
+    if (!owner || (owner !== editor.current && !root.current?.contains(owner))) return;
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyS") { event.preventDefault(); begin(); }
     else if (active.current && event.key === "Escape") { event.preventDefault(); cancel(); }
     else if (active.current && focused === editor.current && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); active.current.stop("send"); }
   };
   useEffect(() => {
+    const rememberFocus = () => {
+      if (document.activeElement !== document.body) lastFocused.current = document.activeElement;
+    };
+    rememberFocus();
+    document.addEventListener("focusin", rememberFocus);
     const key = (event: KeyboardEvent) => handleKey.current(event);
     document.addEventListener("keydown", key, true);
-    return () => document.removeEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("focusin", rememberFocus);
+    };
   }, []);
 
   async function change(values: { language?: string | null; ending?: VoiceEnding; silenceSeconds?: number }) {

@@ -1,0 +1,23 @@
+name: M1 published homeserver debug symbols
+on:
+  push:
+    branches: [verify/m1-release-debug-symbols]
+permissions:
+  contents: read
+jobs:
+  verify-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Verify the upstream release archive
+        run: |
+          set -euo pipefail
+          archive=tuwunel-v2.0.0-linux-x86_64-v1-debuginfo.zst
+          curl --fail --location --retry 3 'https://github.com/matrix-construct/tuwunel/releases/download/v2.0.0-assets/v2.0.0-assets-release-debuginfo-default-x86_64-v1-linux-gnu-tuwunel.zst' -o "$archive"
+          echo "c7258633d1c5605c5a664469b9345b00665e6c404dcfb0f707b1db593e7f4b8a  $archive" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m1-public-tuwunel-debug-release
+          path: tuwunel-v2.0.0-linux-x86_64-v1-debuginfo.zst
+          compression-level: 0
+          retention-days: 2

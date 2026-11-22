@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 
 /*
  * The second workspace server playwright.config.ts starts: one with accounts, where people sign in from the test
@@ -8,9 +8,8 @@ import { expect, type Page } from "@playwright/test";
 export const PAGE = "http://127.0.0.1:4383";
 export const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 
-export async function signInAs(page: Page, person: string) {
+async function signInAs(page: Page, person: string) {
   await page.request.post(api("sign-out"));
-  await page.goto("about:blank");
   await visit(page, `#/files`);
   await page.getByRole("link", { name: "Continue with Test directory" }).click();
   await expect(page.getByRole("heading", { name: "Who is signing in?" })).toBeVisible();
@@ -30,16 +29,45 @@ export async function visit(page: Page, route: string) {
   await page.goto(`${PAGE}/${route}`);
 }
 
-/** Works in the deployment's first organization, whichever an earlier test left the person in. */
-export async function workIn(page: Page) {
-  expect((await page.request.put(api("session/workspace"), { data: { workspace: "default" } })).ok()).toBe(true);
+/** Selects an organization, defaulting to the deployment's first. */
+export async function workIn(page: Page, workspace = "default") {
+  expect((await page.request.put(api("session/workspace"), { data: { workspace } })).ok()).toBe(true);
 }
 
-/** Lets everyone with an address of the deployment's domain join its first organization, as Hedy, its administrator. */
-export async function openTheOrganization(hedy: Page) {
+/** Restores open admission, then signs each fixture member in to the first organization. */
+export async function prepareAccounts(browser: Browser, ...people: string[]): Promise<[Page, ...Page[]]> {
+  const adaName = "Ada Lovelace";
+  const ada = await browser.newPage();
+  const hedy = await browser.newPage();
+  const pages: [Page, ...Page[]] = [hedy];
+  try {
+    // The first account inherits the local user's ID. Reserve it for Ada so Hedy can create organizations.
+    await signInAs(ada, adaName);
+    await openTheOrganization(hedy);
+    for (const person of people) {
+      const page = person === adaName ? ada : await browser.newPage();
+      pages.push(page);
+      if (page !== ada) await signInAs(page, person);
+      await workIn(page);
+    }
+    return pages;
+  } catch (error) {
+    await closeAccounts(pages);
+    throw error;
+  } finally {
+    if (!pages.includes(ada)) await ada.close();
+  }
+}
+
+export async function closeAccounts(pages: Page[]) {
+  await Promise.all(pages.map((page) => page.close()));
+}
+
+async function openTheOrganization(hedy: Page) {
   await signInAs(hedy, "Hedy Lamarr");
   await workIn(hedy);
-  await call(hedy, "organization.organization.update", { joinPolicy: "domain" });
+  // The directory verifies addresses, but the test deployment has no verified organization domain.
+  await call(hedy, "organization.organization.update", { joinPolicy: "anyone" });
 }
 
 export async function make(page: Page, kind: string, name: string, parentId: string | null = null) {

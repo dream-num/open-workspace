@@ -8,6 +8,8 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { siteAssets } from "./assets.ts";
 import { siteAccess } from "./access.ts";
 import { siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
@@ -44,7 +46,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS],
     configuration: settings, events: siteEvents,
   },
   async start(context, services) {
@@ -65,13 +67,15 @@ export const sites: ServerModule = {
     const tickets = async () => tokens;
 
     const access = siteAccess(documents, authorization, repository);
-    const drafts = makeDrafts({ repository, events });
-    serveOrigin({ context, repository, drafts, access, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
+    const assets = siteAssets(documents, authorization, services.get(BLOB_STORAGE).area("blobs"), repository);
+    const drafts = makeDrafts({ repository, events, assets });
+    serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
     const capabilities = siteCapabilities({
-      repository, drafts, access, documents, authorization, events, origin, workspaceUrl: context.config.url,
+      repository, drafts, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
       async limits(caller) {
         const at = placesOf(caller.workspace);
         return {
+          uploadBytes: (await configuration.value<number>("files.maxUploadMegabytes", at) ?? 1024) * 1024 * 1024,
           bytes: (await configuration.value<number>("sites.draftMegabytes", at) ?? 10) * 1024 * 1024,
           files: await configuration.value<number>("sites.draftFiles", at) ?? 500,
         };

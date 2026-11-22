@@ -198,6 +198,58 @@ test(`${database}: a Site is made, changed from a version over HTTP and MCP, pre
   assert.equal(link.headers.location, "/#/sites/view/equipment-borrowing");
 });
 
+test(`${database}: larger uploads and Drive media retain the released revision under the Site's sharing`, async (context) => {
+  const { person, capability, call, frame, fetchOnOrigin } = await server(context, database);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const eve = await person("eve", "member");
+  const admin = await person("hedy", "admin");
+  const put = async (id: string, bytes: string) => {
+    const saved = await call("PUT", `/workspace-api/files/${id}/bytes`, Buffer.from(bytes), { ...ada, "content-type": "application/octet-stream" });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  };
+  const upload = async (name: string, mediaType: string, bytes: string) => {
+    const made = await call("POST", "/workspace-api/files", { kind: "upload", name, parentId: null, mediaType, size: Buffer.byteLength(bytes) }, ada);
+    assert.ok(made.status < 300, JSON.stringify(made.body));
+    await put(made.body.id, bytes);
+    return made.body.id as string;
+  };
+  const site = (await capability("sites.project.create", { name: "Media" }, ada)).body.id;
+  const image = await upload("logo.svg", "image/svg+xml", "<svg>first revision</svg>");
+  const files = [{ path: "index.html", content: "<img src='logo.svg'>" }, { path: "logo.svg", driveFile: image }];
+  const manifest = await upload("draft.ndjson", "application/x-ndjson", files.map((file) => JSON.stringify(file)).join("\n"));
+  assert.equal((await capability("admin.setting.change", { key: "sites.draftFiles", value: 1, expectedVersion: 0 }, admin)).status, 200);
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 1, files }, ada)).status, 400);
+  const committed = await capability("sites.draft.update", { site, baseVersion: 1, upload: manifest }, ada);
+  assert.equal(committed.status, 200, JSON.stringify(committed.body));
+  const released = await capability("sites.release.publish", { site }, ada);
+  assert.equal(released.status, 200, JSON.stringify(released.body));
+  assert.equal((await capability("sites.access.grant", { site, subject: { kind: "user", id: "eve" }, role: "viewer" }, ada)).status, 200);
+  assert.equal((await capability("sites.access.grant", { site, subject: { kind: "user", id: "grace" }, role: "editor" }, ada)).status, 200);
+  assert.equal((await capability("drive.access.grant", { id: image, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+  assert.equal((await capability("sites.release.publish", { site }, grace)).status, 403);
+  const details = await capability("sites.project.get", { site }, eve);
+  assert.ok(!JSON.stringify(details.body).includes(image), "the release never exposes an underlying Drive ID");
+  const opened = await frame({ site }, eve);
+  assert.equal(opened.status, 200);
+  const url = new URL("logo.svg", opened.body.url).href;
+  assert.equal((await fetchOnOrigin(url)).body, "<svg>first revision</svg>");
+  await put(image, "<svg>second revision</svg>");
+  assert.equal((await fetchOnOrigin(url)).body, "<svg>first revision</svg>");
+  const second = await capability("sites.release.publish", { site }, ada);
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  const nextFrame = await frame({ site }, eve);
+  assert.equal((await fetchOnOrigin(new URL("logo.svg", nextFrame.body.url).href)).body, "<svg>second revision</svg>");
+  const restored = await capability("sites.release.restore", { site, release: released.body.release.id }, ada);
+  assert.equal(restored.status, 200, JSON.stringify(restored.body));
+  const restoredFrame = await frame({ site }, eve);
+  assert.equal((await fetchOnOrigin(new URL("logo.svg", restoredFrame.body.url).href)).body, "<svg>first revision</svg>");
+  assert.equal((await capability("drive.file.trash", { id: image }, ada)).status, 200);
+  assert.equal((await fetchOnOrigin(url)).body, "<svg>first revision</svg>");
+  assert.equal((await capability("sites.access.revoke", { site, subject: { kind: "user", id: "eve" } }, ada)).status, 200);
+  assert.equal((await fetchOnOrigin(url)).status, 404);
+});
+
 test(`${database}: resource links in released metadata follow the caller's current access`, async (context) => {
   const { capability, person, call, frame } = await server(context, database);
   const owner = await person("owner", "member");

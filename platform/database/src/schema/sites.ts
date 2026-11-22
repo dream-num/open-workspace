@@ -72,8 +72,10 @@ const tables = (big: string) => `
   CREATE INDEX site_proposals_site ON site_proposals (workspace_id, site_id, created_at);
 `;
 
+const releaseMedia = "ALTER TABLE site_releases ADD COLUMN media TEXT";
 export const sitesMigrations: Migration[] = [
   { id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  { id: 84, name: "the Drive media revisions published with each Site release", sqlite: releaseMedia, postgres: releaseMedia },
 ];
 
 const json = (value: unknown) => value === null || value === undefined ? null : JSON.stringify(value);
@@ -104,14 +106,15 @@ export const versionRow = (row: VersionRow): StoredVersion => ({
 
 export interface ReleaseRow {
   workspace_id: string; id: string; site_id: string; number: number; version: number; published_at: number | string; published_by: string;
-  via: string | null; restored_from: string | null;
+  via: string | null; restored_from: string | null; media: string | null;
 }
 export const releaseValues = (entry: StoredRelease) => [
-  entry.workspace, entry.id, entry.site, entry.number, entry.version, entry.publishedAt, JSON.stringify(entry.publishedBy), entry.via, entry.restoredFrom,
+  entry.workspace, entry.id, entry.site, entry.number, entry.version, entry.publishedAt, JSON.stringify(entry.publishedBy), entry.via, entry.restoredFrom, json(entry.media),
 ];
 export const releaseRow = (row: ReleaseRow): StoredRelease => ({
   workspace: row.workspace_id, id: row.id, site: row.site_id, number: Number(row.number), version: Number(row.version),
   publishedAt: Number(row.published_at), publishedBy: JSON.parse(row.published_by) as SitePerson, via: row.via, restoredFrom: row.restored_from,
+  ...(row.media ? { media: JSON.parse(row.media) as SiteFile[] } : {}),
 });
 
 export interface ProposalRow {

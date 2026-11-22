@@ -50,6 +50,8 @@ export interface StoredRelease {
   publishedBy: SitePerson;
   via: string | null;
   restoredFrom: string | null;
+  /** The exact Drive media revisions selected for this release. */
+  media?: SiteFile[];
 }
 
 export interface StoredProposal {

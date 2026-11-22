@@ -65,8 +65,8 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
     releases: async (on, workspace, site) => (await on.query<ReleaseRow>(
       "SELECT * FROM site_releases WHERE workspace_id = $1 AND site_id = $2 ORDER BY number DESC", [workspace, site])).rows.map(releaseRow),
     async addRelease(on, entry) {
-      await on.query(`INSERT INTO site_releases (workspace_id, id, site_id, number, version, published_at, published_by, via, restored_from)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, releaseValues(entry));
+      await on.query(`INSERT INTO site_releases (workspace_id, id, site_id, number, version, published_at, published_by, via, restored_from, media)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, releaseValues(entry));
     },
     proposal: async (on, workspace, id) => {
       const row = (await on.query<ProposalRow>("SELECT * FROM site_proposals WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];

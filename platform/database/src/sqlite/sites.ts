@@ -22,8 +22,8 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
   const putBlob = sql("INSERT INTO site_blobs (workspace_id, hash, body, size) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, hash) DO NOTHING");
   const release = sql("SELECT * FROM site_releases WHERE workspace_id = ? AND id = ?");
   const releases = sql("SELECT * FROM site_releases WHERE workspace_id = ? AND site_id = ? ORDER BY number DESC");
-  const addRelease = sql(`INSERT INTO site_releases (workspace_id, id, site_id, number, version, published_at, published_by, via, restored_from)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const addRelease = sql(`INSERT INTO site_releases (workspace_id, id, site_id, number, version, published_at, published_by, via, restored_from, media)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const proposal = sql("SELECT * FROM site_proposals WHERE workspace_id = ? AND id = ?");
   const proposals = sql("SELECT * FROM site_proposals WHERE workspace_id = ? AND site_id = ? ORDER BY created_at DESC, id DESC");
   const putProposal = sql(`INSERT INTO site_proposals (workspace_id, id, site_id, kind, content, note, proposed_by, via, state, created_at, decided_at, decided_by)

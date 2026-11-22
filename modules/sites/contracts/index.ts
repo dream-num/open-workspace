@@ -28,14 +28,13 @@ export interface SiteFile {
   type: string;
   /** SHA-256 of its bytes, in hex. */
   hash: string;
+  /** The Drive source, for an editor managing the reference. */
+  driveFile?: string;
 }
 
 /** A file as a person or a program sends it. Text is sent as it is; pictures and other bytes in base64. */
-export interface SiteFileInput {
-  path: string;
-  content: string;
-  encoding?: "utf8" | "base64";
-}
+export type SiteFileInput = { path: string; content: string; encoding?: "utf8" | "base64"; driveFile?: never }
+  | { path: string; driveFile: string; content?: never; encoding?: never };
 
 /** The colors and the font a Site is drawn in, handed to its pages as CSS custom properties through the bridge. */
 export interface SiteTheme {

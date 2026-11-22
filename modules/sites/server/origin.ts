@@ -8,6 +8,7 @@ import { contextFor } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { SiteAccessService } from "./access.ts";
+import type { SiteAssets } from "./assets.ts";
 import { bridgeScript } from "./bridge.ts";
 import type { Drafts } from "./drafts.ts";
 import type { SitesRepository, StoredProject } from "./repository.ts";
@@ -73,6 +74,7 @@ export interface OriginOptions {
   context: ServerContext;
   repository: SitesRepository;
   drafts: Drafts;
+  assets: SiteAssets;
   access: SiteAccessService;
   tickets: () => Promise<Tickets>;
   memberships?: Memberships;
@@ -80,7 +82,7 @@ export interface OriginOptions {
   origin(): Promise<string | undefined>;
 }
 
-export function serveOrigin({ context: server, repository, drafts, access, tickets, memberships, origin }: OriginOptions) {
+export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin }: OriginOptions) {
   const { app, allow, config } = server;
 
   /** Whether a request came to the Site's origin. */
@@ -138,6 +140,13 @@ export function serveOrigin({ context: server, repository, drafts, access, ticke
     }
     const version = await drafts.version(ticket.w, ticket.s, ticket.v);
     const file = version && fileAt(version.files, path);
+    if (file?.driveFile) {
+      const release = ticket.r ? await repository.release(ticket.w, ticket.r) : undefined;
+      if (ticket.r && (!release || release.site !== ticket.s || release.version !== ticket.v)) return refuse(404, "Release unavailable", "This release is unavailable.");
+      const revision = release?.media?.find((entry) => entry.path === file.path) ?? file;
+      try { return reply.type(revision.type).send(await media.open(who, ticket.s, revision, Boolean(ticket.r))); }
+      catch (error) { if (!isWorkspaceError(error)) throw error; return refuse(statusOf[error.code], "Media unavailable", "This file is unavailable."); }
+    }
     const found = file && await drafts.read(ticket.w, version.files, file.path);
     if (!found) return refuse(404, "Page not found", "This page is not part of the Site.");
     reply.type(found.file.type);

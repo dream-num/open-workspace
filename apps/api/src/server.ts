@@ -10,6 +10,7 @@ import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/reposito
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
+import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
@@ -214,6 +215,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(SITES_REPOSITORY, database.sites)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);

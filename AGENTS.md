@@ -50,7 +50,8 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/contacts`](modules/contacts/README.md) | People one can reach, kept apart from the members of the organization | P1, G7 |
 | [`modules/calendar`](modules/calendar/README.md) | Calendars, events, free and busy, invitations, and the switch to their to-dos | L1, L2, G4, G7 |
 | [`modules/media`](modules/media/README.md) | An image editor and a video editor, as ordinary apps that make files | P1 |
-| [`protocols/http`](protocols/http/README.md) | Capabilities as routes, described by OpenAPI | W2 |
+| [`protocols/http`](protocols/http/README.md) | Capabilities as routes, described by OpenAPI | W2, X3 |
+| [`protocols/http-client`](protocols/http-client/README.md) | The TypeScript client of the HTTP API, generated from its OpenAPI description, published with each release | X3 |
 | [`protocols/mcp`](protocols/mcp/README.md) | Capabilities as tools for assistants and programs, at one endpoint | W2, W9, X7 |
 | [`protocols/ag-ui`](protocols/ag-ui/README.md) | Copilot's run, tool, state and feedback events mapped to AG-UI | C1 |
 | [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | N1, W11 |
@@ -77,6 +78,7 @@ Every part with code is a workspace package named `@open-workspace/<name>`, list
 | `server-core` | `platform/server-core/` | core, intl | Settings, identity, the module contract, ports between modules |
 | `<module>-server` | `modules/<module>/server/` | server-core, core, intl | Its routes, tools and state |
 | `protocol-<name>` | `protocols/<name>/` | server-core, core, intl | One protocol's way in: today the MCP endpoint |
+| `client` | `protocols/http-client/` | nothing | The TypeScript client of the HTTP API, published alone, so it depends on no package of the workspace |
 | `database` | `platform/database/` | server-core, core, intl, the module servers' repository interfaces | All SQL and the migrations |
 | `api` | `apps/api/` | the server packages | The workspace server. `src/modules.ts` lists the modules' server sides, written by `pnpm modules` and not committed; `src/server.ts` puts the server together and `src/main.ts` only starts it |
 

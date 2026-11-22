@@ -8,7 +8,8 @@
     "./context": "./src/context.ts",
     "./format": "./src/format.ts",
     "./messages": "./src/messages.ts",
-    "./negotiate": "./src/negotiate.ts"
+    "./negotiate": "./src/negotiate.ts",
+    "./readings": "./src/readings.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

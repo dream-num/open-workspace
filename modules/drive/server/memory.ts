@@ -131,6 +131,11 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       if (files.get(id)?.workspace !== workspace) return;
       contents.set(id, structuredClone(content));
     },
+    async referencedBlobs(keys) {
+      await pause();
+      const named = new Set([...contents.entries()].filter(([, stored]) => stored.kind === "bytes").map(([id, stored]) => stored.blob ?? id));
+      return keys.filter((key) => named.has(key));
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
       const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members) };

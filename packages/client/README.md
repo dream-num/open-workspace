@@ -1,6 +1,6 @@
 # Open Workspace TypeScript client
 
-A program calls workspace capabilities by their documented IDs. The input and result types come from the OpenAPI document included in the package. The client uses the Fetch API and accepts a base URL and request headers.
+A program calls workspace capabilities by their documented IDs. The release client covers the capabilities of the account-enabled server built from the release's installed modules. Its input and result types come from the same OpenAPI document included in the package. The client uses the Fetch API and accepts a base URL and request headers.
 
 ```ts
 import { createWorkspaceClient } from "@open-workspace/client";

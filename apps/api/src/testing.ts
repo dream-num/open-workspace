@@ -29,7 +29,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
   });
   const server = await compose(config, available);
   const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
-    directory: data, url: config.databaseUrl,
+    directory: config.data, url: config.databaseUrl,
   });
   context.after(async () => {
     await server.close();
@@ -66,5 +66,5 @@ export async function accountsServer(context: TestContext, variables: Record<str
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };
   }
-  return { server, database, call, token, form, capability, mcp, person, organization, app };
+  return { server, database, data, call, token, form, capability, mcp, person, organization, app };
 }

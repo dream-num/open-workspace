@@ -1,0 +1,15 @@
+{
+  "name": "Meeting minutes",
+  "description": "Minutes of a meeting written by a model from its transcript, with evidence for every point and a person's edits kept.",
+  "order": 37,
+  "requires": [
+    "transcription",
+    "models"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "会议纪要",
+      "description": "由模型根据转写生成的会议纪要。"
+    }
+  }
+}

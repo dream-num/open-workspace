@@ -30,8 +30,7 @@ async function run(url: string, statement: string) {
   try { await client.query(statement); } finally { await client.end(); }
 }
 
-export async function startTestPostgres(): Promise<TestPostgres> {
-  const given = process.env.WORKSPACE_TEST_DATABASE_URL?.trim();
+export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATABASE_URL?.trim()): Promise<TestPostgres> {
   let admin: string;
   let end: () => Promise<void>;
   if (given) {

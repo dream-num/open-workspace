@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`@open-workspace/protocol-http`: `src/http.ts` turns definitions into Fastify routes, serves the catalog and maps the error set to statuses. The OpenAPI document is built by `@fastify/swagger` from the routes' schemas.
+`@open-workspace/protocol-http`: `src/http.ts` turns definitions into Fastify routes, serves the catalog and maps the error set to statuses. The OpenAPI 3.0.3 document is built by `@fastify/swagger` from the routes' schemas. `src/openapi.ts` adds documentation at generation time so the pipeline and HTTP response encoding stay the same.
 
 ## Contracts
 
@@ -18,6 +18,11 @@ function registerRoutes(app: FastifyInstance, registry: CapabilityRegistry, pipe
 ## How it works
 
 - A route validates nothing itself: the pipeline does.
+- Inline capabilities describe their declared output as JSON. The page-render capability sends the PNG as bytes. Task capabilities return a task to follow, with the callback subscription if one was requested.
+- Documented error statuses use the same mapping as the routes. Workspace refusals carry `code` and `message`. Fastify also reports malformed requests, oversized bodies and unsupported media types before calling the capability.
+- The operation ID is the capability ID. Its description carries the scopes a caller needs. Commands document `Idempotency-Key` for safe retries.
+- Example values illustrate the schema. Use IDs and content from the caller's workspace when making a request.
+- Pagination examples show how to carry forward each operation's cursor. Event replay's cursor can advance even when no event in that page is visible. For bare lists, the next request takes a value from the last item, using the cursor field the operation defines.
 - Uploads and downloads of bytes stay routes of their own with the same pipeline in front.
 
 ## Open

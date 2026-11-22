@@ -1139,6 +1139,15 @@ importers:
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl
+      '@open-workspace/sites-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  modules/sites/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
 
   modules/sites/server:
     dependencies:
@@ -1148,6 +1157,9 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
+      '@open-workspace/sites-contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   modules/transcription/server:
     dependencies:
@@ -1200,6 +1212,12 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../server-core
+      '@open-workspace/sites-contracts':
+        specifier: workspace:*
+        version: link:../../modules/sites/contracts
+      '@open-workspace/sites-server':
+        specifier: workspace:*
+        version: link:../../modules/sites/server
 
   platform/intl:
     dependencies:

@@ -23,6 +23,7 @@
     "./resource": "./src/resource.ts",
     "./subscription": "./src/subscription.ts",
     "./task": "./src/task.ts",
-    "./team-drives": "./src/team-drives.ts"
+    "./team-drives": "./src/team-drives.ts",
+    "./voice": "./src/voice.ts"
   }
 }

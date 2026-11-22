@@ -12,6 +12,7 @@ import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/reposito
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
+import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
@@ -245,6 +246,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(BLOB_STORAGE, storage.stores)
+    .bind(SITES_REPOSITORY, database.sites)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);
@@ -275,10 +277,31 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
+  // Keep the content hostname reserved even when this installation omits the Sites module.
+  const contentOrigin = definitions.some(({ key }) => key === "sites.origin")
+    ? await configuration.value<string>("sites.origin") : config.variables.WORKSPACE_SITES_ORIGIN;
+  let contentHostname: string | undefined;
+  if (contentOrigin) {
+    try { contentHostname = new URL(contentOrigin).hostname; }
+    catch { await database.close(); throw new SettingError("WORKSPACE_SITES_ORIGIN must be a URL."); }
+  }
+  const isContentHost = (host?: string) => {
+    if (!host || !contentHostname) return false;
+    try { return new URL(`http://${host}`).hostname === contentHostname; } catch { return false; }
+  };
+  app.addHook("onRequest", async (request, reply) => {
+    if (!isContentHost(request.headers.host)) return;
+    const path = request.url.split("?", 1)[0];
+    if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path === "/_workspace/bridge.js")) return;
+    return reply.code(404).header("Cache-Control", "no-store").send({ message: "Not found." });
+  });
   // Collects the schema of every route declared from here on into one description of the interface.
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
   let identity: Identity | undefined;
   const context = createContext(config, app, () => identity!, modulesOff, localize);
+  // The SDK's own HTTP transport and WebSocket endpoints bypass Fastify's route hooks.
+  const identifyWorkspace = context.identify;
+  context.identify = (request) => isContentHost(request?.headers.host) ? Promise.resolve(undefined) : identifyWorkspace(request);
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
     await closeData();

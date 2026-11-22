@@ -1,0 +1,11 @@
+.ad-developer-scroll { max-width: 1040px; overflow-x: auto; }
+.ad-developer-catalog { table-layout: fixed; min-width: 420px; }
+.ad-developer-catalog th:last-child { width: 28%; }
+.ad-developer-catalog td { vertical-align: top; }
+.ad-developer-catalog summary { cursor: pointer; color: #0b57d0; overflow-wrap: anywhere; }
+.ad-developer-catalog summary .ad-code { color: inherit; }
+.ad-developer-catalog .ad-hint { margin-top: 4px; }
+.ad-developer-details { padding: 8px 0; }
+.ad-developer-details ul { padding-inline-start: 20px; }
+.ad-developer-details h3 { margin: 12px 0 4px; font: 500 14px/20px var(--ph-heading); }
+.ad-developer-details pre { margin: 0; padding: 12px; border-radius: 4px; background: #f1f3f4; overflow-x: auto; }

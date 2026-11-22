@@ -50,6 +50,15 @@ export interface BindableParts {
 /** A target that cannot be found any more: its named range, table or worksheet was deleted. It needs repair. */
 export class BindingBroken extends Error {}
 
+/** A record that changed since the caller saw it: what it holds now, so that the outcome can be said (SAT-07). */
+export class BindingConflict extends Error {
+  readonly current: Record<string, BoundCell>;
+  constructor(message: string, current: Record<string, BoundCell>) {
+    super(message);
+    this.current = current;
+  }
+}
+
 export interface BindingProvider {
   /** The kinds of document it answers for, as Drive names them: `sheet`. */
   readonly kinds: readonly string[];
@@ -67,6 +76,17 @@ export interface BindingProvider {
    * change is kept. Throws `BindingBroken`.
    */
   append(caller: Caller, bound: BoundTarget, values: Record<string, BoundCell>): Promise<{ row: number; revision: number }>;
+  /**
+   * Changes cells of one record, the `row`-th below the header row, as the caller's own change, when the record still
+   * holds `expected` for those headers; `BindingConflict` with what it holds now otherwise. Answers the record as it is
+   * afterwards, formulas worked out.
+   */
+  update(caller: Caller, bound: BoundTarget, row: number, expected: Record<string, BoundCell>, values: Record<string, BoundCell>): Promise<{ record: Record<string, BoundCell>; revision: number }>;
+  /**
+   * The target as it would be with these values, formulas worked out, read as the caller and kept nowhere: trying values
+   * without saving them.
+   */
+  trial(caller: Caller, bound: BoundTarget, changes: { row: number; values: Record<string, BoundCell> }[]): Promise<BoundData>;
 }
 
 /** The binding provider for spreadsheets. The office module provides it. */

@@ -22,6 +22,7 @@
     "license:sync": "node scripts/sync-license.mjs",
     "postgres": "node scripts/postgres.mjs",
     "db:move": "node --env-file-if-exists=.env.local --experimental-strip-types platform/database/src/tools/move.ts",
+    "storage:move": "node --env-file-if-exists=.env.local --experimental-strip-types --no-warnings=ExperimentalWarning connectors/storage/move.ts",
     "admin:first": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/first-administrator.ts",
     "modules": "node scripts/modules.mjs",
     "features": "node scripts/features.mjs",

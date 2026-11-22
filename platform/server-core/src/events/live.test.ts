@@ -38,7 +38,7 @@ function peer() {
   };
 }
 
-function workspace(options: { maxReplay?: number } = {}) {
+function workspace({ beforeCheck, ...options }: { maxReplay?: number; beforeCheck?(resource: ResourceRef, context: ExecutionContext): Promise<void> } = {}) {
   const outbox = memoryOutbox();
   const events: Events = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }) });
   const note = { type: "object" as const, properties: { name: { type: "string" } } };
@@ -53,6 +53,7 @@ function workspace(options: { maxReplay?: number } = {}) {
   const authorization = {
     async check(context: ExecutionContext, resource: ResourceRef) {
       questions++;
+      await beforeCheck?.(resource, context);
       if (!readable.has(`${context.actor.id}:${resource.id}`)) throw new WorkspaceError("not_found", "There is no such note, or it has not been shared with you.");
       return { role: "viewer", owner: false, capabilities: {} };
     },
@@ -167,6 +168,91 @@ test("a connection that resubscribes after the last event it saw is sent what it
   again.say({ type: "subscribe", types: ["notes.note.*"], after: last });
   await settle();
   assert.deepEqual(again.end.events(), ["two", "three", "four"]);
+});
+
+test("replay asks about each update to a readable resource", async () => {
+  const { publish, readable, connect, questions } = workspace();
+  readable.add("ada:n1");
+  const cursor = await publish("ada", "notes.note.added", "first", "n1");
+  await publish("ada", "notes.note.changed", "second", "n1");
+  await publish("ada", "notes.note.changed", "third", "n1");
+  const ada = connect(person("ada"));
+  ada.say({ type: "subscribe", types: ["notes.*"], after: cursor.id });
+  await settle();
+  assert.deepEqual(ada.end.events(), ["second", "third"]);
+  assert.equal(questions(), 2);
+});
+
+test("a live event waits for earlier replay before asking for its current read decision", async () => {
+  let enter!: () => void;
+  let release!: () => void;
+  const checking = new Promise<void>((resolve) => { enter = resolve; });
+  const answer = new Promise<void>((resolve) => { release = resolve; });
+  const checks: string[] = [];
+  const { publish, readable, connect } = workspace({ async beforeCheck(resource, context) {
+    checks.push(`${context.actor.id}:${resource.id}`);
+    if (resource.id === "earlier") { enter(); await answer; }
+  } });
+  readable.add("ada:earlier").add("ada:later").add("grace:later");
+  const cursor = await publish("ada", "notes.note.added", "first", "earlier");
+  await publish("ada", "notes.note.changed", "earlier", "earlier");
+  const ada = connect(person("ada"));
+  ada.say({ type: "subscribe", types: ["notes.*"], after: cursor.id });
+  await checking;
+  const grace = connect(person("grace"));
+  grace.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.changed", "later", "later");
+  await settle();
+  try {
+    assert.deepEqual(grace.end.events(), ["later"]);
+    assert.deepEqual(checks, ["ada:earlier", "grace:later"]);
+  } finally { release(); }
+  await settle();
+  assert.deepEqual(checks, ["ada:earlier", "grace:later", "ada:later"]);
+  assert.deepEqual(ada.end.events(), ["earlier", "later"]);
+});
+
+test("one live reader's pending read decision does not delay another reader", async () => {
+  let enter!: () => void;
+  let release!: () => void;
+  const checking = new Promise<void>((resolve) => { enter = resolve; });
+  const answer = new Promise<void>((resolve) => { release = resolve; });
+  const { publish, readable, connect } = workspace({ async beforeCheck(_resource, context) {
+    if (context.actor.id === "ada") { enter(); await answer; }
+  } });
+  readable.add("ada:n1").add("grace:n1");
+  const ada = connect(person("ada"));
+  const grace = connect(person("grace"));
+  for (const tab of [ada, grace]) tab.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.changed", "first", "n1");
+  await checking;
+  await publish("ada", "notes.note.changed", "second", "n1");
+  await settle();
+  try { assert.deepEqual(grace.end.events(), ["first", "second"]); } finally { release(); }
+  await settle();
+  assert.deepEqual(ada.end.events(), ["first", "second"]);
+});
+
+test("unsubscribing cancels replay and live deliveries still waiting for a read decision", async () => {
+  for (const mode of ["replay", "live"] as const) {
+    let enter!: () => void;
+    let release!: () => void;
+    const checking = new Promise<void>((resolve) => { enter = resolve; });
+    const answer = new Promise<void>((resolve) => { release = resolve; });
+    const { publish, readable, connect } = workspace({ beforeCheck: () => { enter(); return answer; } });
+    readable.add("ada:n1");
+    const cursor = await publish("ada", "notes.note.added", "first", "n1");
+    if (mode === "replay") await publish("ada", "notes.note.changed", "pending", "n1");
+    const ada = connect(person("ada"));
+    ada.say({ type: "subscribe", types: ["notes.*"], ...(mode === "replay" ? { after: cursor.id } : {}) });
+    if (mode === "live") await publish("ada", "notes.note.changed", "pending", "n1");
+    await checking;
+    ada.say({ type: "unsubscribe", types: ["notes.*"] });
+    release();
+    await settle();
+    assert.deepEqual(ada.end.events(), [], mode);
+    ada.connection!.end();
+  }
 });
 
 test("what the outbox no longer keeps, or too much to send, is a reset", async () => {

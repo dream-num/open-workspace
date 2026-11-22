@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { sessionEnded } from "./account";
+import { session, sessionEnded, sessionScope, useSession } from "./account";
 import type { LiveChannel } from "./live/channel";
-import { serverStatus } from "./server";
 
 /*
  * The live channel for apps (K2): `useLiveEvents` in a component, or `liveChannel()` outside one. The connection
@@ -11,12 +10,37 @@ import { serverStatus } from "./server";
 
 export type { LiveChannel, LiveOptions } from "./live/channel";
 
-let shared: Promise<LiveChannel> | undefined;
+let shared: { scope: string | undefined; channel: Promise<LiveChannel> } | undefined;
+
+function channelFor(scope: string | undefined, workspace: string | undefined) {
+  if (shared && shared.scope === scope) return shared.channel;
+  const previous = shared?.channel;
+  const channel: Promise<LiveChannel> = import("./live/channel").then(({ connectLive }) => {
+    const refresh = async () => {
+      const who = await sessionEnded();
+      if (!who) return false;
+      const matches = sessionScope(who) === scope;
+      if (!matches && shared?.channel === channel) {
+        shared = undefined;
+        connected.close();
+      }
+      return matches;
+    };
+    const connected = connectLive({ workspace, onRefused: () => void refresh(), onReset: refresh });
+    if (shared?.channel !== channel) connected.close();
+    return connected;
+  }).catch((error: unknown) => {
+    if (shared?.channel === channel) shared = undefined;
+    throw error;
+  });
+  shared = { scope, channel };
+  void previous?.then((old) => old.close(), () => {});
+  return channel;
+}
 
 /** The page's one channel, opened when first listened to. */
 export function liveChannel() {
-  // A session that ended, or a membership that did, shows itself the way the page already says so.
-  return shared ??= import("./live/channel").then(({ connectLive }) => connectLive({ onRefused: () => sessionEnded() }));
+  return session().then((who) => channelFor(sessionScope(who), who?.principal?.workspace?.id));
 }
 
 /**
@@ -28,15 +52,16 @@ export function useLiveEvents(types: string[], handler: (event: EventEnvelope) =
   const current = useRef({ handler, onReset });
   current.current = { handler, onReset };
   const key = types.join(" ");
+  const who = useSession();
+  const scope = sessionScope(who);
+  const workspace = who?.principal?.workspace?.id;
   useEffect(() => {
-    if (!key) return;
+    if (!key || !scope) return;
     let live = true;
     let stop: (() => void) | undefined;
-    void serverStatus().then(async (status) => {
-      if (!status?.ok) return;
-      const channel = await liveChannel();
+    void channelFor(scope, workspace).then((channel) => {
       if (live) stop = channel.listen(key.split(" "), (event) => current.current.handler(event), (reason) => current.current.onReset?.(reason));
-    });
+    }).catch(() => {});
     return () => { live = false; stop?.(); };
-  }, [key]);
+  }, [key, scope, workspace]);
 }

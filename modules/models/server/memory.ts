@@ -37,7 +37,12 @@ export function memoryModels(): ModelsRepository {
     async addUsage(record) { state.usage.push(copy(record)); },
     async usage(workspace, { use, outcome, before, limit }) {
       return state.usage
-        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (before === undefined || record.at < before))
+        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome))
+        .filter((record) => {
+          if (before === undefined) return true;
+          if (typeof before === "number") return record.at < before;
+          return record.at < before.at || (record.at === before.at && record.id.localeCompare(before.id) < 0);
+        })
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
     async atomically(change) {

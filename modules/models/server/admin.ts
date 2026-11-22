@@ -500,19 +500,21 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return shownUse(context, declared);
     }),
 
-    capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; before?: number; limit?: number }>({
+    capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; before?: number; beforeId?: string; limit?: number }>({
       ...look, id: "models.usage.list",
-      description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, the tokens in and out, the estimated cost, how long it took and how it ended. Prompts and answers are not kept. Page with `before`, the time of the last one shown.",
+      description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, the tokens in and out, the estimated cost, how long it took and how it ended. Prompts and answers are not kept. Page with `before` and `beforeId`, the time and id of the last record shown. A timestamp alone returns earlier times.",
       input: {
         type: "object", additionalProperties: false,
         properties: {
           use: { type: "string" }, outcome: { enum: ["done", "failed", "rate_limited", "timeout", "waited", "cancelled"] },
-          before: { type: "number" }, limit: { type: "integer", minimum: 1, maximum: 200 },
+          before: { type: "number" }, beforeId: { type: "string", minLength: 1 }, limit: { type: "integer", minimum: 1, maximum: 200 },
         },
       },
       output: { type: "array", items: usageSchema },
-    }, async ({ use, outcome, before, limit = 50 }, context) => {
+    }, async ({ use, outcome, before: at, beforeId, limit = 50 }, context) => {
       administering(context);
+      if (beforeId !== undefined && at === undefined) throw new WorkspaceError("invalid_input", "A usage cursor id needs its timestamp.");
+      const before = at !== undefined && beforeId !== undefined ? { at, id: beforeId } : at;
       const names = new Map((await repository.connections()).map((connection) => [connection.id, connection.name]));
       return (await repository.usage(context.workspace, { ...(use ? { use } : {}), ...(outcome ? { outcome } : {}), ...(before !== undefined ? { before } : {}), limit }))
         .map(({ workspace: _workspace, ...record }) => {

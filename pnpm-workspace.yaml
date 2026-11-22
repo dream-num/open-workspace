@@ -9,6 +9,7 @@ packages:
   - modules/*/server
   - modules/*/client
   - apps/*
+  - packages/*
 
 onlyBuiltDependencies:
   # The PostgreSQL the tests start for themselves: its install script links the libraries the binaries load.

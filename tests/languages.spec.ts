@@ -43,6 +43,12 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
     await page.goto(address);
     await expect(page.locator(".ad-main h1")).toBeVisible();
     await expect(page.locator(".ad-main [role=status]")).toHaveCount(0);
+    if (address === "/#/admin/p/console.apps") {
+      const running = page.locator(".ad-table tbody tr").filter({ has: page.locator(".ad-status.running") });
+      const names = await running.locator("td:first-child").allTextContents();
+      expect(names).toContain("云端硬盘");
+      expect(names).toEqual([...names].sort((left, right) => left.localeCompare(right, "zh-CN")));
+    }
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
   // The apps that are planned: the launcher's names and what each page says is coming.

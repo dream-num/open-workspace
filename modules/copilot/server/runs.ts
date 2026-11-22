@@ -262,7 +262,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     record.endedAt = now();
     if (result.error) record.error = result.error;
     for (const step of record.steps) if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
-    const session = await repository.session(record.workspace, record.session);
+    const session = await repository.session(record.workspace, record.session).catch(() => undefined);
     await repository.atomically(async (store) => {
       await store.putRun(record);
       if (session) await store.putSession({ ...session, updatedAt: record.endedAt! });
@@ -323,11 +323,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       };
       lives.set(record.id, live);
       emit(live, { type: "run.started", session: session.id, prompt, ...(target ? { target } : {}) });
-      const { maxTurns } = await options.settings(context);
-      const tools = await toolsFor(live, resolved?.moduleId);
-      const system = `${instructions(profile, context)}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
-      live.agent = provider.start({ system, history: earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
-      void live.agent.done.then((result) => finish(live, result));
+      try {
+        const { maxTurns } = await options.settings(context);
+        const tools = await toolsFor(live, resolved?.moduleId);
+        const system = `${instructions(profile, context)}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
+        live.agent = provider.start({ system, history: earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
+        void live.agent.done.then((result) => finish(live, result)).catch(() => undefined);
+      } catch (error) {
+        // A run that could not start has ended, and says why.
+        await finish(live, { answer: "", state: "failed", error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+      }
       return view(record, live);
     },
 

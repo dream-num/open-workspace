@@ -88,7 +88,7 @@ const serviceNames: Record<string, string> = {
   exchange: "Office import and export", covers: "File covers", files: "Drive", office: "Document tools", admin: "Admin console",
   identity: "Accounts", organization: "Organizations", authorization: "Permissions", localization: "Language and region", region: "Data regions",
   media: "Image and video editors", mail: "Mail", calendar: "Calendar", chat: "Chat", meet: "Meet", contacts: "Contacts", sites: "Sites",
-  automation: "Flows", copilot: "Copilot", models: "AI models", modelsfixture: "AI models test fixture",
+  automation: "Flows", copilot: "Copilot", models: "AI models", modelsfixture: "AI models test fixture", agui: "AG-UI adapter",
 };
 const serviceName = (id: string) => translateText(`admin.service.${id}`, serviceNames[id] ?? id);
 

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import { test } from "node:test";
 import { embedRoutes, type EmbedRequest } from "@open-workspace/core/embedding";
+import { moveToPostgres } from "@open-workspace/database/tools/move";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { compose, installed } from "./server.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
@@ -145,3 +146,38 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(current.snapshot.sheets[sheet].cellData[0][0].v, "First edit");
   });
 }
+
+test("an issued frame reopens on PostgreSQL after moving its SQLite installation", async t => {
+  const available = installed.filter(module => module.manifest.id !== "exchange");
+  const { config, data, person, capability } = await accountsServer(t, {}, available);
+  const owner = await person("ada", "owner");
+  assert.equal((await capability("admin.setting.change", {
+    key: "workspace.embedOrigins", expectedVersion: 0, value: [audience],
+  }, owner)).status, 200);
+  const made = await capability("office.document.create", { kind: "sheet", name: "Migrated budget", rows: [["Unchanged"]] }, owner);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const grant = await capability("workspace.embed.issue", {
+    audience, entry: "editor", access: "read", resourceIds: [made.body.id],
+  }, owner);
+  assert.equal(grant.status, 200, JSON.stringify(grant.body));
+
+  const postgres = await startTestPostgres();
+  try {
+    const url = await postgres.database();
+    const report = await moveToPostgres({ directory: data, url });
+    assert.deepEqual(report.tables.find(table => table.table === "embed_sessions"), { table: "embed_sessions", rows: 1 });
+    const moved = await compose({ ...config, database: "postgres", databaseUrl: url }, available);
+    try {
+      const headers = { ...bearer(grant.body.token), "x-workspace-embed-audience": audience };
+      const session = await moved.app.inject({ url: embedRoutes.session, headers });
+      assert.equal(session.statusCode, 200, session.body);
+      assert.deepEqual(session.json().resources, [{ id: made.body.id, name: "Migrated budget", kind: "sheet" }]);
+      const content = await moved.app.inject({ url: embedRoutes.content, headers });
+      assert.equal(content.statusCode, 200, content.body);
+      const { snapshot } = content.json();
+      assert.equal(snapshot.sheets[snapshot.sheetOrder[0]].cellData[0][0].v, "Unchanged");
+      const denied = await moved.app.inject({ url: embedRoutes.session, headers: { ...headers, "x-workspace-embed-audience": "https://other.example" } });
+      assert.equal(denied.statusCode, 403);
+    } finally { await moved.close(); }
+  } finally { await postgres.stop(); }
+});

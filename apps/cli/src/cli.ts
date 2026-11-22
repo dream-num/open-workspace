@@ -1,4 +1,5 @@
-import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, relative, sep } from "node:path";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
 import type { ErrorCode } from "@open-workspace/core/errors";
@@ -111,7 +112,7 @@ export const usage = `Open Workspace from a terminal.
   files                           Your files.
   files upload <path> [--folder <id>] [--name <name>]
   files download <id> [--to <path>]
-  sites push <folder> [--site <id>] [--base <version>]
+  sites push <folder> [--site <id>] [--base <version>] [--upload]
                                   Send a folder as a Site's draft, based on the version last sent from it.
   sites publish [<folder>] [--site <id>] [--version <n>]
                                   Publish the draft's latest version, or the one named, where you may publish.
@@ -488,11 +489,21 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
 const mediaTypes: Record<string, string> = {
   ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".json": "application/json", ".html": "text/html",
   ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp",
-  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4", ".zip": "application/zip", ".eml": "message/rfc822",
+  ".avif": "image/avif", ".ico": "image/x-icon", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4", ".zip": "application/zip", ".eml": "message/rfc822",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
+
+async function uploadBytes(terminal: Terminal, session: Session, name: string, mediaType: string, bytes: Buffer, folder?: string) {
+  const made = await call(terminal, session, routes.files, { kind: "upload", name, parentId: folder ?? null, mediaType, size: bytes.byteLength });
+  if (!made.ok) throw refused(`Uploading ${name}`, made.status, made.body);
+  const id = (made.body as { id: string }).id;
+  const stored = await send(terminal, session, routes.fileBytes(id), { method: "PUT", body: new Uint8Array(bytes), headers: { "Content-Type": "application/octet-stream", Accept: "application/json" } });
+  const body = await json(stored);
+  if (!stored.ok) throw refused(`Uploading ${name}`, stored.status, body);
+  return { id, body };
+}
 
 async function files(terminal: Terminal, session: Session, args: string[]) {
   const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
@@ -513,14 +524,7 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
     });
     const name = named ?? basename(path);
     const mediaType = mediaTypes[extname(path).toLowerCase()] ?? "application/octet-stream";
-    // The entry first, then its bytes, as the page uploads: an entry without bytes is not shown as a file yet.
-    const made = await call(terminal, session, routes.files, { kind: "upload", name, parentId: folder ?? null, mediaType, size: bytes.byteLength });
-    if (!made.ok) throw refused(`Uploading ${name}`, made.status, made.body);
-    const id = String((made.body as { id: string }).id);
-    const stored = await send(terminal, session, routes.fileBytes(id), { method: "PUT", body: new Uint8Array(bytes), headers: { "Content-Type": "application/octet-stream", Accept: "application/json" } });
-    const body = await json(stored);
-    if (!stored.ok) throw refused(`Uploading ${name}`, stored.status, body);
-    print(terminal, body);
+    print(terminal, (await uploadBytes(terminal, session, name, mediaType, bytes, folder)).body);
     return exitCodes.ok;
   }
   if (sub === "download") {
@@ -544,6 +548,9 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
 
 /** What `sites push` keeps in a folder it sent: the Site and the draft version it made, the base of the next push. */
 const SITE_RECORD = ".open-workspace-site.json";
+type MediaRecord = { sha256: string; id: string };
+type SiteRecord = { site: string; version: number; server?: string; workspace?: string; media?: Record<string, MediaRecord> };
+type SiteInput = { path: string; content: string; encoding?: "base64" } | { path: string; driveFile: string };
 /** Files a Site's folder holds that are never sent: the record above, and what tools and editors leave there. */
 const unsent = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules");
 const textual = new Set([".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".md", ".svg", ".xml", ".csv", ".map"]);
@@ -558,8 +565,9 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
   const named = argument(args, "--site");
   const base = argument(args, "--base");
   const version = argument(args, "--version");
+  const upload = flag(args, "--upload");
   const folder = args.shift() ?? (sub === "publish" ? undefined : ".");
-  const record = folder ? await readFile(join(folder, SITE_RECORD), "utf8").then((text) => JSON.parse(text) as { site: string; version: number }, () => undefined) : undefined;
+  const record = folder ? await readFile(join(folder, SITE_RECORD), "utf8").then((text) => JSON.parse(text) as SiteRecord, () => undefined) : undefined;
   const site = named ?? record?.site;
   if (!site) throw usageError(`Name the Site with --site <id>; sites project list gives the ids.${folder ? ` After a push, ${SITE_RECORD} in the folder remembers it.` : ""}`);
   if (sub === "publish") {
@@ -572,16 +580,54 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
   const paths = (await readdir(root, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.isFile()).map((entry) => relative(root, join(entry.parentPath, entry.name))).filter((path) => !unsent(path)).sort();
   if (!paths.length) throw usageError(`${root} has no files to send.`);
-  const files = await Promise.all(paths.map(async (path) => {
-    const bytes = await readFile(join(root, path));
-    const text = textual.has(extname(path).toLowerCase());
-    return { path: path.split(sep).join("/"), content: bytes.toString(text ? "utf8" : "base64"), ...(text ? {} : { encoding: "base64" }) };
-  }));
-  // Based on the version this folder last made, or else on the draft as it is now: the first push from a folder.
-  const baseVersion = base !== undefined ? Number(base) : record?.site === site ? record.version
-    : (await run(terminal, session, "sites.project.get", { site }) as { version: number }).version;
-  const answer = await run(terminal, session, "sites.draft.update", { site, baseVersion, files }) as { version: number; preview: string };
-  await writeFile(join(root, SITE_RECORD), `${JSON.stringify({ site, version: answer.version }, null, 2)}\n`);
+  const current = (await run(terminal, session, "sites.project.get", { site }) as { version: number }).version;
+  const workspace = session.stored?.organization;
+  const sameSite = record?.site === site && (!record.server || record.server === session.server && record.workspace === workspace);
+  const baseVersion = base !== undefined ? Number(base) : sameSite ? record.version : current;
+  if (current !== baseVersion) throw new CliError(`The draft changed since version ${baseVersion}: it is at version ${current} now.`, exitCodes.conflict);
+
+  const files: SiteInput[] = [];
+  const media: Record<string, MediaRecord> = Object.create(null);
+  for (const localPath of paths) {
+    const path = localPath.split(sep).join("/");
+    const bytes = await readFile(join(root, localPath));
+    const extension = extname(path).toLowerCase();
+    const type = mediaTypes[extension] ?? "";
+    if (/^(image|audio|video)\//.test(type)) {
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const previous = sameSite && record.server ? record.media?.[path] : undefined;
+      const id = previous?.sha256 === sha256 ? previous.id : (await uploadBytes(terminal, session, basename(path), type, bytes)).id;
+      media[path] = { sha256, id };
+      files.push({ path, driveFile: id });
+    } else {
+      const text = textual.has(extension);
+      files.push({ path, content: bytes.toString(text ? "utf8" : "base64"), ...(text ? {} : { encoding: "base64" as const }) });
+    }
+  }
+  const input = { site, baseVersion, files };
+  let result;
+  if (!upload && Buffer.byteLength(JSON.stringify(input)) < 1024 * 1024) {
+    const reply = await call(terminal, session, routes.capability("sites.draft.update"), input);
+    if (reply.ok) result = reply.body;
+    else if (reply.status !== 413 && !(reply.status === 400 && String((reply.body as { message?: string })?.message).startsWith("Inline drafts accept up to "))) {
+      throw refused("sites.draft.update", reply.status, reply.body);
+    }
+  }
+  if (!result) {
+    const bytes = Buffer.from(files.map((file) => JSON.stringify(file)).join("\n"));
+    const manifest = await uploadBytes(terminal, session, `site-${site}-draft.ndjson`, "application/x-ndjson", bytes);
+    try { result = await run(terminal, session, "sites.draft.update", { site, baseVersion, upload: manifest.id }); }
+    finally {
+      // The draft stores the submitted version. Its temporary transport file can be recovered from Drive's Trash.
+      await run(terminal, session, "drive.file.trash", { id: manifest.id }).catch(() => terminal.err(`The temporary draft upload remains in Drive: ${manifest.id}`));
+    }
+  }
+  const answer = result as { version: number; preview: string };
+  const temporary = join(root, `${SITE_RECORD}.${randomUUID()}`);
+  try {
+    await writeFile(temporary, `${JSON.stringify({ site, version: answer.version, server: session.server, workspace, media }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    await rename(temporary, join(root, SITE_RECORD));
+  } finally { await rm(temporary, { force: true }); }
   terminal.out(`Sent ${files.length} file${files.length === 1 ? "" : "s"} as version ${answer.version} of the draft. Preview: ${answer.preview}`);
   return exitCodes.ok;
 }

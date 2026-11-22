@@ -12,7 +12,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { chatCapabilities } from "./capabilities.ts";
 import { startConsumer } from "./consumer.ts";
-import { memoryChat } from "./memory.ts";
+import { insideTransaction, memoryChat } from "./memory.ts";
 import { matrixProvider } from "./providers/matrix.ts";
 import { chatSearch } from "./search.ts";
 import { createChat } from "./service.ts";
@@ -25,6 +25,10 @@ import { chatSettingsOf } from "./settings.ts";
  */
 
 export const KEY = "chat-unit-test-key";
+
+/** What another module's store does when asked inside one of Chat's transactions: it refuses, as the databases' do. */
+const outsideOnly = <T extends (...input: never[]) => Promise<unknown>>(work: T): T => ((...input: Parameters<T>) => insideTransaction()
+  ? Promise.reject(new Error("Inside `atomically`, use the repository it hands over.")) : work(...input)) as T;
 
 /** Starts the stand-in homeserver on a free port; `data` keeps its state across a restart. */
 export async function startHomeserver(data?: string): Promise<{ url: string; stop(): Promise<void> }> {
@@ -72,7 +76,7 @@ export function fakeDrive() {
     canManageAccess: owner, canCopy: true, canDuplicate: true, canPrint: true, canDownload: true, canExport: true, canReadHistory: owner,
   });
   const documents: Documents = {
-    async find(caller, id) { const file = files.get(id); return file && !file.trashed && await reads(caller.user, id) ? file : undefined; },
+    find: outsideOnly(async (caller, id) => { const file = files.get(id); return file && !file.trashed && await reads(caller.user, id) ? file : undefined; }),
     async read() { return { snapshot: undefined, revision: 0 }; },
     async create(caller, file) {
       const made = { ...file, createdAt: 1, modifiedAt: 1, owner: caller.user, readers: new Set<string>() } as WorkspaceFile & { owner: string; readers: Set<string> };
@@ -80,7 +84,7 @@ export function fakeDrive() {
       return made;
     },
     async save() { throw new Error("not here"); },
-    allowed: async (caller, id) => reads(caller.user, id),
+    allowed: outsideOnly(async (caller, id) => reads(caller.user, id)),
     async capabilities(caller, id) { return await reads(caller.user, id) ? capabilities(files.get(id)!.owner === caller.user) : undefined; },
     async entry(_workspace, id) { return files.get(id); },
     async mirror() {},
@@ -127,8 +131,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const roles = options.roles ?? new Map(people.map((person) => [person.id, person.role]));
   const memberships = {
     of: async () => [], admit: async () => {}, invitations: async () => [], answer: async () => undefined, local: async () => ({ id: "acme", name: "Acme", role: "owner" }),
-    groupsOf: async () => [], roles: async (_workspace: string, ids: string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id)!])),
-    people: async (_workspace: string, ids: string[]) => people.filter((person) => ids.includes(person.id) && roles.has(person.id)).map(({ id, name, email }) => ({ id, name, email })),
+    groupsOf: async () => [], roles: outsideOnly(async (_workspace: string, ids: string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id)!]))),
+    people: outsideOnly(async (_workspace: string, ids: string[]) => people.filter((person) => ids.includes(person.id) && roles.has(person.id)).map(({ id, name, email }) => ({ id, name, email }))),
   } as unknown as Memberships;
   const drive = fakeDrive();
   const { events, published, of } = fakeEvents();

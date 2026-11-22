@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ChatRepository, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
 } from "./repository.ts";
@@ -22,6 +23,15 @@ interface Tables {
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
+
+/*
+ * As in the databases (platform/database/src/sqlite/database.ts), inside a transaction only the repository it hands
+ * over works: the one outside it refuses, and so do the stores of other modules, which the tests' stand-ins ask
+ * `insideTransaction` about. What a transaction needs from elsewhere is read before it begins.
+ */
+const transacting = new AsyncLocalStorage<object>();
+export const insideTransaction = () => transacting.getStore() !== undefined;
+const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
 const copy = <T>(value: T): T => structuredClone(value);
 
 export function memoryChat(): ChatRepository {
@@ -192,15 +202,19 @@ export function memoryChat(): ChatRepository {
   }
 
   const outside = over(() => tables);
+  const token = {};
+  const guarded = Object.fromEntries(Object.entries(outside).map(([name, method]) => [name,
+    (...input: unknown[]) => transacting.getStore() === token ? Promise.reject(refusal()) : (method as (...input: unknown[]) => unknown)(...input)])) as unknown as ChatRepository;
   return {
-    ...outside,
+    ...guarded,
     atomically<T>(change: (store: ChatRepository) => Promise<T>): Promise<T> {
-      const run = busy.then(async () => {
+      if (transacting.getStore() === token) return Promise.reject(refusal());
+      const run = busy.then(() => transacting.run(token, async () => {
         const working: Tables = structuredClone(tables);
         const result = await change(over(() => working));
         tables = working;
         return result;
-      });
+      }));
       busy = run.catch(() => undefined);
       return run;
     },

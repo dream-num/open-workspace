@@ -5,6 +5,7 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
+import { openBlobStores } from "@open-workspace/connector-storage";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
@@ -28,7 +29,7 @@ import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
-import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
+import { DeploymentError, loadDeployment } from "@open-workspace/server-core/config/loader";
 import { organizationSettings, platformSettings } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
 import { SECRETS, sealedSecrets, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
@@ -38,6 +39,7 @@ import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -97,19 +99,32 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const buildable = available.filter((module) => module.manifest.state !== "planned");
   const loaded = config.modules ? buildable.filter((module) => config.modules!.includes(module.manifest.id)) : [...buildable];
 
+  const storage = openBlobStores(config.storage, config.data);
+  try {
+    await storage.stores.ping();
+  } catch {
+    await storage.stores.close();
+    throw new SettingError(config.storage.kind === "s3"
+      ? "The configured S3 bucket did not answer. Check the endpoint, bucket, region and access credentials."
+      : "The local storage directory could not be opened. Check WORKSPACE_DATA and its permissions.");
+  }
   // The workspace's data. A module that stores something is handed the database's answer to its repository
   // interface, so the module itself holds no SQL and another database is another set of answers.
   const database = await openWorkspaceDatabase(config.database as DatabaseKind, { directory: config.data, url: config.databaseUrl })
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
+      await storage.stores.close();
       // The address may hold a password, so the reason is the driver's and the address is not repeated.
       throw new SettingError(`The ${config.database === "postgres" ? "PostgreSQL database WORKSPACE_DATABASE_URL names" : "SQLite database in WORKSPACE_DATA"} could not be opened: ${error instanceof Error ? error.message : String(error)}`);
     });
+  const closeData = async () => {
+    try { await database.close(); } finally { await storage.stores.close(); }
+  };
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
   const all = [...available, accounts];
   const wrong = manifestProblems(all);
   if (wrong.length) {
-    await database.close();
+    await closeData();
     throw new SettingError(wrong.join(" "));
   }
   const definitions = [...platformSettings, ...organizationSettings, ...subscriptionSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
@@ -120,10 +135,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   let configuration;
   try {
     configuration = createConfiguration({
-      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config, secrets,
+      definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
     });
   } catch (error) {
-    await database.close();
+    await closeData();
     throw new SettingError(error instanceof DeploymentError || error instanceof Error ? error.message : String(error));
   }
   // Which services each organization has (EXT-11): what the deployment loaded, less what the organization turned off.
@@ -214,12 +229,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(BLOB_STORAGE, storage.stores)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
-  if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());
+  if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration(storage.objects).catch(async (error: unknown) => {
+    await closeData();
+    throw new SettingError(error instanceof Error ? error.message : String(error));
+  }));
   // A workspace of one's own has one person and nothing to sign in to, who works in the deployment's first
   // organization as its owner. Any other setting brings accounts, which provide who is asking.
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
@@ -247,7 +266,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const context = createContext(config, app, () => identity!, modulesOff, localize);
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
-    await database.close();
+    await closeData();
     throw error;
   });
   identity = host.find(IDENTITY)!;
@@ -343,7 +362,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
     await host.close();
-    await database.close();
+    await closeData();
     throw error;
   }
 
@@ -358,7 +377,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (closing) return reply.code(503).send({ ready: false, reason: "The server is shutting down." });
     // The driver's reason may name the database's host, so the answer gives none.
     const reachable = await database.ping().then(() => true, () => false);
-    return reachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The database does not answer." });
+    if (!reachable) return reply.code(503).send({ ready: false, reason: "The database does not answer." });
+    const bytesReachable = await storage.stores.ping().then(() => true, () => false);
+    return bytesReachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The file storage does not answer." });
   });
 
   // The page asks this before it offers what needs the server.
@@ -432,7 +453,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // What the worker started ends before the modules it runs for close.
       await worker?.stop();
       await host.close();
-      await database.close();
+      await closeData();
     },
   };
 }

@@ -1,6 +1,6 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent, StoredUpload } from "./repository.ts";
+import type { FileMark, FilesRepository, StoredConnection, StoredContent, StoredUpload } from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -17,6 +17,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
   let uploads = new Map<string, StoredUpload & { workspace: string }>();
+  let connections = new Map<string, StoredConnection & { workspace: string }>();
   let marks = new Map<string, FileMark>();
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion">>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
@@ -163,6 +164,24 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return [...uploads.values()].filter((upload) => upload.expiresAt < before || !files.has(upload.fileId)).map((upload) => structuredClone(upload));
     },
+    async connections(workspace, user) {
+      await pause();
+      return [...connections.values()].filter((entry) => entry.workspace === workspace && entry.user === user)
+        .sort((a, b) => a.createdAt - b.createdAt).map(({ workspace: _workspace, ...entry }) => structuredClone(entry));
+    },
+    async putConnection(workspace, connection) {
+      writing();
+      await pause();
+      connections.set(connection.id, { ...structuredClone(connection), workspace });
+    },
+    async removeConnection(workspace, user, id) {
+      writing();
+      await pause();
+      const found = connections.get(id);
+      if (!found || found.workspace !== workspace || found.user !== user) return false;
+      connections.delete(id);
+      return true;
+    },
     async referencedBlobs(keys) {
       await pause();
       const named = new Set([...contents.entries()].filter(([, stored]) => stored.kind === "bytes").map(([id, stored]) => stored.blob ?? id));
@@ -170,7 +189,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads) };
+      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), connections: new Map(connections) };
       try {
         return await change(store);
       } catch (error) {
@@ -180,6 +199,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         drives = before.drives;
         members = before.members;
         uploads = before.uploads;
+        connections = before.connections;
         throw error;
       }
     },

@@ -1,8 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, uploadOf, uploadValues,
-  type ContentRow, type FileRow, type MarkRow, type UploadRow,
+  catalogQuery, connectionOf, connectionValues, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent,
+  uploadOf, uploadValues, type ConnectionRow, type ContentRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -111,6 +111,17 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
     async expiredUploads(on, before) {
       return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at", [before])).rows
         .map((row) => ({ ...uploadOf(row), workspace: row.workspace_id }));
+    },
+    async connections(on, workspace, user) {
+      return (await on.query<ConnectionRow>("SELECT * FROM source_connections WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at, id", [workspace, user])).rows.map(connectionOf);
+    },
+    async putConnection(on, workspace, connection) {
+      await on.query(`INSERT INTO source_connections (workspace_id, id, user_id, kind, address, account, name, secret_ref, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (id) DO UPDATE SET address = excluded.address, account = excluded.account, name = excluded.name, secret_ref = excluded.secret_ref
+        WHERE source_connections.workspace_id = excluded.workspace_id AND source_connections.user_id = excluded.user_id`, connectionValues(workspace, connection));
+    },
+    async removeConnection(on, workspace, user, id) {
+      return ((await on.query("DELETE FROM source_connections WHERE workspace_id = $1 AND user_id = $2 AND id = $3", [workspace, user, id])).rowCount ?? 0) > 0;
     },
     async referencedBlobs(on, keys) {
       if (!keys.length) return [];

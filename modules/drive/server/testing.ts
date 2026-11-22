@@ -180,6 +180,20 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.equal(await store.upload(one, "up2"), undefined);
   });
 
+  test(`${name}: a connection to an outside source is its person's own, in their organization`, async () => {
+    const store = await make();
+    const connection = { id: "c1", user: "ada", kind: "nextcloud", address: "https://cloud.example.com", account: "ada.l", name: "Ada L.", secret: "secret:1", createdAt: 1 };
+    await store.putConnection(one, connection);
+    await store.putConnection(one, { ...connection, id: "c2", user: "grace", account: "grace", createdAt: 2 });
+    assert.deepEqual(plain(await store.connections(one, "ada")), [connection]);
+    assert.deepEqual(await store.connections(two, "ada"), []);
+    assert.equal(await store.removeConnection(one, "grace", "c1"), false, "nobody else removes it");
+    assert.equal(await store.removeConnection(two, "ada", "c1"), false);
+    assert.equal(await store.removeConnection(one, "ada", "c1"), true);
+    assert.deepEqual(await store.connections(one, "ada"), []);
+    assert.equal((await store.connections(one, "grace")).length, 1);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

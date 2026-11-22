@@ -1,5 +1,5 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { StoredConnection, StoredContent, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -148,7 +148,22 @@ export const filesMigrations: Migration[] = [{
   name: "uploads under way",
   sqlite: uploadsTable("INTEGER"),
   postgres: uploadsTable("BIGINT"),
+}, {
+  // W11: each person's connections to outside sources of files, with the reference of their sealed secret.
+  id: 22,
+  name: "connections to outside sources",
+  sqlite: connectionsTable("INTEGER"),
+  postgres: connectionsTable("BIGINT"),
 }];
+
+/** A row of `source_connections`, as both databases hand it back. */
+export interface ConnectionRow { id: string; user_id: string; kind: string; address: string; account: string; name: string | null; secret_ref: string; created_at: number }
+export const connectionOf = (row: ConnectionRow): StoredConnection => ({
+  id: row.id, user: row.user_id, kind: row.kind, address: row.address, account: row.account, ...(row.name ? { name: row.name } : {}), secret: row.secret_ref, createdAt: row.created_at,
+});
+export const connectionValues = (workspace: string, connection: StoredConnection) => [
+  workspace, connection.id, connection.user, connection.kind, connection.address, connection.account, connection.name ?? null, connection.secret, connection.createdAt,
+];
 
 /** A row of `file_uploads`, as both databases hand it back. */
 export interface UploadRow {
@@ -161,6 +176,23 @@ export const uploadOf = (row: UploadRow): StoredUpload => ({
 export const uploadValues = (workspace: string, upload: StoredUpload) => [
   workspace, upload.id, upload.fileId, upload.user, upload.size, upload.offset, upload.sha256 ?? null, JSON.stringify(upload.state), upload.createdAt, upload.expiresAt,
 ];
+
+function connectionsTable(integer: string) {
+  return `
+    CREATE TABLE source_connections (
+      workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      address TEXT NOT NULL,
+      account TEXT NOT NULL,
+      name TEXT,
+      secret_ref TEXT NOT NULL,
+      created_at ${integer} NOT NULL
+    );
+    CREATE INDEX source_connections_person ON source_connections (workspace_id, user_id);
+  `;
+}
 
 function uploadsTable(integer: string) {
   return `

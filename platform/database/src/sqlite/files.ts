@@ -1,8 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, uploadOf, uploadValues,
-  type ContentRow, type FileRow, type MarkRow, type UploadRow,
+  catalogQuery, connectionOf, connectionValues, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent,
+  uploadOf, uploadValues, type ConnectionRow, type ContentRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -112,6 +112,17 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     expiredUploads(before) {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at").all(before) as UploadRow[])
         .map((row) => ({ ...uploadOf(row), workspace: row.workspace_id }));
+    },
+    connections(workspace, user) {
+      return (database.prepare("SELECT * FROM source_connections WHERE workspace_id = ? AND user_id = ? ORDER BY created_at, id").all(workspace, user) as ConnectionRow[]).map(connectionOf);
+    },
+    putConnection(workspace, connection) {
+      database.prepare(`INSERT INTO source_connections (workspace_id, id, user_id, kind, address, account, name, secret_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET address = excluded.address, account = excluded.account, name = excluded.name, secret_ref = excluded.secret_ref
+        WHERE source_connections.workspace_id = excluded.workspace_id AND source_connections.user_id = excluded.user_id`).run(...connectionValues(workspace, connection));
+    },
+    removeConnection(workspace, user, id) {
+      return database.prepare("DELETE FROM source_connections WHERE workspace_id = ? AND user_id = ? AND id = ?").run(workspace, user, id).changes > 0;
     },
     referencedBlobs(keys) {
       if (!keys.length) return [];

@@ -36,6 +36,12 @@ export interface StoredUpload {
   createdAt: number; expiresAt: number;
 }
 
+/**
+ * A person's connection to an outside source of files (W11, CON-03): the kind, the source's address, the account the
+ * source said the login was, and the reference of the secret the server keeps sealed. It is the person's own.
+ */
+export interface StoredConnection { id: string; user: string; kind: string; address: string; account: string; name?: string; secret: string; createdAt: number }
+
 /** The Drive's policy and the queried user's membership, including an explicit removal. */
 export type StoredTeamDrive = Omit<TeamDrive, "members"> & { trashedAt?: number; removed: boolean };
 
@@ -82,6 +88,11 @@ export interface FilesRepository {
   /** Records how far an upload got, only if it was where the caller found it: answers whether it was. */
   advanceUpload(workspace: string, id: string, from: number, offset: number, state: PendingState): Promise<boolean>;
   removeUpload(workspace: string, id: string): Promise<void>;
+  /** A person's connections to outside sources of files, in one organization. */
+  connections(workspace: string, user: string): Promise<StoredConnection[]>;
+  putConnection(workspace: string, connection: StoredConnection): Promise<void>;
+  /** Removes a person's own connection; answers whether there was one. */
+  removeConnection(workspace: string, user: string, id: string): Promise<boolean>;
   /** Uploads that can no longer go on, in every organization, with the organization each is in. */
   expiredUploads(before: number): Promise<(StoredUpload & { workspace: string })[]>;
   /**

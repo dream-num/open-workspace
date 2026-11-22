@@ -1,5 +1,5 @@
 import type { ConfigScope } from "@open-workspace/core/configuration";
-import type { ConfigRepository, StoredSetting } from "@open-workspace/server-core/config/repository";
+import { placePairs, type ConfigRepository, type StoredSetting } from "@open-workspace/server-core/config/repository";
 import type { SettingRow } from "../schema/config.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -13,10 +13,10 @@ const columns = "scope, scope_id, key, value, lock, version, changed_by, changed
 export function postgresConfig(database: PostgresDatabase): ConfigRepository {
   return repositoryOf<ConfigRepository>(database, {
     list: async (on, scope, scopeId) => (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 ORDER BY key", [scope, scopeId])).rows.map(setting),
-    async listAt(on, { organization, installation, user }) {
+    async listAt(on, places) {
       const result = await on.query<SettingRow>(`SELECT * FROM config_values
-        WHERE (scope = 'organization' AND scope_id = $1) OR (scope = 'installation' AND scope_id = $2) OR (scope = 'user' AND scope_id = $3)`,
-      [organization || null, installation || null, user || null]);
+        WHERE (scope, scope_id) IN (SELECT pair->>0, pair->>1 FROM jsonb_array_elements($1::jsonb) AS pair)`,
+      [JSON.stringify(placePairs(places))]);
       return result.rows.map(setting);
     },
     async get(on, scope, scopeId, key) {

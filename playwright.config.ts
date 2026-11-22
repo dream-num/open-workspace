@@ -29,7 +29,8 @@ export default defineConfig({
     {
       // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
-      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200" },
+      // Sites' pages come from an origin apart from the page's (tests/sites.spec.ts): another host name for this server.
+      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_URL: baseURL, WORKSPACE_SITES_ORIGIN: "http://localhost:3010" },
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },
@@ -48,7 +49,9 @@ export default defineConfig({
         : "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
       env: {
         PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
+        WORKSPACE_SITES_ORIGIN: "http://localhost:3012",
         ...accountsDatabase,
+        ...(process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET ? { WORKSPACE_S3_BUCKET: process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET } : {}),
         WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",
       },

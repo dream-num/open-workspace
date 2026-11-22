@@ -8,7 +8,14 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
  * provides, declares its settings and capabilities, and writes `start`.
  */
 export const copilot: ServerModule = {
-  manifest: { id: "copilot", version: "0.0.0", platform: PLATFORM_API, state: "planned" },
+  manifest: { id: "copilot", version: "0.0.0", platform: PLATFORM_API, state: "planned",
+    // Administrators can prepare this rule before the agent runtime is installed (W16, decision 0042).
+    configuration: [{
+      key: "copilot.agentExternalActions", version: 1, type: "enum", options: ["forbidden", "ask", "allowed"],
+      label: "Agent actions outside the workspace", description: "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.",
+      default: "ask", scopes: ["organization", "group", "user"], narrows: true, effect: "live",
+    }],
+  },
   start() {
     throw new Error("copilot is planned and not built yet.");
   },

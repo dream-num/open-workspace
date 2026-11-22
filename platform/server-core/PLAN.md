@@ -77,6 +77,10 @@ Needs: W2, W7, and the definition's `leftOut` in `platform/core`.
 
 Proves: AGT-01 (`apps/api/src/catalog.test.ts`).
 
+## W16 group limits
+
+A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -23,6 +23,27 @@ function settings(context: TestContext, env: Record<string, string>) {
   return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...env });
 }
 
+test("selecting an unavailable S3 bucket refuses startup, including storage selected by deployment file", async (context) => {
+  const endpoint = "http://127.0.0.1:1";
+  const config = settings(context, {
+    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_ENDPOINT: endpoint,
+    WORKSPACE_S3_ACCESS_KEY_ID: "test-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "test-secret",
+  });
+  const unavailable = (error: unknown) => error instanceof SettingError && /S3 bucket did not answer/.test(error.message)
+    && !error.message.includes("test-secret");
+  await assert.rejects(compose(config, []), unavailable);
+  const file = join(config.data, "deployment.json");
+  writeFileSync(file, JSON.stringify({ "workspace.storage": "s3", "workspace.s3.bucket": "from-file", "workspace.s3.endpoint": endpoint, "workspace.s3.pathStyle": false }));
+  const selected = settings(context, { WORKSPACE_CONFIG_FILE: file, WORKSPACE_S3_BUCKET: "overridden", WORKSPACE_S3_ACCESS_KEY_ID: "test-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "test-secret" });
+  assert.equal(selected.storage.kind, "s3");
+  assert.equal(selected.storage.s3.bucket, "overridden");
+  assert.equal(selected.storage.s3.pathStyle, false);
+  await assert.rejects(compose(selected, []), unavailable);
+  const local = settings(context, { WORKSPACE_CONFIG_FILE: file, WORKSPACE_STORAGE: "local" });
+  const running = await compose(local, []);
+  await running.close();
+});
+
 test("the host starts without Office and Drive, and offers what it has (AT-25)", async (context) => {
   const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
   context.after(() => server.close());

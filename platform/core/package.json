@@ -24,6 +24,7 @@
     "./resource": "./src/resource.ts",
     "./subscription": "./src/subscription.ts",
     "./task": "./src/task.ts",
+    "./office-jobs": "./src/office-jobs.ts",
     "./team-drives": "./src/team-drives.ts",
     "./voice": "./src/voice.ts"
   }

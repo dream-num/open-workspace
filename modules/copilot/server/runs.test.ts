@@ -90,7 +90,7 @@ test("a run that cannot start ends as failed with the reason; one left running b
 test("a page that stops following stops nothing; cancelling does, and declines the question the run waits on", async () => {
   const repository = memoryCopilot();
   let asked: Promise<unknown> | undefined;
-  const tool = { name: "drive_file_trash", capability: "drive.file.trash", description: "Moves a file to Trash.", input: { type: "object" }, effect: "destructive" as const, execute: async () => ({ text: "{}", isError: false }) };
+  const tool = { name: "drive_file_trash", capability: "drive.file.trash", description: "Moves a file to Trash.", input: { type: "object" as const }, effect: "destructive" as const, execute: async () => ({ text: "{}", isError: false }) };
   const runs = createRuns({
     repository, contexts, profiles, settings,
     registry: registry([{ id: "drive.file.trash", module: "drive", channels: ["mcp"], availability: { state: "ready" }, effect: "destructive", kind: "command", description: tool.description, input: tool.input }]),

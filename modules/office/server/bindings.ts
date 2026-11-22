@@ -1,4 +1,4 @@
-import { CellValueType, CommandType, UniverInstanceType, type CellValue, type IMutationInfo } from "@univerjs/core";
+import { CellValueType, CommandType, UniverInstanceType, type CellValue, type ICellData, type IMutationInfo, type Nullable } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { BINDING_PROVIDER, BindingBroken, type BindableParts, type BoundCell, type BoundTarget, type BindingProvider } from "@open-workspace/server-core/bindings";
@@ -53,7 +53,7 @@ function blockOf(range: string): Block {
   return { top: Math.min(block.top, block.bottom), left: Math.min(block.left, block.right), bottom: Math.max(block.top, block.bottom), right: Math.max(block.left, block.right) };
 }
 
-const cellValue = (cell: { v?: unknown; t?: number } | null | undefined): BoundCell => {
+const cellValue = (cell: Nullable<ICellData>): BoundCell => {
   const value = cell?.v ?? null;
   if (cell?.t === CellValueType.BOOLEAN) return Boolean(Number(value));
   return value === null || ["string", "number", "boolean"].includes(typeof value) ? value as BoundCell : String(value);

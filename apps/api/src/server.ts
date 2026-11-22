@@ -18,7 +18,7 @@ import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
-import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { AUTHORIZATION, AUTHORIZATION_LATER } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
 import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
@@ -218,7 +218,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MODELS_REPOSITORY, database.models)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
-    .bind(CONFIGURATION, configuration);
+    .bind(CONFIGURATION, configuration)
+    // For the organization's directory, which the authorization module needs and so cannot need back (PE1).
+    .bind(AUTHORIZATION_LATER, () => started?.find(AUTHORIZATION));
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());

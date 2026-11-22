@@ -194,6 +194,7 @@ export { HostControls } from "./HostControls";
 export { SwitchCamera } from "./SwitchCamera";
 export { Recording } from "./Recording";
 export { VideoCall } from "./VideoCall";
+export { ChevronLeft } from "./ChevronLeft";
 export { WholeWord } from "./WholeWord";
 export { WrapText } from "./WrapText";
 export { X } from "./X";

@@ -10,7 +10,7 @@ import { modelKinds, type ModelKind } from "@open-workspace/server-core/models";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
 import { presetOf, presets } from "./presets.ts";
-import { providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
+import { failureOf, providerFor as sdkProvider, type Endpoint, type FoundModel, type Provider } from "./providers/index.ts";
 import { modelCapabilities, type ConnectionLimits, type ModelConnection, type ModelEntry, type ModelRef, type ModelsRepository, type UseSetting } from "./repository.ts";
 
 /*
@@ -101,6 +101,33 @@ const administering = (context: ExecutionContext) => {
 };
 const ADDRESS = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
 
+// Earlier versions persisted arbitrary provider error text. Only reconstruct public diagnostics from known forms.
+function publicFailure(message: string, connectionName: string | undefined): string {
+  const http = /^The provider (?:failed|refused the key|did not accept the request) \(([1-5]\d{2})\)(?:\.$|:)/.exec(message);
+  if (http) {
+    const status = Number(http[1]);
+    if (status === 401 || status === 403) return `The provider refused the key (${status}).`;
+    if (status >= 400 && status < 500) return `The provider did not accept the request (${status}).`;
+    return `The provider failed (${status}).`;
+  }
+  if (message.startsWith("The provider could not be reached:")) return "The provider could not be reached.";
+  if (message.startsWith("The answer does not fit the schema asked for:")) return "The answer does not fit the schema asked for.";
+  if (connectionName && message === `The connection ${connectionName} has no address.`) return message;
+  switch (message) {
+    case "The provider could not be reached.":
+    case "The provider returned an invalid model list.":
+    case "The provider is rate-limiting this model.":
+    case "The call was stopped.":
+    case "The connection has no address.":
+    case "Anthropic offers no embedding models.":
+    case "The queue ended the call before it was made.":
+    case "Nobody waits for this call any more: the server that asked for it started again, or another server took it.":
+      return message;
+    default:
+      return "The provider could not complete the request.";
+  }
+}
+
 export interface AdminOptions {
   repository: ModelsRepository;
   secrets: SecretStore;
@@ -121,13 +148,16 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
   };
 
   async function shownConnection(connection: ModelConnection) {
-    const { keyRef, ...rest } = connection;
+    const { keyRef, health, ...rest } = connection;
     // A key whose secret cannot be opened, or was emptied, reads as not set.
     const keySet = Boolean(keyRef && await secrets.read(keyRef));
-    return { ...rest, keySet, models: (await repository.models(connection.id)).length };
+    return {
+      ...rest, keySet, models: (await repository.models(connection.id)).length,
+      ...(health && { health: health.message ? { ...health, message: publicFailure(health.message, connection.name) } : health }),
+    };
   }
-  async function found(id: string) {
-    const connection = await repository.connection(id);
+  async function found(id: string, store = repository) {
+    const connection = await store.connection(id);
     if (!connection) throw new WorkspaceError("not_found", `There is no connection ${id}.`);
     return connection;
   }
@@ -297,12 +327,13 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
     }, async ({ id }, context) => {
       deploymentOnly(context);
-      const connection = await found(id);
-      await repository.atomically(async (store) => {
+      const keyRef = await repository.atomically(async (store) => {
+        const connection = await found(id, store);
         await store.removeConnection(id);
         await announce(context, "models.connection.changed", { connection: id, change: "removed", fields: [] }, id);
+        return connection.keyRef;
       });
-      await seal(null, connection.keyRef);
+      await seal(null, keyRef);
       return { removed: id };
     }),
 
@@ -317,27 +348,36 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       const preset = presetOf(connection.preset);
       const address = connection.address ?? preset?.address;
       let outcome: { ok: boolean; message?: string; models?: number };
-      let listed: ModelEntry[] = [];
+      let listed: FoundModel[] = [];
+      const lengths = new Map((await repository.models(id)).map((model) => [model.model, model.contextLength]));
       if (!preset || !address) outcome = { ok: false, message: "The connection has no address." };
       else {
         try {
           const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-          const known = new Map((await repository.models(id)).map((model) => [model.model, model]));
-          const offered = await providerFor({ family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
-          listed = offered.map((model) => entryOf(id, model, known.get(model.id)));
+          listed = await providerFor({ family: preset.family, address, ...(key ? { key } : {}) }).listModels(AbortSignal.timeout(connection.limits.timeoutMs));
           outcome = { ok: true, models: listed.length };
         } catch (error) {
-          outcome = { ok: false, message: error instanceof Error ? error.message : String(error) };
+          outcome = { ok: false, message: failureOf(error).message };
         }
       }
       const tested = await repository.atomically(async (store) => {
-        const current = (await store.connection(id)) ?? connection;
+        const current = await found(id, store);
+        if (current.version !== connection.version) {
+          throw new WorkspaceError("conflict", "The connection changed while its provider was being tested. Test it again.");
+        }
         const next: ModelConnection = { ...current, health: { at: now(), ok: outcome.ok, ...(outcome.message ? { message: outcome.message } : {}), ...(outcome.models !== undefined ? { models: outcome.models } : {}) } };
         await store.putConnection(next);
         if (outcome.ok) {
-          const keep = new Set(listed.map((model) => model.model));
-          for (const model of await store.models(id)) if (!keep.has(model.model)) await store.removeModel(id, model.model);
-          for (const model of listed) await store.putModel(model);
+          // Corrections made while the provider was answering are already in this transaction's catalog.
+          const known = new Map((await store.models(id)).map((model) => [model.model, model]));
+          const keep = new Set(listed.map((model) => model.id));
+          for (const model of listed) {
+            const current = known.get(model.id);
+            // Providers can revise their context window, but a concurrent local edit wins this refresh.
+            const description = current?.contextLength === lengths.get(model.id) ? model : { ...model, contextLength: current?.contextLength };
+            await store.putModel(entryOf(id, description, current));
+          }
+          for (const absent of known.keys()) if (!keep.has(absent)) await store.removeModel(id, absent);
         }
         await announce(context, "models.connection.changed", { connection: id, change: "tested", fields: outcome.ok ? ["health", "models"] : ["health"] }, id);
         return next;
@@ -475,7 +515,11 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       administering(context);
       const names = new Map((await repository.connections()).map((connection) => [connection.id, connection.name]));
       return (await repository.usage(context.workspace, { ...(use ? { use } : {}), ...(outcome ? { outcome } : {}), ...(before !== undefined ? { before } : {}), limit }))
-        .map(({ workspace: _workspace, ...record }) => ({ ...record, ...(names.has(record.connection) ? { connectionName: names.get(record.connection)! } : {}) }));
+        .map(({ workspace: _workspace, ...record }) => {
+          const connectionName = names.get(record.connection);
+          const detail = record.outcome === "failed" && record.detail ? publicFailure(record.detail, connectionName) : record.detail;
+          return { ...record, ...(detail && { detail }), ...(connectionName && { connectionName }) };
+        });
     }),
   ];
 }

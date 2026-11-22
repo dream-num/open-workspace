@@ -1,12 +1,23 @@
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import {
   projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
-  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow, bindingRow, bindingValues, submissionRow, type BindingRow, type SubmissionRow,
+  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow, bindingRow, bindingValues, submissionRow, type BindingRow, type SubmissionRow, homeRow, homeValues, type HomeRow,
 } from "../schema/sites.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresSites(database: PostgresDatabase): SitesRepository {
   return repositoryOf<SitesRepository>(database, {
+    home: async (on, workspace) => { const row = (await on.query<HomeRow>("SELECT * FROM site_home WHERE workspace_id = $1", [workspace])).rows[0]; return row && homeRow(row); },
+    putHome: async (on, entry, expected) => {
+      if (expected === 0) {
+        return ((await on.query(`INSERT INTO site_home (workspace_id, site_id, drive_id, name, logo, theme, navigation, version, changed_at, changed_by)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (workspace_id) DO NOTHING`, homeValues(entry))).rowCount ?? 0) > 0;
+      }
+      const [workspace, ...rest] = homeValues(entry);
+      return ((await on.query(`UPDATE site_home SET site_id = $1, drive_id = $2, name = $3, logo = $4, theme = $5, navigation = $6, version = $7, changed_at = $8, changed_by = $9
+        WHERE workspace_id = $10 AND version = $11`, [...rest, workspace, expected])).rowCount ?? 0) > 0;
+    },
+    async removeHome(on, workspace) { await on.query("DELETE FROM site_home WHERE workspace_id = $1", [workspace]); },
     bindings: async (on, workspace, site) => (await on.query<BindingRow>("SELECT * FROM site_bindings WHERE workspace_id = $1 AND site_id = $2 ORDER BY created_at, id", [workspace, site])).rows.map(bindingRow),
     binding: async (on, workspace, id) => {
       const row = (await on.query<BindingRow>("SELECT * FROM site_bindings WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];

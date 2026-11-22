@@ -1,5 +1,5 @@
 import type { BindingField, SiteFile, SitePerson } from "@open-workspace/sites-contracts";
-import type { SiteSettings, StoredBinding, StoredSubmission, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
+import type { SiteSettings, StoredBinding, StoredHome, StoredSubmission, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -102,9 +102,25 @@ const bindings = (big: string) => `
   );
 `;
 
+const home = (big: string) => `
+  CREATE TABLE site_home (
+    workspace_id TEXT PRIMARY KEY REFERENCES workspaces (id),
+    site_id TEXT NOT NULL,
+    drive_id TEXT,
+    name TEXT NOT NULL,
+    logo TEXT,
+    theme TEXT,
+    navigation TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    changed_at ${big} NOT NULL,
+    changed_by TEXT NOT NULL
+  );
+`;
+
 export const sitesMigrations: Migration[] = [
   { id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 81, name: "the Sites' bindings to sheets and the submissions of their forms", sqlite: bindings("INTEGER"), postgres: bindings("BIGINT") },
+  { id: 82, name: "each organization's company home", sqlite: home("INTEGER"), postgres: home("BIGINT") },
 ];
 
 const json = (value: unknown) => value === null || value === undefined ? null : JSON.stringify(value);
@@ -177,4 +193,16 @@ export interface SubmissionRow { workspace_id: string; binding_id: string; id: s
 export const submissionRow = (row: SubmissionRow): StoredSubmission => ({
   workspace: row.workspace_id, binding: row.binding_id, id: row.id, result: parsed<Record<string, unknown>>(row.result), submittedBy: row.submitted_by,
   submittedAt: Number(row.submitted_at),
+});
+
+export interface HomeRow {
+  workspace_id: string; site_id: string; drive_id: string | null; name: string; logo: string | null; theme: string | null; navigation: string;
+  version: number; changed_at: number | string; changed_by: string;
+}
+export const homeValues = (entry: StoredHome) => [
+  entry.workspace, entry.site, entry.drive, entry.name, json(entry.logo), json(entry.theme), JSON.stringify(entry.navigation), entry.version, entry.changedAt, JSON.stringify(entry.changedBy),
+];
+export const homeRow = (row: HomeRow): StoredHome => ({
+  workspace: row.workspace_id, site: row.site_id, drive: row.drive_id, name: row.name, logo: parsed<StoredHome["logo"]>(row.logo), theme: parsed<StoredHome["theme"]>(row.theme),
+  navigation: JSON.parse(row.navigation) as StoredHome["navigation"], version: Number(row.version), changedAt: Number(row.changed_at), changedBy: JSON.parse(row.changed_by) as SitePerson,
 });

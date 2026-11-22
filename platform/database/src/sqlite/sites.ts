@@ -1,7 +1,7 @@
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import {
   projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
-  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow, bindingRow, bindingValues, submissionRow, type BindingRow, type SubmissionRow,
+  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow, bindingRow, bindingValues, submissionRow, type BindingRow, type SubmissionRow, homeRow, homeValues, type HomeRow,
 } from "../schema/sites.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -43,7 +43,20 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
   const claim = sql("INSERT INTO site_submissions (workspace_id, binding_id, id, result, submitted_by, submitted_at) VALUES (?, ?, ?, NULL, ?, ?) ON CONFLICT DO NOTHING");
   const complete = sql("UPDATE site_submissions SET result = ? WHERE workspace_id = ? AND binding_id = ? AND id = ?");
   const releaseSubmission = sql("DELETE FROM site_submissions WHERE workspace_id = ? AND binding_id = ? AND id = ?");
+  const home = sql("SELECT * FROM site_home WHERE workspace_id = ?");
+  const addHome = sql(`INSERT INTO site_home (workspace_id, site_id, drive_id, name, logo, theme, navigation, version, changed_at, changed_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id) DO NOTHING`);
+  const putHome = sql(`UPDATE site_home SET site_id = ?, drive_id = ?, name = ?, logo = ?, theme = ?, navigation = ?, version = ?, changed_at = ?, changed_by = ?
+    WHERE workspace_id = ? AND version = ?`);
+  const removeHome = sql("DELETE FROM site_home WHERE workspace_id = ?");
   return repositoryOf<SitesRepository>(database, {
+    home: (workspace) => { const row = home.get(workspace) as HomeRow | undefined; return row && homeRow(row); },
+    putHome: (entry, expected) => {
+      if (expected === 0) return addHome.run(...homeValues(entry)).changes > 0;
+      const [workspace, ...rest] = homeValues(entry);
+      return putHome.run(...rest, workspace, expected).changes > 0;
+    },
+    removeHome: (workspace) => void removeHome.run(workspace),
     bindings: (workspace, site) => (bindings.all(workspace, site) as BindingRow[]).map(bindingRow),
     binding: (workspace, id) => { const row = binding.get(workspace, id) as BindingRow | undefined; return row && bindingRow(row); },
     putBinding: (entry) => void putBinding.run(...bindingValues(entry)),

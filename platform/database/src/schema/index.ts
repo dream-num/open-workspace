@@ -18,5 +18,5 @@ export const workspaceTables = ["workspaces", "files", "file_contents", "users",
   "memberships", "invitations", "workspace_domains", "workspace_groups", "workspace_group_members", "config_values", "config_history", "secrets", "tasks", "outbox", "audit_log", "idempotency_keys", "automation_flows", "automation_runs", "grants", "resource_settings", "file_marks",
   "oauth_clients", "oauth_client_policies", "oauth_grants", "oauth_codes", "oauth_tokens",
   "models_connections", "models_models", "models_defaults", "models_uses", "models_usage", "subscriptions", "subscription_deliveries", "team_drives", "team_drive_members",
-  "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "site_bindings", "site_submissions"] as const;
+  "site_projects", "site_versions", "site_blobs", "site_releases", "site_proposals", "site_bindings", "site_submissions", "site_home"] as const;
 export type { Migration } from "./migration.ts";

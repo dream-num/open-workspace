@@ -67,7 +67,7 @@ async function localServer(context: TestContext, database: Record<string, string
 type Server = Awaited<ReturnType<typeof localServer>>;
 
 /** The stand-in as the organization's chat model, as an administrator connects it in Admin › Apps › AI models. */
-async function connect({ capability }: Server) {
+async function connect({ capability }: Pick<Server, "capability">) {
   const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY });
   assert.equal(made.status, 200, JSON.stringify(made.body));
   assert.equal((await capability("models.connection.test", { id: made.body.id })).body.ok, true);
@@ -75,7 +75,7 @@ async function connect({ capability }: Server) {
 }
 
 /** Reads a run until `done` says it is what was waited for. */
-async function until(server: Server, run: string, done: (view: { state: string; ask?: { id: string }; steps: { outcome: string }[] }) => boolean) {
+async function until(server: Pick<Server, "capability">, run: string, done: (view: { state: string; ask?: { id: string }; steps: { outcome: string }[] }) => boolean) {
   for (let tries = 0; tries < 400; tries++) {
     const read = await server.capability("copilot.run.read", { id: run });
     assert.equal(read.status, 200, JSON.stringify(read.body));
@@ -430,6 +430,58 @@ copilotScenario("Copilot holds no more than its person: a viewer's Copilot canno
   assert.equal((await capability("copilot.run.read", { id: started.body.id }, ada)).status, 404);
   assert.equal((await call("GET", `/workspace-api/copilot/runs/${started.body.id}/events`, undefined, ada)).status, 404);
   assert.deepEqual((await capability("copilot.session.list", {}, ada)).body, []);
+});
+
+copilotScenario("a Site editor generates a draft through Copilot and its preview remains private (SAT-14 step 1)", async (context, db) => {
+  const { capability, call, person, database } = await accountsServer(context, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",sites", WORKSPACE_SITES_ORIGIN: "http://sites.example.test",
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  const owner = await person("owner", "owner");
+  const editor = await person("editor", "member");
+  const viewer = await person("viewer", "member");
+  await database.accounts.addAdministrator("owner@example.com", Date.now());
+  await database.accounts.claimAdministrator("owner@example.com", "owner");
+  await connect({ capability: (id, input = {}) => capability(id, input, owner) });
+
+  const created = await capability("sites.project.create", { name: "Equipment Borrowing" }, owner);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const site = created.body.id as string;
+  assert.equal((await capability("sites.release.publish", { site, version: 1 }, owner)).status, 200);
+  assert.equal((await capability("drive.access.grant", { id: site, subject: { kind: "user", id: "editor" }, role: "editor" }, owner)).status, 200);
+  assert.equal((await capability("sites.access.grant", { site, subject: { kind: "user", id: "viewer" }, role: "viewer" }, owner)).status, 200);
+  const asEditor = { capability: (id: string, input: object = {}) => capability(id, input, editor) };
+  const html = "<h1>Equipment collection times</h1>";
+  await script([
+    { toolCalls: [{ name: "sites_draft_update", arguments: { site, baseVersion: 1, put: [{ path: "index.html", content: html }] } }] },
+    { text: "The collection times are ready to preview." },
+  ]);
+  const started = await asEditor.capability("copilot.run.start", {
+    prompt: "Add the collection times to this Site.", context: envelope("sites", "workspace.general", [fileRef(site)]),
+  });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const run = await until(asEditor, started.body.id, ended);
+  assert.equal(run.state, "done", JSON.stringify(run));
+  assert.deepEqual(run.steps.map((step: { capability: string; outcome: string }) => [step.capability, step.outcome]), [["sites.draft.update", "done"]]);
+
+  const response = (await asked()).at(-1)?.messages.find((message) => message.role === "tool");
+  assert.equal(typeof response?.content, "string");
+  const draft = JSON.parse(response!.content as string);
+  assert.equal(draft.site, site, JSON.stringify(draft));
+  assert.equal(draft.version, 2);
+  assert.equal(new URL(draft.preview).hash, `#/sites/preview/${site}/2`);
+  const preview = { site, version: draft.version };
+  const frame = await call("POST", "/workspace-api/sites/frame", preview, editor);
+  assert.equal(frame.status, 200, JSON.stringify(frame.body));
+  const url = new URL(frame.body.url);
+  const page = await call("GET", url.pathname, undefined, { host: url.host });
+  assert.equal(page.status, 200);
+  assert.ok(page.body.includes(html));
+  assert.equal((await call("POST", "/workspace-api/sites/frame", preview, viewer)).status, 403);
+  const published = await capability("sites.project.get", { site }, viewer);
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  assert.equal(published.body.version, 1);
+  assert.equal(published.body.preview, undefined);
 });
 
 copilotScenario("a named conversation has one owner and active turn in each organization", async (context, db) => {

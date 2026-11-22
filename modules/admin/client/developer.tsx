@@ -80,7 +80,7 @@ export default function Developer({ route }: AdminPageProps) {
   const t = useT();
   const session = useSession();
   const principal = session?.principal;
-  const [section, subscription] = route.split("/");
+  const [section, detail] = route.split("/");
   const tabs = ["capabilities", "events", "apps", "subscriptions"];
   const selected = tabs.includes(section) ? section : "capabilities";
   const workspace = `${principal?.user.id ?? ""}:${principal?.workspace?.id ?? ""}`;
@@ -93,8 +93,8 @@ export default function Developer({ route }: AdminPageProps) {
             {tabs.map(tab => <a key={tab} href={tab === "capabilities" ? developerAddress : `${developerAddress}/${tab}`}
               aria-current={selected === tab ? "page" : undefined}>{t(`admin.developer.${tab}`)}</a>)}
           </nav>
-          {selected === "subscriptions" && <Subscriptions key={workspace} root={`${developerAddress}/subscriptions`} id={subscription}/>}
-          {selected === "apps" && <DeveloperApps key={workspace} workspace={principal.workspace?.id ?? ""} accounts={Boolean(session?.methods.some(method => method.start))}/>}
+          {selected === "subscriptions" && <Subscriptions key={workspace} root={`${developerAddress}/subscriptions`} id={detail}/>}
+          {selected === "apps" && <DeveloperApps key={workspace} selected={detail} root={`${developerAddress}/apps`} workspace={principal.workspace?.id ?? ""} accounts={Boolean(session?.methods.some(method => method.start))}/>}
           {selected === "events" && <DeveloperEvents key={workspace}/>}
           {selected === "capabilities" && <Catalog key={workspace}/>}
         </>

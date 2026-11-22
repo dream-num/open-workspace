@@ -67,11 +67,10 @@ function AppGrants({ client, workspace, refresh }: { client: Client; workspace: 
   </>;
 }
 
-export function DeveloperApps({ workspace, accounts }: { workspace: string; accounts: boolean }) {
+export function DeveloperApps({ workspace, accounts, root, selected }: { workspace: string; accounts: boolean; root: string; selected?: string }) {
   const t = useT();
   const [clients, setClients] = useState<Client[]>();
   const [failure, setFailure] = useState<string>();
-  const [selected, setSelected] = useState<string>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!accounts) return;
@@ -86,7 +85,7 @@ export function DeveloperApps({ workspace, accounts }: { workspace: string; acco
       {failure && <p role="alert" className="ad-error">{failure}</p>}
       {!clients && !failure && <p role="status">{t("admin.loading")}</p>}
       {clients && (clients.length ? <ul className="ad-developer-apps">{clients.map(client => <li key={client.id}>
-        <button type="button" className="ad-button" aria-expanded={selected === client.id} onClick={() => setSelected(selected === client.id ? undefined : client.id)}>{client.name}</button>
+        <a href={selected === client.id ? root : `${root}/${encodeURIComponent(client.id)}`} aria-expanded={selected === client.id}>{client.name}</a>
         <span className="ad-hint">{t("admin.developer.activeGrants", { count: client.people })}</span>
         {client.policy && <span className="ad-status">{t(`admin.developer.policy.${client.policy}`)}</span>}
         {selected === client.id && <AppGrants key={client.id} client={client} workspace={workspace} refresh={() => setRevision(n => n + 1)}/>}

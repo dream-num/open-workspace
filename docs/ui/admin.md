@@ -50,7 +50,7 @@ The owner chose the existing Open Workspace Admin pages as the visual reference 
 
 Admin › Security › Developer tools uses the existing Admin navigation and tables. The capability catalog shows the server's descriptions, schemas, channel availability and reasons a capability is unavailable. Administrators can inspect the organization's subscriptions and their delivery attempts, pause or resume a subscription, and send a test delivery.
 
-The comparison references are Google Admin console › Security › API controls and the Google Cloud API library. Direct comparison and measurements at 1440×900 and 390×844 are pending ([references.md](references.md)).
+The event catalog opens each registered JSON schema in its row. Under Apps and grants, an app link opens its grants, each with the person, scopes and dates. The confirmation names the app and person before revoking access. Chromium at 1440×900 and 390×844 exercised the existing Admin layout. At 390px wide, the grant confirmation fits without expanding the document beyond the viewport. The mobile journey also opens the event and app lists in Simplified Chinese. The design uses the existing Google Admin console reference for API controls.
 
 ## What differs
 

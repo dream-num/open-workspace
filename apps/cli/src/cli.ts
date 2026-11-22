@@ -1,5 +1,5 @@
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join, relative, sep } from "node:path";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
 import type { ErrorCode } from "@open-workspace/core/errors";
 
@@ -111,6 +111,10 @@ export const usage = `Open Workspace from a terminal.
   files                           Your files.
   files upload <path> [--folder <id>] [--name <name>]
   files download <id> [--to <path>]
+  sites push <folder> [--site <id>] [--base <version>]
+                                  Send a folder as a Site's draft, based on the version last sent from it.
+  sites publish [<folder>] [--site <id>] [--version <n>]
+                                  Publish the draft's latest version, or the one named, where you may publish.
   task <id> [--wait]              Where a task stands, or wait until it ends.
   events tail [--type <type>] [--interval <seconds>] [--once]
                                   The organization's events as they happen, one JSON line each (administrators).
@@ -538,6 +542,50 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
   throw usageError(`files ${sub} is not a command: files, files upload or files download.`);
 }
 
+/** What `sites push` keeps in a folder it sent: the Site and the draft version it made, the base of the next push. */
+const SITE_RECORD = ".open-workspace-site.json";
+/** Files a Site's folder holds that are never sent: the record above, and what tools and editors leave there. */
+const unsent = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules");
+const textual = new Set([".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".md", ".svg", ".xml", ".csv", ".map"]);
+
+/**
+ * A Site from a terminal (docs/design/sites.md, section 2): `push` reads a folder and sends it as the draft, based on
+ * the version it last made from this folder, so that a change made elsewhere since is a conflict and not lost; `publish`
+ * publishes, where the organization lets programs publish. Both are sites.draft.update and sites.release.publish.
+ */
+async function sites(terminal: Terminal, session: Session, args: string[]) {
+  const sub = args.shift();
+  const named = argument(args, "--site");
+  const base = argument(args, "--base");
+  const version = argument(args, "--version");
+  const folder = args.shift() ?? (sub === "publish" ? undefined : ".");
+  const record = folder ? await readFile(join(folder, SITE_RECORD), "utf8").then((text) => JSON.parse(text) as { site: string; version: number }, () => undefined) : undefined;
+  const site = named ?? record?.site;
+  if (!site) throw usageError(`Name the Site with --site <id>; sites project list gives the ids.${folder ? ` After a push, ${SITE_RECORD} in the folder remembers it.` : ""}`);
+  if (sub === "publish") {
+    const answer = await run(terminal, session, "sites.release.publish", { site, ...(version ? { version: Number(version) } : {}) }) as { release: { number: number; version: number }; url: string };
+    terminal.out(`Published version ${answer.release.version} of the draft as release ${answer.release.number}: ${answer.url}`);
+    return exitCodes.ok;
+  }
+  const root = folder!;
+  if (!(await stat(root).catch(() => undefined))?.isDirectory()) throw new CliError(`${root} is not a folder.`, exitCodes.not_found);
+  const paths = (await readdir(root, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile()).map((entry) => relative(root, join(entry.parentPath, entry.name))).filter((path) => !unsent(path)).sort();
+  if (!paths.length) throw usageError(`${root} has no files to send.`);
+  const files = await Promise.all(paths.map(async (path) => {
+    const bytes = await readFile(join(root, path));
+    const text = textual.has(extname(path).toLowerCase());
+    return { path: path.split(sep).join("/"), content: bytes.toString(text ? "utf8" : "base64"), ...(text ? {} : { encoding: "base64" }) };
+  }));
+  // Based on the version this folder last made, or else on the draft as it is now: the first push from a folder.
+  const baseVersion = base !== undefined ? Number(base) : record?.site === site ? record.version
+    : (await run(terminal, session, "sites.project.get", { site }) as { version: number }).version;
+  const answer = await run(terminal, session, "sites.draft.update", { site, baseVersion, files }) as { version: number; preview: string };
+  await writeFile(join(root, SITE_RECORD), `${JSON.stringify({ site, version: answer.version }, null, 2)}\n`);
+  terminal.out(`Sent ${files.length} file${files.length === 1 ? "" : "s"} as version ${answer.version} of the draft. Preview: ${answer.preview}`);
+  return exitCodes.ok;
+}
+
 /** The organization's events as they happen: what the subscriptions of X1 will carry, read here from the outbox. */
 async function events(terminal: Terminal, session: Session, args: string[]) {
   if (args.shift() !== "tail") throw usageError("events tail is the command.");
@@ -567,6 +615,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
   const command = args.shift();
   const server = env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
   try {
+    // `sites push` and `sites publish`; the other sites commands are its capabilities, as every module's are.
+    if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args);
     switch (command) {
       case "login":
         return await login(terminal, args, server);

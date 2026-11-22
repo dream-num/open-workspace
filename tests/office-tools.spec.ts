@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
-import { cell, downloadSnapshot, saved, startEmpty, tool } from "./support/workspace";
+import { cell, downloadSnapshot, saved, SERVER, startEmpty, tool } from "./support/workspace";
 
 /*
  * The document tools for presentations, smart tables and whiteboards, and the export into Drive (T1), as a person sees
@@ -31,16 +33,41 @@ test("a presentation a program wrote opens with its slides, and a slide it chang
   // A program retitles the slide while the presentation is open: the editor has it a moment later.
   await tool(request, "office_slide_change", { id: deck.id, change: "set_title", slide: 2, text: "Results by region" });
   await expect.poll(async () => text(await downloadSnapshot(page)), { timeout: 20_000 }).toContain("Results by region");
+  await page.reload();
+  await saved(page);
+  expect(text(await downloadSnapshot(page))).toContain("Results by region");
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--experimental-strip-types", "apps/cli/src/main.ts", "office", "slide", "read", "--id", deck.id,
+  ], { env: { ...process.env, WORKSPACE_SERVER: SERVER, XDG_CONFIG_HOME: test.info().outputPath("config") } });
+  expect(JSON.parse(stdout).slides[1].elements).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Results by region" })]));
 });
 
 test("a smart table and a whiteboard a program filled open with its records and notes (T1)", async ({ page, request }) => {
   test.setTimeout(90_000);
   const base = await tool(request, "office_document_create", { kind: "base", name: "Orders" });
   await tool(request, "office_base_reshape", { id: base.id, change: "add_field", name: "Status", type: "singleSelect", options: ["Open", "Shipped"] });
-  await tool(request, "office_base_write", { id: base.id, records: [{ values: { Name: "Paper order", Status: "Open" } }] });
+  const written = await tool(request, "office_base_write", { id: base.id, records: [{ values: { Name: "Paper order", Status: "Open" } }] });
+  const automation = async (id: string, input: object) => {
+    const response = await request.post(`${SERVER}/workspace-api/capabilities/automation.${id}`, { data: input });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  const flow = await automation("flow.create", { definition: {
+    document: { dsl: "1.0.0", namespace: "default", name: "ship-order", version: "1.0.0", title: "Ship an order" },
+    do: [{ ship: { call: "office.base.write:1@default", with: {
+      id: base.id, records: [{ id: written.records[0].id, values: { Name: "Shipped paper order", Status: "Shipped" } }],
+    } } }],
+  } });
+  try {
+    await automation("flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    const run = await automation("flow.run", { id: flow.id, mode: "live" });
+    await expect.poll(async () => (await automation("run.get", { id: run.run })).state, { timeout: 20_000 }).toBe("done");
+  } finally {
+    await automation("flow.delete", { id: flow.id });
+  }
   await page.goto(`/#/file/${base.id}`);
   await saved(page);
-  expect(text(await downloadSnapshot(page))).toContain("Paper order");
+  expect(text(await downloadSnapshot(page))).toContain("Shipped paper order");
 
   const board = await tool(request, "office_document_create", { kind: "board", name: "Retrospective" });
   await tool(request, "office_board_add", { id: board.id, items: [

@@ -40,7 +40,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
       expect(inputSchema, `${name} exposes a top-level ${keyword}`).not.toHaveProperty(keyword);
     }
   }
-  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_eventtype_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",

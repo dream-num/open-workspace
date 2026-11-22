@@ -1,3 +1,5 @@
+import { organizationGrantRevoked } from "@open-workspace/core/developer";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
@@ -51,12 +53,12 @@ class Refused extends Error {
  */
 export const identity: ServerModule = {
   manifest: {
-    id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION], provides: [IDENTITY],
-    configuration: appSettings,
+    id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS], provides: [IDENTITY],
+    configuration: appSettings, events: [organizationGrantRevoked],
   },
   start(context, services) {
     const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
-      apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION),
+      apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS),
     });
     services.provide(IDENTITY, signIn.identity);
     return signIn.serve(context);
@@ -79,7 +81,7 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { apps?: AppsRepository; configuration?: ConfigurationService } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
+  extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events } = {}): { identity: Identity; serve(context: ServerContext): RunningModule } {
   if (config.auth !== "oidc") {
     throw new SettingError(planned.includes(config.auth)
       ? `WORKSPACE_AUTH=${config.auth}: signing in with ${config.auth} is planned and not built yet. Use "local" or "oidc".`
@@ -281,7 +283,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
 
       apps?.serve(app);
       return {
-        capabilities: extra.apps ? appCapabilities(extra.apps) : [],
+        capabilities: extra.apps ? appCapabilities(extra.apps, extra.events) : [],
         notes: () => [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`],
       };
     },

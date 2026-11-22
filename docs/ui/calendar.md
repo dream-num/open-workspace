@@ -39,6 +39,7 @@ Read from Google Calendar on 2026-11-20, week view, in a window 2560×1313 CSS p
 | Event card | Not measured: the color, title and time in the person's zone, the event's own zone named when it differs, how it repeats, guests and their answers, place, description, files with the note that each guest opens them with their own access, the calendar; Edit and Delete for those who may; Going? Yes, No, Maybe for guests |
 | More options | Not measured: the title, time, zone and repetition with a custom RRULE, Event details (place, calendar, color, busy or free, visibility, description) and Find a time (the day of the organizer and each guest side by side), guests on the right |
 | Settings and sharing | Not measured: name, description, zone; what the organization sees; people and groups with their level; importing and exporting iCalendar; deleting a calendar that is not the first |
+| Admin › Apps › Business calendars | Not measured, on the console's cards: the organization's business calendars with their versions, a form for the working days of the week, the hours, holidays and shifted working days, and a deadline worked out on a version with what the next version would make of it |
 
 ## Not measured
 

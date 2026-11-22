@@ -42,7 +42,7 @@ In the workspace database, both forms, migration 60 ([platform/database/src/sche
 - **People.** Guests are the organization's members, named by the memberships port. Their first calendar is made when it is first needed, in UTC when someone else's action makes it.
 - **iCalendar.** Import keeps zones, dates, rules, removed starts and changed occurrences, reads a floating time in the calendar's zone and says so, lists by event what it could not keep (alarms, outside guests, a second rule) and skips an event in a zone the runtime does not know. Importing again changes by UID and adds nothing. Export writes IANA zone ids.
 - **Zone rules.** At start, and on `calendar.zonerules.apply`, timed events whose span reaches the future and that were worked out on other rules are worked out again; a past instant stays; `calendar.zonerules.applied` lists what moved (GLB-034).
-- **Business calendars.** The organization's, by version; `calendar.workday.add` names the version it used and `calendar.workday.effects` lists what another version would change, without changing anything (GLB-033, GAT-17). Flows (F3) and to-dos (L2) keep the deadlines.
+- **Business calendars.** The organization's, by version, kept in Admin › Apps › Business calendars; `calendar.workday.add` names the version it used and `calendar.workday.effects` lists what another version would change, without changing anything (GLB-033, GAT-17). Flows (F3) and to-dos (L2) keep the deadlines.
 - **The page.** Open Calendar shows events in the person's zone and names an event's own zone in its card when it differs; it works out what it shows on the browser's Temporal and sends only local times with their zone.
 - **To-dos (L2).** The top of Open Calendar switches between Calendar and Tasks; the switch is in place and Tasks is disabled with its reason until L2. A to-do with a due date will be drawn as a Due mark, one with a planned time as a block apart from events; dragging the block calls `todos.item.schedule`, moving the mark `todos.item.update`, "Remove from calendar" `todos.item.unschedule` (CAL-020 to CAL-022), and planned blocks count as busy through a port in the core.
 
@@ -56,5 +56,5 @@ Follows Google Calendar ([docs/ui/calendar.md](../../docs/ui/calendar.md)): the 
 - **Repetition rules.** BYYEARDAY, BYWEEKNO and BYSECOND are refused as unsupported and listed on import; one RRULE per event is kept.
 - **Free and busy of a person's other calendars.** Only the first calendar and invitations count, as Google Calendar does by default; letting a person choose more is a setting to add.
 - **An event in another calendar.** Moving an event between calendars is refused; Google Calendar allows it for the organizer.
-- **Business calendars in Admin.** They are capabilities for administrators; a page in Admin › Apps › Calendar is to come.
+- **Business calendars in Admin.** Admin › Apps › Business calendars keeps one segment of working hours a day; the type holds several, and the page shows the first.
 - How a planned time of a to-do goes out over CalDAV: the scheduling extension of VTODO or a derived VEVENT, by the clients in use.

@@ -615,6 +615,9 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/connector-nextcloud':
+        specifier: workspace:*
+        version: link:../../connectors/nextcloud
       '@open-workspace/connector-storage':
         specifier: workspace:*
         version: link:../../connectors/storage
@@ -890,6 +893,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/drive-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

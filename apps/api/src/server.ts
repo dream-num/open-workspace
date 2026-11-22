@@ -5,11 +5,13 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
+import { nextcloudDrive } from "@open-workspace/connector-nextcloud";
 import { openBlobStores } from "@open-workspace/connector-storage";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
+import { DRIVE_PROVIDERS } from "@open-workspace/drive-server/sources";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
@@ -221,6 +223,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(BLOB_STORAGE, storage.stores)
+    // The outside sources of files people may connect their own accounts at: Nextcloud, read-only for now (W11).
+    .bind(DRIVE_PROVIDERS, [nextcloudDrive()])
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);

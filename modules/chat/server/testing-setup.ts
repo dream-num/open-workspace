@@ -84,6 +84,7 @@ export function fakeDrive() {
       return made;
     },
     async save() { throw new Error("not here"); },
+    async upload() { throw new Error("The Chat fixture cannot publish Office exports."); },
     allowed: outsideOnly(async (caller, id) => reads(caller.user, id)),
     async capabilities(caller, id) { return await reads(caller.user, id) ? capabilities(files.get(id)!.owner === caller.user) : undefined; },
     async entry(_workspace, id) { return files.get(id); },

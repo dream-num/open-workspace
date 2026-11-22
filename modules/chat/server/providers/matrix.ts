@@ -124,7 +124,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
         });
       } catch (error) {
         if (attempt === 0 && errcodeOf(error) === "M_UNKNOWN_TOKEN") { sessions.delete(`${workspace}\u0000${subject}`); continue; }
-        if ((error as Error)?.name === "AbortError") throw error;
+        if (options.abortSignal?.aborted && (error as Error)?.name === "AbortError") throw error;
         unreachable(error);
       }
     }

@@ -1,7 +1,8 @@
 import type { GroupMember } from "@open-workspace/core/organization";
 import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  domainRow, groupAdministratorRow, groupRow, invitationRow, memberRow, organizationRow,
+  type DomainRow, type GroupAdministratorRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -52,7 +53,10 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
       `, [workspace, userId, role, state, source, now]);
     },
-    async removeMember(on, workspace, userId) { await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]); },
+    async removeMember(on, workspace, userId) {
+      await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_group_admins WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
+    },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
       "SELECT COUNT(*)::integer AS owners FROM memberships WHERE workspace_id = $1 AND role = 'owner' AND state = 'active'", [workspace])).rows[0].owners,
     invitations: async (on, workspace) => (await on.query<InvitationRow>("SELECT * FROM invitations WHERE workspace_id = $1 ORDER BY created_at, email", [workspace])).rows.map(invitationRow),
@@ -118,5 +122,22 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
+    groupAdministrators: async (on, workspace, id) => (await on.query<GroupAdministratorRow>(`
+      SELECT workspace_group_admins.*, users.name, users.email FROM workspace_group_admins JOIN users ON users.id = workspace_group_admins.user_id
+      WHERE workspace_group_admins.workspace_id = $1 AND group_id = $2 ORDER BY lower(users.name), users.id
+    `, [workspace, id])).rows.map(groupAdministratorRow),
+    // Only a group of the same organization takes an administrator: the group is looked up with the organization.
+    async putGroupAdministrator(on, workspace, id, userId, grantedBy, grantedAt) {
+      await on.query(`
+        INSERT INTO workspace_group_admins (workspace_id, group_id, user_id, granted_by, granted_at)
+        SELECT workspace_id, id, $3, $4, $5 FROM workspace_groups WHERE workspace_id = $1 AND id = $2
+        ON CONFLICT (group_id, user_id) DO NOTHING
+      `, [workspace, id, userId, grantedBy, grantedAt]);
+    },
+    async removeGroupAdministrator(on, workspace, id, userId) {
+      await on.query("DELETE FROM workspace_group_admins WHERE workspace_id = $1 AND group_id = $2 AND user_id = $3", [workspace, id, userId]);
+    },
+    administeredBy: async (on, userId) => (await on.query<{ workspace: string; group: string }>(
+      `SELECT workspace_id AS workspace, group_id AS "group" FROM workspace_group_admins WHERE user_id = $1 ORDER BY workspace_id, group_id`, [userId])).rows,
   });
 }

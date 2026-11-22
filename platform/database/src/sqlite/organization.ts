@@ -1,7 +1,8 @@
 import type { Group, GroupMember, Invitation, JoinPolicy, Member, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  domainRow, groupAdministratorRow, groupRow, invitationRow, memberRow, organizationRow,
+  type DomainRow, type GroupAdministratorRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -29,6 +30,19 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
   `);
   const removeMember = sql("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?");
+  const removeAdministration = sql("DELETE FROM workspace_group_admins WHERE workspace_id = ? AND user_id = ?");
+  const groupAdministrators = sql(`
+    SELECT workspace_group_admins.*, users.name, users.email FROM workspace_group_admins JOIN users ON users.id = workspace_group_admins.user_id
+    WHERE workspace_group_admins.workspace_id = ? AND group_id = ? ORDER BY users.name COLLATE NOCASE, users.id
+  `);
+  // Only a group of the same organization takes an administrator: the group is looked up with the organization.
+  const putGroupAdministrator = sql(`
+    INSERT INTO workspace_group_admins (workspace_id, group_id, user_id, granted_by, granted_at)
+    SELECT workspace_id, id, ?, ?, ? FROM workspace_groups WHERE workspace_id = ? AND id = ?
+    ON CONFLICT (group_id, user_id) DO NOTHING
+  `);
+  const removeGroupAdministrator = sql("DELETE FROM workspace_group_admins WHERE workspace_id = ? AND group_id = ? AND user_id = ?");
+  const administeredBy = sql("SELECT workspace_id AS workspace, group_id AS \"group\" FROM workspace_group_admins WHERE user_id = ? ORDER BY workspace_id, group_id");
   const owners = sql("SELECT COUNT(*) AS owners FROM memberships WHERE workspace_id = ? AND role = 'owner' AND state = 'active'");
   const invitations = sql("SELECT * FROM invitations WHERE workspace_id = ? ORDER BY created_at, email");
   const invitation = sql("SELECT * FROM invitations WHERE id = ?");
@@ -110,7 +124,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     },
     members: (workspace) => (members.all(workspace) as MemberRow[]).map(memberRow) as Member[],
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now) => void putMember.run(workspace, userId, role, state, source, now),
-    removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
+    removeMember: (workspace, userId) => {
+      removeMember.run(workspace, userId);
+      removeAdministration.run(workspace, userId);
+    },
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,
     invitations: (workspace) => (invitations.all(workspace) as InvitationRow[]).map(invitationRow),
     invitation: (id) => {
@@ -141,5 +158,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
+    groupAdministrators: (workspace, id) => (groupAdministrators.all(workspace, id) as GroupAdministratorRow[]).map(groupAdministratorRow),
+    putGroupAdministrator: (workspace, id, userId, grantedBy, grantedAt) => void putGroupAdministrator.run(userId, grantedBy, grantedAt, workspace, id),
+    removeGroupAdministrator: (workspace, id, userId) => void removeGroupAdministrator.run(workspace, id, userId),
+    administeredBy: (userId) => administeredBy.all(userId) as { workspace: string; group: string }[],
   });
 }

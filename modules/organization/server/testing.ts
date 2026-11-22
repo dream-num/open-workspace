@@ -102,6 +102,37 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.equal(await store.group("default", "g-all"), undefined);
   });
 
+  test(`${name}: a group's administrators go with the group and with their membership (W16)`, async () => {
+    const store = await make(people);
+    await store.putOrganization({ id: "w-2", name: "Second", joinPolicy: "invitation", createdAt: 5, createdBy: "u-ada" });
+    await store.putMember("default", "u-grace", "member", "active", "open", 2);
+    await store.putMember("default", "u-eve", "member", "active", "open", 3);
+    await store.putMember("w-2", "u-grace", "member", "active", "invitation", 4);
+    await store.putGroup({ id: "g-sales", workspace: "default", name: "Sales", createdAt: 1 });
+    await store.putGroup({ id: "g-ops", workspace: "default", name: "Operations", createdAt: 1 });
+    await store.putGroup({ id: "g-other", workspace: "w-2", name: "Elsewhere", createdAt: 1 });
+    await store.putGroupAdministrator("default", "g-sales", "u-grace", "u-ada", 10);
+    await store.putGroupAdministrator("default", "g-sales", "u-grace", "u-ada", 99);
+    await store.putGroupAdministrator("default", "g-sales", "u-eve", "u-ada", 11);
+    await store.putGroupAdministrator("default", "g-ops", "u-grace", "u-ada", 12);
+    await store.putGroupAdministrator("w-2", "g-other", "u-grace", "u-ada", 13);
+    // A group of another organization is not administered from this one.
+    await store.putGroupAdministrator("default", "g-other", "u-eve", "u-ada", 14);
+    assert.deepEqual(plain(await store.groupAdministrators("default", "g-sales")), [
+      { group: "g-sales", userId: "u-eve", name: "Eve", grantedBy: "u-ada", grantedAt: 11 },
+      { group: "g-sales", userId: "u-grace", name: "Grace", email: "grace@example.com", grantedBy: "u-ada", grantedAt: 10 },
+    ]);
+    assert.deepEqual(plain(await store.administeredBy("u-grace")), [
+      { workspace: "default", group: "g-ops" }, { workspace: "default", group: "g-sales" }, { workspace: "w-2", group: "g-other" },
+    ]);
+    assert.deepEqual(plain(await store.administeredBy("u-eve")), [{ workspace: "default", group: "g-sales" }]);
+    await store.removeGroupAdministrator("default", "g-sales", "u-eve");
+    await store.removeGroup("default", "g-ops");
+    await store.removeMember("w-2", "u-grace");
+    assert.deepEqual(plain(await store.administeredBy("u-grace")), [{ workspace: "default", group: "g-sales" }]);
+    assert.deepEqual(await store.administeredBy("u-eve"), []);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make(people);
     await assert.rejects(store.atomically(async (inside) => {

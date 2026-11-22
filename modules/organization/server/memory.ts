@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Group, GroupMember, Invitation, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
+import type { Group, GroupAdministrator, GroupMember, Invitation, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { MembershipOf, OrganizationRepository } from "./repository.ts";
 
 /*
@@ -17,6 +17,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     domains: new Map<string, OrganizationDomain>(),
     groups: new Map<string, Omit<Group, "memberCount">>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
+    groupAdministrators: new Map<string, Omit<GroupAdministrator, "name" | "email"> & { workspace: string }>(),
   };
   const key = (...parts: string[]) => parts.join("\u0000");
   const person = (id: string) => people.find((entry) => entry.id === id);
@@ -63,7 +64,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const there = state.members.get(key(workspace, userId));
       state.members.set(key(workspace, userId), there ? { ...there, role, state: memberState } : { workspace, userId, role, state: memberState, source, joinedAt });
     },
-    removeMember: async (workspace, userId) => { state.members.delete(key(workspace, userId)); },
+    removeMember: async (workspace, userId) => {
+      state.members.delete(key(workspace, userId));
+      for (const [at, entry] of state.groupAdministrators) if (entry.workspace === workspace && entry.userId === userId) state.groupAdministrators.delete(at);
+    },
     owners: async (workspace) => [...state.members.values()].filter((entry) => entry.workspace === workspace && entry.role === "owner" && entry.state === "active").length,
     invitations: async (workspace) => [...state.invitations.values()].filter((entry) => entry.workspace === workspace)
       .sort((left, right) => left.createdAt - right.createdAt).map((entry) => structuredClone(entry)),
@@ -102,6 +106,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       if (state.groups.get(id)?.workspace !== workspace) return;
       state.groups.delete(id);
       for (const [at, entry] of state.groupMembers) if (entry.group === id) state.groupMembers.delete(at);
+      for (const [at, entry] of state.groupAdministrators) if (entry.group === id) state.groupAdministrators.delete(at);
     },
     groupMembers: async (workspace, id) => [...state.groupMembers.values()].filter((entry) => entry.workspace === workspace && entry.group === id)
       .map((entry): GroupMember => {
@@ -119,6 +124,20 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     },
     groupsOf: async (workspace, userId) => holding(workspace, "user", userId),
     groupsHolding: async (workspace, id) => holding(workspace, "group", id),
+    groupAdministrators: async (workspace, id) => [...state.groupAdministrators.values()].filter((entry) => entry.workspace === workspace && entry.group === id)
+      .map(({ workspace: _workspace, ...entry }): GroupAdministrator => {
+        const who = person(entry.userId);
+        return { ...entry, name: who?.name ?? entry.userId, ...(who?.email ? { email: who.email } : {}) };
+      }).sort(byName),
+    putGroupAdministrator: async (workspace, id, userId, grantedBy, grantedAt) => {
+      if (state.groups.get(id)?.workspace !== workspace || state.groupAdministrators.has(key(id, userId))) return;
+      state.groupAdministrators.set(key(id, userId), { workspace, group: id, userId, grantedBy, grantedAt });
+    },
+    removeGroupAdministrator: async (workspace, id, userId) => {
+      if (state.groupAdministrators.get(key(id, userId))?.workspace === workspace) state.groupAdministrators.delete(key(id, userId));
+    },
+    administeredBy: async (userId) => [...state.groupAdministrators.values()].filter((entry) => entry.userId === userId)
+      .map(({ workspace, group }) => ({ workspace, group })).sort((left, right) => left.workspace.localeCompare(right.workspace) || left.group.localeCompare(right.group)),
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
       const before = structuredClone(state);

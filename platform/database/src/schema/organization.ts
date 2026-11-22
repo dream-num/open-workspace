@@ -1,4 +1,4 @@
-import type { Group, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { Group, GroupAdministrator, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -73,11 +73,34 @@ const firstOrganization = (now: string) => `
     FROM users;
 `;
 
+/*
+ * Group administrators (W16, decision 0042): people the organization's administrators let set, for a group's members,
+ * what the organization leaves open. They go with the group; taking someone out of the organization takes them out
+ * here too, which the repository does in the same step.
+ */
+const groupAdministrators = (time: "INTEGER" | "BIGINT") => `
+  CREATE TABLE workspace_group_admins (
+    workspace_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    granted_by TEXT NOT NULL,
+    granted_at ${time} NOT NULL,
+    PRIMARY KEY (group_id, user_id),
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_group_admins_user ON workspace_group_admins (user_id);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
   sqlite: tables("INTEGER") + firstOrganization("CAST(strftime('%s', 'now') AS INTEGER) * 1000"),
   postgres: tables("BIGINT") + firstOrganization("(EXTRACT(EPOCH FROM now()) * 1000)::BIGINT"),
+}, {
+  id: 50,
+  name: "group administrators",
+  sqlite: groupAdministrators("INTEGER"),
+  postgres: groupAdministrators("BIGINT"),
 }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
@@ -103,6 +126,11 @@ export interface DomainRow { domain: string; workspace_id: string; verification:
 export const domainRow = (row: DomainRow): OrganizationDomain => ({
   domain: row.domain, workspace: row.workspace_id, verification: row.verification,
   ...(row.verified_at === null ? {} : { verifiedAt: Number(row.verified_at) }), addedAt: Number(row.added_at),
+});
+
+export interface GroupAdministratorRow { group_id: string; user_id: string; name: string; email: string | null; granted_by: string; granted_at: number }
+export const groupAdministratorRow = (row: GroupAdministratorRow): GroupAdministrator => ({
+  group: row.group_id, userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), grantedBy: row.granted_by, grantedAt: Number(row.granted_at),
 });
 
 export interface GroupRow { id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number }

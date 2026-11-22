@@ -1,5 +1,5 @@
 import type {
-  Group, GroupMember, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
+  Group, GroupAdministrator, GroupMember, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -32,6 +32,7 @@ export interface OrganizationRepository {
   members(workspace: string): Promise<Member[]>;
   /** Makes a person a member, or changes their role and state; the date they joined stays. */
   putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number): Promise<void>;
+  /** Takes a person out of the organization, and out of administering its groups. */
   removeMember(workspace: string, userId: string): Promise<void>;
   /** How many active owners the organization has. */
   owners(workspace: string): Promise<number>;
@@ -60,6 +61,14 @@ export interface OrganizationRepository {
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Every group that holds a group, directly or further up: a group may not join one of these. */
   groupsHolding(workspace: string, group: string): Promise<string[]>;
+
+  /** A group's administrators, by name (W16). They go with the group, and with their membership of the organization. */
+  groupAdministrators(workspace: string, group: string): Promise<GroupAdministrator[]>;
+  /** Makes a person an administrator of a group; making them one again keeps when and by whom it was first done. */
+  putGroupAdministrator(workspace: string, group: string, userId: string, grantedBy: string, grantedAt: number): Promise<void>;
+  removeGroupAdministrator(workspace: string, group: string, userId: string): Promise<void>;
+  /** The groups a person administers in every organization, for their session and for what Admin lets them set. */
+  administeredBy(userId: string): Promise<{ workspace: string; group: string }[]>;
 
   /**
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes

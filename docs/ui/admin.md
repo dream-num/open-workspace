@@ -46,6 +46,19 @@ Open Workspace's Apps › Manage Team Drives page uses the Admin console's exist
 
 The interactions follow the public guide. The signed-in Google Admin console was unavailable for direct measurement. The workspace implementation was checked on 2026-11-22 in the light theme at 1440×900 and 390×844. At the narrower width, the Settings rows stack the lock controls below each label and checkbox, fitting within their 241px container. The members table scrolls within its container when needed.
 
+## Developers (X5)
+
+Apps › Developers is the console's page for programs and agents (AGF-010). Google's console has none: its Security › API controls lists the apps people gave access, and Google Cloud's consoles list APIs; the page takes the console's own parts for it.
+
+| Part | Layout |
+| --- | --- |
+| Heading | The console's 24/32 px title and its lead, as every page |
+| Tabs | 48 px high with a 3 px underline in the primary color on the chosen one, as AI models has them: Capabilities, Events, Apps, Subscriptions |
+| Capabilities | A filter and a link to the OpenAPI description, then the console's table: the id, reads or changes, a column per way in (the API, MCP, the command line, a flow) with a check where it is served and a dash whose label is the reason where it is not, and its status. A row opens on its description, effect, scopes, the reasons for the ways it leaves out, and its input and output schemas side by side |
+| Events | Type, version, what happened, whether the organization has its service on; a row opens on its data's schema |
+| Apps | The apps with access, how many people, the subscriptions each keeps, the organization's word, when registered; a link to Security › App access control. A workspace of one's own says it has no accounts |
+| Subscriptions | Address and description, the events as chips, whose (a person through an app, or an administrator), its state, its last delivery. Opening one shows its deliveries (when, event, attempt, outcome, the HTTP status and the time it took) under Pause or Resume, Send a test and Refresh |
+
 ## What differs
 
 - The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.
@@ -57,6 +70,8 @@ The interactions follow the public guide. The signed-in Google Admin console was
 ## To measure
 
 The Overview's service status column and its switch against the console's "Service status", row height and padding, the navigation's widths and the active entry's shape, the card's border and radius, the edit state of a row, the search results page, the Users and Groups tables and their dialogs. Captured in the owner's Chrome, with the owner typing the password.
+
+Developers against Security › API controls › App access control: the table, its rows and the tab bar.
 
 AI models against the console's Generative AI settings: the tab bar, the tables, the dialog that adds a connection, a settings row opened. Left to the lead, who captures the console in the owner's browser.
 

@@ -14,6 +14,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [admin.md](admin.md) | The Admin console against Google's, not measured yet |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
 | [meet.md](meet.md) | Meet against Google Meet: the home page measured, the green room and the call to be measured against a live call |
+| [connect-assistant.md](connect-assistant.md) | Connect an AI assistant, in the account menu, against Google Account's connections page, not measured yet |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
 
 ## What it follows

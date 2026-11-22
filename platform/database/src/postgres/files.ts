@@ -1,6 +1,9 @@
-import type { FilesRepository, StoredContent } from "@open-workspace/drive-server/repository";
+import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
-import { catalogQuery, fileColumns, fileEntry, fileValues, markOf, optional, ownedEntry, type FileRow, type MarkRow } from "../schema/files.ts";
+import {
+  catalogQuery, connectionOf, connectionValues, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent,
+  uploadOf, uploadValues, type ConnectionRow, type ContentRow, type FileRow, type MarkRow, type UploadRow,
+} from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 // An entry is replaced only within its organization, and keeps its owner.
@@ -74,18 +77,59 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
       await on.query("DELETE FROM files WHERE workspace_id = $1 AND id = ANY($2)", [workspace, ids]);
     },
     async content(on, workspace, id) {
-      const [row] = (await on.query<{ kind: StoredContent["kind"]; body: string | null; media_type: string | null }>(
-        "SELECT kind, body, media_type FROM file_contents WHERE workspace_id = $1 AND file_id = $2", [workspace, id])).rows;
-      return row && { kind: row.kind, body: optional(row.body), mediaType: optional(row.media_type) };
+      const [row] = (await on.query<ContentRow>(`SELECT ${contentColumns} FROM file_contents WHERE workspace_id = $1 AND file_id = $2`, [workspace, id])).rows;
+      return row && storedContent(row);
     },
     // Content belongs to a file of the same organization; there is nothing to keep it for otherwise.
     async putContent(on, workspace, id, stored) {
       await on.query(`
-        INSERT INTO file_contents (workspace_id, file_id, kind, body, media_type)
-          SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
-        ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, body = excluded.body, media_type = excluded.media_type
+        INSERT INTO file_contents (workspace_id, file_id, ${contentColumns})
+          SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, body = excluded.body, media_type = excluded.media_type,
+          blob_key = excluded.blob_key, size = excluded.size, sha256 = excluded.sha256
         WHERE file_contents.workspace_id = excluded.workspace_id
-      `, [workspace, id, stored.kind, stored.body ?? null, stored.mediaType ?? null]);
+      `, [workspace, id, ...contentValues(stored)]);
+    },
+    // An upload belongs to a file of the same organization; there is nothing to keep it for otherwise.
+    async putUpload(on, workspace, upload) {
+      await on.query(`
+        INSERT INTO file_uploads (workspace_id, id, file_id, user_id, size, kept, sha256, state, created_at, expires_at)
+          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $3)
+      `, uploadValues(workspace, upload));
+    },
+    async upload(on, workspace, id) {
+      const [row] = (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows;
+      return row && uploadOf(row);
+    },
+    async advanceUpload(on, workspace, id, from, offset, state) {
+      return ((await on.query("UPDATE file_uploads SET kept = $1, state = $2 WHERE workspace_id = $3 AND id = $4 AND kept = $5",
+        [offset, JSON.stringify(state), workspace, id, from])).rowCount ?? 0) > 0;
+    },
+    async removeUpload(on, workspace, id) {
+      await on.query("DELETE FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    async expiredUploads(on, before) {
+      return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at", [before])).rows
+        .map((row) => ({ ...uploadOf(row), workspace: row.workspace_id }));
+    },
+    async connections(on, workspace, user) {
+      return (await on.query<ConnectionRow>("SELECT * FROM source_connections WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at, id", [workspace, user])).rows.map(connectionOf);
+    },
+    async putConnection(on, workspace, connection) {
+      await on.query(`INSERT INTO source_connections (workspace_id, id, user_id, kind, address, account, name, secret_ref, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (id) DO UPDATE SET address = excluded.address, account = excluded.account, name = excluded.name, secret_ref = excluded.secret_ref
+        WHERE source_connections.workspace_id = excluded.workspace_id AND source_connections.user_id = excluded.user_id`, connectionValues(workspace, connection));
+    },
+    async removeConnection(on, workspace, user, id) {
+      return ((await on.query("DELETE FROM source_connections WHERE workspace_id = $1 AND user_id = $2 AND id = $3", [workspace, user, id])).rowCount ?? 0) > 0;
+    },
+    async referencedBlobs(on, keys) {
+      if (!keys.length) return [];
+      const found = new Set((await on.query<{ key: string }>(`
+        SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key = ANY($1)
+        UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id = ANY($2)
+      `, [keys, legacyKeys(keys)])).rows.map((row) => row.key));
+      return keys.filter((key) => found.has(key));
     },
   });
 }

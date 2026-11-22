@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/connector-nextcloud",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Nextcloud as a source of files: WebDAV and OCS, read-only for now",
+  "exports": {
+    ".": "./drive.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/drive-contracts": "workspace:*"
+  }
+}

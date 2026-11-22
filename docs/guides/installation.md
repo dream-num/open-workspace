@@ -8,8 +8,9 @@ What a server needs, which database to choose, and how to keep and move its data
 | --- | --- |
 | The database | The file catalog and the content of documents, users, their identities and sessions, sign-ins under way; the Univer Server SDK's records of documents and conversions |
 | The data directory, `WORKSPACE_DATA` (`.data` by default) | The bytes of uploaded files (`blobs/`), the files the SDK converts and makes (`files/`), and with SQLite the databases themselves |
+| An S3-compatible object store, with `WORKSPACE_STORAGE=s3` | Instead of the data directory: the bytes of uploaded files (`<prefix>/blobs/`), the files the SDK converts (`<prefix>/univer/files/`) and, on PostgreSQL, the blocks of sheets (`<prefix>/univer/blocks/`) |
 
-A server on PostgreSQL still has a data directory, for the bytes. Several servers on one database are not supported yet: they would need the bytes in shared storage (W11) and collaboration across servers.
+A server on PostgreSQL still has a data directory, for the bytes, unless they are in an object store. Several servers on one database are not supported yet: they need the bytes in an object store, which is built (N1), and collaboration across servers (N4).
 
 ## Choosing the database
 
@@ -27,6 +28,7 @@ The choice is made at installation ([decision 0004](../decisions/0004-postgresql
 | `WORKSPACE_DATABASE` | `sqlite`, the default, or `postgres`. Anything else stops the server at start |
 | `WORKSPACE_SECRET_KEY` | The key the secrets kept in the database are sealed with, 32 bytes in base64 (`openssl rand -base64 32`). Without it a server keeps one in the data directory, `secret.key`. Several servers on one PostgreSQL are given the same key |
 | `WORKSPACE_CONFIG_FILE` | A JSON file of settings by key, such as `{"files.maxUploadMegabytes": 512}`, read before the variables, which override it |
+| `WORKSPACE_STORAGE` | Where the bytes of files are kept: `local`, the default, in the data directory, or `s3`, in an S3-compatible object store, below. Anything else stops the server at start |
 | `WORKSPACE_DATABASE_URL` | With `postgres`: the database's address, `postgres://user:password@host:5432/name`. Options such as `?sslmode=require` go at its end. It holds a password, so it goes in `.env.local` or the deployment's secrets, never in a file that is committed |
 | `WORKSPACE_WEB_ROOT` | The built page (`pnpm build`, the `dist` folder) for the server to hand out at `/`, so that one process is the whole workspace. Without it the server answers its API alone and something else serves the page |
 | `WORKSPACE_WORKER` | Whether this process also delivers events and runs tasks: `embedded`, the default, beside the API; `off`, the API alone; `only`, the worker alone, listening for no requests. Processes on one database share the queues, so a deployment can run its API in some processes and its worker in others ([decision 0021](../decisions/0021-tasks-events-and-audit.md)) |
@@ -35,6 +37,23 @@ The choice is made at installation ([decision 0004](../decisions/0004-postgresql
 | `UNIVER_LICENSE`, `UNIVER_LICENSE_KEY` | The deployment's own Univer license pair, both or neither. Without them the server uses the development license that comes with the repository ([decision 0007](../decisions/0007-development-license.md)) |
 | `WORKSPACE_APPLE_APPS`, `WORKSPACE_ANDROID_APPS` | The iOS and Android apps that open the workspace's links, as `TEAMID.bundle.id` and `package@SHA-256 fingerprint`, comma-separated. The server then answers the files Apple and Android read for them; without them it answers 404 |
 | `WORKSPACE_FEATURES` | Read by `pnpm install`, `pnpm features` and the image's build, not by the server: the features to install besides the core, comma-separated, or `all`. Without it a terminal asks, and without a terminal everything is installed |
+
+### An object store
+
+With `WORKSPACE_STORAGE=s3` the bytes of files go to an S3-compatible object store: SeaweedFS (Apache-2.0) on one's own machines, or a cloud's store ([decision 0048](../decisions/0048-bytes-behind-blob-storage.md)). Make the bucket first; the server does not make it.
+
+| Variable | Is |
+| --- | --- |
+| `WORKSPACE_S3_BUCKET` | The bucket. Required |
+| `WORKSPACE_S3_ENDPOINT` | The store's address, such as `http://seaweedfs:8333`. None for Amazon S3 |
+| `WORKSPACE_S3_REGION` | The bucket's region: `us-east-1` by default, which most stores of one's own accept |
+| `WORKSPACE_S3_PREFIX` | Put in front of every key, so that the workspace can share a bucket |
+| `WORKSPACE_S3_PATH_STYLE` | `true` addresses the bucket in the path, as most stores of one's own need; on by default when an address is given |
+| `WORKSPACE_S3_ACCESS_KEY_ID`, `WORKSPACE_S3_SECRET_ACCESS_KEY` | The key pair, both or neither. Without them the client finds one where AWS's tools look: the environment, a profile, the machine's role. The secret goes in `.env.local` or the deployment's secrets |
+
+The key pair needs `GetObject`, `PutObject`, `DeleteObject`, `ListBucket`, `ListBucketMultipartUploads` and `AbortMultipartUpload` on the bucket. Keep versioning off, and add an `AbortIncompleteMultipartUpload` rule of a week; the workspace removes what it leaves itself, and the rule takes what a crash leaves. A store that does not answer makes uploads, downloads and conversions fail with the reason, while editing goes on.
+
+To move a server that kept its bytes in the data directory, stop it, set the object store's variables, and run `pnpm storage:move`: it copies every file's bytes under the same key, can be run again after an interruption, and changes nothing in the data directory. Then start the server with them. The files the SDK converted are made again; on PostgreSQL the blocks of sheets stay in the database, and the server says so at start.
 
 Each module's settings are variables too, `WORKSPACE_<MODULE>_<NAME>`, such as `WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES`; Admin lists them all with their variables. A value that does not fit its setting stops the server with the reason, and a `WORKSPACE_` variable that no setting reads is reported when the server starts, with the name it was probably meant to be.
 
@@ -115,6 +134,7 @@ For development, `pnpm postgres` starts a PostgreSQL from the `embedded-postgres
 
 - **SQLite.** Stop the server and copy the whole data directory. A copy taken while the server writes may not open.
 - **PostgreSQL.** Back up the database with the tools for it, such as `pg_dump`, and the data directory with it. The catalog names the bytes in `blobs/`, so the two are restored together.
+- **An object store.** Back up the bucket with the database, by the store's own replication or a copy of the prefix, and restore them together: the catalog names each file's bytes by their key.
 - **The secret key**, `WORKSPACE_SECRET_KEY` or the data directory's `secret.key`, is backed up with them, and kept apart from the database's copies: without it the secrets kept in the database cannot be opened.
 
 ## Moving from SQLite to PostgreSQL

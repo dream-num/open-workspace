@@ -73,6 +73,8 @@ Decisions so far:
 | [0045](decisions/0045-restore-keeps-revocations.md) | A restore starts held, invalidates every session, and applies again the revocations a journal outside the machine kept |
 | [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
 | [0048](decisions/0048-calls-in-the-core-a-port-and-meet.md) | The contracts of calls are in the core, other modules reach calls through the `CALLS` port, Meet's page draws every call, and the media service is reached over a signed HTTP RPC with leases |
+| [0047](decisions/0047-description-and-client-published-per-release.md) | The OpenAPI description and the TypeScript client generated from it are made per release and attached to it, not committed; the generator is the workspace's own |
+| [0048](decisions/0048-bytes-behind-blob-storage.md) | The bytes of files are kept behind one `BlobStorage` port, the data directory or an S3-compatible store, each written once under a key its row names; the AWS client is shared with the SDK's S3 adapters |
 
 ## Rules
 

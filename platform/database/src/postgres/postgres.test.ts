@@ -132,7 +132,8 @@ test("postgres: the steps run once, also when two servers start on one database 
 
 test("postgres: W15 registers legacy projects without changing files or content", async () => {
   const url = await server.database();
-  const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id < driveMigrations[0].id));
+  // Every step but W15's, so that the repository of this release writes the rows W15 then finds.
+  const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id !== driveMigrations[0].id));
   try {
     const legacy = postgresFiles(original);
     await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });

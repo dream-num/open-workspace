@@ -24,6 +24,16 @@ Needs: W9.
 
 Proves: AGT-07; AGT-06's command once a capability runs as a task. `src/cli.test.ts` against a server of its own, `tests/cli.spec.ts` against the real one.
 
+## X7: Agents with a shell (done)
+
+Needs: X2, and the skills and refusal fields of `protocols/mcp` and `platform/core`.
+
+1. `skills list` and `skills get <name>` from the server — done
+2. Refusals as `code: message` with a hint in the command line's terms, `--json` — done
+3. A key on every change; a change that got no answer said to be unknown, with its key — done
+
+Proves: AGT-13 (`tests/cli.spec.ts` with the real server; `src/cli.test.ts`), AGT-15's command line (`src/cli.test.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

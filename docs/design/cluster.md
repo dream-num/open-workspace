@@ -191,7 +191,7 @@ A cell is a whole cluster serving a set of organizations. A small global directo
 
 | Today | Package that changes it |
 | --- | --- |
-| The bytes of files in the data directory | N1: `BlobStorage` on an S3-compatible store, W11's storage part brought forward, and the SDK's S3 adapters |
+| The bytes of files in the data directory | N1, done: `BlobStorage` on an S3-compatible store, W11's storage part brought forward, and the SDK's S3 adapters ([decision 0048](../decisions/0048-bytes-behind-blob-storage.md)) |
 | Collaboration without pub/sub, on a single-node license | N4, with the owner's license |
 | One advisory lock for every write transaction on PostgreSQL | N6 |
 | The secret key kept in the data directory when not set | N2: the cluster's key, given at joining |

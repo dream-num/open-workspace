@@ -84,6 +84,14 @@ export const routes = {
   /** PUT the bytes of a file, as `application/octet-stream`: they become the content of an entry added before. */
   fileBytes: (id: string) => `${API}/files/${id}/bytes`,
   /**
+   * POST `{ size, sha256? }`: starts a resumable upload of the bytes of an entry added before (K4), answered with an
+   * `UploadSession`. Each part goes with PUT to `fileUpload`, as `application/octet-stream` with `Content-Range: bytes
+   * <first>-<last>/<size>` from the session's offset, and is answered with the session; the last with the file.
+   */
+  fileUploads: (id: string) => `${API}/files/${id}/uploads`,
+  /** GET the session, to learn where to go on from; PUT the next part; DELETE gives the upload up. */
+  fileUpload: (id: string, upload: string) => `${API}/files/${id}/uploads/${upload}`,
+  /**
    * POST `{ files }`: the whole catalog of a browser, taken as it is. Only an empty catalog accepts one. The
    * answer is `{ ids }`: an id another file already has was replaced, and `ids` maps each such id to its new one.
    */

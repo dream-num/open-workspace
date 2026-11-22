@@ -62,6 +62,22 @@ An upload is kept as it arrived. The viewer is chosen by extension first and by 
 
 The viewer has a dark background and a top bar with back, the file's name, Open with, Download and more actions (rename, star, move to Trash).
 
+## The panel of uploads
+
+Uploads are shown as Google Drive shows them: a panel at the bottom right that lists each file with its progress, and goes on while the person opens a file and comes back ([UploadPanel.tsx](../../modules/drive/client/UploadPanel.tsx), [transfers.ts](../../modules/drive/client/transfers.ts)). On the workspace server each file goes in parts that are acknowledged with how much the server kept, so that a dropped connection goes on from there (K4, [uploader.ts](../../modules/drive/client/uploader.ts)); a browser without a server keeps the file whole, as before.
+
+| Part | Here | Google Drive |
+| --- | --- | --- |
+| Place | Fixed, 24px from the right and the bottom; 8px from each side on a phone | Bottom right |
+| Card | 360px wide, 16px corners, white, the menu's elevation | The same layout |
+| Header | 56px on the tonal surface `#f0f4f9`: "Uploading 2 items", "2 uploads complete", "1 upload failed" or "2 uploads canceled" in 16px medium, then Minimize (Expand when minimized) and Close as 40px icon buttons | The same texts and buttons |
+| Time left | A 40px strip under the header while files go: "Starting upload…", "Less than a minute left", "3 minutes left", or "Waiting for the connection…" while a part waits to be sent again, with Cancel on the right | The same, with Cancel |
+| Rows | 48px: the file's type icon at 24px, its name, and at the right a 24px progress ring in the primary blue that becomes a green check (`#188038`) once the file is in Drive, or a red error with the reason under the name. On hover, Cancel while it goes, Show file location once done, Retry after a failure | The same |
+| Close while uploading | Asks "Cancel the uploads that are not finished?" with Keep uploading and Cancel uploads, inside the panel | A dialog asking the same |
+| Order | One file after another; a folder upload makes its folders first | Several at once |
+
+The panel is laid out after Google Drive's and not measured: showing it there needs an upload into the owner's Drive, which would change the account (references.md, rule 7). The sizes above are Drive's own measures from this page applied to it: 16px corners as the panel of files, 40px icon buttons, 48px rows.
+
 ## Office files: kept as they are, or converted
 
 Both ways exist, as in Google Drive, and keeping is the default.

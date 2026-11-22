@@ -210,10 +210,12 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     const module = task.kind.split(".")[0];
-    if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module) } });
+    if ((await options.modulesOff?.(task.workspace))?.has(module)) {
+      return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module), hint: "Ask an administrator of the organization to turn the service on (`workspace.module.turn`)." } });
+    }
     // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
     const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
-    if (isWorkspaceError(context)) return end(task, "failed", { error: { code: context.code, message: context.message } });
+    if (isWorkspaceError(context)) return end(task, "failed", { error: { code: context.code, message: context.message, ...(context.hint ? { hint: context.hint } : {}) } });
     if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
 
     const controller = new AbortController();
@@ -252,7 +254,9 @@ export function createTasks(options: TaskOptions): Tasks {
       state.failures += 1;
       if (state.failures >= queue.breaker.failures) state.restingUntil = now() + queue.breaker.cooldownMs;
     }
-    if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: { code, message } });
+    // A task that fails carries the refusal as every way in shows one, with what is at fault and what to do (AGF-019).
+    const advice = isWorkspaceError(error) ? { ...(error.detail !== undefined ? { detail: error.detail } : {}), ...(error.hint ? { hint: error.hint } : {}) } : {};
+    if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: { code, message, ...advice } });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
       const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
       await repository.reschedule(task.id, owner, { state: "waiting", runAfter: now() + pause, error: { code, message }, waitingFor: message });

@@ -15,11 +15,58 @@ How an AI assistant, an MCP client, the command line or any other program uses t
 - Administration (organizations' settings, members, groups, which apps may be used, turning services on and off) is not offered over MCP. An organization's administrators open it to apps with the setting "Administration over MCP" (`workspace.mcpAdministration`); each call is then still checked as the person and the grant, so a member's app sees the tools and is refused them (ADM-06, AT-50).
 - With accounts turned on, a client presents a token the workspace gave it for a person (K1). Without one the endpoint answers 401 with `WWW-Authenticate` naming its resource metadata (RFC 9728), and a client that follows the MCP authorization specification registers itself, opens the consent page in the person's browser and comes back with a token by itself ([accounts.md](accounts.md#apps-and-programs)). The tools are then the person's, narrowed by what they allowed.
 
-In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`, or with accounts `<WORKSPACE_URL>/workspace-api/mcp`.
+In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`, or with accounts `<WORKSPACE_URL>/workspace-api/mcp`. A person finds it, with the scopes it asks for, the command line and the apps that have access, under "Connect an AI assistant" in their account menu ([modules/identity/client/ConnectAssistant.tsx](../../modules/identity/client/ConnectAssistant.tsx), AGF-016).
+
+### Toolsets
+
+The address lists the tools of the toolsets it names (AGF-017, [protocols/mcp/src/toolsets.ts](../../protocols/mcp/src/toolsets.ts)): `core` when it names none, others by module or purpose, or `all`.
+
+| Address | Lists |
+| --- | --- |
+| `/workspace-api/mcp` | `core`: finding, reading and writing files, documents and sheets, following a task, the skills, the rest of a cut answer |
+| `/workspace-api/mcp?toolsets=core,flows` | Those, and the flows' tools |
+| `/workspace-api/mcp?toolsets=all` | Every tool the caller may use |
+
+Each tool is in its module's toolset (`drive`, `office`, `automation`, `organization`, `models`, `workspace`…, also by the names `files`, `documents`, `flows` and `people`), in `admin` when it administers, in `core` when it is on the list in `toolsets.ts`, and in any toolset its capability names in `toolsets`. A name the server does not have is refused with 400 and the names it has. A toolset chooses what is listed, never what is allowed: a tool of another toolset is called by its name like any other.
+
+### Instructions and skills
+
+The server tells every client its instructions on `initialize`, and serves skills by the skills extension (SEP-2640, declared as `io.modelcontextprotocol/skills`): `skills/list`, `skills/get`, and each skill's `SKILL.md` as a resource at `skill://open-workspace/<name>/SKILL.md` (`resources/list`, `resources/read`). A client that reads no skills calls `workspace_skill_get` with the name, which answers with the same bytes. The skills are `core` (the rules: find before writing, read back, keep drafts, never act unasked, and what to do with a refusal), `sheets` and `documents`; they live in [protocols/mcp/skills/](../../protocols/mcp/skills/instructions.md) and carry the server's version, put in when the server starts (AGF-018).
+
+### Refusals an agent can act on
+
+A tool that refuses answers with `isError`, the message and its hint as text, and the error as `structuredContent` (AGF-019):
+
+```json
+{ "code": "invalid_input", "message": "There is no sheet named \"Costs\". The sheets are: Sheet1.",
+  "detail": { "fields": ["sheet"], "allowed": { "sheet": ["Sheet1"] } },
+  "hint": "Read the workbook with `office_sheet_read` and the file's id alone first: it lists the sheets there are. Then use one of those names.",
+  "retryable": false }
+```
+
+`detail` says what is at fault (`fields`, `allowed`, the `scopes` missing, the `resource`, its `state`), `hint` what to do next with the tools named as tools, and `retryable` with `retryAfter` whether to send the same call again and when. A sign-in that is missing or ran out is not a tool result: it is HTTP 401 with `WWW-Authenticate`, so the client signs in again (AGT-15).
+
+### Sending a change again
+
+Every tool of a capability that changes something takes `idempotencyKey`, 1 to 200 letters, digits and `- _ . : /`. Sent again with the same key and arguments within a day, it answers with the first answer and does nothing twice; an agent whose call timed out sends it again with the same key (AGT-16). The same key with other arguments is refused with `conflict`.
+
+### Answers that fit
+
+An answer longer than 100,000 characters is cut there: the result carries the first part, a note, and `structuredContent` with `truncated: true` and a `cursor`; `workspace_result_continue` with the cursor answers with the next part, until none remains (AGF-020). A query is run again for the next part and a change is answered again from its key, so nothing is done twice; an answer that changed in between is refused, to be asked again from the start. A picture over 1 MB is refused with a hint to ask for a smaller one.
 
 ## Over HTTP
 
-`GET /workspace-api/capabilities` answers with the catalog the caller may use: each capability's definition, its schemas, the channels it is served over and, in `leftOut`, why it is not served on the others, and whether it can run now, with the reason when it cannot. `POST /workspace-api/capabilities/<id>` runs one; the body is its input and the answer its output as JSON, or a picture. A refusal comes with a status and `{ "code", "message" }`: 400 `invalid_input`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 409 `conflict`, 503 `not_configured` or `unavailable`. The routes are in the OpenAPI document at `/workspace-api/openapi.json`, served by [protocols/http/src/http.ts](../../protocols/http/src/http.ts).
+`GET /workspace-api/capabilities` answers with the catalog the caller may use: each capability's definition, its schemas, the channels it is served over and, in `leftOut`, why it is not served on the others, and whether it can run now, with the reason when it cannot. `POST /workspace-api/capabilities/<id>` runs one; the body is its input and the answer its output as JSON, or a picture. A refusal comes with a status and `{ "code", "message", "detail", "hint", "retryable", "retryAfter" }`, as over MCP: 400 `invalid_input`, 401 `unauthenticated`, 403 `forbidden` or `not_enabled`, 404 `not_found`, 409 `conflict`, 412 `precondition_failed`, 429 `rate_limited` with `Retry-After`, 500 `internal`, 501 `unsupported`, 503 `not_configured` or `unavailable`. `workspace.eventtype.list` is the catalog of events beside it, with the schema of each one's data.
+
+The description at `/workspace-api/openapi.json` ([protocols/http/src/describe.ts](../../protocols/http/src/describe.ts), X3) names each capability's operation by its id, with `x-open-workspace` (kind, effect, idempotency, how it runs, scopes), the `Idempotency-Key` of a command, its output, every refusal it can answer with and examples. Each release attaches the description of a server with every module and the definitions of the events (`scripts/describe.mjs`), and the TypeScript client generated from it ([protocols/http-client](../../protocols/http-client/README.md), [decision 0047](../decisions/0047-description-and-client-published-per-release.md)):
+
+```ts
+import { createWorkspaceClient } from "@open-workspace/client";
+const workspace = createWorkspaceClient({ server: "https://workspace.example.com", token: accessToken });
+const folder = await workspace.drive.folder.create({ name: "Plans" }, { idempotencyKey: "plans-2026" });
+```
+
+A command sent with the client keeps one key across its attempts, so it is sent again after no answer or a refusal marked retryable without doing anything twice (AGT-09). For a server with other modules, `open-workspace-client <address>/workspace-api/openapi.json --out workspace.ts` writes a client of its own.
 
 A program that may send a command twice, on a connection that drops, names it with an `Idempotency-Key` header of up to 200 letters, digits and `- _ . : /`. The first call runs; the same key with the same input answers the first answer again for a day without running, and the same key with another input is refused with `conflict` ([decision 0021](../decisions/0021-tasks-events-and-audit.md)). Every command and every refusal is recorded in the organization's audit log, which its administrators read in Admin.
 
@@ -34,6 +81,9 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `workspace.module.turn` | `workspace_module_turn`, where administration is opened | Turns a service on or off for the caller's organization, as Admin › Apps › Overview does; administrators only |
 | `workspace.task.get`, `workspace.task.list` | `workspace_task_get`, `workspace_task_list` | Where the caller's tasks stand: queued with their position, running, waiting for a service, retrying, done with the output, failed with the reason, cancelled |
 | `workspace.task.cancel` | `workspace_task_cancel` | Stops a task: at once while it waits, as soon as it can while it runs |
+| `workspace.eventtype.list` | `workspace_eventtype_list` | The kinds of event the modules declare, with the schema of their data and whether the organization has each one's module on |
+| `workspace.skill.list`, `workspace.skill.get` | `workspace_skill_list`, `workspace_skill_get` | The skills the server gives agents, written for its version |
+| `workspace.result.continue` | `workspace_result_continue` | The next part of an answer MCP cut at 100,000 characters; MCP only |
 | `workspace.subscription.create`, `.list`, `.get`, `.update`, `.delete`, `.rotate` | `workspace_subscription_create` and the others | Subscribes an address to kinds of event, narrowed by a resource, delivered as CloudEvents signed by Standard Webhooks; for apps and administrators ([extending.md](extending.md#outside-programs-subscriptions-and-callbacks)) |
 | `workspace.subscription.test` | `workspace_subscription_test` | Sends a test delivery, as a task |
 | `workspace.delivery.list` | `workspace_delivery_list` | A subscription's log of attempts |
@@ -47,6 +97,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `drive.file.copy` | `drive_file_copy` | Copies a file with its content |
 | `drive.drive.create`, `.list`, `.get`, `.update`, `.delete` | `drive_drive_create`, `drive_drive_list`, `drive_drive_get`, `drive_drive_update`, `drive_drive_delete` | Create, list, read, configure and archive Team Drives. File entries carry the optional `driveId`. |
 | `drive.drive.member.add`, `.update`, `.remove` | `drive_drive_member_add`, `drive_drive_member_update`, `drive_drive_member_remove` | Manage Team Drive members and their roles. |
+| `drive.source.list`, `drive.source.browse`, `drive.source.read`, `drive.source.disconnect` | `drive_source_list`, `drive_source_browse`, `drive_source_read`, `drive_source_disconnect` | The caller's own connections to outside sources of files, Nextcloud first, read-only: a folder's items with what the source lets the caller do with each, a text file's content where the source lets its bytes out, and removing a connection. Connecting one, `drive.source.connect`, takes the account's app password and is offered over HTTP only (W11) |
 | `drive.access.get` | `drive_access_get` | Who has access to a file or folder: its owner, each grant with its role and the folder it comes from, the settings in effect with what limits them. Needs the right to see who has access |
 | `drive.access.explain` | `drive_access_explain` | Why the caller may or may not do each thing to a file: their role, where it comes from, and for each action what draws the line |
 | `drive.admin.file.search`, `.get`, `drive.admin.setting.change`, `drive.admin.access.grant`, `.revoke`, `drive.admin.file.transfer` | Where administration is opened | An organization's administrators find any file, see and change its access and settings and lock them, and hand it over, without opening it (W13). Looking is in the audit log too |
@@ -99,10 +150,11 @@ pnpm cli call drive.folder.create '{"name":"Plans"}'                # the same, 
 pnpm cli capabilities                                               # what may be called here, and whether it can run
 pnpm cli task <id> --wait
 pnpm cli events tail                                                # the organization's events as they happen (administrators)
+pnpm cli skills get core                                            # how to work with this server, written for its version
 pnpm cli logout                                                     # takes the access back on the server
 ```
 
-`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: without one, the commands call its HTTP API as the local person. Output is JSON unless `--table` is given, and the exit code says the kind of refusal (`pnpm cli help` lists them), so a script can tell "not allowed" from "not found".
+`login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: without one, the commands call its HTTP API as the local person. Output is JSON unless `--table` is given, and the exit code says the kind of refusal (`pnpm cli help` lists them), so a script can tell "not allowed" from "not found". A refusal is `code: message` and a `hint:` line on standard error, the capabilities it names as commands, or the error as JSON with `--json`. A command that changes something goes with an idempotency key of its own when `--key` gives none, and one that got no answer says its result is unknown and names the key to run it again with. `skills list` and `skills get <name>` read the server's skills, with the capabilities named as commands (AGT-13).
 
 ## How documents are changed
 
@@ -117,6 +169,5 @@ A capability that reads or changes a spreadsheet or a document works on the file
 - Changing what is in presentations, smart tables and whiteboards; they can be made and organized.
 - Formatting, charts and filters in sheets. An export capability.
 - Flows of several steps, with conditions and AI steps, kept as files (F1).
-- An idempotency key over MCP; it is HTTP's header today.
 - Notifications that the tool list changed: they need sessions, which the endpoint does not keep.
 - Approval policies for administration over MCP beyond the person's own rights (ADM-06's approvals).

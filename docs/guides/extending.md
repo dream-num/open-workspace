@@ -182,6 +182,9 @@ const createRoom: Capability<{ title?: string }> = {
     input: { type: "object", properties: { title: { type: "string", description: "What the meeting is about." } } },
     output: { type: "object", properties: { link: { type: "string" } }, required: ["link"] },
     channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] }, execution: "inline",
+    // Optional: how it is shown to programs (the OpenAPI description) and where agents find it (MCP's toolsets).
+    examples: [{ summary: "A room for the weekly review", input: { title: "Weekly review" }, output: { link: "/workspace-api/meet/rooms/r1" } }],
+    toolsets: ["core"],
   },
   run: ({ title }, context) => {
     const id = randomUUID();
@@ -222,6 +225,8 @@ export const meet: ServerModule = {
 ```
 
 Then register it in its package.json ([Registering a module](#registering-a-module)), and write its status and routes into `ModuleStatus` and `routes` in [platform/core/src/api.ts](../../platform/core/src/api.ts). The page asks `serverStatus()` whether the module is there: without a server, or without the module, the app still shows and disables what depends on it, with the reason.
+
+**Refusals agents act on.** A capability refuses with `new WorkspaceError(code, message, { detail, hint, retryable, retryAfter })` ([platform/core/src/errors.ts](../../platform/core/src/errors.ts)): `detail` names what is at fault (`fields`, `allowed`, `scopes`, `resource`, `state`), and `hint` says what to do next, naming a capability by its id between backticks, `` `meet.room.list` ``, which MCP shows as a tool and the command line as a command. The pipeline fills in what it knows: the fields an input's schema refused, a scope missing, a service turned off. A capability's `errors` lists the refusals of its own the description should name, beyond those worked out from it (AGF-019).
 
 **What the server checks at start.** Before any module starts, the server reads every manifest and stops with all the reasons at once: a setting or an event whose name does not start with the module's id, an event of the wrong form or declared twice ([manifest.ts](../../platform/server-core/src/manifest.ts)), two modules with one id, a module built for another `PLATFORM_API`, a required service that no loaded module provides and nothing binds, a service two modules provide, and modules that need each other in a circle. Then the modules start in the order their needs give and close in reverse. A module gets only what its manifest names: `services.get` for what it requires, `services.find` for what it uses when there, and `services.provide` for what it said it provides, which it has to provide while it starts. A deployment loads a subset with `WORKSPACE_MODULES`, so a module cannot count on another being there unless it requires it.
 

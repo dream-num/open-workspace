@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/connector-storage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Where bytes are kept: a directory the application owns, or an S3-compatible object store",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

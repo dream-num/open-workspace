@@ -28,6 +28,15 @@ Needs: W5, W6.
 
 Proves: A scenario of its own.
 
+## X5: The developer page (done)
+
+Needs: X1, X4.
+
+1. The catalog of events as a capability, beside the catalog of capabilities (`workspace.eventtype.list`, the host's) — done
+2. The page: capabilities, events, apps, subscriptions with their deliveries — done
+
+Proves: AGT-01 and AGT-08 over HTTP and MCP (`apps/api/src/developer.test.ts`) and on the page (`tests/developer.spec.ts`), with Flows and AI models standing in for Mail, which is not built yet.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

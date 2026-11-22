@@ -2,6 +2,7 @@ import type { ContentKind } from "@open-workspace/core/api";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
+import type { PendingState } from "@open-workspace/server-core/storage";
 
 /*
  * What the files module asks of a database. The module's rules and routes use only this; the SQL that answers
@@ -10,14 +11,36 @@ import { token } from "@open-workspace/server-core/module";
  * database across a network cannot.
  */
 
-/** What is stored for a file's content. A snapshot is kept as text; bytes are kept on disk, by the module. */
-export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string }
+/**
+ * What is stored for a file's content. A snapshot is kept as text. Bytes are kept in the deployment's store of bytes
+ * (`BlobStorage`), under `blob`, with their size and SHA-256 as they were counted on arrival (DRV-03, DRV-09); content
+ * stored before N1 names no key, and its bytes are under the file's id.
+ */
+export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string; blob?: string; size?: number; sha256?: string }
 
 /** An entry of an organization's catalog with whose it is. */
 export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
 
 /** One person's own marks on a file, which nobody else sees (W5). */
 export interface FileMark { starred?: boolean; openedAt?: number }
+
+/**
+ * A resumable upload under way (K4): whose and for which file, how large, how much the store kept as last recorded,
+ * and what the store needs to go on from there.
+ */
+export interface StoredUpload {
+  id: string; fileId: string; user: string; size: number; offset: number;
+  /** The SHA-256 the uploader announced, which the bytes must have. */
+  sha256?: string;
+  state: PendingState;
+  createdAt: number; expiresAt: number;
+}
+
+/**
+ * A person's connection to an outside source of files (W11, CON-03): the kind, the source's address, the account the
+ * source said the login was, and the reference of the secret the server keeps sealed. It is the person's own.
+ */
+export interface StoredConnection { id: string; user: string; kind: string; address: string; account: string; name?: string; secret: string; createdAt: number }
 
 /** The Drive's policy and the queried user's membership, including an explicit removal. */
 export type StoredTeamDrive = Omit<TeamDrive, "members"> & { trashedAt?: number; removed: boolean };
@@ -54,6 +77,24 @@ export interface FilesRepository {
   /** A file's content, when the file is the organization's. */
   content(workspace: string, id: string): Promise<StoredContent | undefined>;
   putContent(workspace: string, id: string, content: StoredContent): Promise<void>;
+  /**
+   * Which of these keys of the store of bytes a file's content names, in any organization: the cleanup removes the
+   * others (DRV-09). A key without a dot is a file's id, which content stored before N1 names by having no key.
+   */
+  referencedBlobs(keys: string[]): Promise<string[]>;
+  /** Records an upload begun on a file of the organization; one on another organization's file is not kept. */
+  putUpload(workspace: string, upload: StoredUpload): Promise<void>;
+  upload(workspace: string, id: string): Promise<StoredUpload | undefined>;
+  /** Records how far an upload got, only if it was where the caller found it: answers whether it was. */
+  advanceUpload(workspace: string, id: string, from: number, offset: number, state: PendingState): Promise<boolean>;
+  removeUpload(workspace: string, id: string): Promise<void>;
+  /** A person's connections to outside sources of files, in one organization. */
+  connections(workspace: string, user: string): Promise<StoredConnection[]>;
+  putConnection(workspace: string, connection: StoredConnection): Promise<void>;
+  /** Removes a person's own connection; answers whether there was one. */
+  removeConnection(workspace: string, user: string, id: string): Promise<boolean>;
+  /** Uploads that can no longer go on, in every organization, with the organization each is in. */
+  expiredUploads(before: number): Promise<(StoredUpload & { workspace: string })[]>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

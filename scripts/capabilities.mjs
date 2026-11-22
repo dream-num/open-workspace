@@ -112,8 +112,9 @@ const isModule = (value) => isObject(value) && isObject(value.manifest) && typeo
 /**
  * The capabilities and events of a server with every module this copy installs, `extra` besides, and accounts on, as
  * its registry and its events have them once it has started. Needs Node to run TypeScript (--experimental-strip-types).
+ * `inspect`, when given, is handed the started server before it closes, and what it answers is `inspected`.
  */
-export async function loadCatalog(extra = []) {
+export async function loadCatalog(extra = [], inspect = undefined) {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const from = (path) => import(pathToFileURL(join(root, path)).href);
   const [{ readConfig }, { compose, installed }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }] = await Promise.all([
@@ -140,7 +141,7 @@ export async function loadCatalog(extra = []) {
       WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
     }), [...installed, ...extra, reader]);
     try {
-      return { capabilities: registry.definitions(), events: events.definitions() };
+      return { capabilities: registry.definitions(), events: events.definitions(), inspected: await inspect?.(server) };
     } finally {
       await server.close();
     }

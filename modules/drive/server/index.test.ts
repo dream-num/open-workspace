@@ -13,6 +13,8 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import { localIdentity } from "@open-workspace/server-core/identity";
 import { createContext } from "@open-workspace/server-core/module";
 import { files } from "./index.ts";
@@ -28,7 +30,7 @@ async function drive(context: TestContext, options: MemoryOptions = {}, records:
   const data = mkdtempSync(join(tmpdir(), "workspace-drive-"));
   const app = fastify();
   const configuration = settings ?? await memoryConfiguration(files.manifest.configuration);
-  const host = await startModules([files], new Bindings().bind(FILES_REPOSITORY, memoryFiles(options)).bind(CONFIGURATION, configuration),
+  const host = await startModules([files], new Bindings().bind(FILES_REPOSITORY, memoryFiles(options)).bind(CONFIGURATION, configuration).bind(BLOB_STORAGE, memoryBlobStores()),
     createContext(readConfig({ WORKSPACE_DATA: data }), app, () => localIdentity(async () => ({ id: "default", name: "Test", role: "owner" }))));
   context.after(async () => {
     await host.close();

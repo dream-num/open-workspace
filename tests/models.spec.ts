@@ -34,7 +34,7 @@ async function toolNames(request: APIRequestContext) {
   const names: string[] = [];
   let cursor: string | undefined;
   do {
-    const answer = await (await request.post(`${SERVER}/workspace-api/mcp`, {
+    const answer = await (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
       headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} },
     })).json() as { result: { tools: { name: string }[]; nextCursor?: string } };
     names.push(...answer.result.tools.map((tool) => tool.name));

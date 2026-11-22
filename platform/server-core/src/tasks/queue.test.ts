@@ -85,7 +85,8 @@ test("a failed attempt is tried again after a growing pause; a refusal no attemp
   const { tasks, advance } = setup();
   let calls = 0;
   tasks.define(kind(async () => { calls++; if (calls < 3) throw new Error("flaky"); return "ok"; }, { maxAttempts: 3 }));
-  tasks.define(kind(async () => { throw new WorkspaceError("not_found", "The file is gone."); }, { kind: "test.thing.fail" }));
+  // A task that fails carries the refusal's detail and hint, as every way in shows them (AGF-019).
+  tasks.define(kind(async () => { throw new WorkspaceError("not_found", "The file is gone.", { detail: { resource: { type: "drive.file", id: "f1" } }, hint: "List the files with `drive.file.list`." }); }, { kind: "test.thing.fail" }));
   const flaky = await tasks.enqueue("test.thing.do", {}, ada);
   const doomed = await tasks.enqueue("test.thing.fail", {}, ada);
   await tasks.tick();
@@ -93,7 +94,9 @@ test("a failed attempt is tried again after a growing pause; a refusal no attemp
   const retrying = (await tasks.get(flaky.id))!;
   assert.deepEqual([retrying.state, retrying.error?.message], ["retrying", "flaky"]);
   assert.ok(retrying.runAfter! > 1000 && retrying.runAfter! <= 2000);
-  assert.deepEqual([(await tasks.get(doomed.id))!.state, (await tasks.get(doomed.id))!.error], ["failed", { code: "not_found", message: "The file is gone." }]);
+  assert.deepEqual([(await tasks.get(doomed.id))!.state, (await tasks.get(doomed.id))!.error], ["failed", {
+    code: "not_found", message: "The file is gone.", detail: { resource: { type: "drive.file", id: "f1" } }, hint: "List the files with `drive.file.list`.",
+  }]);
   advance(1_000); await tasks.tick(); await tasks.idle();
   advance(2_000); await tasks.tick(); await tasks.idle();
   assert.deepEqual([(await tasks.get(flaky.id))!.state, calls], ["done", 3]);

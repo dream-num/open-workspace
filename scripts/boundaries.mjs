@@ -9,7 +9,10 @@
 //     uses the server core and never another module; a protocol adapter (protocols/<name>) does the same;
 //   - a module holds no SQL: the database layer (platform/database) answers the repository interface a module
 //     declares, so it may depend on a module's server side, and nothing but an entry depends on it;
-//   - only the entries (apps/<name>) put modules together: the web app the client sides, the others the server sides;
+//   - a connector (connectors/<name>) answers a provider interface of the server core or of a module's contracts, and
+//     knows no module;
+//   - only the entries (apps/<name>) put modules together: the web app the client sides, the others the server sides,
+//     with the connectors the deployment's settings choose;
 //   - no client package depends on a server package, and no server package on a client package;
 //   - there are no cycles.
 // A package reaches another only through a dependency it declares and a subpath the other exports, and a relative
@@ -62,7 +65,7 @@ function refusal(from, to) {
     connector: ["core", "intl", "server core", "contracts"],
     "interface pack": ["core", "intl", "client core"],
     "web app": ["core", "intl", "client core", "contracts", "module client", "interface pack"],
-    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server"],
+    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server", "connector"],
   }[from.kind];
   if (!allowed.includes(to.kind)) return `${an(from.kind)} may not depend on ${an(to.kind)}`;
   // A module's sides may use its own contracts; one module never reaches into another.
@@ -121,7 +124,7 @@ const exported = (entry, subpath) => {
   if (typeof exports === "string") return subpath === ".";
   return Object.hasOwn(exports, subpath);
 };
-const places = ["platform", "modules", "protocols", "interfaces", "apps"].filter((directory) => existsSync(join(root, directory)));
+const places = ["platform", "modules", "protocols", "connectors", "interfaces", "apps"].filter((directory) => existsSync(join(root, directory)));
 for (const file of places.flatMap((directory) => walk(directory))) {
   const from = ownerOf(file);
   if (!from) { problems.push(`${file}: code outside any package`); continue; }

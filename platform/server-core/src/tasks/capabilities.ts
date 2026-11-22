@@ -22,7 +22,10 @@ export const taskSchema: JsonSchema = {
     runAfter: { type: "number", description: "While waiting or retrying: when it is tried next." },
     waitingFor: { type: "string" }, cancelRequested: { type: "boolean" },
     actor: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } },
-    output: {}, error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } },
+    output: {}, error: {
+      type: "object", description: "Why it failed: the refusal it ended with.",
+      properties: { code: { type: "string" }, message: { type: "string" }, detail: { description: "What is at fault." }, hint: { type: "string", description: "What to do next." } },
+    },
   },
 };
 

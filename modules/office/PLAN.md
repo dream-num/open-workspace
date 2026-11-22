@@ -31,11 +31,11 @@ Needs: W5.
 
 Proves: AT-08, AT-09.
 
-## W12: Worktree stays off
+## W12: Worktree stays off (done)
 
 Needs: W6.
 
-1. The switch, and a test that nothing shows it
+1. The switch, and a test that nothing shows it — done (`server/worktree.ts`, `apps/api/src/worktree.test.ts`, `tests/worktree.spec.ts`)
 
 Proves: AT-10, AT-47.
 

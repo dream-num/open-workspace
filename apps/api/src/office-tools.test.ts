@@ -251,7 +251,7 @@ test("a call that finds no room in the documents queue gives its place up and ch
   const asked = server.app.inject({ method: "POST", url: "/workspace-api/capabilities/office.document.create", payload: { kind: "sheet", name: "Never", rows: [[1]] } });
   let waiting: { kind: string; state: string; position?: number } | undefined;
   for (let tries = 0; tries < 40 && !waiting; tries++) {
-    waiting = (await http("workspace.task.list", { states: ["queued"] }) as typeof waiting[]).find((task) => task?.kind === "office.document.create");
+    waiting = (await http("workspace.task.list", { states: ["queued"] }) as { kind: string; state: string; position?: number }[]).find((task) => task.kind === "office.document.create");
     if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25));
   }
   assert.deepEqual(waiting && [waiting.state, waiting.position], ["queued", 0]);

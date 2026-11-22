@@ -1,4 +1,3 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -6,6 +5,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { finished, type TaskView } from "@open-workspace/core/task";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import { newKey, seal, unseal } from "../sealed.ts";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -19,9 +19,7 @@ import { ToolInputError } from "./define.ts";
  * allows for its turn gives its place up and says so, having changed nothing. Work that already runs as a task, a
  * flow's step say, is off the request already and is done there.
  *
- * What a tool answers can be what is in a document. A task's output is seen by the organization's administrators,
- * who may not see the document, so the answer is sealed with a key only the waiting call holds: the key travels in
- * the task's input, which nobody is shown.
+ * What a tool answers can be what is in a document, so the task keeps it sealed for the waiting call (sealed.ts).
  */
 
 export const DOCUMENTS_QUEUE = "documents";
@@ -35,21 +33,6 @@ export interface DocumentQueueOptions {
   timeoutMs: number;
   /** How often a waiting call looks at its task, at most, in milliseconds. */
   pollMs?: number;
-}
-
-interface Sealed { sealed: string }
-
-function seal(output: unknown, key: Buffer): Sealed {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const body = Buffer.concat([cipher.update(JSON.stringify(output ?? null), "utf8"), cipher.final()]);
-  return { sealed: Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64") };
-}
-function open(output: unknown, key: Buffer): unknown {
-  const bytes = Buffer.from((output as Sealed | undefined)?.sealed ?? "", "base64");
-  const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
-  decipher.setAuthTag(bytes.subarray(12, 28));
-  return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
 }
 
 /** What a tool refuses, as the task keeps it: the caller's to fix, or the catalog's rule, as the pipeline says them. */
@@ -111,11 +94,11 @@ export function queued(capabilities: Capability[], tasks: Tasks | undefined, opt
       async run(input, context) {
         // A flow's step, or a task of another kind, is off the request already.
         if (context.taskId) return capability.run(input, context);
-        const key = randomBytes(32);
+        const key = newKey();
         // Someone is waiting for the answer, so it goes before the batch work of programs that are not.
         const task = await tasks.enqueue(definition.id, { input, key: key.toString("base64") }, context, { priority: "interactive" });
         const ended = await outcome(task, context);
-        if (ended.state === "done") return open(ended.output, key);
+        if (ended.state === "done") return unseal(ended.output, key);
         if (ended.state === "cancelled") throw new WorkspaceError("unavailable", `${definition.id} was stopped before it ended. Nothing it had not finished was kept.`);
         const error = ended.error ?? { code: "internal", message: "The task failed without a reason." };
         throw new WorkspaceError(error.code as ErrorCode, error.message);

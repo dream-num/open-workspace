@@ -14,7 +14,7 @@ Proves: AT-33, AT-34.
 
 Needs: W5, W7, W14.
 
-1. The document types and the capability and event schemas in `contracts/`. File revisions, the document runner, capability checks and the new tables on both databases are implemented. Verify the W7 migration and the pinned DSL schema before F1 acceptance.
+1. The document types and the capability and event schemas in `contracts/`. File revisions, the document runner, capability checks and the new tables on both databases are implemented. Migration 71 preserves W7 flows and pending deliveries on SQLite and PostgreSQL. The pinned DSL schema is a separate F1 acceptance item.
 2. The builder: steps with forms from input schemas
 3. Runs and their history
 

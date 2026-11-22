@@ -1,3 +1,4 @@
+import { w7FlowUpgrade } from "./upgrade-flows.ts";
 import type { DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, StepRecord } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -104,6 +105,7 @@ const documents = (big: string) => `
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
+  w7FlowUpgrade,
 ];
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }

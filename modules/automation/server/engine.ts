@@ -40,7 +40,7 @@ export function filled(input: unknown, event: EventEnvelope): unknown {
 export const matches = (flow: Flow, event: EventEnvelope) => Object.entries(flow.starter.where ?? {})
   .every(([field, value]) => (event.data as Record<string, unknown> | undefined)?.[field] === value);
 
-export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; now?: () => number }) {
+export function startEngine(options: { repository: AutomationRepository; events: Events; tasks: Tasks; registry: CapabilityRegistry; migrated?(event: EventEnvelope): Promise<void>; now?: () => number }) {
   const { repository, events, tasks, registry } = options;
   const now = options.now ?? Date.now;
 
@@ -67,6 +67,9 @@ export function startEngine(options: { repository: AutomationRepository; events:
     // Only an event some flow starts on is handed to the engine.
     wants: async (event) => (await repository.starting(event.workspace, event.type)).some((flow) => matches(flow, event)),
     async handle(event) {
+      // A delivery queued before upgrade still names this subscriber. The document run's (flow, event) key
+      // handles a redelivery from either subscription, including runs already recorded by W7.
+      await options.migrated?.(event);
       for (const flow of await repository.starting(event.workspace, event.type)) {
         if (!matches(flow, event)) continue;
         await repository.atomically(async (store) => {

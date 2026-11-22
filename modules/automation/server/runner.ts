@@ -99,6 +99,9 @@ export function startRunner(options: RunnerOptions) {
     return repository.atomically(async (store) => {
       const latest = await store.documentRun(run.workspace, run.id);
       if (!latest || latest.state !== run.state || latest.task !== run.task) throw new WorkspaceError("conflict", "The run changed. Reload its history before resuming.");
+      if (latest.event && latest.input === undefined) {
+        throw new WorkspaceError("precondition_failed", "This run predates flow revision history. Its original task can retry, but there is no saved step input for a new run.");
+      }
       const { error: _error, endedAt: _endedAt, ...rest } = latest;
       return queueIn(store, { ...rest, confirmed }, `${run.id}:resume:${latest.task}`, requester);
     });
@@ -183,6 +186,8 @@ export function startRunner(options: RunnerOptions) {
       let counted = 0;
       let ai = 0;
       const definition = revision.definition;
+      const legacy = await repository.flow(run.workspace, run.flow);
+      const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
@@ -310,7 +315,7 @@ export function startRunner(options: RunnerOptions) {
         if (known?.state === "done") { exported(task, known.output, variables); return { kind: "next" }; }
         const parsed = parseFunction(task.call);
         const definition = parsed && registry.definitions().find((entry) => entry.id === parsed.id);
-        if (!parsed || !definition || parsed.version !== definition.version) {
+        if (!parsed || !definition || (!inherited && parsed.version !== definition.version)) {
           const error = fail("not_found", `The pinned function ${task.call} is unavailable. Check its version and module.`);
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: (known?.attempt ?? 0) + 1, startedAt: now(), error });
           throw new Stop("failed", error);
@@ -321,7 +326,7 @@ export function startRunner(options: RunnerOptions) {
           const event = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
           // W7's placeholders read the event that started the run, as they always did.
           const placeholders = event ? filled(task.with ?? {}, event) : task.with ?? {};
-          input = resolve(placeholders, scopeOf(variables, null));
+          input = inherited ? placeholders : resolve(placeholders, scopeOf(variables, null));
         } catch (problem) {
           const error = fail("invalid_input", `${name}'s input could not be worked out: ${problem instanceof ExpressionError || problem instanceof Error ? problem.message : String(problem)}`);
           await record({ ...fresh(key, pointer, name, iteration), state: "failed", attempt: (known?.attempt ?? 0) + 1, startedAt: now(), error });
@@ -379,10 +384,12 @@ export function startRunner(options: RunnerOptions) {
   });
 
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
-  async function starting(event: EventEnvelope) {
+  async function starting(event: EventEnvelope, migratedOnly = false) {
     if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
     for (const flow of await repository.startingDocuments(event.workspace, event.type)) {
       if (flow.activeRevision === undefined || !flow.enabledBy) continue;
+      const migrated = await repository.isFileBacked(flow.workspace, flow.id);
+      if (migratedOnly && !migrated) continue;
       const revision = await repository.revision(flow.workspace, flow.id, flow.activeRevision);
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
@@ -398,9 +405,13 @@ export function startRunner(options: RunnerOptions) {
         else if (await store.documentRunsSince(flow.id, at - 60_000) >= PER_MINUTE) reason = "limit";
         else if (await store.documentRunsSince(flow.id, at - DAY) >= limits.runsPerDay) reason = "day";
         if (reason) {
-          await store.addDocumentRun({ ...run, state: "suppressed", reason });
+          if (await store.addDocumentRun({ ...run, state: "suppressed", reason }) && migrated) {
+            await store.addRun({ id: run.id, workspace: run.workspace, flow: run.flow, correlationId: run.correlationId, event: event.id, at,
+              suppressed: reason === "loop" ? "loop" : "limit" });
+          }
         } else if (await store.addDocumentRun(run)) {
-          await queueIn(store, run, `${flow.id}:${event.id}`);
+          const { task } = await queueIn(store, run, `${flow.id}:${event.id}`);
+          if (migrated) await store.addRun({ id: run.id, workspace: run.workspace, flow: run.flow, correlationId: run.correlationId, event: event.id, at, task: task.id });
         }
       });
     }

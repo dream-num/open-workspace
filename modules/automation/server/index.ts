@@ -14,7 +14,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
-import { matchesFilter, startRunner } from "./runner.ts";
+import { EXECUTE, matchesFilter, startRunner } from "./runner.ts";
 
 /*
  * Flows across modules (W7, F1; docs/design/automation.md). A flow's starter is an event some module declares or
@@ -81,7 +81,10 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
         id: randomUUID(), workspace: context.workspace, name: name.trim(), owner: { id: context.actor.id, name: context.actor.name },
         starter, steps: [step], enabled: true, createdAt: Date.now(),
       });
-      await repository.putFlow(flow);
+      await repository.atomically(async (store) => {
+        await store.putFlow(flow);
+        await store.adoptFlow(flow.workspace, flow.id);
+      });
       return flow;
     }),
     capability<{ format?: "document"; starter?: "manual" | "event" }>({
@@ -95,7 +98,22 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       checkFlowUpdate(input);
       if (input.definition) return documents().update(input.id, input.definition, input.expectedRevision!, context);
       const flow = { ...await mine(context, input.id), enabled: input.enabled! };
-      await repository.putFlow(flow);
+      const active = await repository.documentFlow(context.workspace, input.id);
+      if (flow.enabled && active && active.activeRevision !== flow.createdAt) {
+        if (active.activeRevision === undefined) throw new WorkspaceError("precondition_failed", "Open the flow and turn on a verified revision.");
+        await documents().turnOn(input.id, active.activeRevision, context);
+        return flow;
+      }
+      await repository.atomically(async (store) => {
+        if (await store.isFileBacked(context.workspace, input.id)) {
+          const current = await store.documentFlow(context.workspace, input.id);
+          if (!current) throw new WorkspaceError("not_found", "The flow was deleted.");
+          // The W7 switch controls the active revision. It never promotes an unverified draft or changes its actor.
+          if (flow.enabled && current.activeRevision !== flow.createdAt) throw new WorkspaceError("conflict", "The active flow changed. Reload it before switching it on.");
+          const { paused, failing, ...rest } = current;
+          await store.putDocumentFlow({ ...(flow.enabled ? rest : current), enabled: flow.enabled });
+        } else await store.putFlow(flow);
+      });
       return flow;
     }),
     capability<{ id: string }>({
@@ -104,7 +122,14 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }, async ({ id }, context) => {
       if (await repository.flow(context.workspace, id)) {
         await mine(context, id);
-        await repository.removeFlow(context.workspace, id);
+        if (await repository.isFileBacked(context.workspace, id) && flows) return flows.remove(id, context);
+        await repository.atomically(async (store) => {
+          if (await store.isFileBacked(context.workspace, id)) {
+            await store.trashFlowFile(context.workspace, id, Date.now());
+            await store.removeDocumentFlow(context.workspace, id);
+          }
+          await store.removeFlow(context.workspace, id);
+        });
         return { deleted: id };
       }
       return documents().remove(id, context);
@@ -119,6 +144,14 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
         const shown = { id: run.id, flow: run.flow, event: run.event, at: run.at };
         if (run.suppressed) return { ...shown, state: "suppressed", reason: run.suppressed };
         const task = run.task ? await tasks.get(run.task) : undefined;
+        if (!task || task.kind === EXECUTE) {
+          const current = await repository.documentRun(context.workspace, run.id);
+          if (current) {
+            const outputs = current.state === "done" && current.actor.id === context.actor.id
+              ? (await repository.steps(run.id)).filter((step) => step.state === "done").map((step) => step.output) : undefined;
+            return { ...shown, task: current.task, state: current.state, ...(current.error ? { error: current.error } : {}), ...(outputs ? { output: { outputs } } : {}) };
+          }
+        }
         return { ...shown, ...(run.task ? { task: run.task } : {}), state: task?.state ?? "queued", ...(task?.error ? { error: task.error } : {}), ...(task?.output !== undefined ? { output: task.output } : {}) };
       }));
     }),
@@ -137,7 +170,7 @@ export const automation: ServerModule = {
     const registry = services.get(CAPABILITIES);
     const configuration = services.find(CONFIGURATION);
     const documents = services.find(DOCUMENTS);
-    const engine = startEngine({ repository, events, tasks, registry });
+    const engine = startEngine({ repository, events, tasks, registry, migrated: (event) => runner.starting(event, true) });
     const value = async <T extends ConfigValue>(key: string, workspace: string): Promise<T> =>
       (await configuration?.value<T>(key, { organization: workspace })) ?? automationSettings.find((setting) => setting.key === key)!.default as T;
     const settings: Settings = {

@@ -150,6 +150,10 @@ export interface AutomationRepository {
   /** A run's steps, in the order they were reached. */
   steps(run: string): Promise<StepRecord[]>;
 
+  /** Install a W7 row as a Drive file and initial document revision in the same transaction as its creation. */
+  adoptFlow(workspace: string, id: string): Promise<void>;
+  trashFlowFile(workspace: string, id: string, at: number): Promise<void>;
+  isFileBacked(workspace: string, id: string): Promise<boolean>;
   flows(workspace: string): Promise<Flow[]>;
   flow(workspace: string, id: string): Promise<Flow | undefined>;
   /** The enabled flows of an organization that an event of this type sets off. */

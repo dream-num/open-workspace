@@ -1,29 +1,26 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { errorCodes, type ErrorCode, WorkspaceError } from "@open-workspace/core/errors";
+import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { fingerprintOf } from "@open-workspace/server-core/idempotency";
-import type { Documents } from "@open-workspace/server-core/documents";
-import type { Collaboration } from "../collaboration.ts";
-import { resumeTool } from "./recovery.ts";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import type { Collaboration } from "../collaboration.ts";
+import { resumeTool, type Checkpoint } from "./recovery.ts";
 
-interface Invocation {
-  input: Record<string, unknown>;
-  channel: ExecutionContext["channel"];
-}
+interface Invocation { input: Record<string, unknown>; channel: ExecutionContext["channel"] }
 
-/** A key is scoped to its principal, input and capability, including two grants used by the same person. */
 function jobId(capability: string, input: Record<string, unknown>, context: ExecutionContext) {
-  return context.idempotencyKey && fingerprintOf(capability, [context.workspace, context.actor.id, context.delegation?.grant ?? null, context.idempotencyKey, input]);
+  return context.idempotencyKey && fingerprintOf(capability, [context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant ?? null, context.idempotencyKey, input]);
 }
 
-async function waitForResult(tasks: Tasks, id: string) {
+async function waitForTask(tasks: Tasks, id: string) {
   const deadline = Date.now() + 10 * 60_000;
   while (Date.now() < deadline) {
     const task = await tasks.get(id);
     if (!task) throw new WorkspaceError("not_found", "The document task no longer exists.");
-    if (task.state === "done") return task.output;
+    if (task.state === "done") return;
     if (task.state === "cancelled") throw new WorkspaceError("conflict", "The document task was cancelled.");
     if (task.state === "failed") {
       const code = task.error?.code as ErrorCode;
@@ -34,36 +31,91 @@ async function waitForResult(tasks: Tasks, id: string) {
   throw new WorkspaceError("unavailable", `The document task is still pending. Check workspace.task.get for ${id}.`);
 }
 
-/** Keep the v1 tool's answer while a worker opens the document. Its ordinary W14 task is visible while it runs. */
+/** Legacy direct calls and explicit asynchronous callers use the same bounded task and the same authorized result. */
 export function queuedTools(tools: Capability[], registry: CapabilityRegistry, tasks: Tasks, documents: Documents, collaboration: Collaboration | undefined): Capability[] {
   const queue = "office-headless";
   tasks.defineQueue({ name: queue, concurrency: 1, organizationShare: 1, timeoutMs: 2 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 100 });
-  return tools.map((tool) => {
+
+  const headless = new Map(tools.filter((tool) => tool.definition.execution !== "task").map((tool) => [tool.definition.id, tool]));
+  const canRead = async (file: string, context: ExecutionContext) => {
+    if (!await documents.find(callerOf(context), file)) throw new WorkspaceError("forbidden", "You no longer have access to this document.");
+  };
+  const result = async (id: string, context: ExecutionContext, scope: "read" | "write" = "read") => {
+    const owned = await tasks.ownedTask(id, context, scope);
+    if (!owned || owned.state !== "done" || !headless.has(owned.kind)) throw new WorkspaceError("not_found", "There is no completed Office task of yours with this ID.");
+    const saved = owned.checkpoint as Checkpoint | undefined;
+    if (saved?.stage !== "done") throw new WorkspaceError("unavailable", "The Office task has no completed result.");
+    await canRead(saved.file, context);
+    return saved.output;
+  };
+  async function submit(capability: string, input: Record<string, unknown>, caller: ExecutionContext, retryFailed = false) {
+    const tool = headless.get(capability);
+    if (!tool) throw new WorkspaceError("invalid_input", "Choose an installed headless Office document tool.");
+    const { refusal } = await registry.check(capability, input, caller);
+    if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
+    if (typeof input.id === "string" && !await documents.allowed(callerOf(caller), input.id, tool.definition.kind === "query" ? "read" : "edit")) {
+      throw new WorkspaceError("forbidden", "You do not have the access this document tool requires.");
+    }
+    if (capability === "office.document.create" && typeof input.folder === "string" && !await documents.allowed(callerOf(caller), input.folder, "create_child")) {
+      throw new WorkspaceError("forbidden", "You cannot create a document in this folder.");
+    }
+    const id = jobId(capability, input, caller);
+    const job = await tasks.enqueue(capability, { input, channel: caller.channel }, caller,
+      { priority: caller.channel === "automation" ? "batch" : "interactive", ...(id ? { id, idempotencyKey: id } : {}) });
+    // A fresh invocation after a transient error can resume its rollback-safe task with the original key.
+    if (id && retryFailed && job.state === "failed") await tasks.retry(job.id);
+    return job.id;
+  }
+  const wrapped = tools.map((tool) => {
     const { definition } = tool;
-    if (definition.execution === "task") return tool;
+    if (!headless.has(definition.id)) return tool;
     tasks.define({
       kind: definition.id, queue, maxAttempts: 3, description: definition.description,
       async run({ input, channel }: Invocation, run) {
         const caller = { ...run.context, channel };
         const { refusal } = await registry.check(definition.id, input, caller);
         if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
-        return resumeTool({ ...run, context: caller }, documents, collaboration, async () => tool.run(input, caller));
+        const output = await resumeTool({ ...run, context: caller }, documents, collaboration, async () => tool.run(input, caller));
+        const file = definition.id === "office.document.create" ? (output as { id: string }).id : String(input.id);
+        await run.saveCheckpoint({ stage: "done", file, output } satisfies Checkpoint);
+        // Generic task views, including organizational scheduling screens, have no document payload.
       },
     });
     return {
       ...tool,
-      async resumePending(input, context) {
+      async authorizeResult(input: Record<string, unknown>, context: ExecutionContext, output: unknown) {
+        const id = jobId(definition.id, input, context);
+        const quickCreate = definition.id === "office.document.create" && input.rows === undefined && !input.text;
+        if (id && !quickCreate && !await tasks.ownedTask(id, context, "write")) throw new WorkspaceError("forbidden", "This task belongs to another caller or app grant.");
+        await canRead(definition.id === "office.document.create" ? (output as { id: string }).id : String(input.id), context);
+      },
+      async resumePending(input: Record<string, unknown>, context: ExecutionContext) {
         const id = jobId(definition.id, input, context);
         if (!id || !await tasks.get(id)) return undefined;
-        return { output: await waitForResult(tasks, id) };
+        await waitForTask(tasks, id);
+        return { output: await result(id, context, "write") };
       },
-      async run(input, context) {
+      async run(input: Record<string, unknown>, context: ExecutionContext) {
         if (definition.id === "office.document.create" && input.rows === undefined && !input.text) return tool.run(input, context);
-        const id = jobId(definition.id, input, context);
-        const queued = await tasks.enqueue(definition.id, { input, channel: context.channel }, context,
-          { priority: context.channel === "automation" ? "batch" : "interactive", ...(id ? { id, idempotencyKey: id } : {}) });
-        return waitForResult(tasks, queued.id);
+        const id = await submit(definition.id, input, definition.kind === "query" ? { ...context, idempotencyKey: undefined } : context, true);
+        await waitForTask(tasks, id);
+        return result(id, context, definition.kind === "command" ? "write" : "read");
       },
     };
   });
+  return [...wrapped, {
+    definition: officeJobCapabilities.submit,
+    async resumePending(given, caller) {
+      const id = jobId(String(given.capability), given.input as Record<string, unknown>, caller);
+      const existing = id && await tasks.ownedTask(id, caller);
+      return existing && existing.kind === given.capability ? { output: { id } } : undefined;
+    },
+    async authorizeResult(_given, caller, output) {
+      if (!await tasks.ownedTask((output as { id: string }).id, caller)) throw new WorkspaceError("forbidden", "This task belongs to another caller or app grant.");
+    },
+    run: async (given, caller) => ({ id: await submit(String(given.capability), given.input as Record<string, unknown>, caller) }),
+  }, {
+    definition: officeJobCapabilities.result,
+    run: async (given, caller) => ({ value: await result(String(given.id), caller) }),
+  }];
 }

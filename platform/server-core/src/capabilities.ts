@@ -47,6 +47,7 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
   run(input: Input, context: ExecutionContext): Output | Promise<Output>;
   /** Reconnects a pending client idempotency key to work already admitted to a durable queue. */
+  authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
   resumePending?(input: Input, context: ExecutionContext): Promise<{ output: Output } | undefined>;
   /**
    * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
@@ -348,7 +349,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         await keyed.complete(context.workspace, context.actor.id, context.idempotencyKey!, resumed.output);
         return resumed.output;
       }
-      if (kept) return kept.output;
+      if (kept) {
+        await capability.authorizeResult?.(given as Record<string, unknown>, context, kept.output);
+        return kept.output;
+      }
     }
     let output: unknown;
     try {

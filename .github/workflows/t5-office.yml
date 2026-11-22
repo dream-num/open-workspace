@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   office:
+    strategy:
+      fail-fast: false
+      matrix:
+        qualification: [recovery, chromium]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:
@@ -28,13 +32,19 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Actual worker restart and persisted Office acknowledgements
+        if: matrix.qualification == 'recovery'
         run: node --experimental-strip-types --test --test-concurrency=1 apps/api/src/office-worker-restart.test.ts apps/api/src/office-headless-tasks.test.ts apps/api/src/office-tool-recovery.test.ts platform/database/src/tools/task-checkpoint.test.ts
-      - run: pnpm check
-      - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium
+      - if: matrix.qualification == 'recovery'
+        run: pnpm check
+      - if: matrix.qualification == 'chromium'
+        run: pnpm build
+      - if: matrix.qualification == 'chromium'
+        run: pnpm exec playwright install --with-deps chromium
       - name: SQLite Admin reporting
+        if: matrix.qualification == 'chromium'
         run: pnpm exec playwright test tests/work.spec.ts -g 'Admin reports show the document tool' --workers=1 --retries=0
       - name: PostgreSQL Admin reporting
+        if: matrix.qualification == 'chromium'
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace

@@ -7,7 +7,7 @@ import type { TaskRun } from "@open-workspace/server-core/tasks";
 import type { Collaboration } from "../collaboration.ts";
 import type { ToolChange } from "../tool-changes.ts";
 
-type Checkpoint = { stage: "done"; file: string; output: unknown } | {
+export type Checkpoint = { stage: "done"; file: string; output: unknown } | {
   stage: "submit"; file: string; output: unknown; mutations: IMutationInfo[]; revision: number; change: ToolChange;
 };
 const attempt = new AsyncLocalStorage<TaskRun>();

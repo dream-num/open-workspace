@@ -3,7 +3,8 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { isContainer, isTrashed } from "@open-workspace/client-core/model";
 import { File, HardDrive } from "@open-workspace/client-core/ui/icons";
-import { Drive, drivePages } from "./Drive";
+import { Drive } from "./Drive";
+import { drivePages } from "./pages";
 
 registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 

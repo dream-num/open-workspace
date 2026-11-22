@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { accountsServer } from "./testing.ts";
 import { compose } from "./server.ts";
@@ -46,8 +47,27 @@ async function workspace(context: TestContext, variables: Record<string, string>
   return { server, call, http, mcp, made };
 }
 
-test("a program makes the slides of a presentation and changes them, over HTTP and MCP (T1)", async (context) => {
-  const { http, mcp, made } = await workspace(context);
+function scenario(title: string, exercise: (context: TestContext, variables: Record<string, string>) => Promise<void>) {
+  for (const kind of ["sqlite", "postgres"] as const) {
+    test(`${title} (${kind})`, async (context) => {
+      const variables: Record<string, string> = { WORKSPACE_DATABASE: kind };
+      let postgres: TestPostgres | undefined;
+      try {
+        if (kind === "postgres") {
+          postgres = await startTestPostgres();
+          variables.WORKSPACE_DATABASE_URL = await postgres.database();
+        }
+        await exercise(context, variables);
+      } finally {
+        // Stop the API instances and workers before releasing their PostgreSQL database.
+        if (postgres) context.after(() => postgres!.stop());
+      }
+    });
+  }
+}
+
+scenario("a program makes the slides of a presentation and changes them, over HTTP and MCP (T1)", async (context, variables) => {
+  const { http, mcp, made } = await workspace(context, variables);
   const deck = await made("slide", "Quarterly review");
 
   // A new presentation's empty first slide is taken by the first one added.
@@ -85,8 +105,8 @@ test("a program makes the slides of a presentation and changes them, over HTTP a
   assert.match((await mcp("office.slide.add", { id: deck, slides: [{ layout: "title_only", body: "x" }] })).output, /has no place for body text/);
 });
 
-test("a program keeps the records of a smart table, by field and option names, over HTTP and MCP (T1)", async (context) => {
-  const { http, mcp, made } = await workspace(context);
+scenario("a program keeps the records of a smart table, by field and option names, over HTTP and MCP (T1)", async (context, variables) => {
+  const { http, mcp, made } = await workspace(context, variables);
   const tracker = await made("base", "Orders");
 
   // The fields a person would add in the grid: a select with its options, a number, a date and a checkbox.
@@ -130,8 +150,8 @@ test("a program keeps the records of a smart table, by field and option names, o
   assert.deepEqual((await http("office.base.read", { id: tracker, table: "Suppliers" })).records.map((entry: { values: object }) => entry.values), [{ Name: "Acme" }]);
 });
 
-test("a program puts notes, shapes and connectors on a whiteboard and changes them, over HTTP and MCP (T1)", async (context) => {
-  const { http, mcp, made } = await workspace(context);
+scenario("a program puts notes, shapes and connectors on a whiteboard and changes them, over HTTP and MCP (T1)", async (context, variables) => {
+  const { http, mcp, made } = await workspace(context, variables);
   const board = await made("board", "Retrospective");
 
   // Two notes and a decision joined by connectors, named by keys within the call.
@@ -170,8 +190,8 @@ test("a program puts notes, shapes and connectors on a whiteboard and changes th
   assert.equal((await http("office.board.read", { id: board })).elements.length, 4);
 });
 
-test("a program exports a document to an Office file kept in Drive, over HTTP and MCP (T1)", async (context) => {
-  const { call, http, mcp, made } = await workspace(context);
+scenario("a program exports a document to an Office file kept in Drive, over HTTP and MCP (T1)", async (context, variables) => {
+  const { call, http, mcp, made } = await workspace(context, variables);
   const folder = (await http("drive.folder.create", { name: "Reports" })).id as string;
   const book = (await http("office.document.create", { kind: "sheet", name: "Budget", folder, rows: [["Item", "Cost"], ["Paper", 12]] })).id as string;
 
@@ -204,8 +224,8 @@ test("a program exports a document to an Office file kept in Drive, over HTTP an
   assert.match((await mcp("office.document.export", { id: deck, format: "docx" })).output, /A slide file is exported as pptx/);
 });
 
-test("each change a tool makes is an event that names the file and the tool, and an export names the file it made (T1)", async (context) => {
-  const { http, mcp, made } = await workspace(context);
+scenario("each change a tool makes is an event that names the file and the tool, and an export names the file it made (T1)", async (context, variables) => {
+  const { http, mcp, made } = await workspace(context, variables);
   const deck = await made("slide", "Launch");
   const tracker = await made("base", "Leads");
   const board = await made("board", "Ideas");
@@ -230,8 +250,8 @@ test("each change a tool makes is an event that names the file and the tool, and
   assert.ok(events.some((event) => event.type === "files.file.created" && event.data.id === exported.id));
 });
 
-test("an export needs the right to take a copy out, which a document's settings may keep from its viewers (T1)", async (context) => {
-  const { capability, mcp, person, app } = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+scenario("an export needs the right to take a copy out, which a document's settings may keep from its viewers (T1)", async (context, variables) => {
+  const { capability, mcp, person, app } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const book = (await capability("office.document.create", { kind: "sheet", name: "Plan", rows: [["Secret", 1]] }, ada)).body;
@@ -248,5 +268,15 @@ test("an export needs the right to take a copy out, which a document's settings 
   const tool = (await mcp("tools/call", { name: "office_document_export", arguments: { id: book.id } }, assistant.headers)).body.result;
   assert.equal(tool.isError, true);
   assert.match(tool.content[0].text, /not allowed to you by its settings/);
+  // A viewer of a board can inspect items but cannot add even an otherwise valid shape.
+  const board = (await capability("office.document.create", { kind: "board", name: "Board" }, ada)).body;
+  assert.equal((await capability("drive.access.grant", { id: board.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+  assert.equal((await capability("office.board.read", { id: board.id }, grace)).status, 200);
+  assert.equal((await capability("office.board.add", { id: board.id, items: [{ type: "sticky", text: "Private" }] }, grace)).status, 403);
+  const otherFolder = (await capability("drive.folder.create", { name: "Private folder" }, grace)).body;
+  const names = async () => (await capability("drive.file.list", {}, ada)).body.map((file: { name: string }) => file.name);
+  const before = await names();
+  assert.ok([403, 404].includes((await capability("office.document.export", { id: book.id, folder: otherFolder.id }, ada)).status));
+  assert.deepEqual(await names(), before);
   assert.equal((await capability("office.document.export", { id: book.id }, ada)).status, 200);
 });

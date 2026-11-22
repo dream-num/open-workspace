@@ -61,5 +61,7 @@ test("an export requested by a program appears in Drive (T1)", async ({ page, re
   expect(exported).toMatchObject({ name: "Budget.xlsx", kind: "upload" });
   await page.goto("/");
   await expect(cell(page, "Budget.xlsx")).toBeVisible();
-
+  const content = await request.get(`/workspace-api/files/${exported.id}/content`);
+  expect(content.status()).toBe(200);
+  expect((await content.body()).subarray(0, 2).toString()).toBe("PK");
 });

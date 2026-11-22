@@ -74,6 +74,9 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
   async function onUnit<Unit, Result>(context: ExecutionContext, file: WorkspaceFile, kind: UnitKind<Unit>, saves: boolean,
     work: (api: FUniver, unit: Unit) => Result | Promise<Result>): Promise<Worked<Result>> {
     const owner = callerOf(context);
+    if (saves && !await documents.allowed(owner, file.id, "edit")) {
+      throw new WorkspaceError("forbidden", "Editing this document requires edit access.");
+    }
     if (collaboration) return withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       const { snapshot: before, revision } = await collaboration.read(owner, file.id);
       const unit = await kind.open(api, file, before);

@@ -132,19 +132,6 @@ export class WebSocketConnection extends EventEmitter<{ message: [text: string];
   }
 }
 
-/**
- * Whether a browser's request comes from the workspace's own page: the address the deployment names, or the one the
- * request was sent to. A WebSocket is not held back by the browser's rules for other sites, so an endpoint that
- * trusts the session cookie asks this before it accepts one. Programs send no origin.
- */
-export function fromOwnPage(request: IncomingMessage, page: string | undefined) {
-  const origin = request.headers.origin;
-  if (!origin || origin === page) return true;
-  const host = URL.canParse(origin) ? new URL(origin).host : undefined;
-  const forwarded = String(request.headers["x-forwarded-host"] ?? "").split(",")[0].trim();
-  return Boolean(host && (host === request.headers.host || host === forwarded));
-}
-
 /** The codes an endpoint may put in a close frame (RFC 6455, section 7.4). */
 const sendable = (code: number) => (code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code <= 4999);
 

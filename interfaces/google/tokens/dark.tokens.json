@@ -6,6 +6,7 @@
     "surface": {"$value": {"colorSpace": "srgb", "components": [0.1254902, 0.1294118, 0.1411765], "hex": "#202124"}},
     "on-surface": {"$value": {"colorSpace": "srgb", "components": [0.9098039, 0.9176471, 0.9294118], "hex": "#e8eaed"}},
     "on-surface-variant": {"$value": "{palette.neutral.300}"},
+    "settings-detail": {"$value": "{color.on-surface-muted}"},
     "on-surface-muted": {"$value": {"colorSpace": "srgb", "components": [0.7137255, 0.7254902, 0.745098], "hex": "#b6b9be"}},
     "on-surface-disabled": {"$value": {"colorSpace": "srgb", "components": [0.9098039, 0.9176471, 0.9294118], "hex": "#e8eaed", "alpha": 0.38}},
     "outline": {"$value": {"colorSpace": "srgb", "components": [0.6392157, 0.6509804, 0.6666667], "hex": "#a3a6aa"}},

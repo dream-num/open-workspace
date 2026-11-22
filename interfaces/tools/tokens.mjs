@@ -92,6 +92,7 @@ const pairs = [
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
   ["on-secondary-container", "secondary-container"], ["error", "surface"],
   ["on-error-container", "error-container"], ["on-inverse-surface", "inverse-surface"],
+  ["settings-detail", "page"], ["settings-detail", "surface"],
   ["on-paper-tab", "paper-tab"], ["inverse-primary", "inverse-surface"],
   ["on-preview-stage", "preview-stage"], ["on-preview-stage", "preview-control"],
   ["on-preview-stage-variant", "preview-stage"], ["preview-document-text", "paper"],
@@ -108,6 +109,8 @@ export function lowContrast(tokens) {
 export function styleProblems(css, tokens = readTokens()) {
   const available = new Set([...tokens.keys()].map(property));
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const legacy = [...new Set(source.match(/--g-[\w-]+/g) ?? [])]
+    .map((name) => `retired token ${name}`);
   const missing = [...new Set([...source.matchAll(/var\((--ow-[\w-]+)/g)].map(([, name]) => name))]
     .filter((name) => !available.has(name)).map((name) => `unknown token ${name}`);
   // An attribute selector may identify authored content, such as a white palette swatch.
@@ -118,7 +121,7 @@ export function styleProblems(css, tokens = readTokens()) {
   const heights = [...source.matchAll(/\b(?:min-)?height:\s*(\d+)px\b/g)]
     .filter(([, size]) => available.has(`--ow-control-height-${size}`)).map(([declaration]) => declaration);
   const literal = new Set([...colors, ...radii, ...fonts, ...heights]);
-  return [...missing, ...[...literal].map((value) => `use a token for "${value}"`)];
+  return [...legacy, ...missing, ...[...literal].map((value) => `use a token for "${value}"`)];
 }
 
 export function stylesheet(light = readTokens("light"), dark = readTokens("dark")) {

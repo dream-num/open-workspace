@@ -29,6 +29,7 @@ test("insufficient text contrast identifies the semantic pair", () => {
 
 test("migrated styles must use known tokens", () => {
   assert.deepEqual(styleProblems(".example { color: var(--ow-color-primary); border-radius: var(--ow-radius-4); }"), []);
+  assert.deepEqual(styleProblems(".example { color: var(--g-ink); }"), ["retired token --g-ink"]);
   assert.deepEqual(styleProblems(".example { color: #fff; background: var(--ow-color-missing); }"), [
     "unknown token --ow-color-missing",
     'use a token for "#fff"',

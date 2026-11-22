@@ -1,4 +1,4 @@
-name: Verify Sites frames on the public preview origin
+name: Office, Sites and voice integration
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,31 +21,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f33be50923ce8187728c64215640c260e7ca981
+          ref: c4c87ce7e835dd8363294bd1752b80226a532d51
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 6f33be50923ce8187728c64215640c260e7ca981
+      - run: test "$(git rev-parse HEAD)" = c4c87ce7e835dd8363294bd1752b80226a532d51
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
-      - run: pnpm build
-      - run: pnpm test:e2e tests/sites.spec.ts --trace retain-on-failure
+      - run: .github/scripts/start-seaweedfs.sh
+      - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-      - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+      - name: Create fresh databases for the SeaweedFS browser suite
+        run: |
+          createdb -h 127.0.0.1 -U workspace n1_e2e
+          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
         env:
           PGPASSWORD: workspace
-      - name: Repeat the Sites and module catalog browser cases on PostgreSQL
-        run: pnpm test:e2e tests/sites.spec.ts --trace retain-on-failure
+      - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
+        run: pnpm test:e2e
         env:
           WORKSPACE_DATABASE: postgres
-          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
+          WORKSPACE_STORAGE: s3
+          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_S3_REGION: us-east-1
+          WORKSPACE_S3_BUCKET: workspace-e2e
+          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
+          WORKSPACE_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: sites-hosted-playwright
+          name: roadmap-integration-playwright
           path: |
             test-results/
             playwright-report/

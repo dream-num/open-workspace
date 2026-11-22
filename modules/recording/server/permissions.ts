@@ -1,0 +1,128 @@
+import { randomUUID } from "node:crypto";
+import { atLeast, type Action, type Role } from "@open-workspace/core/access";
+import { mayRecord, type ArtifactAction } from "@open-workspace/core/call";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import { artifactTypes, type ArtifactAuthority, type ArtifactJobAuthority, type ArtifactPermissions, type ArtifactPlacement, type ArtifactType, type RtcPermissions } from "@open-workspace/server-core/call-permissions";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+
+const recording = "recording.recording", transcript = "transcription.transcript", minutes = "minutes.summary";
+type ResourceAction = Exclude<ArtifactAction, "recording.start" | "recording.stop">;
+const rules: Record<ResourceAction, [ArtifactType, Action, Role]> = {
+  "recording.read": [recording, "read", "viewer"], "recording.export": [recording, "export", "editor"], "recording.share": [recording, "share", "manager"],
+  "transcript.create": [recording, "export", "editor"], "transcript.read": [transcript, "read", "viewer"], "transcript.edit": [transcript, "edit", "editor"],
+  "transcript.export": [transcript, "export", "editor"], "transcript.share": [transcript, "share", "manager"], "minutes.generate": [transcript, "export", "editor"],
+  "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.share": [minutes, "share", "manager"],
+};
+const jobActions = { recorder: "recording.read", speech: "transcript.create", summary: "minutes.generate" } as const;
+const denied = () => new WorkspaceError("forbidden", "This action requires permission on its own resource.");
+const hidden = () => new WorkspaceError("not_found", "This resource is not available to you.");
+// R1 authorizes native meeting resources. External connector identifiers have a different authority.
+const same = (left: ResourceRef, right: ResourceRef) => left.source === undefined && right.source === undefined &&
+  left.workspace === right.workspace && left.id === right.id && left.type === right.type;
+const nativeRef = ({ workspace, type, id }: ResourceRef): ResourceRef => ({ workspace, type, id });
+type Operation = NonNullable<AuditRecord["operation"]>;
+
+export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorization, config: ConfigurationService, audit: AuditRepository, memberships: Memberships): ArtifactPermissions {
+  let jobs: ArtifactJobAuthority | undefined;
+  const authorities = new Map<ArtifactType, ArtifactAuthority>();
+  async function placement(resource: ResourceRef): Promise<ArtifactPlacement> {
+    const item = await authorities.get(resource.type as ArtifactType)?.get(resource.workspace, resource.id);
+    if (!item || !same(item.resource, resource) || item.source.workspace !== resource.workspace || item.source.source !== undefined) throw hidden();
+    return item;
+  }
+  async function audited(ctx: ExecutionContext, action: string, operation: Operation, work: () => Promise<void>) {
+    let outcome: AuditRecord["outcome"] = "done";
+    try { await work(); } catch (error) {
+      outcome = error instanceof WorkspaceError ? error.code : "unavailable";
+      throw error;
+    } finally {
+      await audit.add({ id: randomUUID(), at: Date.now(), workspace: ctx.workspace, actor: ctx.actor, capability: "recording.permission." + action, outcome,
+        channel: ctx.channel, requestId: ctx.requestId, correlationId: ctx.correlationId, taskId: ctx.taskId, delegation: ctx.delegation, operation });
+    }
+  }
+  async function allowed(ctx: ExecutionContext, item: ArtifactPlacement, action: ArtifactAction) {
+    if (!Object.hasOwn(rules, action)) throw denied();
+    const [type, check, role] = rules[action as ResourceAction];
+    if (item.resource.type !== type) throw denied();
+    const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read"].includes(action) ? "read" : "write";
+    if (!ctx.scopes.includes(scope)) throw denied();
+    const reach = await auth.check(ctx, item.resource, check);
+    if (!atLeast(reach.role, role)) throw denied();
+    if (check !== "share") return;
+    // A downstream artifact cannot be shared more widely than the sources from which it was made.
+    const seen = new Set<string>([JSON.stringify([item.resource.type, item.resource.id])]);
+    let source = item.source;
+    for (;;) {
+      const key = JSON.stringify([source.type, source.id]);
+      if (seen.has(key)) throw denied();
+      seen.add(key);
+      const sourceReach = await auth.check(ctx, source, "share");
+      if (!artifactTypes.includes(source.type as ArtifactType)) return;
+      if (!atLeast(sourceReach.role, "manager")) throw denied();
+      source = (await placement(source)).source;
+    }
+  }
+  const callRef = (workspace: string, id: string) => ({ workspace, type: "rtc.call", id });
+  return {
+    registerJobs(source) {
+      if (jobs) throw new Error("A task delegation authority is already registered.");
+      jobs = source;
+    },
+    register(type, source) {
+      if (!artifactTypes.includes(type) || authorities.has(type)) throw new Error("Unknown or duplicate artifact permission authority.");
+      authorities.set(type, source);
+      auth.register({ type, async resolve(workspace, ids) {
+        const found = new Map<string, { owner: string; parents: string[] }>();
+        for (const id of ids) {
+          const resource = { workspace, type, id };
+          const item = await source.get(workspace, id);
+          if (item && same(resource, item.resource)) found.set(id, { owner: item.owner, parents: [] });
+        }
+        return found;
+      } });
+    },
+    async record(context, call, action) {
+      await audited(context, action, { parent: callRef(context.workspace, call) }, async () => {
+        if (context.actor.kind === "system" || !context.scopes.includes("write") || (action !== "recording.start" && action !== "recording.stop")) throw denied();
+        const member = await rtc.check(context, call, "call.join");
+        if (!mayRecord(member.role, await config.value<boolean>("recording.allowed", placesOf(context.workspace)) === true)) throw denied();
+      });
+    },
+    async artifact(context, resource, action) {
+      const operation: Operation = {};
+      await audited(context, action, operation, async () => {
+        if (context.actor.kind === "system" || context.workspace !== resource.workspace) throw denied();
+        const item = await placement(resource);
+        operation.resource = nativeRef(item.resource);
+        operation.parent = callRef(context.workspace, item.callId);
+        operation.resourceRevision = item.revision;
+        await allowed(context, item, action);
+      });
+    },
+    async job(context, resource, action) {
+      const operation: Operation = {};
+      await audited(context, action, operation, async () => {
+        if (!jobs || context.actor.kind !== "system" || !context.taskId || resource.workspace !== context.workspace) throw denied();
+        const grant = await jobs.grant(context.workspace, context.taskId);
+        if (!grant || context.actor.id !== "service:" + grant.service || grant.taskId !== context.taskId || !same(grant.resource, resource) ||
+            !Object.hasOwn(jobActions, grant.service) || jobActions[grant.service] !== action || grant.action !== action) throw denied();
+        operation.service = grant.service;
+        operation.onBehalfOf = grant.onBehalfOf;
+        operation.model = grant.model;
+        const item = await placement(resource);
+        operation.resource = nativeRef(item.resource);
+        operation.parent = callRef(context.workspace, item.callId);
+        operation.resourceRevision = item.revision;
+        if (grant.revision !== item.revision || !await jobs.regionAllows(context.workspace, grant)) throw denied();
+        const membership = (await memberships.of(grant.onBehalfOf)).find(workspace => workspace.id === context.workspace);
+        if (!membership) throw denied();
+        await allowed({ ...context, actor: { id: grant.onBehalfOf, name: grant.onBehalfOf, kind: "person" }, role: membership.role }, item, action);
+      });
+    },
+  };
+}

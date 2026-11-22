@@ -39,12 +39,12 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |
 | G7 | Messages ordered by server instants, each reader's own times and day groups; notifications per recipient (GAT-27) | planned |
 
-Set a step's state to `in review` while its decision is pending and `done` when the step is merged. Keep the "Today" line true.
+Set a step's state to `in review` while the step is under review and `done` when the step is merged. Keep the "Today" line true.
 
 ## Rules here
 
 - The homeserver's storage is not changed: no fork of the homeserver is kept here
-- The workspace is where the rules come from, and the homeserver has to enforce them: hiding something in the client is not a rule
+- Workspace owns the access rules. The service and the homeserver enforce them on the paths they serve
 - A call in a conversation uses the workspace's own call protocol, not Matrix's: other Matrix clients cannot join it (RTC-005)
 - End-to-end encryption is off by default, and an option for a conversation where the organization allows it. An encrypted conversation has no search, starts no flow, gives Copilot nothing and is audited only for who wrote and when; the client says so before it is turned on
 - A file in a message is a reference to Drive, never bytes in the homeserver. Reading a message gives no access to the file

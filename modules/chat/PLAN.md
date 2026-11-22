@@ -21,7 +21,7 @@ Before any product code. Try the combination in a throwaway setup and judge it a
 
 The scenarios are CAT-01 to CAT-06 of [the requirements](../../docs/requirements-chat.md#5-order-of-delivery-and-acceptance).
 
-[Decision 0038](../../docs/decisions/0039-controlled-chat-search.md) continues with Matrix/Tuwunel and Workspace-controlled search. The workspace-database provider remains the fallback if the remaining qualification checks fail.
+[Decision 0039](../../docs/decisions/0039-controlled-chat-search.md) continues with Matrix/Tuwunel and Workspace-controlled search. The workspace-database provider remains the fallback if the remaining qualification checks fail.
 
 Can run beside: anything. It needs nothing of the platform.
 

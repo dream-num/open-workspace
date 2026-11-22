@@ -727,6 +727,15 @@ importers:
         specifier: workspace:*
         version: link:../../modules/sites/client
 
+  connectors/nextcloud:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/drive-contracts':
+        specifier: workspace:*
+        version: link:../../modules/drive/contracts
+
   connectors/storage:
     dependencies:
       '@open-workspace/core':
@@ -869,6 +878,12 @@ importers:
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl
+
+  modules/drive/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
 
   modules/drive/server:
     dependencies:

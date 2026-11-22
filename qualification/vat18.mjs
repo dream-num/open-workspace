@@ -55,6 +55,8 @@ try {
   const page=await context.newPage();
   // Simulates a slow authenticated handshake without changing the rendered component.
   await page.route("**/workspace-api/models/voice/sessions",async route=>{await wait(2200);await route.continue();});
+  page.on("console", msg=>{if(msg.text().startsWith("AT keyboard:")) console.log(msg.text());});
+  await page.addInitScript(()=>addEventListener("keydown", e=>console.log("AT keyboard:",e.code,e.ctrlKey,e.shiftKey,document.activeElement?.tagName,e.isTrusted),true));
   await page.goto(origin+"/tests/support/voice-composer.html");
   await page.bringToFront();
   await page.getByRole("button",{name:"Start voice input"}).waitFor();
@@ -63,22 +65,35 @@ try {
   console.log("AT-SPI desktop:",execFileSync("/usr/bin/python3",["-c","import pyatspi; d=pyatspi.Registry.getDesktop(0); print([c.name for c in d])"],{encoding:"utf8"}).trim());
   console.log("Active X window:",execFileSync("xdotool",["getactivewindow","getwindowname"],{encoding:"utf8"}).trim());
   const key=keys=>execFileSync("xdotool",["key","--clearmodifiers",keys]);
+  async function focusEditor() {
+    for(let i=0;i<14;i++) {
+      const focus=await page.evaluate(()=>[document.hasFocus(),document.activeElement?.tagName]);
+      if(focus[0] && focus[1]==="TEXTAREA") {console.log("Keyboard focus:",focus);return;}
+      console.log("Navigating from:",focus);
+      key("Tab"); await wait(250);
+    }
+    throw Error("Could not reach the composer with Tab");
+  }
   const status=page.getByRole("status");
   const state=async(value)=>{await expect(status).toHaveText(value,{timeout:10000});console.log("Workspace state:",value);};
+  await focusEditor();
   key("ctrl+shift+s");
   await state("Opening microphone");
   await state("Listening");
   await wait(1800);
+  await focusEditor();
   key("ctrl+shift+s");
   await state("Transcribing");
   await state("Transcript ready to review");
   assert.match(await page.getByRole("textbox").inputValue(),/Synthetic example/i);
   assert.equal(await page.getByRole("listitem").count(),0);
   await wait(2200);
+  await focusEditor();
   key("ctrl+shift+s");
   await state("Opening microphone");
   await state("Listening");
   await wait(1500);
+  await focusEditor();
   key("Escape"); await state("Voice input cancelled");
   assert.equal(await page.getByRole("listitem").count(),0);
   await wait(1800);

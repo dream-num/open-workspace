@@ -131,7 +131,6 @@ export function documentCapabilities(options: DocumentOptions) {
   }
 
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
-    if (!await settings.allowed(context.workspace)) throw new WorkspaceError("forbidden", "Your organization does not let people make flows. An administrator can allow it in Admin › Apps › Flows.");
     const title = (name ?? definition.document?.title ?? "").trim() || "Untitled flow";
     const document = normalized(definition, context.workspace, title);
     const id = randomUUID();
@@ -160,7 +159,7 @@ export function documentCapabilities(options: DocumentOptions) {
   }
 
   async function turnOn(id: string, revision: number, context: ExecutionContext): Promise<FlowView> {
-    if (context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
+    if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
     const { findings } = await verify(context, definition);

@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
-import { fakeMedia, remoteAudioLive, remoteVideoPlays, startMedia, useMedia, type MediaService } from "./support/media";
+import { fakeMedia, markStale, remoteAudioLive, remoteVideoPlays, startMedia, useMedia, type MediaService } from "./support/media";
 
 /*
  * Calls and Meet in the page (R2 to R4), with the optional media service started for the run and Chrome's fake camera
@@ -105,6 +105,7 @@ test("RAT-33 and R3: a meeting from the home page, through the green room, where
 
     // RAT-17: the media service restarts; the call is placed again under a new epoch, and the video comes back.
     const epoch = (await call<{ call: { mediaEpoch: number } }>(hedy, "rtc.call.get", { call: await callIdOf(hedy, code) })).call.mediaEpoch;
+    await Promise.all([markStale(hedy), markStale(ada)]);
     await media.stop();
     media = await startMedia(media.port);
     await expect.poll(async () => (await call<{ call: { mediaEpoch: number } }>(hedy, "rtc.call.get", { call: await callIdOf(hedy, code) })).call.mediaEpoch, { timeout: 30_000 }).toBeGreaterThan(epoch);

@@ -50,9 +50,11 @@ export async function useMedia(page: Page, media: MediaService | undefined) {
 /** Chrome with a fake camera and microphone, its own permission prompts answered yes, and media to this machine allowed. */
 export const fakeMedia = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--allow-loopback-in-peer-connection", "--autoplay-policy=no-user-gesture-required"];
 
-/** Whether a page shows a remote video that is playing frames. */
+/** Whether a page shows a remote video that is playing frames, other than one marked stale before. */
 export const remoteVideoPlays = (page: Page, kind = "camera") => page.waitForFunction((which) =>
-  [...document.querySelectorAll<HTMLVideoElement>(`video[data-remote="${which}"]`)].some((video) => video.videoWidth > 0 && video.currentTime > 0.2), kind, { timeout: 30_000 });
+  [...document.querySelectorAll<HTMLVideoElement>(`video[data-remote="${which}"]`)].some((video) => !video.dataset.stale && video.videoWidth > 0 && video.currentTime > 0.2), kind, { timeout: 30_000 });
+/** Marks the remote videos a page shows now, so that only ones set up after count as playing. */
+export const markStale = (page: Page) => page.evaluate(() => { for (const video of document.querySelectorAll<HTMLVideoElement>("video[data-remote]")) video.dataset.stale = "1"; });
 /** Whether a page receives a remote audio track that is live. */
 export const remoteAudioLive = (page: Page) => page.waitForFunction(() =>
   [...document.querySelectorAll<HTMLAudioElement>("audio[data-remote=audio]")].some((audio) => (audio.srcObject as MediaStream | null)?.getAudioTracks().some((track) => track.readyState === "live")), undefined, { timeout: 30_000 });

@@ -125,3 +125,43 @@ test("a program keeps the records of a smart table, by field and option names, o
   await http("office.base.write", { id: tracker, table: "Suppliers", records: [{ values: { Name: "Acme" } }] });
   assert.deepEqual((await http("office.base.read", { id: tracker, table: "Suppliers" })).records.map((entry: { values: object }) => entry.values), [{ Name: "Acme" }]);
 });
+
+test("a program puts notes, shapes and connectors on a whiteboard and changes them, over HTTP and MCP (T1)", async (context) => {
+  const { http, mcp, made } = await workspace(context);
+  const board = await made("board", "Retrospective");
+
+  // Two notes and a decision joined by connectors, named by keys within the call.
+  const added = await http("office.board.add", { id: board, items: [
+    { type: "sticky", key: "went-well", text: "Shipped on time", color: "green" },
+    { type: "sticky", key: "to-improve", text: "Too many meetings", color: "orange" },
+    { type: "shape", key: "decision", shape: "diamond", text: "Fewer meetings?", left: 200, top: 300 },
+    { type: "connector", from: "to-improve", to: "decision", text: "leads to" },
+    { type: "text", text: "Sprint 12", left: 0, top: -120 },
+  ] });
+  assert.equal(added.added.length, 5);
+  const byId = new Map(added.elements.map((element: { id: string }) => [element.id, element]));
+  const [note, other, decision, connector, title] = added.added.map((id: string) => byId.get(id)) as { type: string; subtype?: string; text?: string; left: number; top: number; from?: string; to?: string }[];
+  assert.deepEqual([note.type, note.subtype, note.text], ["shape", "foldedCorner", "Shipped on time"]);
+  // A note without a place goes to the right of what is there.
+  assert.ok(other.left > note.left, JSON.stringify([note, other]));
+  assert.deepEqual([decision.subtype, decision.text, decision.left, decision.top], ["diamond", "Fewer meetings?", 200, 300]);
+  assert.deepEqual([connector.type, connector.from, connector.to], ["connector", added.added[1], added.added[2]]);
+  assert.deepEqual([title.type, title.text], ["text", "Sprint 12"]);
+
+  // An assistant reads the board and changes it.
+  const read = await mcp("office.board.read", { id: board });
+  assert.equal(read.output.elements.length, 5);
+  await mcp("office.board.change", { id: board, change: "set_text", element: added.added[0], text: "Shipped a day early" });
+  await mcp("office.board.change", { id: board, change: "move", element: added.added[2], left: 400, top: 320 });
+  const after = await http("office.board.change", { id: board, change: "delete", element: added.added[4] });
+  assert.equal(after.elements.length, 4);
+  const moved = after.elements.find((element: { id: string }) => element.id === added.added[2]);
+  assert.deepEqual([moved.left, moved.top], [400, 320]);
+  assert.equal(after.elements.find((element: { id: string }) => element.id === added.added[0]).text, "Shipped a day early");
+
+  // A connector to something that is not there is refused, and nothing of the call is kept.
+  const refused = await mcp("office.board.add", { id: board, items: [{ type: "sticky", text: "Lost" }, { type: "connector", from: "nowhere", to: added.added[0] }] });
+  assert.equal(refused.refused, true);
+  assert.match(refused.output, /Item 2: from names no element on the board/);
+  assert.equal((await http("office.board.read", { id: board })).elements.length, 4);
+});

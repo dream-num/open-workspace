@@ -46,7 +46,7 @@ async function localServer(context: TestContext) {
   const capability = (id: string, input: object = {}) => call("POST", `/workspace-api/capabilities/${id}`, input);
   const mcp = async (method: string, params: object) => {
     const response = await server.app.inject({
-      method: "POST", url: "/workspace-api/mcp", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
+      method: "POST", url: "/workspace-api/mcp?toolsets=all", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
     });
     seen.push(response.body);
     return response.json().result as { tools: { name: string }[] };

@@ -131,7 +131,7 @@ export type VoiceSessionStart = VoiceServerSession | VoiceDeviceSession;
 export interface VoiceSessionEnd { outcome: VoiceOutcome; seconds: number; error?: string }
 
 /** Client to server, first: redeems the ticket and names the audio's format. */
-export interface VoiceStart { type: "start"; ticket: string; format: typeof VOICE_AUDIO.format; sampleRate?: number; version: number }
+export interface VoiceStart { type: "start"; ticket: string; format: typeof VOICE_AUDIO.format; sampleRate?: typeof VOICE_AUDIO.sampleRate; version: typeof VOICE_VERSION }
 /** Client to server: the audio has ended; `ending` says what the person chose, for the audit. */
 export interface VoiceStop { type: "stop"; ending?: VoiceEnding }
 /** Client to server: drop everything. */
@@ -168,15 +168,15 @@ export interface VoiceState {
 }
 
 
-/** Chinese and Japanese use no separator between words. English terms in mixed speech still do. */
-const unspacedLanguage = /^(zh|ja|yue|wuu)(-|$)/i;
-const endsUnspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。！？，：；「」『』]$/u;
-const startsUnspaced = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。！？，：；「」『』]/u;
+/** Chinese, Japanese and Korean use no separator between words. English terms in mixed speech still do. */
+export const unspaced = (language?: string) => /^(zh|ja|ko|yue|wuu)(-|$)/i.test(language ?? "");
+const endsUnspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}、。！？，：；「」『』]$/u;
+const startsUnspaced = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}、。！？，：；「」『』]/u;
 
 function transcriptGap(left: string, right: string, language?: string): string {
   if (!left || !right || /\s$/.test(left) || /^\s/.test(right)) return "";
   if (endsUnspaced.test(left) || startsUnspaced.test(right) || /^[.,;:!?)\]}]/.test(right) || /[(\[{]$/.test(left)) return "";
-  if (unspacedLanguage.test(language ?? "") && !(/[\p{Script=Latin}0-9]$/u.test(left) && /^[\p{Script=Latin}0-9]/u.test(right))) return "";
+  if (unspaced(language) && !(/[\p{Script=Latin}0-9]$/u.test(left) && /^[\p{Script=Latin}0-9]/u.test(right))) return "";
   return " ";
 }
 
@@ -198,6 +198,8 @@ export function insertTranscript(before: string, after: string, spoken: string, 
   return { text: head + transcriptGap(head, after, language) + after, cursor: head.length };
 }
 
+const ticketSchema = { type: "string", minLength: 1, maxLength: 200 } as const;
+
 /**
  * Reads a text message a client sent: the message, or what is wrong with it in words. Written out rather than run
  * through a validator, because every client and the server read it the same way and this package depends on nothing.
@@ -213,7 +215,7 @@ export function readVoiceClientMessage(text: string): { message: VoiceClientMess
     return { message: { type, ...(ending ? { ending } : {}) } };
   }
   if (type !== "start") return { problem: "`type` is start, stop or cancel." };
-  if (typeof ticket !== "string" || !ticket || ticket.length > 200) return { problem: "`ticket` is the ticket the session's start gave." };
+  if (typeof ticket !== "string" || !ticket || ticket.length > 2 * ticketSchema.maxLength || Array.from(ticket).length > ticketSchema.maxLength) return { problem: "`ticket` is the ticket the session's start gave." };
   if (format !== VOICE_AUDIO.format) return { problem: `\`format\` is ${VOICE_AUDIO.format}: 16-bit PCM, mono, at ${VOICE_AUDIO.sampleRate} Hz.` };
   if (sampleRate !== undefined && sampleRate !== VOICE_AUDIO.sampleRate) return { problem: `Audio is sent at ${VOICE_AUDIO.sampleRate} Hz.` };
   if (version !== VOICE_VERSION) return { problem: `This server speaks version ${VOICE_VERSION} of the voice protocol.` };
@@ -246,7 +248,7 @@ export const voiceSessionStartSchema: JsonSchema = {
   type: "object", required: ["engine", "session", "language", "maxSeconds", "silenceSeconds", "ending"],
   properties: {
     engine: { enum: [...voiceEngines], description: "server: open the WebSocket with the ticket. device, vendor: recognize on the device and report the end." },
-    ticket: { type: "string", description: "With the server's engine: redeemed once in the WebSocket's start message." },
+    ticket: { ...ticketSchema, description: "With the server's engine: redeemed once in the WebSocket's start message." },
     expiresAt: { type: "number", description: "When the ticket stops being accepted, in milliseconds since 1970." },
     partials: { type: "boolean", description: "Whether words arrive while the person speaks; without it the text comes after stop." },
     ...common,
@@ -269,7 +271,7 @@ export const voiceClientMessageSchema: JsonSchema = {
   oneOf: [
     {
       type: "object", required: ["type", "ticket", "format", "version"],
-      properties: { type: { const: "start" }, ticket: { type: "string", minLength: 1, maxLength: 200 }, format: { const: VOICE_AUDIO.format }, sampleRate: { const: VOICE_AUDIO.sampleRate }, version: { const: VOICE_VERSION } },
+      properties: { type: { const: "start" }, ticket: ticketSchema, format: { const: VOICE_AUDIO.format }, sampleRate: { const: VOICE_AUDIO.sampleRate }, version: { const: VOICE_VERSION } },
     },
     { type: "object", required: ["type"], properties: { type: { const: "stop" }, ending: { enum: [...voiceEndings] } } },
     { type: "object", required: ["type"], properties: { type: { const: "cancel" } } },

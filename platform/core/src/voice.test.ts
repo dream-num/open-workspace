@@ -42,7 +42,7 @@ test("mixed speech keeps word boundaries, supplementary Han characters and punct
   assert.equal(joinTranscript(["请用 Open", "Workspace", "测试。"], "zh-CN"), "请用 Open Workspace测试。");
   assert.equal(joinTranscript(["A", "𠀀", "B"], "en-US"), "A𠀀B");
   assert.equal(joinTranscript(["Friday", ".", "Monday"], "en"), "Friday. Monday");
-  assert.equal(joinTranscript(["안녕", "하세요"], "ko"), "안녕 하세요");
+  assert.equal(joinTranscript(["안녕", "하세요"], "ko"), "안녕하세요");
 });
 
 test("a server session carries everything the client needs to connect", async () => {
@@ -54,8 +54,9 @@ test("a server session carries everything the client needs to connect", async ()
   assert.ok(!ajv.validate(voiceSessionStartSchema, { ...session, engine: "server" }));
   assert.ok(ajv.validate(voiceSessionStartSchema, { ...session, engine: "server", ticket: "t", expiresAt: 5000, partials: false }));
   const start = { type: "start", format: "pcm16", version: 1 };
-  for (const ticket of ["", "t".repeat(201), "allowed"]) {
+  for (const ticket of ["", "t".repeat(201), "𠀀".repeat(200), "𠀀".repeat(201), "allowed"]) {
     const message = { ...start, ticket };
+    assert.equal(ajv.validate(voiceSessionStartSchema, { ...session, engine: "server", ticket, expiresAt: 5000, partials: false }), ajv.validate(voiceClientMessageSchema, message));
     assert.equal(ajv.validate(voiceClientMessageSchema, message), "message" in readVoiceClientMessage(JSON.stringify(message)));
   }
 });

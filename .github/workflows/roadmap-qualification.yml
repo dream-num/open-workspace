@@ -1,4 +1,4 @@
-name: Complete W12 verification
+name: Combined W12 and R1 verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9d225bb9707354196f879c21d6119063777fce9e
+          ref: 1cc3234cbd4280802cdb7aa4415600b17e34f3ac
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 9d225bb9707354196f879c21d6119063777fce9e
+      - run: test "$(git rev-parse HEAD)" = 1cc3234cbd4280802cdb7aa4415600b17e34f3ac
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
@@ -36,15 +36,15 @@ jobs:
       - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
           PGPASSWORD: workspace
-      - name: Repeat the W12 and module catalog browser cases on PostgreSQL
-        run: pnpm test:e2e tests/worktree.spec.ts tests/programs.spec.ts
+      - name: Exercise the suite on PostgreSQL
+        run: pnpm test:e2e
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: W12-154-playwright
+          name: w12-r1-playwright
           path: |
             test-results/
             playwright-report/

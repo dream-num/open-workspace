@@ -22,6 +22,8 @@ import { sqliteFiles } from "../sqlite/files.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
+import { sqliteOrganization } from "../sqlite/organization.ts";
+import { postgresOrganization } from "../postgres/organization.ts";
 import { moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -57,6 +59,9 @@ async function seeded(context: TestContext) {
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
   database.prepare("INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ('default', 'u-ada', 'owner', 'active', 'first', ?)").run(now);
+  const organization = sqliteOrganization(database);
+  await organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: now });
+  await organization.addGroupAdministrator("default", "sales", "u-ada");
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -104,7 +109,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "workspaces", rows: 1 }, { table: "files", rows: 4 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
-    { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
+    { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 1 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -130,6 +135,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
+  assert.deepEqual(await postgresOrganization(target).administeredGroups("default", "u-ada"), [{ id: "sales", name: "Sales" }]);
   const accounts = postgresAccounts(target);
   assert.equal((await accounts.userOf("https://issuer", "ada"))?.name, "Ada");
   assert.equal((await accounts.session("session", now))?.user.id, "u-ada");

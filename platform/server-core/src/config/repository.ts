@@ -24,11 +24,18 @@ export interface StoredSetting {
 /** One change, as the history keeps it. `value` null is a reset. */
 export type SettingChange = Omit<StoredSetting, "lock"> & { lock: string | null };
 
+export type ConfigPlaces = Partial<Record<ConfigScope, string | readonly string[]>>;
+
+/** The place identifiers submitted together to a database snapshot read. */
+export function placePairs(places: ConfigPlaces): [string, string][] {
+  return Object.entries(places).flatMap(([scope, ids]) => [ids].flat().filter(Boolean).map((id): [string, string] => [scope, id]));
+}
+
 export interface ConfigRepository {
   /** Every value kept at one place. */
   list(scope: ConfigScope, scopeId: string): Promise<StoredSetting[]>;
   /** Read the supplied places together in a single database snapshot. */
-  listAt(places: Partial<Record<ConfigScope, string>>): Promise<StoredSetting[]>;
+  listAt(places: ConfigPlaces): Promise<StoredSetting[]>;
   get(scope: ConfigScope, scopeId: string, key: string): Promise<StoredSetting | undefined>;
   put(setting: StoredSetting): Promise<void>;
   remove(scope: ConfigScope, scopeId: string, key: string): Promise<void>;

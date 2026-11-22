@@ -1,5 +1,10 @@
 // The organization pages' messages in Simplified Chinese.
 export default {
+  "organization.groups.administrators": "群组管理员",
+  "organization.groups.chooseAdmin": "选择群组管理员",
+  "organization.groups.grant": "授予管理权限",
+  "organization.groups.revoke": "撤回{name}的管理权限",
+  "organization.groups.noAdministrators": "尚未指定群组管理员。",
   "organization.account.created": "创建于 {date}",
   "organization.account.joining": "谁可以加入",
   "organization.account.joiningLead": "受邀者始终可以加入。请选择还有谁在登录时加入。",

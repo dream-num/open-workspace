@@ -114,6 +114,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
+    withTransactionReads: repository.withTransactionReads?.bind(repository),
     async of(user) {
       return (await repository.membershipsOf(user)).filter((entry) => entry.state === "active")
         .map(({ workspace, name, role }) => ({ id: workspace, name, role }));

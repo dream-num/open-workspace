@@ -12,7 +12,7 @@ import { contextFor } from "@open-workspace/server-core/capabilities";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 import { verifyGrant } from "./grant.ts";
 import { MediaRefusal } from "./media.ts";
-import type { CallRecord } from "./repository.ts";
+import type { CallRecord, EndpointRecord, ParticipantRecord } from "./repository.ts";
 import type { CallService } from "./service.ts";
 
 /*
@@ -45,6 +45,8 @@ interface Session {
   refusedInARow: number;
   again(): Promise<Principal | undefined>;
   left: boolean;
+  /** Between session.open and its answer: told nothing yet, since the answer's snapshot holds what it would be told. */
+  opening?: boolean;
 }
 
 /** How often each session's person is asked about again, and the media's lease renewed. */
@@ -92,7 +94,7 @@ export function createSignaling(options: {
   const { repository, media, now } = service.internals;
   const log = options.log ?? (() => {});
   const sessions = new Map<string, Session>();
-  const byCall = (call: string) => [...sessions.values()].filter((session) => session.call === call && !session.left);
+  const byCall = (call: string) => [...sessions.values()].filter((session) => session.call === call && !session.left && !session.opening);
 
   function send(session: Session, message: SignalingReply | Record<string, unknown>) {
     session.websocket.send(JSON.stringify(message));
@@ -147,7 +149,17 @@ export function createSignaling(options: {
     if (!await options.isOn(session.workspace)) throw refusal("not_enabled", "Your organization has turned calls off.");
     const { call, endpoint, participant } = await service.internals.connected(session.workspace, claims.call, claims.endpoint);
     if (participant.id !== claims.participant) throw refusal("forbidden", "This join grant is not for this participant.");
-    Object.assign(session, { call: call.id, participant: participant.id, endpoint: endpoint.id, connectionEpoch: endpoint.connectionEpoch });
+    // While it opens, the session hears nothing: placing the call's media for the first time would otherwise tell it to
+    // set up again a media it has not set up yet.
+    Object.assign(session, { call: call.id, participant: participant.id, endpoint: endpoint.id, connectionEpoch: endpoint.connectionEpoch, opening: true });
+    try {
+      return await openedFor(session, call, endpoint, participant);
+    } finally {
+      session.opening = false;
+    }
+  }
+
+  async function openedFor(session: Session, call: CallRecord, endpoint: EndpointRecord, participant: ParticipantRecord) {
     // A newer session of the same endpoint takes its place: the old one goes (RTC-034).
     for (const other of byCall(call.id)) {
       if (other !== session && other.endpoint === endpoint.id) { other.left = true; other.websocket.close(closeCodes.normal, "replaced"); sessions.delete(other.id); }

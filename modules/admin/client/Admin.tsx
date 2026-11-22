@@ -280,10 +280,11 @@ export default function Admin({ app, route }: AppPageProps) {
 
   // The organization's groups, for the column that chooses whom settings are for; a group's administrator's own alone.
   const [groups, setGroups] = useState<Group[]>([]);
+  // Asked again on each page of the console, so that a group made on the Groups page is offered on the next.
   useEffect(() => {
     void capability<Group[]>("organization.group.list", {}).then((all) => setGroups(organizationWide ? all : all.filter((group) => ownGroups.includes(group.id))))
       .catch(() => setGroups([]));
-  }, [organizationWide, ownGroups]);
+  }, [organizationWide, ownGroups, module]);
   const groupName = useCallback((id: string) => groups.find((group) => group.id === id)?.name ?? id, [groups]);
 
   const modules = useMemo(() => {

@@ -96,6 +96,11 @@ export function parseExtension(input: unknown): ExtensionManifest {
 /** A typed entry point for package authors. The deployment validates the same JSON before installing it. */
 export const defineExtension = (manifest: ExtensionManifest) => parseExtension(manifest);
 
-export function extensionText(value: ExtensionText, locale: string): string {
-  return locale.toLowerCase().startsWith("zh") ? value["zh-CN"] ?? value["en-US"] : value["en-US"];
+/** The host supplies its negotiated message fallback chain, preserving script and region boundaries. */
+export function extensionText(value: ExtensionText, locales: readonly string[]): string {
+  for (const locale of locales) {
+    if (locale === "zh-CN" && value["zh-CN"]) return value["zh-CN"];
+    if (locale === "en-US") return value["en-US"];
+  }
+  return value["en-US"];
 }

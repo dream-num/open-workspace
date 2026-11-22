@@ -10,8 +10,10 @@ const extension = { apiVersion: 1 as const, id: "northstar", version: "1.0.0", n
 
 test("an independent extension declares a namespaced action, navigation and a company file-kind rule", () => {
   assert.deepEqual(defineExtension(extension), extension);
-  assert.equal(extensionText(label, "zh-CN"), "审阅副本");
-  assert.equal(extensionText(label, "fr-FR"), "Review copy");
+  assert.equal(extensionText(label, ["zh-CN", "en-US"]), "审阅副本");
+  for (const chain of [["fr-FR", "en-US"], ["zh-TW", "en-US"], ["zh-HK", "zh-TW", "en-US"], ["zh-Hant", "zh-TW", "en-US"]]) {
+    assert.equal(extensionText(label, chain), "Review copy");
+  }
 });
 
 test("an incompatible or executable manifest is refused before installation", () => {

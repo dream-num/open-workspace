@@ -126,12 +126,12 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   // there, so a refusal says nothing of what exists.
   const refused = await http("drive.folder.create", { name: "Lost", folder: "no-such-folder" });
   expect(refused.status()).toBe(404);
-  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
+  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you.", retryable: false });
   expect((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Lost", folder: "no-such-folder" } })).result)
     .toMatchObject({ isError: true, content: [{ text: "There is no such file, or it has not been shared with you." }] });
   const invalid = await http("drive.folder.create", { project: "yes" });
   expect(invalid.status()).toBe(400);
-  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean." });
+  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean.", retryable: false });
   expect((await http("drive.file.read", { id: "no-such-file" })).status()).toBe(404);
 });
 

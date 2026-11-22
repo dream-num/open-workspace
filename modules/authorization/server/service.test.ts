@@ -206,7 +206,7 @@ test("team Drive membership controls content management and applies copy ceiling
   assert.equal((await refused(authorization.check(as("grace"), budget, "edit"))).code, "forbidden");
   assert.equal((await refused(authorization.check(as("viewer"), budget, "comment"))).code, "forbidden");
   for (const action of ["copy", "duplicate", "print", "download", "export"] as const) {
-    assert.match((await refused(authorization.check(as("grace"), budget, action))).message, /its team Drive/);
+    assert.match((await refused(authorization.check(as("grace"), budget, action))).message, /its project/);
     assert.equal((await refused(authorization.check(as("viewer"), budget, action))).code, "forbidden");
   }
   const explanation = await authorization.explain(as("grace"), budget);

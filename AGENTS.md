@@ -46,7 +46,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/sites`](modules/sites/README.md) | Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets | S1, S2, S3, G8 |
 | [`modules/chat`](modules/chat/README.md) | People writing to people: rooms, direct conversations, messages, notifications | M1, G7 |
 | [`modules/meet`](modules/meet/README.md) | Meetings with audio, video and screen sharing, on the shared calls of `rtc` | R2, G7 |
-| [`modules/mail`](modules/mail/README.md) | A person's mail, connected to the mailbox they already have | P1, G7 |
+| [`modules/mail`](modules/mail/README.md) | A person's mail, connected to the mailbox they already have | E1 to E8, G7 |
 | [`modules/contacts`](modules/contacts/README.md) | People one can reach, kept apart from the members of the organization | P1, G7 |
 | [`modules/calendar`](modules/calendar/README.md) | Calendars, events, free and busy, invitations, and the switch to their to-dos | L1, L2, G4, G7 |
 | [`modules/media`](modules/media/README.md) | An image editor and a video editor, as ordinary apps that make files | P1 |

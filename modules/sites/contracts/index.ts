@@ -154,6 +154,61 @@ export interface SiteProposal {
   decidedBy?: SitePerson;
 }
 
+export const fieldTypes = ["text", "number", "date", "boolean", "choice"] as const;
+export type FieldType = (typeof fieldTypes)[number];
+
+/**
+ * A field of a binding: a column of its target, named by its header so that inserting or moving columns keeps it
+ * (SITE-14). A field the server fills (`filledBy`) is never set by a page: who submitted, or when.
+ */
+export interface BindingField {
+  header: string;
+  type: FieldType;
+  /** The values a choice takes. */
+  choices?: string[];
+  visible: boolean;
+  writable: boolean;
+  required: boolean;
+  filledBy?: "submitter" | "time";
+}
+
+export const bindingOperations = ["list", "append"] as const;
+export type BindingOperation = (typeof bindingOperations)[number];
+
+/**
+ * A declared connection between a Site's pages and data in a spreadsheet (docs/design/sites.md, section 5). It keeps
+ * what stays when people edit the workbook: the worksheet's id and a named range's or a table's id, never an address;
+ * a range picked as A5:C20 becomes a named range of the workbook. Data is read and written as the visitor.
+ */
+export interface DataBinding {
+  id: string;
+  site: string;
+  /** How pages name it, as `data-ow-list="<name>"`, unique in its Site. */
+  name: string;
+  /** The workbook, a file of Drive. */
+  source: string;
+  sheet: { id: string };
+  target: { name: { id: string } } | { table: { id: string } };
+  direction: "read" | "readwrite";
+  operations: BindingOperation[];
+  allow: { download: boolean };
+  fields: BindingField[];
+  createdAt: number;
+  createdBy: SitePerson;
+  updatedAt: number;
+}
+
+/** A binding with where its target is now, or why it needs repair (the validator). */
+export interface BindingState {
+  state: "ok" | "broken" | "unreadable";
+  /** What is wrong, for the person who can repair it. */
+  reason?: string;
+  /** Where the target is now, such as Devices!A6:C21. */
+  where?: string;
+  /** The headers it has now, and the fields that no header names any more. */
+  missing?: string[];
+}
+
 /** The page of a Site that opens when nothing else is named. */
 export const HOME_PAGE = "index.html";
 
@@ -221,17 +276,17 @@ export const originPaths = {
  * the release it opened there, and only the actions below, each of which the server checks again as the visitor.
  */
 export const BRIDGE = "open-workspace.sites/1";
-export const bridgeActions = ["site.info", "binding.query", "binding.mutate", "binding.export"] as const;
+export const bridgeActions = ["site.info", "binding.describe", "binding.query", "binding.mutate", "binding.export"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
 
 /** The capability each of the bridge's actions on bound data is, asked as the visitor. */
 export const bridgeCapabilities: Partial<Record<BridgeAction, string>> = {
-  "binding.query": "sites.binding.query", "binding.mutate": "sites.binding.mutate", "binding.export": "sites.binding.export",
+  "binding.describe": "sites.binding.get", "binding.query": "sites.binding.query", "binding.mutate": "sites.binding.mutate", "binding.export": "sites.binding.export",
 };
 
 /** The events a Site's page in the workspace follows, to read the Site again when someone else changed it. */
 export const siteEventTypes = [
-  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided",
+  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided", "sites.binding.changed",
 ] as const;
 
 export interface BridgeRequest {
@@ -268,3 +323,25 @@ export interface SiteInfo {
 export const themeProperties = (theme: SiteTheme): Record<string, string> => ({
   "--ow-site-primary": theme.primary, "--ow-site-surface": theme.surface, "--ow-site-text": theme.text, "--ow-site-font": theme.font,
 });
+
+/**
+ * What Sites tells an assistant about the Site a person has open (COP-03): the Site, its draft version, the page and
+ * the bound component selected, and how to read the page's source with the reader's own permission. It is the shape of
+ * the context protocol's surface description (Copilot's `provideSurface`, C1), kept here so that Sites does not depend
+ * on its reader: the Sites editor hands it to whatever reads surfaces.
+ */
+export function describeSiteSurface(input: { workspace: string; site: string; name: string; version: number; page: string; binding?: string; published?: number }) {
+  const resource = { workspace: input.workspace, type: "drive.file", id: input.site };
+  return {
+    moduleId: "sites", surfaceId: `site:${input.site}`, providerId: "sites.editor",
+    resources: [resource, { workspace: input.workspace, type: PUBLISHED_SITE, id: input.site }],
+    selection: { page: input.page, ...(input.binding ? { binding: input.binding } : {}) },
+    viewState: { name: input.name, draftVersion: input.version, ...(input.published ? { publishedRelease: input.published } : {}) },
+    revision: String(input.version),
+    contentRefs: [
+      { resource, capability: "sites.file.read", input: { site: input.site, path: input.page, version: input.version }, description: "the HTML of the page that is open" },
+      { resource, capability: "sites.project.get", input: { site: input.site }, description: "the Site: its files, theme, navigation and releases" },
+      ...(input.binding ? [{ resource, capability: "sites.binding.get", input: { site: input.site, binding: input.binding }, description: "the selected binding's fields" }] : []),
+    ],
+  };
+}

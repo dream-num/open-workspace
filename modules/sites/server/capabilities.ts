@@ -126,6 +126,8 @@ export interface CapabilityOptions {
   workspaceUrl?: string;
   limits(context: ExecutionContext): Promise<Limits>;
   programsPublish(context: ExecutionContext): Promise<boolean>;
+  /** The Site's bindings that need repair, as the caller reads them: publishing names them first (SITE-14). */
+  repairs?(context: ExecutionContext, site: string): Promise<string[]>;
   bindings?: BindingHook;
   now?(): number;
 }
@@ -339,7 +341,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       if (number < 1 || !await drafts.version(context.workspace, id, number)) throw new WorkspaceError("not_found", `The draft has no version ${number}.`);
       return { site: id, version: number, url: link(sitesAddresses.preview(id, number)) };
     }),
-    capability<{ site: string; version?: number; address?: string }>({
+    capability<{ site: string; version?: number; address?: string; acknowledgeRepairs?: boolean }>({
       ...command, id: "sites.release.publish", idempotent: false,
       description: "Publishes a version of a Site's draft, the latest unless one is named, as its next release, served at its published address to the people who may see the published site. Needs the Site's publishing permission; from a program, also the organization's permission for programs to publish. Answers with the release and the address.",
       input: {
@@ -347,11 +349,16 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
         properties: {
           site, version: { type: "integer", minimum: 1, description: "The draft version to publish. Left out, the latest." },
           address: { type: "string", description: "The name of the published address. Left out, the one it has, or one made from its name." },
+          acknowledgeRepairs: { type: "boolean", description: "Publish although bindings need repair: visitors then see those components as unavailable." },
         },
       },
       output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" } } },
-    }, async ({ site: id, version: asked, address }, context) => {
+    }, async ({ site: id, version: asked, address, acknowledgeRepairs }, context) => {
       await publishing(context, id);
+      const repairs = await options.repairs?.(context, id) ?? [];
+      if (repairs.length && !acknowledgeRepairs) {
+        throw new WorkspaceError("precondition_failed", `Bindings need repair: ${repairs.join("; ")}. Publish with acknowledgeRepairs to publish anyway; visitors then see them as unavailable.`);
+      }
       const entry = (await access.entryOf(context.workspace, id))!;
       const project = await drafts.project(context, id);
       const { release, address: name } = await drafts.publish(context, id, entry.name, { version: asked ?? project.version }, address);
@@ -488,6 +495,7 @@ export const siteEvents = [
   { type: "sites.release.restored", description: "An earlier release of a Site was published again as its next release.", release: { type: "string" }, number: { type: "integer" }, version: { type: "integer" }, restoredFrom: { type: "string" } },
   { type: "sites.proposal.created", description: "Someone proposed a change of a Site: branding, navigation or a binding.", proposal: { type: "string" }, kind: { type: "string" } },
   { type: "sites.proposal.decided", description: "A proposal for a Site was accepted or rejected.", proposal: { type: "string" }, state: { type: "string" } },
+  { type: "sites.binding.changed", description: "A Site's binding to a sheet was made, changed or removed: `change` says which. Its data is the sheet's.", binding: { type: "string" }, change: { enum: ["created", "updated", "removed"] } },
 ].map(({ type, description, ...properties }) => ({
   type, version: 1, description, resource: "sites.site",
   data: { type: "object" as const, required: ["site", ...Object.keys(properties).filter((key) => key !== "fields")], properties: { site: { type: "string" }, ...properties } },

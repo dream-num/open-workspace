@@ -1,4 +1,5 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { PUBLISHED_SITE } from "@open-workspace/sites-contracts";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
@@ -8,6 +9,9 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { siteAccess } from "./access.ts";
+import { bindingCapabilities, bindingHook } from "./binding-capabilities.ts";
+import { siteBindings } from "./bindings.ts";
+import { BINDING_PROVIDER } from "@open-workspace/server-core/bindings";
 import { siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
 import { originOf, serveOrigin } from "./origin.ts";
@@ -46,7 +50,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, SECRETS], optional: [EVENTS, MEMBERSHIPS],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, SECRETS], optional: [EVENTS, MEMBERSHIPS, BINDING_PROVIDER],
     configuration: settings, events: siteEvents,
   },
   async start(context, services) {
@@ -74,8 +78,22 @@ export const sites: ServerModule = {
       return makeTickets(Buffer.from(key, "base64"));
     })().catch((error: unknown) => { keyed = undefined; throw error; });
 
+    // A Site deleted for good in Drive takes its source along; its address becomes free.
+    events?.subscribe({
+      name: "sites.forget", types: ["files.file.deleted"],
+      async handle(event) {
+        const { ids = [] } = (event.data ?? {}) as { ids?: string[] };
+        for (const id of ids) {
+          if (!await repository.project(event.workspace, id)) continue;
+          await repository.removeProject(event.workspace, id);
+          await authorization.forget(event.workspace, PUBLISHED_SITE, [id]);
+        }
+      },
+    });
     const access = siteAccess(documents, authorization, repository);
     const drafts = makeDrafts({ repository, events });
+    const provider = services.find(BINDING_PROVIDER);
+    const bindings = siteBindings({ repository, documents, provider, access, events, memberships: services.find(MEMBERSHIPS) });
     serveOrigin({ context, repository, drafts, access, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
     const capabilities = siteCapabilities({
       repository, drafts, access, documents, authorization, events, workspaceUrl: context.config.url,
@@ -87,9 +105,11 @@ export const sites: ServerModule = {
         };
       },
       programsPublish: async (caller) => await configuration.value<boolean>("sites.programsPublish", placesOf(caller.workspace)) ?? false,
+      bindings: bindingHook(bindings),
+      repairs: async (caller, site) => (await bindings.states(caller, site)).filter((entry) => entry.state === "broken").map((entry) => `${entry.name} (${entry.reason})`),
     });
     return {
-      capabilities,
+      capabilities: [...capabilities, ...bindingCapabilities(bindings, provider)],
       status: () => ({ origin: origin ?? null }),
       notes: () => origin ? [] : ["Sites: set WORKSPACE_SITES_ORIGIN to an origin apart from the workspace's, pointed at this server, to preview and publish Sites."],
     };

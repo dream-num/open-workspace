@@ -57,6 +57,14 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
     },
   });
 
+  /** Refuses as authorization does, in words about a Site rather than a file. */
+  const checked = (context: ExecutionContext, id: string, action: "read" | "edit" | "manage_access", forbidden?: string) =>
+    authorization.check(context, siteRef(context.workspace, id), action).catch((error: unknown) => {
+      if (error instanceof WorkspaceError && error.code === "not_found") throw notFound();
+      if (error instanceof WorkspaceError && error.code === "forbidden" && forbidden) throw new WorkspaceError("forbidden", forbidden);
+      throw error;
+    });
+
   /** Whether the context may do an action, without saying why not. */
   const may = (context: ExecutionContext, id: string, action: "read" | "edit" | "share" | "manage_access") =>
     authorization.check(context, siteRef(context.workspace, id), action).then(() => true, () => false);
@@ -90,25 +98,17 @@ export function siteAccess(documents: Documents, authorization: Authorization, r
     /** Refuses unless the caller may publish and restore. */
     async publish(context: ExecutionContext, id: string) {
       if (!await entryOf(context.workspace, id)) throw notFound();
-      await authorization.check(context, siteRef(context.workspace, id), "edit").catch((error: unknown) => {
-        if (error instanceof WorkspaceError && error.code === "forbidden") {
-          throw new WorkspaceError("forbidden", "Publishing this Site needs its owner's permission: its editors publish only where the Site lets them, and publishers are added in its Share dialog.");
-        }
-        throw error;
-      });
+      await checked(context, id, "edit", "Publishing this Site needs its owner's permission: its editors publish only where the Site lets them, and publishers are added in its Share dialog.");
     },
     /** Refuses unless the caller may see the published site. */
     async view(context: ExecutionContext, id: string) {
       if (!await entryOf(context.workspace, id)) throw notFound();
-      await authorization.check(context, siteRef(context.workspace, id), "read");
+      await checked(context, id, "read");
     },
     /** Refuses unless the caller manages who sees and publishes, and the Site's settings. */
     async manage(context: ExecutionContext, id: string) {
       if (!await entryOf(context.workspace, id)) throw notFound();
-      await authorization.check(context, siteRef(context.workspace, id), "manage_access").catch((error: unknown) => {
-        if (error instanceof WorkspaceError && error.code === "forbidden") throw new WorkspaceError("forbidden", "Only the Site's owners change its settings.");
-        throw error;
-      });
+      await checked(context, id, "manage_access", "Only the Site's owners change its settings.");
     },
   };
 }

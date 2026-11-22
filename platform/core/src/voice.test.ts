@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { insertTranscript, joinTranscript, readVoiceClientMessage, VOICE_VERSION } from "./voice.ts";
+
+test("finals are joined with a space where words are spaced and with nothing in Chinese and Japanese (VOI-009, VAT-13)", () => {
+  assert.equal(joinTranscript(["Let's meet", "on Friday."], "en-US"), "Let's meet on Friday.");
+  assert.equal(joinTranscript([" Hello ", "", "world"], undefined), "Hello world");
+  // Chinese mixed with English terms: Chinese punctuation is kept and no space separates Chinese words.
+  assert.equal(joinTranscript(["我们明天用 React 写页面，", "然后开会。"], "zh-CN"), "我们明天用 React 写页面，然后开会。");
+  assert.equal(joinTranscript(["今日は", "晴れです。"], "ja-JP"), "今日は晴れです。");
+  // A Chinese piece in a session of a spaced language still takes no space beside its characters.
+  assert.equal(joinTranscript(["We ship", "下周。", "Then rest."], "en-US"), "We ship下周。Then rest.");
+});
+
+test("spoken text lands where the cursor was, and what was typed before is kept (VOI-002)", () => {
+  assert.deepEqual(insertTranscript("", "", " Hello there. ", "en-US"), { text: "Hello there.", cursor: 12 });
+  assert.deepEqual(insertTranscript("Dear Ada,", "Thanks.", "the report is late.", "en-US"), { text: "Dear Ada, the report is late. Thanks.", cursor: 29 });
+  assert.deepEqual(insertTranscript("One ", " three", "two", "en-US"), { text: "One two three", cursor: 7 });
+  assert.deepEqual(insertTranscript("Wait", ", please", "a moment", "en-US"), { text: "Wait a moment, please", cursor: 13 });
+  assert.deepEqual(insertTranscript("你好，", "再见。", "明天开会", "zh-CN"), { text: "你好，明天开会再见。", cursor: 7 });
+  assert.deepEqual(insertTranscript("Kept", "", "  ", "en-US"), { text: "Kept", cursor: 4 });
+});
+
+test("a client's text messages are start, stop and cancel, and anything else says what is wrong", () => {
+  const start = { type: "start", ticket: "t1", format: "pcm16", version: VOICE_VERSION };
+  assert.deepEqual(readVoiceClientMessage(JSON.stringify(start)), { message: { ...start, sampleRate: 16_000 } });
+  assert.deepEqual(readVoiceClientMessage('{"type":"stop","ending":"review","later":1}'), { message: { type: "stop", ending: "review" } });
+  assert.deepEqual(readVoiceClientMessage('{"type":"stop"}'), { message: { type: "stop" } });
+  assert.deepEqual(readVoiceClientMessage('{"type":"cancel"}'), { message: { type: "cancel" } });
+  for (const [text, problem] of [
+    ["not json", /JSON object/], ["[]", /JSON object/], ['{"type":"listen"}', /start, stop or cancel/],
+    [JSON.stringify({ ...start, ticket: "" }), /ticket/], [JSON.stringify({ ...start, format: "opus" }), /pcm16/],
+    [JSON.stringify({ ...start, sampleRate: 48_000 }), /16000 Hz/], [JSON.stringify({ ...start, version: 2 }), /version 1/],
+    ['{"type":"stop","ending":"shout"}', /send or review/],
+  ] as const) {
+    const read = readVoiceClientMessage(text);
+    assert.ok("problem" in read && problem.test(read.problem), text);
+  }
+});

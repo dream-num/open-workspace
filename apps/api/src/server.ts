@@ -38,6 +38,7 @@ import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/c
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { serveLive } from "./live.ts";
 import { installed } from "./modules.ts";
 
 /*
@@ -373,6 +374,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
   serveTools(context, registry);
+  // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
+  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.
   const worker: Worker | undefined = config.worker === "off" ? undefined
     : startWorker({
@@ -389,6 +392,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     async close() {
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;
+      // Live connections end first: the server does not close while they are open.
+      await live.close();
       await app.close();
       // What the worker started ends before the modules it runs for close.
       await worker?.stop();

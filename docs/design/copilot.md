@@ -1,6 +1,6 @@
 # Copilot: the workspace's own assistant
 
-Status: design, written on 2026-11-20. Nothing of it is built.
+Status: design, written on 2026-11-20. C1 is built (2026-11-22): sections 2 to 7 and 9 as [modules/copilot/DESIGN.md](../../modules/copilot/DESIGN.md) says, with [decision 0047](../decisions/0047-ag-ui-as-an-optional-adapter.md); the Workspace Agent (sections 5, 8, 10 and 11: its account, proactive runs, the four levels of rules, its face) is not.
 
 This places the Copilot of the [supplement](../requirements-copilot-sites.md) on the platform. It answers SUP-01 to SUP-03 and COP-01 to COP-12, and the scenarios SAT-01 to SAT-05. The supplement says what Copilot must do; this says where each part sits, what it relies on and in which order it can be built.
 
@@ -58,7 +58,9 @@ An `AgentProfile` is a Markdown body, the instructions a person can read and edi
 
 ## 6. Today, and what it needs
 
-Nothing of Copilot exists. An outside assistant can already use sixteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: an execution context that also names the application and the person acted for (W2 built the context without them), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and the models module, which calls every model by use (A1, [design/models.md](models.md)): Copilot's uses are `copilot.chat`, `copilot.fast` and `copilot.vision`.
+**Today (C1).** Copilot answers in a panel beside every app and on its own page; an outside assistant, the command line and flows reach the same runs through its capabilities, and an AG-UI client through `protocols/ag-ui`. The context protocol is the core's, the sheets editor its first provider; a run acts as the person through the pipeline on the agents' way in, on pi-agent-core with every model call through the models module; the person's agent.md and the organization's policy are settings. What follows is how the design stood before C1, kept for the steps after it.
+
+Before C1, nothing of Copilot existed. An outside assistant can already use sixteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: an execution context that also names the application and the person acted for (W2 built the context without them), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and the models module, which calls every model by use (A1, [design/models.md](models.md)): Copilot's uses are `copilot.chat`, `copilot.fast` and `copilot.vision`.
 
 | Step | Delivers | Passes |
 | --- | --- | --- |

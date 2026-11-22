@@ -27,6 +27,11 @@ export interface AdminPage {
   order: number;
   /** For the deployment's administrators alone: the console does not offer it to an organization's. */
   deployment?: boolean;
+  /**
+   * Offered to a group's administrators as well (W16), who see in the console only such pages and their groups'
+   * settings. The page asks the server, which decides what they may do there.
+   */
+  groupAdministrators?: boolean;
   Page: ComponentType<AdminPageProps>;
 }
 

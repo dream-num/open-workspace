@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { BRIDGE, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
+import { useEffect, useId, useRef, useState } from "react";
+import { BRIDGE, PUBLISHED_SITE, sitesAddresses, type SiteNavigationItem, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -19,6 +19,8 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
   target: FrameTarget; title: string; className?: string; onOpened?: (frame: Frame) => void; reload?: number;
 }) {
   const t = useT();
+  const frameName = useId();
+  const [navigation, setNavigation] = useState<SiteNavigationItem[]>([]);
   const element = useRef<HTMLIFrameElement>(null);
   const [frame, setFrame] = useState<Frame>();
   const [failure, setFailure] = useState("");
@@ -30,6 +32,7 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
     let live = true;
     setFailure("");
     setFrame(undefined);
+    setNavigation([]);
     openFrame(target).then((answer) => {
       if (!live) return;
       setFrame(answer);
@@ -51,6 +54,8 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
     if (launch.origin !== frame.origin || launch.hostname === window.location.hostname) return;
     const ticket = launch.pathname.split("/")[2];
     const site = frame.info.site;
+    let active = true;
+    let managed = false;
     async function listen(event: MessageEvent) {
       const source = element.current?.contentWindow;
       if (!source || event.source !== source || event.origin !== "null") return;
@@ -66,18 +71,38 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
         return;
       }
       try {
-        answer({ ok: true, output: await frameInfo(site, ticket) });
+        const info = await frameInfo(site, ticket);
+        if (!active) return;
+        if (request.input && typeof request.input === "object" && "managedNavigation" in request.input) {
+          managed = request.input.managedNavigation === true;
+        }
+        setNavigation(managed ? info.navigation : []);
+        answer({ ok: true, output: info });
       } catch (error) {
         answer({ ok: false, error: { code: error instanceof CapabilityRefusal ? error.code : "internal", message: errorText(error) } });
       }
     }
     const handler = (event: MessageEvent) => void listen(event);
     window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
+    return () => { active = false; window.removeEventListener("message", handler); };
   }, [frame]);
 
   if (failure) return <div className={`ss-frame-message ${className ?? ""}`} role="alert"><p>{failure}</p></div>;
   if (!frame) return <div className={`ss-frame-message ${className ?? ""}`} role="status"><p>{t("sites.opening")}</p></div>;
-  return <iframe ref={element} key={frame.url} className={`ss-frame ${className ?? ""}`} title={title} src={frame.url} referrerPolicy="no-referrer"
-    sandbox="allow-scripts"/>;
+  const root = new URL(frame.url);
+  const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
+  return <div className={`ss-frame-shell ${className ?? ""}`}>
+    {navigation.length > 0 && <nav className="ss-site-navigation" aria-label={t("sites.settingsNavigation")}>
+      {navigation.map(({ label, target }, index) => {
+        if ("page" in target) return <a key={index} href={siteRoot + target.page} target={frameName}>{label}</a>;
+        if ("url" in target) return <a key={index} href={target.url} target="_blank" rel="noopener noreferrer">{label}</a>;
+        const ref = target.resource;
+        const href = ref.type === "drive.file" ? `/d/${encodeURIComponent(ref.id)}`
+          : ref.type === PUBLISHED_SITE ? `/${sitesAddresses.view(ref.id)}` : undefined;
+        return href ? <a key={index} href={href}>{label}</a> : null;
+      })}
+    </nav>}
+    <iframe ref={element} name={frameName} key={frame.url} className="ss-frame" title={title} src={frame.url} referrerPolicy="no-referrer"
+      sandbox="allow-scripts"/>
+  </div>;
 }

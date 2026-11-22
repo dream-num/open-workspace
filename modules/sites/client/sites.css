@@ -61,7 +61,10 @@
 .ss-swatch > span { height: 40px; }
 .ss-swatch em { padding: 10px 12px; font-style: normal; font-size: 16px; }
 .ss-color { display: flex; align-items: center; justify-content: space-between; color: var(--ow-color-on-surface-variant); }
-.ss-frame { display: block; border: 0; background: #fff; }
+.ss-frame-shell { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.ss-site-navigation { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
+.ss-site-navigation a { color: var(--ow-color-primary); }
+.ss-frame { flex: 1; min-height: 0; width: 100%; display: block; border: 0; background: #fff; }
 
 /* Preview: the Site across the window, Google Sites' bar of device sizes at the bottom right. */
 .ss-preview { position: fixed; inset: 0; background: var(--ow-color-page); }

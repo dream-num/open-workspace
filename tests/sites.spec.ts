@@ -103,3 +103,30 @@ test("a publisher shares a release with two named viewers and the third stays ou
   await expect(page.getByRole("alert")).toContainText(/not been shared|no such site/i);
   await expect(page.locator("iframe.ss-frame")).toHaveCount(0);
 });
+
+test("a template follows the released navigation and an authored page keeps its own menu", async ({ page, request }) => {
+  const create = await request.post("/workspace-api/capabilities/sites.project.create", { data: { name: "Handbook", template: "project" } });
+  expect(create.ok(), await create.text()).toBe(true);
+  const { id } = await create.json();
+  const save = await request.post("/workspace-api/capabilities/sites.draft.update", {
+    data: { site: id, baseVersion: 1,
+      put: [{ path: "handmade.html", content: '<nav aria-label="Handmade"><a href="index.html">My own menu</a></nav>' }],
+      settings: { navigation: [
+        { label: "Documents", target: { page: "resources.html" } },
+        { label: "Authored page", target: { page: "handmade.html" } },
+      ] },
+    },
+  });
+  expect(save.ok(), await save.text()).toBe(true);
+  const publish = await request.post("/workspace-api/capabilities/sites.release.publish", { data: { site: id } });
+  expect(publish.ok(), await publish.text()).toBe(true);
+  await page.goto(`/s/${(await publish.json()).address}`);
+  const navigation = page.getByRole("navigation", { name: "Navigation", exact: true });
+  const content = page.locator("iframe.ss-frame").contentFrame();
+  await expect(navigation.getByRole("link", { name: "Resources" })).toHaveCount(0);
+  await navigation.getByRole("link", { name: "Documents" }).click();
+  await expect(content.getByRole("heading", { name: "Resources", exact: true })).toBeVisible();
+  await navigation.getByRole("link", { name: "Authored page" }).click();
+  await expect(content.getByRole("link", { name: "My own menu" })).toBeVisible();
+  await expect(navigation).toHaveCount(0);
+});

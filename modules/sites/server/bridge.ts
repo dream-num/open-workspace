@@ -32,7 +32,11 @@ export const bridgeScript = String.raw`(() => {
       window.parent.postMessage({ bridge: BRIDGE, id, action, site, ticket, input }, host, [channel.port2]);
     });
   }
-  const info = request("site.info");
+  const ready = document.readyState === "loading"
+    ? new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true })) : Promise.resolve();
+  const info = ready.then(() => request("site.info", {
+    managedNavigation: Boolean(document.querySelector('meta[name="workspace-navigation"][content="managed"]')),
+  }));
   const api = Object.freeze({ site, request, info: () => request("site.info") });
   Object.defineProperty(window, "workspace", { value: api });
   info.then((found) => {

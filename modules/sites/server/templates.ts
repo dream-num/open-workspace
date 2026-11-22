@@ -30,16 +30,17 @@ footer { padding: 24px 48px; color: #5f6368; font-size: 13px; border-top: 1px so
 
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-const pageOf = (title: string, navigation: SiteNavigationItem[], body: string) => `<!doctype html>
+const pageOf = (title: string, body: string) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="workspace-navigation" content="managed">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escaped(title)}</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-${navigation.length ? `<nav class="site">${navigation.map((item) => `<a href="${"page" in item.target ? item.target.page : "#"}">${item.label}</a>`).join("")}</nav>\n` : ""}${body}
+${body}
 </body>
 </html>
 `;
@@ -74,6 +75,6 @@ const templates: Record<TemplateId, Template> = {
 export function templateFiles(id: TemplateId, name: string): { files: SiteFileInput[]; navigation: SiteNavigationItem[] } {
   const { pages } = templates[id];
   const navigation = pages.length > 1 ? pages.map((entry) => ({ label: entry.title, target: { page: entry.path } })) : [];
-  const files = pages.map((entry) => ({ path: entry.path, content: pageOf(entry.path === "index.html" ? name : `${entry.title} - ${name}`, navigation, entry.body) }));
+  const files = pages.map((entry) => ({ path: entry.path, content: pageOf(entry.path === "index.html" ? name : `${entry.title} - ${name}`, entry.body) }));
   return { files: [...files, { path: "style.css", content: style }], navigation };
 }

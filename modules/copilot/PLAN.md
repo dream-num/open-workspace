@@ -6,29 +6,27 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W6.
 
-1. Define the versioned profile record, update schema and configuration declaration for organization and personal scope.
-2. Register the setting when the module starts and connect authorized profile reads and updates to the configuration service.
-3. Show the effective source and lock in settings and verify persistence on both databases.
+1. The contracts package; `AgentProfile` kept as configuration with organization and personal scope. Done: `contracts/`, `server/profile.ts`, Admin's forms for the organization's items and the panel's agent.md for the person's.
 
-Proves: SAT-03. The contract tests exercise the existing configuration service's personal override, source, version conflict and organization lock.
+Proves: SAT-03 (`apps/api/src/copilot.test.ts`, `tests/copilot.spec.ts`).
 
 ## C1.2: Context and acting
 
 Needs: W5, W9.
 
-1. The envelope, its checking on the server, a provider for sheets
-2. Runs, their states and records
+1. The envelope, its checking on the server, a provider for sheets. Done: the envelope in `platform/core/src/surface.ts`, `server/context.ts`, the sheets editor's `surface`.
+2. Runs, their states and records. Done: `server/runs.ts`, migration 40.
 
-Proves: SAT-02, SAT-04.
+Proves: SAT-02, SAT-04 (`apps/api/src/copilot.test.ts`, `tests/copilot.spec.ts`).
 
 ## C1.3: An agent and the panel
 
 Needs: C1.2.
 
-1. Compare runtimes against the experience table and choose one
-2. The side panel with streaming, tool calls shown, confirmation, stopping
+1. Compare runtimes against the experience table and choose one. Done: pi-agent-core ([decision 0041](../../docs/decisions/0041-agent-runtime-pi.md)), `server/providers/pi.ts`.
+2. The side panel with streaming, tool calls shown, confirmation, stopping. Done: `client/`, the side panel of client-core.
 
-Proves: SAT-01, SAT-05.
+Proves: SAT-01 (`apps/api/src/copilot.test.ts`), SAT-05 (`apps/api/src/agui.test.ts`).
 
 ## Every step
 

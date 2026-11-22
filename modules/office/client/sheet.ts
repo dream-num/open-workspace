@@ -5,6 +5,7 @@ import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
+import { capability, providerId } from "@open-workspace/client-core/surface";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 
@@ -68,6 +69,22 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       preview: () => sheet.getRange(0, 0, Math.min(6, sheet.getMaxRows()), Math.min(5, sheet.getMaxColumns())).getDisplayValues()
         .map((row) => row.map((value) => value.replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t")).join("\n"),
       zoom: (ratio) => workbook.getActiveSheet().zoom(ratio),
+      // What is selected, for a reader such as Copilot (the context protocol): the sheet and the range, and how to read
+      // them with the person's own permission through office.sheet.read. The cells themselves are not copied here.
+      surface: () => {
+        const active = workbook.getActiveSheet();
+        const name = active.getSheetName();
+        const range = workbook.getActiveRange()?.getA1Notation();
+        return {
+          providerId: providerId("office", "sheet"),
+          selection: { sheet: name, ...(range ? { range } : {}) },
+          viewState: { sheets: workbook.getSheets().map((each) => each.getSheetName()), activeSheet: name },
+          contentRefs: [
+            ...(range ? [capability("office.sheet.read", { id: file.id, sheet: name, range }, "The selected cells")] : []),
+            capability("office.sheet.read", { id: file.id, sheet: name }, "Everything on the open sheet"),
+          ],
+        };
+      },
       watermark: watermarkControl(univerAPI),
       // Like Google Sheets, the toolbar reflects the active cell rather than scanning the whole selection.
       selectionFormat: () => {

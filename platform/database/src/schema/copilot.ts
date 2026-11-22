@@ -1,0 +1,74 @@
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { RunState, RunStep, RunTarget, RunView } from "@open-workspace/copilot-contracts";
+import type { StoredRun, StoredSession } from "@open-workspace/copilot-server/repository";
+import type { Migration } from "./migration.ts";
+
+/*
+ * Copilot's tables (modules/copilot, C1): a person's conversations and their runs, each with its organization. A run's
+ * target, context, steps and artifacts are JSON text in both databases: they are read and written with the run, never
+ * searched.
+ */
+
+const tables = (big: string) => `
+  CREATE TABLE copilot_sessions (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX copilot_sessions_person ON copilot_sessions (workspace_id, user_id, updated_at);
+  CREATE TABLE copilot_runs (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    target TEXT,
+    context TEXT,
+    profile_version TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    use_id TEXT NOT NULL,
+    started_at ${big} NOT NULL,
+    ended_at ${big},
+    error TEXT,
+    steps TEXT NOT NULL,
+    artifacts TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    FOREIGN KEY (workspace_id, session_id) REFERENCES copilot_sessions (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX copilot_runs_session ON copilot_runs (workspace_id, session_id, started_at);
+  CREATE INDEX copilot_runs_state ON copilot_runs (state);
+`;
+
+export const copilotMigrations: Migration[] = [{ id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+
+const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
+
+export interface SessionRow { workspace_id: string; id: string; user_id: string; title: string; created_at: number | string; updated_at: number | string }
+export const sessionValues = (entry: StoredSession) => [entry.workspace, entry.id, entry.user, entry.title, entry.createdAt, entry.updatedAt];
+export const sessionRow = (row: SessionRow): StoredSession => ({
+  id: row.id, workspace: row.workspace_id, user: row.user_id, title: row.title, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface RunRow {
+  workspace_id: string; id: string; session_id: string; user_id: string; state: string; prompt: string; answer: string; target: string | null;
+  context: string | null; profile_version: string; provider: string; use_id: string; started_at: number | string; ended_at: number | string | null;
+  error: string | null; steps: string; artifacts: string;
+}
+export const runColumns = "workspace_id, id, session_id, user_id, state, prompt, answer, target, context, profile_version, provider, use_id, started_at, ended_at, error, steps, artifacts";
+export const runValues = (entry: StoredRun) => [
+  entry.workspace, entry.id, entry.session, entry.user, entry.state, entry.prompt, entry.answer, json(entry.target), json(entry.context), entry.profileVersion,
+  entry.provider, entry.use, entry.startedAt, entry.endedAt ?? null, entry.error ?? null, JSON.stringify(entry.steps), JSON.stringify(entry.artifacts),
+];
+export const runRow = (row: RunRow): StoredRun => ({
+  id: row.id, session: row.session_id, workspace: row.workspace_id, user: row.user_id, state: row.state as RunState, prompt: row.prompt, answer: row.answer,
+  ...(row.target !== null ? { target: JSON.parse(row.target) as RunTarget } : {}), ...(row.context !== null ? { context: JSON.parse(row.context) as NonNullable<RunView["context"]> } : {}),
+  profileVersion: row.profile_version, provider: row.provider, use: row.use_id, startedAt: Number(row.started_at),
+  ...(row.ended_at !== null ? { endedAt: Number(row.ended_at) } : {}), ...(row.error !== null ? { error: row.error } : {}),
+  steps: JSON.parse(row.steps) as RunStep[], artifacts: JSON.parse(row.artifacts) as ResourceRef[],
+});

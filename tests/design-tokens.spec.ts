@@ -23,4 +23,21 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(heading).toHaveCSS("color", "rgb(232, 234, 237)");
     await expect(heading).toHaveCSS("font-family", /Google Sans Variable/);
   });
+
+  test(`Drive search uses the interface palette and control size at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    const field = page.getByRole("searchbox", { name: "Search in Drive" });
+    await expect(field).toBeVisible();
+    await expect(field).toHaveCSS("font-family", /Google Sans Variable/);
+    await expect(field).toHaveCSS("height", "46px");
+    const frame = page.getByRole("search");
+    await expect(frame).toHaveCSS("border-radius", "28px");
+    await expect(frame).toHaveCSS("background-color", "rgb(233, 238, 246)");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await expect(frame).toHaveCSS("background-color", "rgb(53, 54, 58)");
+    await expect(field).toHaveCSS("color", "rgb(232, 234, 237)");
+    await field.focus();
+    await expect(frame).toHaveCSS("background-color", "rgb(32, 33, 36)");
+  });
 }

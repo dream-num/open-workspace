@@ -43,6 +43,11 @@ test("the editor shell reads known interface tokens directly", () => {
   const path = new URL("../platform/client-core/src/ui/ui.css", import.meta.url);
   const css = readFileSync(path, "utf8");
   assert.doesNotMatch(css, /var\(\s*--g-/);
-  const unknown = styleProblems(css).filter((problem) => problem.startsWith("unknown token "));
-  assert.deepEqual(unknown, []);
+  assert.deepEqual(styleProblems(css), []);
+});
+
+test("the swatch label is content and its border is checked as a color", () => {
+  assert.deepEqual(styleProblems('.swatch[aria-label="#ffffff"] { border-color: #fff; }'), [
+    'use a token for "#fff"',
+  ]);
 });

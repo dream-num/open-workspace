@@ -70,6 +70,7 @@ export default {
   "admin.loading": "正在加载…",
   "admin.lockedBy": "已被{layer}锁定：{reason}",
   "admin.module.authorization": "权限",
+  "admin.module.chat": "聊天",
   "admin.module.exchange": "办公文档",
   "admin.module.files": "云端硬盘",
   "admin.module.identity": "账号",

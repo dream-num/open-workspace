@@ -74,6 +74,25 @@ test("a preview opened during an upload displays the content when it arrives", a
   await expect(page.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
 });
 
+test("an unavailable upload shows an error and cannot be converted", async ({ page, request }) => {
+  const made = await request.post(`${SERVER}/workspace-api/files`, { data: { kind: "upload", name: "private.csv", parentId: null, mediaType: "text/csv" } });
+  expect(made.status()).toBe(201);
+  const { id } = await made.json();
+  const bytes = await request.put(`${SERVER}/workspace-api/files/${id}/bytes`, { data: Buffer.from(csv), headers: { "content-type": "application/octet-stream" } });
+  expect(bytes.status()).toBe(200);
+  const content = `**/workspace-api/files/${id}/content`;
+  for (const status of [404, 403, 503]) {
+    await page.route(content, (route) => route.fulfill({ status }));
+    await page.goto(`/#/file/${id}`);
+    await page.reload();
+    await expect(page.getByRole("alert")).toContainText(status === 404 ? "The uploaded file is unavailable." : String(status));
+    await expect(page.getByText("Waiting for file contents…")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open with Sheets" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
+    await page.unroute(content);
+  }
+});
+
 test.describe("object storage", () => {
   let standIn: StandIn;
   let child: ChildProcess | undefined;

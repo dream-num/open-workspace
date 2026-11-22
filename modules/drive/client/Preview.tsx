@@ -5,7 +5,7 @@ import { appName, appOfKind, type FileViewProps } from "@open-workspace/client-c
 import { formatBytes, type Kind } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText, FileDialog, filePath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { createFromUpload, readContent, updateFile } from "@open-workspace/client-core/storage";
+import { createFromUpload, readUpload, updateFile } from "@open-workspace/client-core/storage";
 import { editorsFor, uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import "./drive.css";
 
@@ -32,7 +32,7 @@ export default function Preview({ file, files, back }: FileViewProps) {
   const [renaming, setRenaming] = useState(false);
   const viewer = viewerFor(file);
   const editors = editorsFor(file);
-  const awaitingBytes = waiting || (!file.savedAt && !blob);
+  const awaitingBytes = waiting || (!blob && (!file.savedAt || Boolean(error)));
   const Icon = uploadIcon(file);
 
   useEffect(() => {
@@ -43,10 +43,9 @@ export default function Preview({ file, files, back }: FileViewProps) {
     setUrl(undefined);
     setError("");
     setWaiting(false);
-    void readContent(file.id).then(async (stored) => {
+    void readUpload(file.id).then(async (stored) => {
       if (!live) return;
       if (stored === undefined) { setWaiting(true); return; }
-      if (!(stored instanceof Blob)) throw new Error("The uploaded file is unavailable.");
       setBlob(stored);
       if (viewer === "markdown" || viewer === "text") {
         const content = await stored.slice(0, TEXT_LIMIT).text();

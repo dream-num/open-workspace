@@ -33,7 +33,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`platform/intl`](platform/intl/README.md) | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, for both sides | G1, G3, G4, G5 |
 | [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1, N6 |
 | [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9 |
-| [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles; the directory every app finds people in | W4, PE1 |
+| [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles; the directory every app finds people in | W4, W16, PE1 |
 | [`modules/authorization`](modules/authorization/README.md) | The one place that answers whether someone may do something to a resource, for every module | W5, W8 |
 | [`modules/localization`](modules/localization/README.md) | Which language, format region and time zone apply and why; language packs, their overrides and publishing | G2, G3 |
 | [`modules/region`](modules/region/README.md) | Where an organization's data lives and may go: regions, residency, the checks, moving an organization | G9 |
@@ -41,7 +41,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`modules/automation`](modules/automation/README.md) | Flows across modules and the Flows app, and later Workspace Script | W7, F1 to F4, G4, WA4 |
 | [`modules/drive`](modules/drive/README.md) | The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found | W4, W5, W8, W11, W13, G5 |
 | [`modules/office`](modules/office/README.md) | The editors built on Univer, the headless Univer on the server, collaboration, and import and export | T1, W5, W8, W12, G6 |
-| [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client and each person's Workspace Agent: context from applications, an agent runtime behind a provider, tasks done as the person's agent, proactive work | C1, G8, WA1 to WA4 |
+| [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client and each person's Workspace Agent: context from applications, an agent runtime behind a provider, tasks done as the person's agent, proactive work | C1, G8, WA1 to WA5 |
 | [`modules/models`](modules/models/README.md) | The only place that calls a model: connections, models, the uses modules declare, policies, budgets and usage, Admin › Apps › AI models | A1, A2, A4 |
 | [`modules/sites`](modules/sites/README.md) | Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets | S1, S2, S3, G8 |
 | [`modules/chat`](modules/chat/README.md) | People writing to people: rooms, direct conversations, messages, notifications | M1, G7 |

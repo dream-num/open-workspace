@@ -11,6 +11,7 @@ import {
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatApi, type Draft } from "./api";
+import { timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { messageId, type ChatStorage, type Pending } from "./local";
@@ -124,14 +125,35 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
   };
   const refreshView = useCallback(() => chatApi.conversation(id).then(setView, refuse), [id]);
 
-  const markRead = useCallback((which?: string) => {
-    if (document.visibilityState !== "visible") return;
-    void chatApi.read(id, which).catch(() => {});
-  }, [id]);
+  type Arrivals = ReturnType<typeof timelineArrivals<ChatMessage>>;
+  const mainArrivals = useRef<Arrivals>(undefined);
+  const threadArrivals = useRef<Arrivals>(undefined);
+  const activeThread = useRef(openThread);
+  activeThread.current = openThread;
+
+  function arrivals(which?: string) {
+    return timelineArrivals<ChatMessage>({
+      list: (after) => chatApi.messages({ conversation: id, thread: which, after, limit: 100 }),
+      append: (newMessages) => {
+        if (which) setReplies((current) => merge(current, newMessages));
+        else {
+          const stay = nearBottom();
+          setMessages((current) => merge(current, newMessages));
+          if (stay) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
+        }
+      },
+      mark: (last) => chatApi.read(id, which, last),
+      canRead: () => document.visibilityState === "visible" && document.hasFocus() && activeThread.current === which,
+      retry: retryable,
+      failed: refuse,
+    });
+  }
 
   // Opening the conversation, or a link into it.
   useEffect(() => {
     let live = true;
+    const stream = arrivals();
+    mainArrivals.current = stream;
     setLoading(true);
     setUnavailable("");
     setBanner("");
@@ -160,14 +182,14 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
         if (!live) return;
         setMessages(page.messages);
         setOlder(page.older);
-        if (!threadToOpen && (found.unread > 0 || found.mentions > 0)) markRead();
+        stream.start(page.messages, found.readPosition);
       } catch (failure) {
         if (live) refuse(failure);
       } finally {
         if (live) setLoading(false);
       }
     })();
-    return () => { live = false; };
+    return () => { live = false; stream.stop(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   // A link to another thread or message of the same conversation.
@@ -189,15 +211,18 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     setRoot(undefined);
     setReplies([]);
     setThreadEditing(undefined);
+    threadArrivals.current = undefined;
     if (!openThread) return;
     let live = true;
+    const stream = arrivals(openThread);
+    threadArrivals.current = stream;
     void chatApi.messages({ conversation: id, thread: openThread, limit: 200 }).then((page) => {
       if (!live) return;
       setRoot(page.root);
       setReplies(page.messages);
-      markRead(openThread);
-    }, refuse);
-    return () => { live = false; };
+      stream.start(page.messages);
+    }, (failure) => { if (live) refuse(failure); });
+    return () => { live = false; stream.stop(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, openThread]);
 
@@ -226,14 +251,6 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     for (const entry of updated) byId.set(entry.id, entry);
     return [...byId.values()].sort((left, right) => left.position - right.position);
   };
-  async function loadNewer() {
-    const last = messages[messages.length - 1]?.position;
-    const page = await chatApi.messages({ conversation: id, ...(last !== undefined ? { after: last } : {}), limit: 100 });
-    const stay = nearBottom();
-    setMessages((current) => merge(current, page.messages));
-    if (stay) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
-    if (document.hasFocus()) markRead();
-  }
   async function loadOlder() {
     const element = scroller.current;
     const first = messages[0]?.position;
@@ -248,8 +265,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     const fresh = await chatApi.message(id, messageId).catch(() => undefined);
     if (!fresh) return;
     if (!inThread) setMessages((current) => current.some((entry) => entry.id === fresh.id) ? merge(current, [fresh]) : current);
-    if (inThread && inThread === openThread) setReplies((current) => merge(current, [fresh]));
-    if (fresh.id === root?.id) setRoot(fresh);
+    if (inThread && inThread === activeThread.current) setReplies((current) => merge(current, [fresh]));
+    if (fresh.id === activeThread.current) setRoot(fresh);
   }
 
   // What others do arrives over the live channel (K2), for this conversation and the reader's own inbox.
@@ -259,11 +276,10 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     // The types are named without the module's prefix, which the page's message ids share.
     switch (event.type.slice(event.module.length + 1)) {
       case "message.created":
-        if (!data.thread) void loadNewer();
+        if (!data.thread) mainArrivals.current?.changed();
         else {
           void refreshMessage(data.thread, null);
-          if (data.thread === openThread) void chatApi.messages({ conversation: id, thread: openThread, after: replies[replies.length - 1]?.position ?? 0, limit: 200 })
-            .then((page) => { setReplies((current) => merge(current, page.messages)); if (document.hasFocus()) markRead(openThread); });
+          if (data.thread === openThread) threadArrivals.current?.changed();
         }
         break;
       case "message.edited": case "message.removed": case "reaction.changed":
@@ -274,18 +290,35 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
         if (data.thread) void refreshMessage(data.thread, null);
         void refreshView();
         break;
+      case "notification.created":
+        // The inbox and launcher handle this. The timeline already receives message.created.
+        break;
       case "membership.changed":
-        if (data.member === false) setUnavailable(t("chat.noLongerMember"));
+        if (data.member === false) {
+          mainArrivals.current?.stop();
+          threadArrivals.current?.stop();
+          setUnavailable(t("chat.noLongerMember"));
+        }
         break;
       default:
         void refreshView();
     }
-  }, () => { void refreshView(); void loadNewer(); });
+  }, () => { void refreshView(); mainArrivals.current?.changed(); threadArrivals.current?.changed(); });
+
   useEffect(() => {
-    const focus = () => { if (!openThread && view && (view.unread > 0 || view.mentions > 0)) markRead(); };
-    window.addEventListener("focus", focus);
-    return () => window.removeEventListener("focus", focus);
-  }, [openThread, view, markRead]);
+    if (loading || unavailable) return;
+    const markVisible = () => {
+      if (openThread) threadArrivals.current?.rendered(replies.at(-1));
+      else mainArrivals.current?.rendered(messages.at(-1));
+    };
+    markVisible();
+    window.addEventListener("focus", markVisible);
+    document.addEventListener("visibilitychange", markVisible);
+    return () => {
+      window.removeEventListener("focus", markVisible);
+      document.removeEventListener("visibilitychange", markVisible);
+    };
+  }, [loading, unavailable, openThread, messages, replies]);
 
   /** Sends now, or keeps it on this device for when the connection returns (CHAT-010, CAT-04). */
   async function send(draft: Draft, which?: string, entry?: Pending) {
@@ -418,7 +451,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
       {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
     </div>
     {dialog === "members" && <MembersDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
-    {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); void loadNewer(); }}/>}
+    {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}

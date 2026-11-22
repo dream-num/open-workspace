@@ -105,5 +105,8 @@ export const contextEnvelopeSchema: JsonSchema & { type: "object" } = {
   },
 };
 
+/** The type of resource a file of the catalog is (decision 0011), as an envelope names the file that is open. */
+export const FILE_RESOURCE = "drive.file";
+
 /** The most an envelope may weigh as JSON: a selection is described, not copied (COP-04). */
 export const CONTEXT_MAX_BYTES = 32 * 1024;

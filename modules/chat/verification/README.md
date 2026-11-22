@@ -1,0 +1,75 @@
+# Repeat the M1.0 provider probes
+
+These probes reproduce the observations in the [verification report](../VERIFICATION.md) using synthetic data and an isolated Tuwunel process. They run from a scratch directory outside the Workspace build.
+
+Use Node 24 and the [Tuwunel 2.0.0 release](https://github.com/matrix-construct/tuwunel/releases/tag/v2.0.0-assets). The measured binary was the Linux x86-64 v1 `.zst` asset. Match its SHA-256 against the release entry before decompressing it with `zstd -d`. The probes use the Apache-2.0 Matrix SDK for live Chat behavior. Vite and Playwright use the versions already pinned in the Workspace lockfile and exercise the browser loading boundary. `loglevel` suppresses SDK transport output during the probes. Google Chrome is required only for that browser check.
+
+## Prepare
+
+Run this from the repository root. The setup prints the scratch path and writes a loopback-only server configuration and matching synthetic credentials there.
+
+```sh
+scratch="$(node modules/chat/verification/prepare.mts)"
+npm install --prefix "$scratch" --no-save --package-lock=false matrix-js-sdk@45.1.0 loglevel@1.9.2 vite@7.3.8 @playwright/test@1.58.2
+```
+
+On Windows, use the same commands in WSL2 to run the probes there. To run Node and Chrome on the Windows host, prepare the scratch directory in PowerShell using `$scratch = node modules/chat/verification/prepare.mts` and use `npm.cmd` for installation. Use the mapped Linux path of that same scratch directory in the server terminal. The Windows probes reach WSL2 with localhost forwarding.
+
+## Start the server
+
+In a Linux or WSL2 terminal, set `scratch` to the scratch directory's Linux path and use a fresh directory on the Linux filesystem for Tuwunel data. Replace `/path/to/tuwunel` with the path to the released executable. Keep the terminal open while running the probes.
+
+```sh
+server_dir="$(mktemp -d)"
+cd "$server_dir"
+SSL_CERT_FILE="$scratch/ca.pem" /path/to/tuwunel --config "$scratch/tuwunel.toml"
+```
+
+Use a fresh server database with each new scratch directory. Run the policy probe first so that its first registration bootstraps the test administrator.
+
+## Run the SDK, policy, search and replay probes
+
+In a second terminal, set `scratch` to the scratch directory path used by Node. Each command also works in PowerShell with the same variable.
+
+```sh
+node "$scratch/probe-policy.mts"
+node "$scratch/probe-sdk.mts"
+node "$scratch/probe-search-stream.mts" search
+node "$scratch/probe-search-stream.mts" prepare
+node "$scratch/probe-search-stream.mts" stage
+node "$scratch/probe-search-stream.mts" resume
+```
+
+- The policy probe seeds 25 earlier messages and checks the timeline and the 0, 20 and 25 message grants. The pinned version reports `directPreJoin: 0`, `directSearchResults: 0` and `directSearchCount: 25` on the `late_history` line. This is the failed acceptance condition. The other lines report guest permissions, native suspension and room and device revocation.
+- The SDK probe checks live thread order, receipts on another device, reactions, editing, redaction, mentions and exactly-once delivery after explicit retries.
+- Search should return 1,050 distinct messages across three private rooms. The replay commands must run in separate processes. `stage` persists the synthetic effects without advancing the cursor, then `resume` checks that replay leaves one audit record and one notification.
+
+## Restore the cold backup
+
+Run `node "$scratch/probe-restore.mts" --before` to add media to the policy fixture and verify the baseline. Stop Tuwunel with Ctrl-C and run the following in the same Linux server directory before restarting. The archive contains the stopped database, its media and the matching grant fixture.
+
+```sh
+cp "$scratch/restore-fixture.json" .
+tar -czf trial.tar.gz data restore-fixture.json
+mkdir restore
+tar -xzf trial.tar.gz -C restore
+cmp restore/restore-fixture.json "$scratch/restore-fixture.json"
+cd restore
+SSL_CERT_FILE="$scratch/ca.pem" /path/to/tuwunel --config "$scratch/tuwunel.toml"
+```
+
+Run `node "$scratch/probe-restore.mts"` in the second terminal. It verifies that the restored server returns the event and that the downloaded media matches the fixture. Stop the restored server when finished.
+
+## Measure browser loading
+
+Run from `lazy/` in the scratch directory, using the installed Google Chrome. Playwright starts a temporary loopback server and closes it at the end.
+
+```sh
+cd "$scratch/lazy"
+node ../node_modules/vite/bin/vite.js build --manifest
+node measure.mts
+```
+
+The browser should fetch a single entry script initially and a separate SDK chunk when Chat opens. The probe prints gzip byte counts. It measures the isolated fixture. The production Workspace entry-size measurement remains a separate integration check.
+
+The scratch directory holds generated keys, session state and build output. Keep those files local.

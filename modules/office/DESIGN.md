@@ -49,3 +49,13 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 - A trusted event of the SDK reaches everyone in a room but its origin, so the service cannot tell one editor alone to close; someone put out is evicted, and the page closes the document from its own check. A way to address one member would let Univer show its own message.
 - The PDF editor has no permission points in 1.5.2; there the shell's menus are the only place that follows the role.
+
+## T1 acceptance scenarios
+
+The document tools use the current user's file permissions and the existing collaboration session. HTTP, MCP, the CLI and flows share the capability definitions (DOC-01, DOC-02, DOC-05 and AGF-001 to AGF-003).
+
+1. Add, read and update slides through a tool. A person opens the presentation and sees the same slide text. An update to an open presentation reaches the editor, and the content survives reopening it.
+2. Create a smart table, add records with named fields and update a record by its stable id. A reader can list the schema and records. The editor shows the same values after reopening.
+3. Add, read, edit and remove whiteboard items. A person opening the board sees the items retained by the tool. A viewer can read the board and receives a refusal when attempting to edit.
+4. Export a supported document to a file in Drive. The generated file has the selected format, is downloadable, and appears in the permitted destination. A denied export or destination leaves no new file. An export never changes source content.
+5. List the capabilities through MCP, call them through the normal server and check that successful changes identify the file and operation in events. Run the service and browser scenarios against SQLite and PostgreSQL.

@@ -4,9 +4,12 @@
 //   GET  /v1/models              the models it offers
 //   POST /v1/chat/completions    an answer, streamed when asked; a call of the first tool offered; JSON for a schema
 //   POST /v1/embeddings          a vector for each value
-//   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 }] }: what the next
-//                                calls of a model answer instead, in order
-//   GET  /stub/requests          what it was asked, in order: the path, the model, when, and whether the key was right
+//   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { text } | { toolCalls }] }:
+//                                what the next calls of a model answer instead, in order. `text` is the answer to give,
+//                                `toolCalls` ([{ name, arguments }]) the calls of tools to make, and `delayMs` the pause
+//                                between the pieces of a streamed answer, for an agent's tests (Copilot, C1)
+//   GET  /stub/requests          what it was asked, in order: the path, the model, when, whether the key was right, the
+//                                names of the tools offered and the messages
 //   POST /stub/reset             forgets the scripts and the requests
 //
 // `node tests/support/model-stub.mjs` starts one on a free port and prints {"port":…} on its first line; the end-to-end
@@ -63,7 +66,8 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       }
       if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);
-      requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream) });
+      requests.push({ path: url.pathname, model: body.model, at: Date.now(), keyed, stream: Boolean(body.stream),
+        tools: (body.tools ?? []).map((offered) => offered.function?.name), messages: body.messages ?? [] });
       if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
       const scripted = scripts.get(body.model)?.shift();
       if (scripted?.status === 429) {
@@ -87,8 +91,10 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");
-      const content = schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`;
-      const calls = tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
+      const content = scripted?.text ?? (schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`);
+      const calls = scripted?.toolCalls
+        ? scripted.toolCalls.map((call, index) => ({ id: `call_${requests.length}_${index + 1}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } }))
+        : scripted?.text === undefined && tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
       const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
       const finish = calls ? "tool_calls" : "stop";
@@ -103,7 +109,13 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
         response.write(`data: ${JSON.stringify({ id: "chatcmpl-stub", object: "chat.completion.chunk", created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }], ...extra })}\n\n`);
       chunk({ role: "assistant", content: "" });
       if (calls) chunk({ tool_calls: calls.map((call, index) => ({ index, ...call })) });
-      else for (const piece of content.match(/.{1,12}/gs) ?? []) chunk({ content: piece });
+      else {
+        for (const piece of content.match(/.{1,12}/gs) ?? []) {
+          if (response.destroyed) return;
+          chunk({ content: piece });
+          if (scripted?.delayMs) await new Promise((resolve) => setTimeout(resolve, scripted.delayMs));
+        }
+      }
       chunk({}, finish, body.stream_options?.include_usage ? { usage } : {});
       response.end("data: [DONE]\n\n");
     } catch (error) {

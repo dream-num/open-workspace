@@ -6,7 +6,7 @@ import { localBlobStores } from "./local.ts";
 
 /*
  * Copies the bytes a deployment kept in its data directory into the object store it is about to use (N1, decision
- * 0047), before the server starts with WORKSPACE_STORAGE=s3. Every committed object of each area goes under the same
+ * 0048), before the server starts with WORKSPACE_STORAGE=s3. Every committed object of each area goes under the same
  * key; one the store already has at the same size is left. Nothing in the data directory is changed, so the server
  * can go back to it until the move is trusted. The files the Univer SDK converted are not moved: they are made again.
  *

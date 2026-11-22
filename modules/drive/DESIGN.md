@@ -25,7 +25,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `files`, `file_content`: exist
 - `team_drives` and `team_drive_members` (W15). Both are keyed by organization and the existing project id. The project catalog entry keeps its name, kind, path and dates. The migration appoints its recorded owner as the first manager. This is the creator unless an administrator transferred the project before the migration. Policy and locks are versioned together. A removed Drive member keeps a row without a role so a direct or inherited file grant cannot silently restore their access.
 - `file_versions` (file, revision, snapshot ref, by, at): W8
-- Bytes in `BlobStorage`: `file_contents` names their key, size and SHA-256 (migration 20, N1, [decision 0047](../../docs/decisions/0047-bytes-behind-blob-storage.md))
+- Bytes in `BlobStorage`: `file_contents` names their key, size and SHA-256 (migration 20, N1, [decision 0048](../../docs/decisions/0048-bytes-behind-blob-storage.md))
 - `file_uploads` (file, person, size, offset, announced SHA-256, the store's pending state, expiry): uploads under way, migration 21, K4
 - `source_connections` (person, kind, address, account, sealed secret): connections to outside sources, migration 22, W11
 

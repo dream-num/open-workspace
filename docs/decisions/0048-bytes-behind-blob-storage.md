@@ -1,4 +1,4 @@
-# 0047 Bytes behind one store, written once under keys a row names
+# 0048 Bytes behind one store, written once under keys a row names
 
 Date: 2026-11-22. Status: proposed. Built by N1; follows [0017](0017-several-machines.md) and [design/cluster.md](../design/cluster.md).
 

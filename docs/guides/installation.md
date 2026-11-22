@@ -40,7 +40,7 @@ The choice is made at installation ([decision 0004](../decisions/0004-postgresql
 
 ### An object store
 
-With `WORKSPACE_STORAGE=s3` the bytes of files go to an S3-compatible object store: SeaweedFS (Apache-2.0) on one's own machines, or a cloud's store ([decision 0047](../decisions/0047-bytes-behind-blob-storage.md)). Make the bucket first; the server does not make it.
+With `WORKSPACE_STORAGE=s3` the bytes of files go to an S3-compatible object store: SeaweedFS (Apache-2.0) on one's own machines, or a cloud's store ([decision 0048](../decisions/0048-bytes-behind-blob-storage.md)). Make the bucket first; the server does not make it.
 
 | Variable | Is |
 | --- | --- |

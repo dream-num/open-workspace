@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`@open-workspace/connector-storage`: `local.ts` and `s3.ts`, both answering `BlobStorage`, the port of the server core (`platform/server-core/src/storage.ts`) that Drive and Office use; `index.ts` opens the one the settings choose; `move.ts` copies a data directory's bytes into an object store. The decision is [0047](../../docs/decisions/0047-bytes-behind-blob-storage.md).
+`@open-workspace/connector-storage`: `local.ts` and `s3.ts`, both answering `BlobStorage`, the port of the server core (`platform/server-core/src/storage.ts`) that Drive and Office use; `index.ts` opens the one the settings choose; `move.ts` copies a data directory's bytes into an object store. The decision is [0048](../../docs/decisions/0048-bytes-behind-blob-storage.md).
 
 ## Contracts
 

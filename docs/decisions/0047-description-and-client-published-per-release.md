@@ -1,4 +1,4 @@
-# 0047 The description and the TypeScript client are published with each release, not committed
+# 0048 The description and the TypeScript client are published with each release, not committed
 
 Date: 2026-11-22. Status: proposed, by X3.
 

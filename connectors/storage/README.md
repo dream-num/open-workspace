@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DRV-03, DRV-09, NAS-01 |
 | Read first | [Architecture, sections 9 and 14](../../docs/architecture.md#14-providers-and-connectors) |
 | Depends on | `platform/core`, `platform/server-core` (the `BlobStorage` port and its contract) |
-| Today | `@open-workspace/connector-storage`: `local.ts`, the data directory, and `s3.ts`, an S3-compatible object store through `@aws-sdk/client-s3`, both passing the contract of `platform/server-core/src/storage.testing.ts`; `index.ts` opens the one `WORKSPACE_STORAGE` names, and `move.ts` (`pnpm storage:move`) copies a data directory's bytes into an object store. Drive keeps its files' bytes there, and the Univer Server SDK its converted files and, on PostgreSQL, the blocks of sheets ([decision 0047](../../docs/decisions/0047-bytes-behind-blob-storage.md)). The object store is tested against the stand-in of `tests/support/s3-server.mjs`; no real store has been run yet. |
+| Today | `@open-workspace/connector-storage`: `local.ts`, the data directory, and `s3.ts`, an S3-compatible object store through `@aws-sdk/client-s3`, both passing the contract of `platform/server-core/src/storage.testing.ts`; `index.ts` opens the one `WORKSPACE_STORAGE` names, and `move.ts` (`pnpm storage:move`) copies a data directory's bytes into an object store. Drive keeps its files' bytes there, and the Univer Server SDK its converted files and, on PostgreSQL, the blocks of sheets ([decision 0048](../../docs/decisions/0048-bytes-behind-blob-storage.md)). The object store is tested against the stand-in of `tests/support/s3-server.mjs`; no real store has been run yet. |
 
 ## Owns
 

@@ -215,7 +215,7 @@ test.describe("on the server without accounts", () => {
     expect(refused.status()).toBe(400);
   });
 
-  test("GAT-17 and GAT-18 over HTTP: business calendars by version list what a change would do, and the zone rules in use are told", async ({ request }) => {
+  test("GAT-17 and GAT-18: business calendars by version list what a change would do, in Admin and over HTTP, and the zone rules in use are told", async ({ page, request }) => {
     const calendar = {
       id: `e2e-${Date.now()}`, name: "Acme Shanghai", timeZone: "Asia/Shanghai", weekdays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "18:00" }],
       holidays: [{ date: "2026-10-01", name: "National Day" }], workdays: [{ date: "2026-09-27", name: "Shifted working day" }], source: { provider: "manual" },
@@ -228,6 +228,27 @@ test.describe("on the server without accounts", () => {
     expect([effect.recalculated.date, effect.changed]).toEqual(["2026-10-02", true]);
     const zones = await capability<{ rules: string; environment: { implementation: string } }>(request, "calendar.zone.list", {});
     expect(zones.rules).toMatch(/^\d{4}[a-z]$/);
+
+    // The same in Admin › Apps › Business calendars: a deadline names its version, and a new version says what it would change.
+    await page.goto("/#/admin/p/calendar.business");
+    await expect(page.getByRole("heading", { name: "Business calendars" })).toBeVisible();
+    await page.getByRole("button", { name: "Add a business calendar" }).click();
+    const form = page.getByRole("form", { name: "Business calendar" });
+    await form.getByLabel("Short id").fill(`ui-${Date.now()}`);
+    await form.getByLabel("Name", { exact: true }).fill("Acme Berlin");
+    await form.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await form.getByRole("button", { name: "Save a new version" }).click();
+    await expect(page.getByText("Acme Berlin is saved as version 1.")).toBeVisible();
+    const work = page.getByRole("form", { name: "Work out a deadline" });
+    await work.getByLabel("From").fill("2026-12-23");
+    await work.getByLabel("Working days after it").fill("2");
+    await work.getByRole("button", { name: "Work it out" }).click();
+    await expect(work).toContainText("The deadline is Friday, December 25, 2026, on version 1.");
+    await form.getByRole("button", { name: "Add a holiday" }).click();
+    await form.getByLabel("Date", { exact: true }).fill("2026-12-25");
+    await form.getByLabel("What the day is").fill("Christmas Day");
+    await form.getByRole("button", { name: "Save a new version" }).click();
+    await expect(work).toContainText("A deadline of Friday, December 25, 2026 would be Monday, December 28, 2026 on version 2.");
   });
 });
 

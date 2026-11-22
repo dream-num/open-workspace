@@ -21,6 +21,11 @@ export interface WorkspaceSummary {
   id: string;
   name: string;
   role: WorkspaceRole;
+  /**
+   * The groups there the person administers, when there are any (W16, decision 0042): for these, and nothing else
+   * of the organization, they set what the organization leaves open for the groups' members.
+   */
+  administers?: string[];
 }
 
 /**
@@ -94,6 +99,20 @@ export interface Group {
   createdAt: number;
   /** How many members it has directly. */
   memberCount: number;
+}
+
+/**
+ * A person the organization's administrators made an administrator of a group (W16, decision 0042). They set, for
+ * the group's members, what the organization's settings leave open, within its locks; they change nothing else of
+ * the organization, its other groups included. Being a group's administrator does not make one its member.
+ */
+export interface GroupAdministrator {
+  group: string;
+  userId: string;
+  name: string;
+  email?: string;
+  grantedBy: string;
+  grantedAt: number;
 }
 
 /** A member of a group: a person, or another group. */

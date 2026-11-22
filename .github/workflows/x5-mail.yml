@@ -1,0 +1,45 @@
+name: X5 with the saved real Mail implementation
+on:
+  push:
+    branches: [verify/x5-mail]
+permissions:
+  contents: read
+jobs:
+  mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      WORKSPACE_FEATURES: automation,mail
+      WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: node .github/qualification/x5-mail.mjs
+      - run: pnpm install --no-frozen-lockfile
+      - name: Confirm the real Mail module is active in the generated host
+        run: node --experimental-strip-types --input-type=module -e 'import { installed } from "./apps/api/src/server.ts"; if (!installed.some(x => x.manifest.id === "mail" && x.manifest.state !== "planned")) throw Error("Mail is not active")'
+      - name: Real Mail service switch on both databases
+        run: node --experimental-strip-types --test --test-name-pattern='turning real Mail off' apps/api/src/subscriptions.test.ts
+      - name: Build the selected browser modules
+        run: pnpm exec vite build
+      - name: Browser and MCP while Mail is toggled, SQLite and PostgreSQL
+        env:
+          PGPASSWORD: workspace
+        run: |
+          createdb -h 127.0.0.1 -U workspace workspace_accounts
+          for database in sqlite postgres; do
+            WORKSPACE_DATABASE="$database" WORKSPACE_DATABASE_URL="$WORKSPACE_TEST_DATABASE_URL" pnpm exec playwright test tests/admin.spec.ts -g 'Developer tools shows the live capability schemas' --workers=1 --retries=0
+          done

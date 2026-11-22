@@ -1,4 +1,4 @@
-name: Final merged-baseline MCP tools, installed CLI and voice
+name: X7 installed private CLI and both signed-in UI sizes
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 10af53b64bf3f96223fe753c461ad70fe81fff7a
+          ref: 518cd92c24e8ee332bc62c2d84e18379e673ac69
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 10af53b64bf3f96223fe753c461ad70fe81fff7a
+      - run: test "$(git rev-parse HEAD)" = 518cd92c24e8ee332bc62c2d84e18379e673ac69
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

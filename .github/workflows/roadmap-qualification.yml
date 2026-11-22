@@ -1,4 +1,4 @@
-name: X7 V1 X5 integrated agent and accessibility acceptance
+name: Integrated assistant, CLI, Admin and voice qualification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: de4c035f1b341212cb82f7df3369da9d41bebbe5
+          ref: dcc2b776c048d27f379656dd62bcea27c026139f
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = de4c035f1b341212cb82f7df3369da9d41bebbe5
+      - run: test "$(git rev-parse HEAD)" = dcc2b776c048d27f379656dd62bcea27c026139f
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh

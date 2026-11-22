@@ -198,6 +198,7 @@ A cell is a whole cluster serving a set of organizations. A small global directo
 | Conversion and covers in the API process | T5 and W14 |
 | Features chosen per machine in `workspace.features.json` | N2: the cluster's features in the database |
 | Caches of settings that only their own process clears | N3 |
+| The live channel told of events committed in its own process only; others reach a client when it reconnects, from the outbox | N3 |
 | One process for every role | N5 |
 
 ## 16. Packages and acceptance

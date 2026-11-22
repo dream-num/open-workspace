@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { call, openTheOrganization, signInAs, visit, workIn } from "./support/accounts";
+import { expect, test, type Page } from "@playwright/test";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 /*
  * Turning a service off for an organization (W9, EXT-11; AT-28, AT-29), on the server with accounts. Hedy, who
@@ -8,12 +8,13 @@ import { call, openTheOrganization, signInAs, visit, workIn } from "./support/ac
  * other stands on cannot be turned off.
  */
 
-test("Hedy turns the Document tools off for the organization in Admin, and Ada's editors leave her launcher until it is on again (AT-28, AT-29)", async ({ browser }) => {
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("Hedy turns the Document tools off for the organization in Admin, and Ada's editors leave her launcher until it is on again (AT-28, AT-29)", async () => {
   test.setTimeout(90_000);
-  const [hedy, ada] = await Promise.all([0, 1].map(async () => (await browser.newContext()).newPage()));
-  await openTheOrganization(hedy);
-  await signInAs(ada, "Ada Lovelace");
-  await workIn(ada);
+  const [hedy, ada] = accounts;
   // Whatever an earlier run left, the service starts on.
   await call(hedy, "workspace.module.turn", { module: "office", on: true });
   try {
@@ -40,7 +41,7 @@ test("Hedy turns the Document tools off for the organization in Admin, and Ada's
     await expect(ada.getByRole("heading", { name: "Sheets is turned off for your organization" })).toBeVisible();
     await expect(ada.getByText("Ask your organization's administrator to turn it on.")).toBeVisible();
     // The server refuses it too, whatever a page shows.
-    const refused = await ada.request.post("http://127.0.0.1:4383/workspace-api/capabilities/office.document.create", { data: { kind: "sheet", name: "Not made" } });
+    const refused = await ada.request.post(api("capabilities/office.document.create"), { data: { kind: "sheet", name: "Not made" } });
     expect([refused.status(), (await refused.json()).code]).toEqual([403, "not_enabled"]);
 
     // Turned on again, the editors are back.

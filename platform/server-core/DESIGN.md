@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Shape
 
-`@open-workspace/server-core`. Built so far: `module.ts` (the module contract, tokens, the manifest), `host.ts` (the start-up checks, the order, the services a module sees, closing), `capabilities.ts` (the registry and the pipeline, with idempotency keys and the audit record), `config.ts` and `config/` (definitions, loader, service, secrets), `identity.ts`, `memberships.ts`, `documents.ts`, `tasks/` (the queues, the worker's passes, a person's task capabilities), `events/` (publishing, the outbox, delivery as tasks), `audit.ts`, `idempotency.ts`, `worker.ts`. To come: the registry of resource types, admin contributions in the manifest.
+`@open-workspace/server-core`. Built so far: `module.ts` (the module contract, tokens, the manifest), `host.ts` (the start-up checks, the order, the services a module sees, closing), `capabilities.ts` (the registry and the pipeline, with idempotency keys and the audit record), `config.ts` and `config/` (definitions, loader, service, secrets), `identity.ts`, `memberships.ts`, `documents.ts`, `tasks/` (the queues, the worker's passes, a person's task capabilities), `events/` (publishing, the outbox, delivery as tasks, listeners after commit, and the live channel's hub in `events/live.ts`), `websocket.ts` (the server's side of RFC 6455), `audit.ts`, `idempotency.ts`, `worker.ts`. To come: the registry of resource types, admin contributions in the manifest.
 
 ## Contracts
 
@@ -47,9 +47,12 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A call: build the context, check that the module is installed, enabled, configured and ready, validate the input, resolve the resources, ask authorization, apply idempotency, run the handler, and write the audit record. The handler publishes its events in its own transaction, which the outbox joins.
 - A capability that declares `execution: "task"` enqueues a task and answers with its `TaskHandle`; the worker runs it as the one who asked, asking again before each attempt whether they still belong to the organization.
 - The worker (W7, W14): every pass hands published events to their subscribers as delivery tasks and takes what the queues allow, by priority, age and each organization's share, under a lease it renews. A failed attempt is tried again after a growing pause, a refusal that no attempt can change fails at once, a service that asks to wait is waited for, and a queue whose service keeps failing rests ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)).
+- The live channel (K2, [decision 0037](../../docs/decisions/0037-live-channel.md)): `Events.listen` tells listeners of each event once its transaction has committed, which a transaction of the outbox's own learns by waiting its turn. The hub (`events/live.ts`) takes connections from whatever serves the channel (`apps/api`), sends each event to those that subscribed to its type in its organization and whose principal may read its subject, asked of the authorization service for every event and once per principal; an event about no resource to owners and administrators only; nothing of a module turned off. A connection that resubscribes after an event is sent what it missed from the outbox, oldest first and once, or `reset`. Who each connection is gets asked again on a timer; falling behind past a buffer limit is a `reset` and a close.
 - Configuration (W6): definitions are declared in manifests; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock (`config/service.ts`).
 
 ## Open
+
+- One question per principal and event goes to the authorization service; for a resource like a file, each resolves its placement again. A port that answers for one resource which of many principals may read it belongs to `modules/authorization` (decision 0037)
 
 - Settled in W3: a small container of our own, not `redi` ([decision 0008](../../docs/decisions/0008-own-module-container.md))
 - How a module that is installed but turned off for an organization keeps its capabilities in the catalog as `not_enabled` (W6)

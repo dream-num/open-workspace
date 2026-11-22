@@ -1,6 +1,8 @@
 import ReactDOM from "react-dom/client";
 import "@fontsource-variable/dm-sans";
-import "@fontsource-variable/manrope";
+import "@fontsource-variable/google-sans";
+import "@fontsource-variable/roboto";
+import "@open-workspace/interface-google/tokens.css";
 import "@open-workspace/client-core/styles.css";
 // The product home styles come after the shared rules so that they win over those of equal weight.
 import "@open-workspace/client-core/home/home.css";

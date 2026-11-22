@@ -151,8 +151,8 @@ A brand is applied while the page runs, as custom properties over the pack's tok
 
 There is one interface, Google's, and it is not yet a pack.
 
-- Colors: 19 custom properties named `--g-…` in `platform/client-core/src/styles.css`, and 169 color values written out in the four stylesheets (`styles.css`, `ui/ui.css`, `home/home.css`, `apps/drive/drive.css`). There is no dark mode.
-- The Univer theme is a second palette written by hand in `modules/office/client/theme.ts`.
+- The default client's token contexts in `interfaces/google/tokens/` supply the shared shell and product home styles. The editor shell still reads compatibility aliases while its stylesheet and Drive's migrate. The dark context can be exercised with `data-theme="dark"` on the document element.
+- Univer's primary and neutral ramps, in the editors and the light render page, come from the same token set.
 - Components: Base UI for behavior and the project's own stylesheet for the look, which is the split this design keeps.
 - Arrangement: menus and toolbars are data (`platform/client-core/src/ui/menu.ts`), declared and arranged in one file per editor (`modules/office/client/*.menus.ts`).
 - Frames: the shell, the editor shell and the home page are components in `platform/client-core/src`, with Google's layout written into them.
@@ -169,4 +169,4 @@ There is one interface, Google's, and it is not yet a pack.
 
 ## Open
 
-- How far the theme alone carries into Univer's own panels. Measured in U1, and what it does not reach is listed there.
+- Check the remaining Drive and editor shell styles against the reference when U1 continues. The Univer theme adapter supplies palette ramps. Authored content, SDK-owned fonts and geometry, and colors the SDK panels define independently of those ramps are outside that adapter.

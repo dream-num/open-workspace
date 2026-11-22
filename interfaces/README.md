@@ -1,6 +1,6 @@
 # Interface packs
 
-What the workspace looks like and where its commands sit, as packages that can be exchanged: tokens, skin, arrangement and frames. Nothing is here yet; the one interface there is, Google's, lives in `platform/client-core/src`.
+What the workspace looks like and where its commands sit, as packages that can be exchanged: tokens, skin, arrangement and frames. The default interface keeps its tokens in `google/tokens/`.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | MOD-01, MOD-02, EXT-01, EXT-02, EXT-10 |
 | Read first | [A replaceable interface](../docs/design/interface.md), [the default client's reference](../docs/ui/README.md) |
 | Depends on | `platform/client-core` |
-| Today | One interface, not yet a pack: stylesheets in `platform/client-core/src` and `modules/drive/client`, the Univer theme in `modules/office/client/theme.ts`, menus and toolbars in `modules/office/client/*.menus.ts` |
+| Today | The default client installs the light and dark token contexts from `google/`. The shell, the product home pages and the Univer theme consume them, as does the render page. Drive and the editor shell still have stylesheet values to migrate. The menus and toolbars are in `modules/office/client/*.menus.ts`. |
 
 ## Owns
 
@@ -27,7 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| U1 | The semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check | planned |
+| U1 | The semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check | in progress |
 | U2 | Commands apart from their arrangement; the three frames; today's interface as the pack `google` | planned |
 | U3 | A second pack, which follows Microsoft 365; the organization's choice among installed packs, and the person's | planned |
 | U4 | A company's brand as organization configuration, with its page in Admin | planned |

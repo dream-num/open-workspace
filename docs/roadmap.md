@@ -80,7 +80,7 @@ From [design/interface.md](design/interface.md): the interface becomes something
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
-| U1 | Tokens: one semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check; the fonts it names shipped with the page, Google Sans and Roboto from `@fontsource` under the Open Font License ([decision 0019](decisions/0019-licenses.md)), so it looks the same on every machine | | The screens of [ui/](ui/README.md) look as before; the contrast check for light and dark | planned |
+| U1 | Tokens: one semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check; the fonts it names shipped with the page, Google Sans and Roboto from `@fontsource` under the Open Font License ([decision 0019](decisions/0019-licenses.md)), so it looks the same on every machine | | The screens of [ui/](ui/README.md) look as before; the contrast check for light and dark | in progress (`wp/u1-design-tokens`) |
 | U2 | The Google pack: commands apart from their arrangement, the three frames with their places, today's interface as the first pack | U1, W1 | The end-to-end tests, unchanged | planned |
 | U3 | A second pack, which follows Microsoft 365. An organization decides which packs its people are offered, and a person may change among them. It waits until the default suite is complete | U2 | The same end-to-end tests with it chosen | planned |
 | U4 | Brand: a company's name, marks, color, font, shape and navigation as organization configuration, with its page in Admin | U1, W6 | The brand example of EXT-10 | planned |

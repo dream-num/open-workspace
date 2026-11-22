@@ -3,29 +3,32 @@
  * Each page keeps its own layout next to its component: drive/drive.css, home/home.css and ui/ui.css.
  * The colors were read from the Google Drive and Google Sheets interfaces on 2026-11-19.
  */
+/* The editor stylesheet still reads these aliases while its migration waits for the Drive changes. */
 :root {
-  --g-page: #f8fafd;
-  --g-surface: #fff;
-  --g-ink: #1f1f1f;
-  --g-ink-variant: #444746;
-  --g-ink-muted: #5f6368;
-  --g-ink-disabled: rgb(31 31 31 / 38%);
-  --g-outline: #747775;
-  --g-line: #c4c7c5;
-  --g-line-soft: #e3e3e3;
-  --g-primary: #0b57d0;
-  --g-primary-container: #d3e3fd;
-  --g-secondary-container: #c2e7ff;
-  --g-on-secondary-container: #004a77;
-  --g-tonal: #f0f4f9;
-  --g-hover: rgb(31 31 31 / 8%);
-  --g-error: #b3261e;
-  --g-error-container: #f9dedc;
-  --g-elevation: 0 1px 2px 0 rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 15%);
-  --g-elevation-menu: 0 1px 2px 0 rgb(0 0 0 / 30%), 0 2px 6px 2px rgb(0 0 0 / 15%);
-  color: var(--g-ink);
-  background: var(--g-page);
-  font-family: "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif;
+  --g-page: var(--ow-color-page);
+  --g-surface: var(--ow-color-surface);
+  --g-ink: var(--ow-color-on-surface);
+  --g-ink-variant: var(--ow-color-on-surface-variant);
+  --g-ink-muted: var(--ow-color-on-surface-muted);
+  --g-ink-disabled: var(--ow-color-on-surface-disabled);
+  --g-outline: var(--ow-color-outline);
+  --g-outline-variant: var(--ow-color-outline-variant);
+  --g-line: var(--ow-color-divider);
+  --g-line-soft: var(--ow-color-divider-soft);
+  --g-primary: var(--ow-color-primary);
+  --g-primary-container: var(--ow-color-primary-container);
+  --g-surface-container: var(--ow-color-surface-container);
+  --g-secondary-container: var(--ow-color-secondary-container);
+  --g-on-secondary-container: var(--ow-color-on-secondary-container);
+  --g-tonal: var(--ow-color-surface-tonal);
+  --g-hover: var(--ow-color-state-hover);
+  --g-error: var(--ow-color-error);
+  --g-error-container: var(--ow-color-error-container);
+  --g-elevation: var(--ow-elevation-control);
+  --g-elevation-menu: var(--ow-elevation-menu);
+  color: var(--ow-color-on-surface);
+  background: var(--ow-color-page);
+  font-family: var(--ow-font-family-display);
   font-synthesis: none;
 }
 body { margin: 0; }
@@ -35,186 +38,189 @@ body { margin: 0; }
 
 /* Product marks: a soft tile in a tint of the product color, with the glyph in a deeper shade of the same color. */
 .product-icon { display: inline-grid; place-items: center; flex: 0 0 auto; }
-.product-icon > span { display: grid; place-items: center; width: 100%; height: 100%; background: color-mix(in srgb, var(--product, #5f6368) 15%, #fff); color: color-mix(in srgb, var(--product, #5f6368) 74%, #000); }
-.product-icon.bare > span { background: transparent; color: color-mix(in srgb, var(--product, #5f6368) 88%, #000); }
+.product-icon > span { display: grid; place-items: center; width: 100%; height: 100%; background: color-mix(in srgb, var(--product, var(--ow-color-on-surface-muted)) 15%, var(--ow-color-surface)); color: color-mix(in srgb, var(--product, var(--ow-color-on-surface-muted)) 74%, var(--ow-color-icon-shade)); }
+.product-icon.bare > span { background: transparent; color: color-mix(in srgb, var(--product, var(--ow-color-on-surface-muted)) 88%, var(--ow-color-icon-shade)); }
 
 /* A file cover fills the width of its frame from the top; a taller page is cut off at the bottom, as in Drive.
    A slide or a board is shown whole instead, on the color of its own edge. */
-img.file-cover { display: block; width: 100%; height: auto; background: #fff; }
+img.file-cover { display: block; width: 100%; height: auto; background: var(--ow-color-paper); }
 img.file-cover.whole { height: 100%; object-fit: contain; }
 
 /* Full-page messages: loading, a missing file, an editor that could not start. */
-.message { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 85dvh; padding: 28px 18px; color: var(--g-ink-variant); font-size: 14px; text-align: center; }
-.message h1 { margin: 0; font: 400 24px/32px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-ink); }
-.message a:not(.secondary) { color: var(--g-primary); }
+.message { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 85dvh; padding: 28px 18px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); text-align: center; }
+.message h1 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.message a:not(.secondary) { color: var(--ow-color-primary); }
 .message *, .editor-shell * { box-sizing: border-box; }
 .message button, .editor-shell button { font: inherit; cursor: pointer; }
 .message a, .editor-shell a { text-decoration: none; }
 .message button:disabled, .editor-shell button:disabled { cursor: default; }
-.error { padding: 9px 12px; border-radius: 8px; background: var(--g-error-container); color: #8c1d18; font-size: 13px; }
+.error { padding: 9px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-13); }
 
 /* Buttons */
-.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 24px; border-radius: 20px; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; white-space: nowrap; cursor: pointer; text-decoration: none; }
-.primary { border: 0; background: var(--g-primary); color: #fff; }
-.primary:hover { box-shadow: var(--g-elevation); }
-.secondary { border: 1px solid var(--g-outline); background: transparent; color: var(--g-primary); }
-.secondary:hover { background: rgb(11 87 208 / 8%); }
+.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--ow-control-height-40); padding: 0 24px; border-radius: var(--ow-radius-20); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; cursor: pointer; text-decoration: none; }
+.primary { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.primary:hover { box-shadow: var(--ow-elevation-control); }
+.secondary { border: 1px solid var(--ow-color-outline); background: transparent; color: var(--ow-color-primary); }
+.secondary:hover { background: var(--ow-color-primary-hover); }
 .primary:disabled, .secondary:disabled { opacity: .5; cursor: default; }
-.icon-button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: 14px; background: transparent; color: var(--g-ink-variant); cursor: pointer; }
-.icon-button:hover { background: var(--g-hover); }
+.icon-button { display: inline-grid; place-items: center; min-width: 28px; min-height: var(--ow-control-height-28); padding: 4px 6px; border: 0; border-radius: var(--ow-radius-14); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.icon-button:hover { background: var(--ow-color-state-hover); }
 
 /* Popover menus: a button and, while open, the menu it is the anchor of (platform/client-core/src/overlays). */
 .popover { display: inline-block; position: relative; }
-.popover > .popover-trigger { display: flex; justify-content: center; align-items: center; padding: 4px; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--g-ink-variant); cursor: pointer; }
-.popover > .popover-trigger:hover { background: var(--g-hover); }
+.popover > .popover-trigger { display: flex; justify-content: center; align-items: center; padding: 4px; border: 0; border-radius: var(--ow-radius-6); background: transparent; font: inherit; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.popover > .popover-trigger:hover { background: var(--ow-color-state-hover); }
 .popover.open { z-index: 2; }
 .popover-positioner { z-index: 10; }
-.popover-items { min-width: 169px; padding: 8px 0; border-radius: 4px; background: var(--g-surface); box-shadow: var(--g-elevation-menu); text-align: left; }
-.popover-items button, .popover-items a { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 16px; border: 0; background: transparent; font: 400 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-ink); text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
-.popover-items button:hover:not(:disabled), .popover-items a:hover { background: var(--g-hover); }
-.popover-items button:disabled { color: var(--g-ink-disabled); cursor: default; }
-.popover-items .destructive { color: var(--g-error); }
+.popover-items { min-width: 169px; padding: 8px 0; border-radius: var(--ow-radius-4); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); text-align: left; }
+.popover-items button, .popover-items a { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.popover-items button:hover:not(:disabled), .popover-items a:hover { background: var(--ow-color-state-hover); }
+.popover-items button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.popover-items .destructive { color: var(--ow-color-error); }
 
 /* The apps launcher, measured on Google's: a 344 px tinted panel with 28 px corners and 8 px of padding around a
    lighter card with 24 px corners; tiles three to a row, about 109 x 96 px, a 40 px mark and a 14 px name. */
-.popover.apps > .popover-trigger { width: 40px; height: 40px; padding: 0; border-radius: 50%; color: var(--g-ink-variant); }
-.popover.apps > .popover-trigger:hover { background: rgb(68 71 70 / 8%); }
-.popover.apps.open > .popover-trigger { background: rgb(68 71 70 / 12%); }
-.popover.apps .popover-items { width: 344px; max-width: calc(100vw - 16px); min-width: 0; padding: 8px; border: 0; border-radius: 28px; background: #e9eef6; box-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 8px 3px rgb(0 0 0 / 15%); }
-.popover.apps .apps-card { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; padding: 12px 0; border-radius: 24px; background: #f8fafd; }
-.popover.apps .apps-card a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: 96px; margin: 0 6px; padding: 14px 2px 0; border-radius: 16px; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: #1f1f1f; text-align: center; white-space: nowrap; }
-.popover.apps .apps-card a:hover { background: #e9eef6; }
-.popover.apps .apps-card a[aria-current] { background: #d3e3fd; }
+.popover.apps > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
+.popover.apps > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+.popover.apps.open > .popover-trigger { background: var(--ow-color-state-active); }
+.popover.apps .popover-items { width: 344px; max-width: calc(100vw - 16px); min-width: 0; padding: 8px; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container); box-shadow: var(--ow-elevation-popup); }
+.popover.apps .apps-card { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; padding: 12px 0; border-radius: var(--ow-radius-24); background: var(--ow-color-page); }
+.popover.apps .apps-card a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; border-radius: var(--ow-radius-16); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: nowrap; }
+.popover.apps .apps-card a:hover { background: var(--ow-color-surface-container); }
+.popover.apps .apps-card a[aria-current] { background: var(--ow-color-primary-container); }
 /* An app that is planned and not built yet is greyed, as Google's launcher shows an app that is not available. */
-.popover.apps .apps-card a.planned { color: #5f6368; }
+.popover.apps .apps-card a.planned { color: var(--ow-color-on-surface-muted); }
 .popover.apps .apps-card a.planned > :first-child { filter: grayscale(1); opacity: .55; }
 
 /* The account picture and its panel, with the measures of Google's: a 32px picture in a 40px button, and a
    400px panel that hangs 14px under it, its edge 29px in from the button's. */
-.avatar { display: grid; place-items: center; flex: none; border-radius: 50%; object-fit: cover; color: #fff; font-family: "Google Sans", Roboto, "DM Sans Variable", sans-serif; font-weight: 500; line-height: 1; user-select: none; }
-.popover.account > .popover-trigger { width: 40px; height: 40px; padding: 4px; border-radius: 50%; }
-.popover.account > .popover-trigger:hover { background: rgb(68 71 70 / 8%); }
-.popover.account.open > .popover-trigger { background: rgb(68 71 70 / 12%); }
-.popover.account .popover-items { width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px; border-radius: 28px; background: #f0f4f9; box-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 8px 3px rgb(0 0 0 / 15%); }
-.account-panel { display: flex; flex-direction: column; color: var(--g-ink); font-family: "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
-.popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: 40px; margin: 8px -8px 4px 0; padding: 0; border-radius: 50%; color: var(--g-ink-variant); }
-.account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border-radius: 28px; background: var(--g-surface); }
+.avatar { display: grid; place-items: center; flex: none; border-radius: var(--ow-radius-circle); object-fit: cover; color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); line-height: 1; user-select: none; }
+.popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); }
+.popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+.popover.account.open > .popover-trigger { background: var(--ow-color-state-active); }
+.popover.account .popover-items { width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-tonal); box-shadow: var(--ow-elevation-popup); }
+.account-panel { display: flex; flex-direction: column; color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
+.popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: var(--ow-control-height-40); margin: 8px -8px 4px 0; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
+.account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
 .account-person > div { display: grid; gap: 2px; min-width: 0; }
-.account-person strong { overflow: hidden; font-weight: 400; font-size: 22px; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
-.account-person span:not(.avatar) { overflow: hidden; font-size: 14px; line-height: 20px; color: var(--g-ink-variant); text-overflow: ellipsis; white-space: nowrap; }
-.popover.account .popover-items .account-row { gap: 8px; height: 56px; margin-top: 12px; padding: 0 16px; border-radius: 28px; background: var(--g-surface); font: 500 16px/24px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-ink); }
-.popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--g-ink) 8%, var(--g-surface)); }
-.account-row svg { color: var(--g-ink-variant); }
-.account-note { margin: 12px 0 0; padding: 16px; border-radius: 20px; background: var(--g-surface); font-size: 14px; line-height: 20px; color: var(--g-ink-variant); }
+.account-person strong { overflow: hidden; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-22); line-height: var(--ow-control-height-28); text-overflow: ellipsis; white-space: nowrap; }
+.account-person span:not(.avatar) { overflow: hidden; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+.popover.account .popover-items .account-row { gap: 8px; height: var(--ow-control-height-56); margin-top: 12px; padding: 0 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--ow-color-on-surface) 8%, var(--ow-color-surface)); }
+.account-row svg { color: var(--ow-color-on-surface-variant); }
+.account-note { margin: 12px 0 0; padding: 16px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
 .account-person .account-organization { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-.account-group { display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border-radius: 28px; background: var(--g-surface); }
-.account-group h3 { margin: 0; padding: 8px 20px; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-ink-variant); }
-.popover.account .popover-items .account-group .account-row { height: 48px; margin: 0; border-radius: 0; background: transparent; font-weight: 400; font-size: 14px; }
-.popover.account .popover-items .account-group .account-row:hover { background: var(--g-hover); }
-.account-group .account-row.current { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
-.account-group .account-row.current svg { color: var(--g-primary); }
-.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 16px; border-radius: 20px; background: var(--g-surface); }
-.account-invitation > svg { color: var(--g-primary); }
-.account-invitation p { margin: 0; font-size: 14px; line-height: 20px; white-space: normal; }
+.account-group { display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.account-group h3 { margin: 0; padding: 8px 20px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.popover.account .popover-items .account-group .account-row { height: var(--ow-control-height-48); margin: 0; border-radius: 0; background: transparent; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-14); }
+.popover.account .popover-items .account-group .account-row:hover { background: var(--ow-color-state-hover); }
+.account-group .account-row.current { display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-48); padding: 0 16px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.account-group .account-row.current svg { color: var(--ow-color-primary); }
+.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 16px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
+.account-invitation > svg { color: var(--ow-color-primary); }
+.account-invitation p { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); white-space: normal; }
 .account-invitation div { display: flex; grid-column: 2; justify-content: flex-end; gap: 8px; }
-.popover.account .popover-items .account-invitation .account-text { width: auto; padding: 8px 16px; border-radius: 20px; font-weight: 500; color: var(--g-primary); }
-.popover.account .popover-items .account-invitation .account-text.primary { background: var(--g-primary); color: #fff; }
+.popover.account .popover-items .account-invitation .account-text { width: auto; padding: 8px 16px; border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-primary); }
+.popover.account .popover-items .account-invitation .account-text.primary { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 
 /* The sign-in page: a card on a tinted page, the app's name on one side and the ways of signing in on the other. */
-.sign-in { display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 24px; background: #f0f4f9; color: var(--g-ink); font-family: "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.sign-in { display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 24px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
 .sign-in * { box-sizing: border-box; }
-.sign-in-card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; width: min(1040px, 100%); min-height: 384px; padding: 36px; border-radius: 28px; background: var(--g-surface); }
-.sign-in-card h1 { margin: 24px 0 0; font-weight: 400; font-size: 36px; line-height: 44px; }
-.sign-in-card h1 + p { margin: 16px 0 0; font-size: 16px; line-height: 24px; }
+.sign-in-card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; width: min(1040px, 100%); min-height: 384px; padding: 36px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.sign-in-card h1 { margin: 24px 0 0; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-36); line-height: var(--ow-control-height-44); }
+.sign-in-card h1 + p { margin: 16px 0 0; font-size: var(--ow-font-size-16); line-height: var(--ow-control-height-24); }
 .sign-in-ways { display: flex; flex-direction: column; justify-content: center; gap: 12px; }
-.sign-in-ways p { margin: 0; font-size: 14px; line-height: 20px; color: var(--g-ink-variant); }
-.sign-in-ways a { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 24px; border: 1px solid var(--g-outline); border-radius: 20px; font-weight: 500; font-size: 14px; line-height: 20px; color: var(--g-primary); text-align: center; text-decoration: none; }
-.sign-in-ways a:hover { background: color-mix(in srgb, var(--g-primary) 8%, transparent); }
-.sign-in-ways a:first-of-type { border-color: var(--g-primary); background: var(--g-primary); color: #fff; }
-.sign-in-ways a:first-of-type:hover { background: color-mix(in srgb, var(--g-primary) 92%, #000); box-shadow: var(--g-elevation); }
-.sign-in-ways a:focus-visible, .sign-in-foot button:focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
-.sign-in-ways .sign-in-error { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; color: var(--g-error); }
+.sign-in-ways p { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
+.sign-in-ways a { display: flex; align-items: center; justify-content: center; min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-primary); text-align: center; text-decoration: none; }
+.sign-in-ways a:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+.sign-in-ways a:first-of-type { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.sign-in-ways a:first-of-type:hover { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
+.sign-in-ways a:focus-visible, .sign-in-foot button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.sign-in-ways .sign-in-error { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; color: var(--ow-color-error); }
 .sign-in-error svg { flex: none; margin-top: 2px; }
 /* Who signed in, as Google's password step shows the account: a chip 32px high. */
-.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding: 3px 12px 3px 3px; width: fit-content; border: 1px solid var(--g-outline); border-radius: 16px; font-weight: 500; font-size: 14px; line-height: 20px; }
-.sign-in-ways h2 { margin: 0; font-weight: 500; font-size: 16px; line-height: 24px; }
-.sign-in-invitation { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--g-outline); border-radius: 16px; }
-.sign-in-invitation > svg { color: var(--g-primary); }
-.sign-in-invitation p { color: var(--g-ink); }
-.sign-in-ways button { min-height: 40px; padding: 8px 24px; border: 1px solid var(--g-outline); border-radius: 20px; background: transparent; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: var(--g-primary); cursor: pointer; }
-.sign-in-ways button:hover { background: color-mix(in srgb, var(--g-primary) 8%, transparent); }
-.sign-in-ways button.primary { border-color: var(--g-primary); background: var(--g-primary); color: #fff; }
-.sign-in-ways button:focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
+.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding: 3px 12px 3px 3px; width: fit-content; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.sign-in-ways h2 { margin: 0; font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-16); line-height: var(--ow-control-height-24); }
+.sign-in-invitation { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); }
+.sign-in-invitation > svg { color: var(--ow-color-primary); }
+.sign-in-invitation p { color: var(--ow-color-on-surface); }
+.sign-in-ways button { min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: transparent; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-primary); cursor: pointer; }
+.sign-in-ways button:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+.sign-in-ways button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.sign-in-ways button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-out { align-self: flex-start; }
 .sign-in-foot { display: flex; width: min(1040px, 100%); padding: 12px 20px 0; }
-.sign-in-foot button { margin-left: -16px; padding: 8px 16px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 12px; line-height: 16px; color: var(--g-ink); cursor: pointer; }
-.sign-in-foot button:hover { background: var(--g-hover); }
+.sign-in-foot button { margin-left: -16px; padding: 8px 16px; border: 0; border-radius: var(--ow-radius-8); background: transparent; font: inherit; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface); cursor: pointer; }
+.sign-in-foot button:hover { background: var(--ow-color-state-hover); }
 @media (max-width: 600px) {
-  .sign-in { align-content: start; justify-items: stretch; padding: 0; background: var(--g-surface); }
+  .sign-in { align-content: start; justify-items: stretch; padding: 0; background: var(--ow-color-surface); }
   .sign-in-card { grid-template-columns: 1fr; row-gap: 32px; min-height: 0; padding: 24px; border-radius: 0; }
   .sign-in-foot { padding: 0 24px 24px; }
 }
 
 /* Snackbar */
-.toast { position: fixed; z-index: 12; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: 4px; background: #303030; color: #f2f2f2; font-size: 14px; box-shadow: var(--g-elevation-menu); }
+.toast { position: fixed; z-index: 12; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-48); padding: 0 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font-size: var(--ow-font-size-14); box-shadow: var(--ow-elevation-menu); }
 
 /*
  * Dialogs, measured on Google Drive's "New folder" dialog: 405px wide, 28px corners, 24px padding, a 24px
  * title, a 56px outlined field and text buttons over a 32% scrim.
  */
-.app-dialog.app-dialog { position: fixed; top: 50%; left: 50%; z-index: 101; translate: -50% -50%; max-height: calc(100vh - 32px); overflow: auto; width: min(405px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: 28px; background: #fff; color: #1f1f1f; font: 400 14px/20px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; box-shadow: 0 4px 8px 3px rgb(0 0 0 / 15%), 0 1px 3px rgb(0 0 0 / 30%); }
-.app-dialog-backdrop { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / 32%); }
+.app-dialog.app-dialog { position: fixed; top: 50%; left: 50%; z-index: 101; translate: -50% -50%; max-height: calc(100vh - 32px); overflow: auto; width: min(405px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); box-shadow: var(--ow-elevation-dialog); }
+.app-dialog-backdrop { position: fixed; inset: 0; z-index: 100; background: var(--ow-color-scrim); }
 .app-dialog.app-dialog * { box-sizing: border-box; }
-.app-dialog.app-dialog h2 { margin: 0 0 16px; font: 400 24px/32px "Google Sans", Roboto, "DM Sans Variable", sans-serif; letter-spacing: 0; color: #1f1f1f; overflow: hidden; text-overflow: ellipsis; }
-.app-dialog.app-dialog p { margin: 0; color: #444746; overflow-wrap: anywhere; }
-.app-dialog.app-dialog p strong { font-weight: 500; color: #1f1f1f; }
-.app-dialog.app-dialog a { color: #0b57d0; }
-.app-dialog.app-dialog label { display: grid; gap: 6px; color: #444746; }
-.app-dialog.app-dialog :is(input:not([type=checkbox]), select) { display: block; width: 100%; height: 56px; padding: 0 16px; border: 1px solid #747775; border-radius: 4px; background: #fff; font: 400 16px/24px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: #1f1f1f; outline: 0; }
+.app-dialog.app-dialog h2 { margin: 0 0 16px; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); letter-spacing: 0; color: var(--ow-color-on-surface); overflow: hidden; text-overflow: ellipsis; }
+.app-dialog.app-dialog p { margin: 0; color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
+.app-dialog.app-dialog p strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.app-dialog.app-dialog a { color: var(--ow-color-primary); }
+.app-dialog.app-dialog label { display: grid; gap: 6px; color: var(--ow-color-on-surface-variant); }
+.app-dialog.app-dialog :is(input:not([type=checkbox]), select) { display: block; width: 100%; height: var(--ow-control-height-56); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); outline: 0; }
 /* A dropdown draws its own arrow, 12 px in from the edge: the browser's sits against the border and ignores padding. */
-.app-dialog.app-dialog select:not([size]) { appearance: none; padding-right: 44px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5z' fill='%23444746'/%3E%3C/svg%3E") no-repeat right 12px center / 24px 24px; cursor: pointer; }
-.app-dialog.app-dialog :is(input:not([type=checkbox]), select):focus { border-color: #0b57d0; box-shadow: inset 0 0 0 2px #0b57d0; }
+.app-dialog.app-dialog select:not([size]) { appearance: none; padding-right: 44px; background:
+    linear-gradient(45deg, transparent 50%, var(--ow-color-on-surface-variant) 50%) right 24px top calc(50% + .5px) / 5px 5px no-repeat,
+    linear-gradient(135deg, var(--ow-color-on-surface-variant) 50%, transparent 50%) right 19px top calc(50% + .5px) / 5px 5px no-repeat,
+    var(--ow-color-surface); cursor: pointer; }
+.app-dialog.app-dialog :is(input:not([type=checkbox]), select):focus { border-color: var(--ow-color-primary); box-shadow: inset 0 0 0 2px var(--ow-color-primary); }
 .app-dialog.app-dialog .error { margin-top: 12px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.text-button { height: 40px; margin: 4px 0 0; padding: 0 12px; border: 0; border-radius: 20px; background: transparent; font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; color: #0b57d0; cursor: pointer; }
-.text-button:hover:not(:disabled) { background: rgb(11 87 208 / 8%); }
-.text-button:disabled { color: rgb(31 31 31 / 38%); cursor: default; }
-.text-button:focus-visible { outline: 2px solid #0b57d0; }
-.move-place { display: flex; align-items: center; gap: 4px; min-height: 40px; margin: -4px 0 4px; }
-.move-place button { display: grid; place-items: center; width: 40px; height: 40px; margin-left: -10px; border: 0; border-radius: 50%; background: transparent; color: #444746; cursor: pointer; }
-.move-place button:hover, .move-list button:hover { background: rgb(31 31 31 / 8%); }
-.move-place strong { font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.move-list { height: 216px; margin: 0 -8px; border-block: 1px solid #c4c7c5; overflow-y: auto; }
-.move-list button { display: flex; align-items: center; gap: 16px; width: 100%; height: 40px; padding: 0 12px 0 16px; border: 0; background: transparent; font: inherit; color: #1f1f1f; text-align: left; cursor: pointer; }
-.move-list button svg { flex: 0 0 auto; color: #444746; }
+.text-button { height: var(--ow-control-height-40); margin: 4px 0 0; padding: 0 12px; border: 0; border-radius: var(--ow-radius-20); background: transparent; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-primary); cursor: pointer; }
+.text-button:hover:not(:disabled) { background: var(--ow-color-primary-hover); }
+.text-button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.text-button:focus-visible { outline: 2px solid var(--ow-color-primary); }
+.move-place { display: flex; align-items: center; gap: 4px; min-height: var(--ow-control-height-40); margin: -4px 0 4px; }
+.move-place button { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); margin-left: -10px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.move-place button:hover, .move-list button:hover { background: var(--ow-color-state-hover); }
+.move-place strong { font-weight: var(--ow-font-weight-medium); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.move-list { height: 216px; margin: 0 -8px; border-block: 1px solid var(--ow-color-divider); overflow-y: auto; }
+.move-list button { display: flex; align-items: center; gap: 16px; width: 100%; height: var(--ow-control-height-40); padding: 0 12px 0 16px; border: 0; background: transparent; font: inherit; color: var(--ow-color-on-surface); text-align: left; cursor: pointer; }
+.move-list button svg { flex: 0 0 auto; color: var(--ow-color-on-surface-variant); }
 .move-list button span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .move-list p { padding: 32px 16px; text-align: center; }
 .dr-details dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 24px; margin: 0; }
-.dr-details dt { color: #444746; }
+.dr-details dt { color: var(--ow-color-on-surface-variant); }
 .dr-details dd { margin: 0; overflow-wrap: anywhere; }
 
 /* An app asking for access to the account (Consent.tsx): Google's consent screen on the sign-in card. */
 .consent .sign-in-ways { justify-content: flex-start; padding-top: 24px; }
-.consent-scopes { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--g-outline-variant, #e0e3e7); }
-.consent-scopes li { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--g-outline-variant, #e0e3e7); font-size: 14px; line-height: 20px; }
-.consent-scopes svg { flex: none; color: var(--g-primary); }
-.sign-in-ways .consent-note { font-size: 12px; line-height: 16px; }
+.consent-scopes { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ow-color-outline-variant); }
+.consent-scopes li { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--ow-color-outline-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.consent-scopes svg { flex: none; color: var(--ow-color-primary); }
+.sign-in-ways .consent-note { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .consent-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 24px; }
-.consent-actions button { min-height: 40px; padding: 0 24px; border-radius: 20px; font: 500 14px/20px "Google Sans", Roboto, sans-serif; cursor: pointer; }
-.consent-actions .secondary { border: 0; background: transparent; color: var(--g-primary); }
-.consent-actions .secondary:hover { background: color-mix(in srgb, var(--g-primary) 8%, transparent); }
-.consent-actions .primary { border: 0; background: var(--g-primary); color: #fff; }
+.consent-actions button { min-height: var(--ow-control-height-40); padding: 0 24px; border-radius: var(--ow-radius-20); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; }
+.consent-actions .secondary { border: 0; background: transparent; color: var(--ow-color-primary); }
+.consent-actions .secondary:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
+.consent-actions .primary { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .consent-actions .primary:disabled { opacity: .38; cursor: default; }
 .consent-code { display: grid; gap: 8px; }
-.consent-code label { font-size: 14px; line-height: 20px; }
-.consent-code input { height: 56px; padding: 0 16px; border: 1px solid var(--g-outline); border-radius: 4px; font: 400 20px/24px "Google Sans", Roboto, sans-serif; letter-spacing: 2px; text-transform: uppercase; }
-.consent-code input:focus { outline: 2px solid var(--g-primary); outline-offset: -1px; border-color: transparent; }
+.consent-code label { font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.consent-code input { height: var(--ow-control-height-56); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-20)/var(--ow-font-line-24) var(--ow-font-family-display); letter-spacing: 2px; text-transform: uppercase; }
+.consent-code input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -1px; border-color: transparent; }
 @media (max-width: 720px) { .sign-in-card.consent { grid-template-columns: 1fr; row-gap: 24px; } }
 
 /* The apps with access to one's account (AppsWithAccess.tsx), in the dialog of the account menu. */
 .apps-dialog { width: min(560px, calc(100vw - 32px)); }
 .apps-list { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
-.apps-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e0e3e7; }
+.apps-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .apps-list li > div { display: grid; gap: 2px; min-width: 0; }
-.apps-list strong { font-weight: 500; font-size: 14px; line-height: 20px; }
-.apps-list span { font-size: 12px; line-height: 16px; color: var(--g-ink-variant); }
+.apps-list strong { font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.apps-list span { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }

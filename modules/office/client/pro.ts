@@ -12,7 +12,7 @@ import type { Locale } from "@open-workspace/client-core/i18n";
 import { exchangeEndpoints } from "@open-workspace/client-core/server";
 import { univerLocale } from "./commands";
 import { license } from "./license";
-import { googleTheme } from "./theme";
+import { editorTheme } from "./theme";
 import { registerForPhone, type PhonePlugins } from "./phone";
 
 type LocalePack = { default: ILocales[string] };
@@ -37,7 +37,7 @@ export function registerExchangeClient(univer: Univer) {
 export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false) {
   const type = univerLocale(locale);
   const univer = new Univer({
-    theme: googleTheme,
+    ...editorTheme(),
     locale: type,
     locales: { [type]: mergeLocales(...(await packs).map((pack) => pack.default)) },
     ...(collaborates ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),

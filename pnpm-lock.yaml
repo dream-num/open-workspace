@@ -32,9 +32,12 @@ importers:
       '@fontsource-variable/dm-sans':
         specifier: 5.2.8
         version: 5.2.8
-      '@fontsource-variable/manrope':
-        specifier: 5.2.8
-        version: 5.2.8
+      '@fontsource-variable/google-sans':
+        specifier: 5.3.2
+        version: 5.3.2
+      '@fontsource-variable/roboto':
+        specifier: 5.3.0
+        version: 5.3.0
       '@formatjs/icu-messageformat-parser':
         specifier: 3.5.23
         version: 3.5.23
@@ -546,6 +549,12 @@ importers:
       '@material-symbols/svg-400':
         specifier: 0.49.0
         version: 0.49.0
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:platform/client-core
+      '@open-workspace/interface-google':
+        specifier: workspace:*
+        version: link:interfaces/google
       '@playwright/test':
         specifier: 1.58.2
         version: 1.58.2
@@ -681,6 +690,9 @@ importers:
       '@open-workspace/identity-client':
         specifier: workspace:*
         version: link:../../modules/identity/client
+      '@open-workspace/interface-google':
+        specifier: workspace:*
+        version: link:../../interfaces/google
       '@open-workspace/localization-client':
         specifier: workspace:*
         version: link:../../modules/localization/client
@@ -702,6 +714,8 @@ importers:
       '@open-workspace/sites-client':
         specifier: workspace:*
         version: link:../../modules/sites/client
+
+  interfaces/google: {}
 
   modules/admin/client:
     dependencies:
@@ -1523,8 +1537,11 @@ packages:
   '@fontsource-variable/dm-sans@5.2.8':
     resolution: {integrity: sha512-AxkvMTvNWgfrmlyjiV05vlHYJa+nRQCf1EfvIrQAPBpFJW0O9VTz7oAFr9S3lvbWdmnFoBk7yFqQL86u64nl2g==}
 
-  '@fontsource-variable/manrope@5.2.8':
-    resolution: {integrity: sha512-nc9lOuCRz73UHnovDE2bwXUdghE2SEOc7Aii0qGe3CLyE03W1a7VnY5Z6euRiapiKbCkGS+eXbY3s/kvWeGeSw==}
+  '@fontsource-variable/google-sans@5.3.2':
+    resolution: {integrity: sha512-fN+fO2Ffm+n2G5K+UK4ynP5WrWT+M/dbBs9HZaYcgAT5evhefJJH2MlGj8yMz+8slQmhjWAqPJyJ1sELkUM4Uw==}
+
+  '@fontsource-variable/roboto@5.3.0':
+    resolution: {integrity: sha512-BoaaZiQf8fgtxv07KXkTwx1bKz/EoqIlTXq2OOKKXINxp6qXWdnlChqV+hSaDANS49yyUASFl3OVBMMDTCIHFA==}
 
   '@formatjs/fast-memoize@3.1.7':
     resolution: {integrity: sha512-zXfhLpvA6T7+efdt9JLbBwZ00tT7NsBMDVnDu8rpHeNNv8KfRZAMo2gkG0k9lK/Nzc//3kJ9pImsfuJxk3KhUA==}
@@ -5493,7 +5510,9 @@ snapshots:
 
   '@fontsource-variable/dm-sans@5.2.8': {}
 
-  '@fontsource-variable/manrope@5.2.8': {}
+  '@fontsource-variable/google-sans@5.3.2': {}
+
+  '@fontsource-variable/roboto@5.3.0': {}
 
   '@formatjs/fast-memoize@3.1.7': {}
 

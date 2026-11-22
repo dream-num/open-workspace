@@ -46,7 +46,7 @@ import { localTemplate, templateStyles } from "./templates";
 import { license } from "./license";
 import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
-import { googleTheme } from "./theme";
+import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, registerForPhone } from "./phone";
 
@@ -136,7 +136,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   const phone = await phoneFor(formFactor, () => import("./phone.slide"));
   const joined = together && await together.collaborationPlugins("slide", container, true);
   const univer = new Univer({
-    theme: googleTheme,
+    ...editorTheme(),
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     // Undo across people, permissions and mentions are the collaboration client's.

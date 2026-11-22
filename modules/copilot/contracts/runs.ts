@@ -129,7 +129,7 @@ export interface AgentSupports { streaming: boolean; tools: boolean; state: bool
 
 export interface StartRun {
   prompt: string;
-  /** The conversation to continue. Left out, a new one starts. */
+  /** The conversation to continue; one the caller does not have yet starts under this id. Left out, a new one starts. */
   session?: string;
   context?: ContextEnvelope;
 }

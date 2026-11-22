@@ -1,15 +1,175 @@
+import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import type { EventDefinition } from "@open-workspace/core/event";
+import { runEventsRoute, COPILOT_RUNS } from "@open-workspace/copilot-contracts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { copilotCapabilities } from "./capabilities.ts";
+import { createContexts } from "./context.ts";
+import { POLICY, createProfiles, profileSettings } from "./profile.ts";
+import { piProvider } from "./providers/pi.ts";
+import { CHAT_USE, createRuns } from "./runs.ts";
+import { COPILOT_REPOSITORY } from "./repository.ts";
 
 /*
- * The workspace's own assistant in the client: context from applications, an agent runtime behind a provider, tasks done as the person.
- *
- * Planned: the plan is in ../README.md, and the server lists the module without starting it until its first work
- * package gives it something to do. That package removes `state`, names in the manifest what the module needs and
- * provides, declares its settings and capabilities, and writes `start`.
+ * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
+ * open from the apps' context providers, checks it, and runs an agent for them on pi-agent-core with every model call
+ * through the models module and every tool a capability called as the person through the pipeline. Its profile,
+ * agent.md, is kept by the configuration service. The panel follows a run over server-sent events; programs follow it
+ * through its capabilities, and interaction adapters such as AG-UI through `COPILOT_RUNS`.
  */
+
+const SESSION = "copilot.session";
+/** The route of a run's events, with its id as a parameter (contracts: `runEventsRoute`). */
+const RUN_EVENTS = runEventsRoute("RUN").replace("RUN", ":id");
+const ref = { type: "object", required: ["workspace", "type", "id"], properties: { workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" } } } as const;
+
+export const copilotEvents: EventDefinition[] = [
+  {
+    type: "copilot.run.started", version: 1, resource: SESSION,
+    description: "A person asked Copilot something: a run of their conversation started, on the resource it names as its target when there is one.",
+    data: { type: "object", required: ["run", "session"], properties: { run: { type: "string" }, session: { type: "string" }, target: { ...ref, description: "What the run works on." } } },
+  },
+  {
+    type: "copilot.run.ended", version: 1, resource: SESSION,
+    description: "A run of Copilot ended: done, failed or stopped. Read it with copilot.run.read for its answer and the calls it made.",
+    data: { type: "object", required: ["run", "session", "state"], properties: { run: { type: "string" }, session: { type: "string" }, state: { type: "string", enum: ["done", "failed", "cancelled"] } } },
+  },
+  {
+    type: "copilot.session.removed", version: 1, resource: SESSION,
+    description: "A person deleted one of their conversations with Copilot, with its turns.",
+    data: { type: "object", required: ["session"], properties: { session: { type: "string" } } },
+  },
+  {
+    type: "copilot.profile.changed", version: 1,
+    description: "An assistant profile changed: a person's own agent.md, or the organization's default or policy. The data names the scope and the items, never their text.",
+    data: {
+      type: "object", required: ["scope", "items"],
+      properties: { scope: { type: "string", enum: ["person", "organization"] }, user: { type: "string", description: "Whose profile, for a person's." }, items: { type: "array", items: { type: "string" } } },
+    },
+  },
+];
+
+const settings: ServerConfigDefinition[] = [
+  ...profileSettings,
+  {
+    key: "copilot.maxTurns", version: 1, type: "integer", default: 10, minimum: 1, maximum: 50, scopes: ["organization"], narrows: true, effect: "live",
+    label: "Model calls in one answer",
+    description: "How many times Copilot may call the model while answering one prompt, each followed by the tools it asked for. 10 by default, as the OpenAI Agents SDK's max_turns; an organization may lower it.",
+  },
+  {
+    key: "copilot.retentionDays", version: 1, type: "integer", default: 548, minimum: 1, maximum: 3650, scopes: ["organization"], effect: "live",
+    label: "Keep conversations for (days)",
+    description: "How long a conversation with Copilot is kept after its last turn. 548 days by default, the 18 months Google keeps Gemini Apps activity unless a person chooses otherwise.",
+  },
+];
+
 export const copilot: ServerModule = {
-  manifest: { id: "copilot", version: "0.0.0", platform: PLATFORM_API, state: "planned" },
-  start() {
-    throw new Error("copilot is planned and not built yet.");
+  manifest: {
+    id: "copilot", version: "0.1.0", platform: PLATFORM_API,
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS], provides: [COPILOT_RUNS],
+    configuration: settings, events: copilotEvents,
+    models: [{
+      id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations",
+      description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
+    }],
+  },
+  async start({ app, allow }, services) {
+    const repository = services.get(COPILOT_REPOSITORY);
+    const registry = services.get(CAPABILITIES);
+    const models = services.get(MODELS);
+    const configuration = services.get(CONFIGURATION);
+    const events = services.find(EVENTS);
+    const authorization = services.find(AUTHORIZATION);
+
+    // A conversation is its person's alone: the live channel and subscriptions hear of it only for them.
+    authorization?.register({
+      type: SESSION,
+      async resolve(workspace, ids) {
+        const found = new Map();
+        for (const id of ids) {
+          const session = await repository.session(workspace, id);
+          if (session) found.set(id, { owner: session.user, parents: [] });
+        }
+        return found;
+      },
+    });
+
+    configuration.onChange("copilot", async (scope, at, changes, _reader, context) => {
+      const items = changes.map(({ key }) => key).filter((key) => key.startsWith("copilot.profile.") || key === POLICY).map((key) => key.replace(/^copilot\.(profile\.)?/, ""));
+      if (!items.length || !context || !events || (scope !== "user" && scope !== "organization")) return;
+      await events.publish(context, "copilot.profile.changed", { scope: scope === "user" ? "person" : "organization", ...(scope === "user" && at.user ? { user: at.user } : {}), items });
+    });
+
+    const contexts = createContexts({
+      documents: services.find(DOCUMENTS), authorization,
+      async offered(capability, context) {
+        if (!CAPABILITY_ID.test(capability) || capability.startsWith("copilot.")) return false;
+        const entry = (await registry.catalog({ ...context, channel: "mcp" })).find((each) => each.id === capability);
+        return Boolean(entry?.channels.includes("mcp") && entry.availability.state === "ready");
+      },
+    });
+    const profiles = createProfiles(configuration);
+    const runs = createRuns({
+      repository, registry, provider: piProvider(models), contexts, profiles, events, memberships: services.find(MEMBERSHIPS),
+      async settings(context) {
+        const at = placesOf(context.workspace, context.actor.id);
+        return {
+          maxTurns: await configuration.value<number>("copilot.maxTurns", at) ?? 10,
+          retentionDays: await configuration.value<number>("copilot.retentionDays", at) ?? 548,
+        };
+      },
+    });
+    services.provide(COPILOT_RUNS, runs);
+    // Runs live in the process that started them: what a stopped process left running has ended.
+    await runs.recover();
+
+    // The panel follows a run as server-sent events, from the last one it had: a page that went away and comes back
+    // picks it up again (COP-12). The run is the caller's or it is not found.
+    app.get<{ Params: { id: string }; Querystring: { after?: string } }>(RUN_EVENTS, {
+      preHandler: allow("read"),
+      schema: {
+        summary: "A run's events as they happen", tags: ["copilot"],
+        params: { type: "object", required: ["id"], properties: { id: { type: "string", maxLength: 100 } } },
+        querystring: { type: "object", properties: { after: { type: "string", pattern: "^[0-9]{1,9}$" } } },
+      },
+    }, async (request, reply) => {
+      const context = contextFor(request.principal!, "http", request.id);
+      try {
+        await runs.read(request.params.id, context);
+      } catch (error) {
+        return reply.code(404).send({ code: "not_found", message: error instanceof Error ? error.message : String(error) });
+      }
+      const last = request.headers["last-event-id"];
+      const after = Number(request.query.after ?? (typeof last === "string" && /^\d+$/.test(last) ? last : 0));
+      const stop = new AbortController();
+      reply.hijack();
+      const raw = reply.raw;
+      raw.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      raw.write(": following\n\n");
+      // A comment now and then keeps proxies from closing a quiet stream while the run waits.
+      const alive = setInterval(() => raw.write(": still here\n\n"), 15_000);
+      raw.on("close", () => stop.abort());
+      try {
+        for await (const event of runs.follow(request.params.id, after, context, stop.signal)) {
+          raw.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
+        }
+      } finally {
+        clearInterval(alive);
+        raw.end();
+      }
+    });
+
+    return {
+      capabilities: copilotCapabilities({ runs, contexts, profiles, models }),
+      status: () => ({ provider: "pi", supports: runs.supports() }),
+      close: () => runs.close(),
+    };
   },
 };

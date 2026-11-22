@@ -71,13 +71,19 @@ const defaults = new Map(chatSettings.map((definition) => [definition.key, defin
 export function chatSettingsOf(reader: SettingsReader) {
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
     (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
+  async function credentials(workspace: string) {
+    const url = await value<string>(workspace, "chat.matrix.url");
+    if (!url) return undefined;
+    const jwtKey = await reader.secret("chat.matrix.jwtKey", { organization: workspace });
+    return jwtKey ? { url: url.replace(/\/+$/, ""), jwtKey } : undefined;
+  }
   return {
     value,
+    configured: async (workspace: string) => Boolean(await credentials(workspace)),
     async matrix(workspace: string): Promise<MatrixSettings | undefined> {
-      const url = await value<string>(workspace, "chat.matrix.url");
-      const jwtKey = await reader.secret("chat.matrix.jwtKey", { organization: workspace });
-      if (!url || !jwtKey) return undefined;
-      return { url: url.replace(/\/+$/, ""), jwtKey, issuer: await value<string>(workspace, "chat.matrix.jwtIssuer"), audience: await value<string>(workspace, "chat.matrix.jwtAudience") };
+      const connection = await credentials(workspace);
+      if (!connection) return undefined;
+      return { ...connection, issuer: await value<string>(workspace, "chat.matrix.jwtIssuer"), audience: await value<string>(workspace, "chat.matrix.jwtAudience") };
     },
     async guests(workspace: string) {
       return {

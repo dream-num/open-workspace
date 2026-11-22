@@ -85,6 +85,8 @@ for (const engine of ["sqlite", "postgres"] as const) for (const blocked of [fal
     assert.deepEqual(docs.map((flow: {id: string; enabled: boolean}) => [flow.id, flow.enabled]).sort(), [["off-flow", false], ["old-flow", true]]);
     const migrated = docs.find((flow: {id: string}) => flow.id === "old-flow");
     assert.equal(migrated.draftRevision, 12345);
+    const checked = await call("automation.flow.verify", { id: migrated.id, revision: migrated.draftRevision });
+    assert.ok(!checked.findings.some((finding: {code: string}) => ["document_schema", "document_version"].includes(finding.code)), JSON.stringify(checked.findings));
     assert.deepEqual(migrated.definition.schedule.on.one.with, { type: "files.file.created", data: { kind: "sheet" } });
     assert.deepEqual(migrated.definition.do, [{ step1: { call: "office.document.create:1@default", with: { kind: "doc", name: "{{event.data.name}}" } } }]);
     const historical = await call("automation.run.list", { format: "document", flow: "deleted-flow" });

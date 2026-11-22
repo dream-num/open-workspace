@@ -5,6 +5,7 @@ import {
 } from "../ui/icons";
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AccountMenu } from "../AccountMenu";
+import { AppPanels } from "../panels";
 import { appName, apps, describe, homeApp, templateText, type AppPageProps } from "../apps";
 import { nounParams, useLocale, useT } from "../i18n";
 import { chooseInterfaceLocale, interfaceLocales } from "../localization";
@@ -161,6 +162,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
       <div className="ph-bar-end">
         {other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
           onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+        <AppPanels current={app.id}/>
         <AppsLauncher current={app.id}/>
         <AccountMenu/>
       </div>

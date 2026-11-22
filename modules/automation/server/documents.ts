@@ -1,0 +1,432 @@
+import { randomUUID } from "node:crypto";
+import { Ajv } from "ajv";
+import {
+  checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
+  type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
+} from "@open-workspace/automation-contracts";
+import { readFlow, stepCount, walk } from "@open-workspace/automation-contracts/tree";
+import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
+import { administers } from "@open-workspace/core/organization";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { Events } from "@open-workspace/server-core/events";
+import type { Tasks } from "@open-workspace/server-core/tasks";
+import type { AutomationRepository, DocumentFlow, DocumentRun } from "./repository.ts";
+import type { startRunner } from "./runner.ts";
+import { verifyFlow, type Limits } from "./verify.ts";
+
+/*
+ * Flows kept as files (F1; FLW-001 to FLW-042). A flow is a Drive file of kind `flow` whose content is its Open
+ * Workflow document, so it has Drive's name, place, sharing and saved revisions; this module keeps what runs beside
+ * it. What a person may do with a flow is what they may do with its file: read it to see it and copy it, edit it to
+ * change it, turn it on and test it. A flow runs as whoever turned it on, and a run is read in full only by them.
+ */
+
+export const FLOW_KIND = "flow";
+
+export interface Settings {
+  limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
+  /** Whether the organization lets people make flows. */
+  allowed(workspace: string): Promise<boolean>;
+  /** Modules whose starters and steps the organization keeps from flows. */
+  blocked(workspace: string): Promise<string[]>;
+}
+
+export interface DocumentOptions {
+  repository: AutomationRepository;
+  documents?: Documents;
+  registry: CapabilityRegistry;
+  events: Events;
+  tasks: Tasks;
+  runner: ReturnType<typeof startRunner>;
+  settings: Settings;
+}
+
+const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
+
+/** A few lines a file list shows of a flow: its starter and its steps' names. */
+export function summaryOf(definition: FlowDocument) {
+  const starter = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
+  return [starter, ...[...walk(readFlow(definition))].map((node) => node.name)].filter(Boolean).join(" → ").slice(0, 500);
+}
+
+/** A definition with the envelope the DSL asks for, filled where it was left out. */
+export function normalized(definition: FlowDocument, workspace: string, name: string): FlowDocument {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "flow";
+  return {
+    ...definition,
+    document: { ...definition.document, dsl: flowDslVersion, namespace: definition.document?.namespace || workspace, name: definition.document?.name || slug, version: definition.document?.version || "1.0.0", title: definition.document?.title ?? name },
+    do: Array.isArray(definition.do) ? definition.do : [],
+  };
+}
+
+export function documentCapabilities(options: DocumentOptions) {
+  const { repository, registry, events, runner, settings } = options;
+  const documents = () => {
+    if (!options.documents) throw new WorkspaceError("not_configured", "Flows are kept as files, and this server has no Drive. Load the files module.");
+    return options.documents;
+  };
+
+  /** The flow and its file, when the caller may see it; a flow file Drive copied is taken in on first sight. */
+  async function visible(context: ExecutionContext, id: string) {
+    const caller = callerOf(context);
+    const file = await documents().find(caller, id);
+    if (!file || file.kind !== FLOW_KIND) throw new WorkspaceError("not_found", "There is no such flow, or it is not shared with you.");
+    let flow = await repository.documentFlow(context.workspace, id);
+    if (!flow) {
+      if (!await documents().allowed(caller, id, "edit")) throw new WorkspaceError("not_found", "There is no such flow, or it is not shared with you.");
+      flow = { id, workspace: context.workspace, name: file.name, owner: { id: context.actor.id, name: context.actor.name }, createdAt: file.createdAt, enabled: false };
+      await repository.putDocumentFlow(flow);
+    }
+    return { flow: { ...flow, name: file.name }, file };
+  }
+  async function editable(context: ExecutionContext, id: string) {
+    const found = await visible(context, id);
+    if (!await documents().allowed(callerOf(context), id, "edit")) throw new WorkspaceError("forbidden", `You may read ${found.file.name} and not change it. Make a copy to change it and turn it on as yourself.`);
+    return found;
+  }
+
+  /** The draft as Drive keeps it now, and its revision, recorded so that what runs stays as it was. */
+  async function draft(context: ExecutionContext, flow: DocumentFlow) {
+    const { snapshot, revision } = await documents().read(callerOf(context), flow.id);
+    const definition = (snapshot ?? { document: { dsl: flowDslVersion, namespace: context.workspace, name: "flow", version: "1.0.0" }, do: [] }) as FlowDocument;
+    if (!await repository.revision(context.workspace, flow.id, revision)) {
+      await repository.putRevision({ flow: flow.id, workspace: context.workspace, revision, definition, savedAt: revision, by: { id: context.actor.id, name: context.actor.name }, verified: false });
+    }
+    return { definition, revision };
+  }
+
+  /** The definition at a revision: the draft's, or one kept. */
+  async function at(context: ExecutionContext, flow: DocumentFlow, revision: number) {
+    const current = await draft(context, flow);
+    if (current.revision === revision) return current.definition;
+    const kept = await repository.revision(context.workspace, flow.id, revision);
+    if (!kept) throw new WorkspaceError("not_found", `${flow.name} has no revision ${revision}. Its draft is at ${current.revision}.`);
+    return kept.definition;
+  }
+
+  async function view(context: ExecutionContext, flow: DocumentFlow, file: WorkspaceFile, revision?: number): Promise<FlowView> {
+    const current = await draft(context, flow);
+    const definition = revision === undefined || revision === current.revision ? current.definition : await at(context, flow, revision);
+    const [canEdit, [last]] = await Promise.all([
+      documents().allowed(callerOf(context), flow.id, "edit"),
+      repository.documentRuns(context.workspace, { flow: flow.id, limit: 1 }),
+    ]);
+    return {
+      id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
+      ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(flow.enabledBy ? { enabledBy: flow.enabledBy } : {}),
+      ...(flow.paused ? { paused: flow.paused } : {}), ...(flow.failing ? { failing: flow.failing } : {}),
+      canEdit, shared: flow.owner.id !== context.actor.id,
+      ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
+    };
+  }
+
+  async function verify(context: ExecutionContext, definition: FlowDocument) {
+    const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked });
+  }
+
+  async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<FlowView> {
+    if (!await settings.allowed(context.workspace)) throw new WorkspaceError("forbidden", "Your organization does not let people make flows. An administrator can allow it in Admin › Apps › Flows.");
+    const title = (name ?? definition.document?.title ?? "").trim() || "Untitled flow";
+    const document = normalized(definition, context.workspace, title);
+    const id = randomUUID();
+    const file = await documents().create(callerOf(context), { id, kind: FLOW_KIND, name: title, parentId: null }, { snapshot: document, preview: summaryOf(document) });
+    const revision = contentRevision(file);
+    const flow: DocumentFlow = { id, workspace: context.workspace, name: title, owner: { id: context.actor.id, name: context.actor.name }, createdAt: file.createdAt, enabled: false };
+    await repository.atomically(async (store) => {
+      await store.putDocumentFlow(flow);
+      await store.putRevision({ flow: id, workspace: context.workspace, revision, definition: document, savedAt: revision, by: { id: context.actor.id, name: context.actor.name }, verified: false });
+      await events.publish(context, flowEvents.created.type, { id, revision }, { subject: id });
+    });
+    return view(context, flow, file);
+  }
+
+  async function update(id: string, definition: FlowDocument, expectedRevision: number, context: ExecutionContext): Promise<FlowView> {
+    const { flow, file } = await editable(context, id);
+    const document = normalized(definition, context.workspace, file.name);
+    const saved = await documents().save(callerOf(context), id, { snapshot: document, preview: summaryOf(document) }, expectedRevision);
+    const revision = contentRevision(saved);
+    await repository.atomically(async (store) => {
+      await store.putRevision({ flow: id, workspace: context.workspace, revision, definition: document, savedAt: revision, by: { id: context.actor.id, name: context.actor.name }, verified: false });
+      if (flow.name !== saved.name) await store.putDocumentFlow({ ...flow, name: saved.name });
+      await events.publish(context, flowEvents.updated.type, { id, revision }, { subject: id });
+    });
+    return view(context, flow, saved);
+  }
+
+  async function turnOn(id: string, revision: number, context: ExecutionContext): Promise<FlowView> {
+    if (context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
+    const { flow, file } = await editable(context, id);
+    const definition = await at(context, flow, revision);
+    const { findings } = await verify(context, definition);
+    const errors = findings.filter((finding) => finding.severity === "error");
+    if (errors.length) {
+      throw new WorkspaceError("precondition_failed", `${file.name} stays off: ${errors.length === 1 ? "a check" : `${errors.length} checks`} failed. ${errors[0].message} ${errors[0].fix}`);
+    }
+    const starterEvent = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : undefined;
+    const on: DocumentFlow = {
+      id: flow.id, workspace: flow.workspace, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: true, activeRevision: revision,
+      enabledBy: { id: context.actor.id, name: context.actor.name }, ...(starterEvent ? { starterEvent } : {}),
+    };
+    await repository.atomically(async (store) => {
+      const kept = await store.revision(context.workspace, id, revision);
+      await store.putRevision({ ...(kept ?? { flow: id, workspace: context.workspace, revision, definition, savedAt: revision }), verified: true });
+      await store.putDocumentFlow(on);
+      await events.publish(context, flowEvents.enabled.type, { id, revision }, { subject: id });
+    });
+    return view(context, on, file);
+  }
+
+  async function turnOff(id: string, context: ExecutionContext, paused?: DocumentFlow["paused"]): Promise<DocumentFlow> {
+    const flow = await repository.documentFlow(context.workspace, id);
+    if (!flow) throw new WorkspaceError("not_found", "There is no such flow, or it is not shared with you.");
+    const off: DocumentFlow = { ...flow, enabled: false, ...(paused ? { paused } : {}) };
+    await repository.atomically(async (store) => {
+      await store.putDocumentFlow(off);
+      if (paused) await events.publish(context, flowEvents.paused.type, { id, owner: (flow.enabledBy ?? flow.owner).id, reason: paused.reason }, { subject: id });
+      await events.publish(context, flowEvents.disabled.type, { id, revision: flow.activeRevision ?? 0 }, { subject: id });
+    });
+    return off;
+  }
+
+  /** A run as its reader may see it: what went in and out only for whom it ran as (FLW-031). */
+  async function runView(run: DocumentRun, context: ExecutionContext): Promise<FlowRunView> {
+    const mine = run.actor.id === context.actor.id;
+    const steps: FlowRunStep[] = (await repository.steps(run.id)).map((step) => {
+      const ref = (side: string) => ({ workspace: run.workspace, type: "automation.step", id: `${run.id}:${step.key}:${side}` });
+      return {
+        pointer: step.pointer, name: step.name, ...(step.iteration.length ? { iteration: step.iteration } : {}), state: step.state, attempt: step.attempt,
+        ...(step.startedAt !== undefined ? { startedAt: step.startedAt } : {}), ...(step.durationMs !== undefined ? { durationMs: step.durationMs } : {}),
+        ...(step.input !== undefined ? { input: ref("input") } : {}), ...(step.output !== undefined ? { output: ref("output") } : {}),
+        ...(mine && step.input !== undefined ? { inputValue: step.input } : {}), ...(mine && step.output !== undefined ? { outputValue: step.output } : {}),
+        ...(step.preview ? { preview: true as const } : {}), ...(step.confirm ? { confirm: true as const } : {}), ...(step.path !== undefined ? { path: step.path } : {}),
+        ...(step.error ? { error: step.error } : {}),
+      };
+    });
+    return { ...summary(run), steps };
+  }
+  const summary = (run: DocumentRun, name?: string): FlowRunSummary => ({
+    id: run.id, flow: run.flow, ...(name ? { name } : {}), actor: run.actor, revision: run.revision, mode: run.mode, state: run.state, at: run.at,
+    ...(run.event ? { event: run.event } : {}), ...(run.task ? { task: run.task } : {}), ...(run.reason ? { reason: run.reason } : {}), ...(run.error ? { error: run.error } : {}),
+  });
+
+  /** A run the caller may follow: one that runs as them, or of a flow they may read. */
+  async function readableRun(context: ExecutionContext, id: string) {
+    const run = await repository.documentRun(context.workspace, id);
+    if (!run) throw new WorkspaceError("not_found", "There is no such run.");
+    if (run.actor.id !== context.actor.id && !await documents().find(callerOf(context), run.flow)) throw new WorkspaceError("not_found", "There is no such run.");
+    return run;
+  }
+
+  async function functions(context: ExecutionContext): Promise<FlowFunction[]> {
+    const blocked = new Set(await settings.blocked(context.workspace));
+    return (await registry.catalog({ ...context, channel: "automation" }))
+      .filter((entry) => entry.channels.includes("automation") && !blocked.has(entry.module))
+      .map((entry) => ({
+        name: flowFunctionName(entry), id: entry.id, version: entry.version, description: entry.description, input: entry.input, output: entry.output as Record<string, unknown>,
+        effect: entry.effect, ...(entry.preview ? { preview: true as const } : {}), availability: entry.availability,
+      }));
+  }
+
+  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event"): Promise<FlowView[]> {
+    const found: FlowView[] = [];
+    for (const flow of await repository.documentFlows(context.workspace)) {
+      const file = await documents().find(callerOf(context), flow.id);
+      if (!file) continue;
+      const shown = await view(context, { ...flow, name: file.name }, file);
+      const manual = !shown.definition.schedule;
+      if (starter && (starter === "manual") !== manual) continue;
+      found.push(shown);
+    }
+    return found;
+  }
+
+  async function documentRuns(input: { flow?: string; limit?: number; state?: FlowRunSummary["state"]; after?: number; before?: number }, context: ExecutionContext) {
+    const flows = new Map<string, string>();
+    for (const flow of await repository.documentFlows(context.workspace)) {
+      const file = await documents().find(callerOf(context), flow.id);
+      if (file) flows.set(flow.id, file.name);
+    }
+    const limit = input.limit ?? 50;
+    const visibleIds = input.flow ? (flows.has(input.flow) ? [input.flow] : []) : [...flows.keys()];
+    const filter = { limit, ...(input.state ? { state: input.state } : {}), ...(input.after !== undefined ? { after: input.after } : {}), ...(input.before !== undefined ? { before: input.before } : {}) };
+    const runs = await repository.documentRuns(context.workspace, { ...filter, flows: visibleIds });
+    // A run that ran as the caller is theirs to follow, whatever became of the flow's sharing.
+    const mine = input.flow && flows.has(input.flow) ? [] : (await repository.documentRuns(context.workspace, { ...filter, ...(input.flow ? { flow: input.flow } : {}), actor: context.actor.id })).filter((run) => !flows.has(run.flow));
+    return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
+  }
+
+  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }, context: ExecutionContext) {
+    checkFlowRun(input);
+    const { flow, file } = input.mode === "test" ? await editable(context, input.id) : await visible(context, input.id);
+    let revision: number;
+    let definition: FlowDocument;
+    if (input.mode === "live") {
+      if (!flow.enabled || flow.activeRevision === undefined || !flow.enabledBy) throw new WorkspaceError("precondition_failed", `${file.name} is off. Turn it on first, or test it.`);
+      // A flow runs as whoever turned it on: only they start it, so nobody runs a flow with another person's access.
+      if (flow.enabledBy.id !== context.actor.id) throw new WorkspaceError("forbidden", `${file.name} runs as ${flow.enabledBy.name}, so only they can run it. Make a copy to run it as yourself.`);
+      revision = flow.activeRevision;
+      definition = (await repository.revision(context.workspace, flow.id, revision))!.definition;
+    } else {
+      revision = input.revision!;
+      definition = await at(context, flow, revision);
+    }
+    let workflowInput: unknown = input.input;
+    if (!definition.schedule) {
+      const schema = definition.input?.schema?.document;
+      workflowInput = input.input ?? {};
+      if (schema) {
+        const valid = ajv.compile(schema);
+        if (!valid(workflowInput)) throw new WorkspaceError("invalid_input", `${file.name} needs other values: ${ajv.errorsText(valid.errors, { dataVar: "input" })}.`);
+      }
+    } else if (workflowInput !== undefined && !Array.isArray(workflowInput)) {
+      throw new WorkspaceError("invalid_input", `${file.name} starts on an event: give input as a list of events, or leave it out.`);
+    }
+    const kept: DocumentRun = {
+      id: randomUUID(), flow: flow.id, workspace: context.workspace, revision, mode: input.mode, state: "queued", at: Date.now(),
+      correlationId: context.correlationId ?? context.requestId, actor: input.mode === "live" ? flow.enabledBy! : { id: context.actor.id, name: context.actor.name },
+      ...(workflowInput !== undefined ? { input: workflowInput } : {}), ...(input.confirmedTasks?.length ? { confirmed: input.confirmedTasks } : {}),
+    };
+    const { run: started, task } = await runner.start(kept, context);
+    return { run: started.id, task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) };
+  }
+
+  async function adminList(context: ExecutionContext): Promise<AdminFlow[]> {
+    administering(context);
+    return Promise.all((await repository.documentFlows(context.workspace)).map(async (flow) => {
+      const revision = flow.activeRevision !== undefined ? await repository.revision(context.workspace, flow.id, flow.activeRevision) : (await repository.revisions(context.workspace, flow.id))[0];
+      const definition = revision?.definition;
+      const calls = definition ? [...walk(readFlow(definition))].flatMap((node) => node.kind === "call" ? [node.function.split(":")[0]] : []) : [];
+      const starter = definition?.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : definition ? "manual" : undefined;
+      const lastRuns = (await repository.documentRuns(context.workspace, { flow: flow.id, limit: 5 })).map((run) => ({ id: run.id, state: run.state, at: run.at }));
+      // What a flow is built from and how it went, never what its runs read (FLW-041).
+      return {
+        id: flow.id, name: flow.name, owner: flow.owner, enabled: flow.enabled, ...(flow.enabledBy ? { enabledBy: flow.enabledBy } : {}), ...(flow.paused ? { paused: flow.paused } : {}),
+        ...(starter ? { starter } : {}), functions: [...new Set(calls)], steps: definition ? stepCount(definition) : 0, lastRuns,
+      };
+    }));
+  }
+  const administering = (context: ExecutionContext) => {
+    if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see every flow in Admin.");
+  };
+
+  return { visible, editable, view, verify, create, update, turnOn, turnOff, runView, readableRun, functions, documentFlows, documentRuns, run, adminList, administering, draft, at, summary };
+}
+
+export type DocumentFlows = ReturnType<typeof documentCapabilities>;
+
+const base = {
+  version: 1, module: "automation", channels: ["http", "mcp", "cli"], execution: "inline", openWorld: false,
+  leftOut: { automation: "Not a step of flows: flows and their runs are made, changed and read by people and the apps acting for them, not by other flows." },
+} as const;
+const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
+const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
+const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+
+/** The F1 capabilities beside W7's: reading, checking, turning on and off, running and following flows kept as files. */
+export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOptions, "repository" | "runner" | "tasks" | "events" | "settings">): Capability[] {
+  const { repository, runner, tasks } = options;
+  const ops = flowOperations;
+  return [
+    capability<{ id: string; revision?: number }>({
+      ...query, id: ops.get.id, input: ops.get.input, output: ops.get.output,
+      description: "One flow kept as a file, by its id: its Open Workflow definition at its draft revision (or the revision asked for), whether it is on, the revision that runs and whom it runs as, why it was paused, whether it is failing, and its last run.",
+    }, async ({ id, revision }, context) => { const { flow, file } = await flows.visible(context, id); return flows.view(context, flow, file, revision); }),
+    capability<{ id: string }>({
+      ...query, id: ops.listRevisions.id, input: ops.listRevisions.input, output: ops.listRevisions.output,
+      description: "The saved revisions of a flow, newest first: when each was saved and by whom, whether it passed the checks when it was turned on, and which one runs. The definition of one is read with automation.flow.get and its revision.",
+    }, async ({ id }, context) => {
+      const { flow } = await flows.visible(context, id);
+      await flows.draft(context, flow);
+      return (await repository.revisions(context.workspace, id)).map((entry): FlowRevisionEntry => ({
+        revision: entry.revision, savedAt: entry.savedAt, ...(entry.by ? { by: entry.by } : {}), active: entry.revision === flow.activeRevision && flow.enabled, verified: entry.verified,
+      }));
+    }),
+    capability<{ id: string; revision: number }>({
+      ...query, id: ops.verify.id, input: ops.verify.input, output: ops.verify.output,
+      description: "Runs the checks before turning a flow on, for one revision, as the caller: every step exists, is offered to flows and can run here; every input is filled and of the right type; every variable is there on every path; the caller may do each step now; loops and steps stay within limits. Each finding names its step and how to fix it.",
+    }, async ({ id, revision }, context) => {
+      const { flow } = await flows.visible(context, id);
+      const definition = await flows.at(context, flow, revision);
+      return { id, revision, findings: (await flows.verify(context, definition)).findings };
+    }),
+    capability<{ id: string; revision: number }>({
+      ...command, id: ops.turnOn.id, idempotent: true, input: ops.turnOn.input, output: ops.turnOn.output,
+      channels: ["http", "cli"],
+      leftOut: { ...base.leftOut, mcp: "Turning a flow on is a person's decision (FLW-042): an agent drafts and verifies a flow over MCP, and the person turns it on in Flows or from the command line." },
+      description: "Turns a flow on at a revision once its checks pass, so that it runs as the caller from then on: its starter's events start runs of that revision until another is turned on. Refused, with the first failed check, when a check fails; the flow then stays as it was.",
+    }, ({ id, revision }, context) => flows.turnOn(id, revision, context)),
+    capability<{ id: string }>({
+      ...command, id: ops.turnOff.id, idempotent: true, input: ops.turnOff.input, output: ops.turnOff.output,
+      description: "Turns a flow off: its starter starts no more runs, and runs already queued stop before their next step. Its definition and history stay. Answers with the flow as it is now. Its editors may turn it off; administrators pause any flow from Admin.",
+    }, async ({ id }, context) => {
+      const { file } = await flows.editable(context, id);
+      return flows.view(context, await flows.turnOff(id, context), file);
+    }),
+    capability<{ id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }>({
+      ...command, id: ops.run.id, idempotent: false, input: ops.run.input, output: ops.run.output,
+      description: `${ops.run.description} A live run of a flow runs as whoever turned it on and only they may start one; a manual flow's input is checked against the values it asks for. Follow the run with automation.run.get.`,
+    }, (input, context) => flows.run(input, context)),
+    capability<{ id: string }>({
+      ...query, id: ops.getRun.id, input: ops.getRun.input, output: ops.getRun.output,
+      description: "One run of a flow kept as a file: its state, the revision it ran, whom it ran as, and each step it reached with its state, how long it took, the path a Check if took, and why a step failed with what fixes it. What went in and out is shown to whom it ran as alone.",
+    }, async ({ id }, context) => flows.runView(await flows.readableRun(context, id), context)),
+    capability<{ id: string; confirmedTasks?: string[] }>({
+      ...command, id: ops.resumeRun.id, idempotent: false,
+      input: { ...ops.resumeRun.input, properties: { ...ops.resumeRun.input.properties, confirmedTasks: { type: "array", uniqueItems: true, items: { type: "string", description: "A JSON Pointer of a step." }, description: "For a test run waiting at a step: the steps the caller confirms may act for real." } } },
+      output: ops.resumeRun.output,
+      description: "Resumes a run that failed, was cancelled or waits for a confirmation, from the step where it stopped: the steps already done are not done again, and the step is asked again with the access its runner has now. Only whom the run runs as may resume it.",
+    }, async ({ id, confirmedTasks }, context) => {
+      const run = await flows.readableRun(context, id);
+      if (run.actor.id !== context.actor.id) throw new WorkspaceError("forbidden", `This run runs as ${run.actor.name}, so only they can resume it.`);
+      if (!["failed", "cancelled", "waiting"].includes(run.state)) throw new WorkspaceError("conflict", `The run is ${run.state}; only a run that failed, was cancelled or waits can be resumed.`);
+      const confirmed = [...new Set([...(run.confirmed ?? []), ...(confirmedTasks ?? [])])];
+      const { task } = await runner.resume(run, confirmed, context);
+      return { run: run.id, task: task.id, state: task.state, ...(task.position !== undefined ? { position: task.position } : {}) };
+    }),
+    capability<{ id: string }>({
+      ...command, id: ops.cancelRun.id, idempotent: true, input: ops.cancelRun.input, output: ops.cancelRun.output,
+      description: "Cancels a run that has not ended: one that waits stops at once, one that runs stops before its next step. Steps already done stay done. Whom it runs as, and the flow's editors, may cancel it. Answers with the run and its task.",
+    }, async ({ id }, context) => {
+      const run = await flows.readableRun(context, id);
+      if (run.actor.id !== context.actor.id) await flows.editable(context, run.flow);
+      if (["done", "failed", "cancelled", "suppressed"].includes(run.state)) throw new WorkspaceError("conflict", `The run is ${run.state} already.`);
+      const task = run.task ? await tasks.cancel(run.task) : undefined;
+      await runner.end(run, "cancelled");
+      return { run: run.id, task: run.task ?? "", state: task?.state ?? "cancelled" };
+    }),
+    capability<Record<string, never>>({
+      ...query, id: ops.listFunctions.id, input: ops.listFunctions.input, output: ops.listFunctions.output,
+      description: "The functions a flow's steps may call, for the caller: one per capability offered to flows, named as a call names it (office.document.create:1@default), with its input and output schemas, its effect, whether it can preview, and whether it can run now and why not.",
+    }, (_input, context) => flows.functions(context)),
+    capability<Record<string, never>>({
+      ...query, id: ops.listStarters.id, input: ops.listStarters.input, output: ops.listStarters.output,
+      description: "The events a flow may start on, for the caller: each kind of event an installed module publishes, with what it means and the JSON Schema of its data, whose fields a starter filters on and the steps after it read. The organization's blocked modules are left out.",
+    }, async (_input, context) => {
+      const blocked = new Set(await options.settings.blocked(context.workspace));
+      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && !event.type.startsWith("automation.") && !blocked.has(event.type.split(".")[0]))
+        .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
+    }),
+    capability<Record<string, never>>({
+      ...query, ...administrativeBase, id: ops.adminList.id, input: ops.adminList.input, output: ops.adminList.output, audited: true,
+      description: "Every flow kept as a file in the organization, for its administrators: its owner, whether it is on and whom it runs as, why it was paused, its starter, the capabilities it is built from, how many steps it has and its last runs. Nothing its runs read is shown.",
+    }, (_input, context) => flows.adminList(context)),
+    capability<{ id: string; reason?: string }>({
+      ...command, ...administrativeBase, id: ops.adminPause.id, idempotent: true, input: ops.adminPause.input, output: ops.adminPause.output,
+      description: "Pauses any flow of the organization, as its administrators may, without opening it: it is turned off with the reason given, which its owner reads in Flows, until someone who may edit it turns it on again. Answers with the flow as Admin lists it.",
+    }, async ({ id, reason }, context) => {
+      flows.administering(context);
+      await flows.turnOff(id, context, { reason: reason?.trim() || "Paused by an administrator of the organization.", at: Date.now(), by: context.actor.name });
+      return (await flows.adminList(context)).find((entry) => entry.id === id)!;
+    }),
+  ];
+}
+
+const administrativeBase = { channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true } as const;
+
+/** The findings that stop a flow from being turned on. */
+export const errorsOf = (findings: FlowFinding[]) => findings.filter((finding) => finding.severity === "error");

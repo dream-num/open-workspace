@@ -66,3 +66,9 @@ The Overview's service status column and its switch against the console's "Servi
 
 AI models against the console's Generative AI settings: the tab bar, the tables, the dialog that adds a connection, a settings row opened. Left to the lead, who captures the console in the owner's browser.
 
+
+## Group administrators
+
+W16 uses the Directory › Groups list, role controls, settings rows, preview and history from the existing Admin design. An organization administrator can grant or revoke a group assignment. A delegated administrator sees one Directory destination and the groups assigned to them. The editor shows the value in effect, its source and a lock reason when the organization fixed it.
+
+Chromium acceptance on SQLite and PostgreSQL exercised the English and Simplified Chinese interface at 1440 × 900. At 390 × 844 the delegated navigation moves above the group settings, and the editor and history use one column. The mobile test opens the preview and history, checks the organization lock, and allows at most one pixel between the viewport and the measured document and content widths. This comparison uses the existing Google Admin design reference.

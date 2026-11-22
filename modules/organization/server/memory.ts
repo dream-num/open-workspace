@@ -16,6 +16,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     invitations: new Map<string, Invitation>(),
     domains: new Map<string, OrganizationDomain>(),
     groups: new Map<string, Omit<Group, "memberCount">>(),
+    administrators: new Map<string, { workspace: string; group: string; userId: string }>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
   };
   const key = (...parts: string[]) => parts.join("\u0000");
@@ -43,6 +44,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     }
     return [...found].sort();
   };
+  const activeAdministrator = (assignment: { workspace: string; userId: string }) => {
+    const m = state.members.get(key(assignment.workspace, assignment.userId));
+    return m?.state === "active" && m.role !== "guest";
+  };
   const store: OrganizationRepository = {
     organization: async (id) => organization(id),
     organizations: async () => [...state.organizations.values()].sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
@@ -63,7 +68,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const there = state.members.get(key(workspace, userId));
       state.members.set(key(workspace, userId), there ? { ...there, role, state: memberState } : { workspace, userId, role, state: memberState, source, joinedAt });
     },
-    removeMember: async (workspace, userId) => { state.members.delete(key(workspace, userId)); },
+    removeMember: async (workspace, userId) => {
+      state.members.delete(key(workspace, userId));
+      for (const [at, grant] of state.administrators) if (grant.workspace === workspace && grant.userId === userId) state.administrators.delete(at);
+    },
     owners: async (workspace) => [...state.members.values()].filter((entry) => entry.workspace === workspace && entry.role === "owner" && entry.state === "active").length,
     invitations: async (workspace) => [...state.invitations.values()].filter((entry) => entry.workspace === workspace)
       .sort((left, right) => left.createdAt - right.createdAt).map((entry) => structuredClone(entry)),
@@ -101,8 +109,27 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeGroup: async (workspace, id) => {
       if (state.groups.get(id)?.workspace !== workspace) return;
       state.groups.delete(id);
+      for (const [at, grant] of state.administrators) if (grant.workspace === workspace && grant.group === id) state.administrators.delete(at);
       for (const [at, entry] of state.groupMembers) if (entry.group === id) state.groupMembers.delete(at);
     },
+    groupAdministrators: async (workspace, group) => [...state.administrators.values()]
+      .filter((a) => a.workspace === workspace && a.group === group)
+      .map(({ userId }) => {
+        const p = person(userId);
+        return { userId, name: p?.name ?? userId, ...(p?.email ? { email: p.email } : {}) };
+      })
+      .sort((a, b) => byName(a, b) || a.userId.localeCompare(b.userId)),
+    administeredGroups: async (workspace, userId) => [...state.administrators.values()]
+      .filter((a) => a.workspace === workspace && a.userId === userId && activeAdministrator(a)).map(({ group }) => ({ id: group, name: state.groups.get(group)!.name }))
+      .sort((a, b) => byName(a, b) || a.id.localeCompare(b.id)),
+    addGroupAdministrator: async (workspace, group, userId) => {
+      const at = key(workspace, group, userId);
+      if (state.groups.get(group)?.workspace !== workspace || !state.members.has(key(workspace, userId))) throw new Error("Unknown group or organization member.");
+      if (state.administrators.has(at)) return false;
+      state.administrators.set(at, { workspace, group, userId });
+      return true;
+    },
+    removeGroupAdministrator: async (workspace, group, userId) => state.administrators.delete(key(workspace, group, userId)),
     groupMembers: async (workspace, id) => [...state.groupMembers.values()].filter((entry) => entry.workspace === workspace && entry.group === id)
       .map((entry): GroupMember => {
         const name = entry.kind === "user" ? person(entry.id)?.name : state.groups.get(entry.id)?.name;

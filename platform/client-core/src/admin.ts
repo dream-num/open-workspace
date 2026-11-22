@@ -1,3 +1,4 @@
+import type { AdministeredGroup } from "@open-workspace/core/group-administration";
 import type { ComponentType } from "react";
 
 /*
@@ -13,7 +14,7 @@ export type AdminSection = "directory" | "devices" | "apps" | "security" | "repo
 export const adminSections: readonly AdminSection[] = ["directory", "devices", "apps", "security", "reporting", "billing", "account"];
 
 /** What an Admin page is given: the address after `#/admin/p/<id>`, if any. */
-export interface AdminPageProps { route: string }
+export interface AdminPageProps { route: string; delegatedGroup?: AdministeredGroup }
 
 export interface AdminPage {
   /** `<module>.<page>`, such as organization.users. The page's address is `#/admin/p/<id>`. */

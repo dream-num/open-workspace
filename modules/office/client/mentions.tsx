@@ -100,10 +100,13 @@ export function watchCommentMentions(univer: Univer, file: string): () => void {
   function look(unitId: string) {
     const editor = editors?.getEditor(unitId);
     if (!editor) return close();
-    const text = editor.getDocumentData().body?.dataStream ?? "";
+    const body = editor.getDocumentData().body;
+    const text = body?.dataStream ?? "";
     const caret = editor.getSelectionRanges()[0]?.startOffset ?? editor.getCursorPosition();
     const found = mentionQueryAt(text, caret);
     if (!found) return close();
+    // The @ of a mention already made is its label's, not a new one being typed.
+    if ((body?.customRanges ?? []).some((range) => range.rangeType === CustomRangeType.MENTION && found.start >= range.startIndex && found.start <= range.endIndex)) return close();
     const box = editor.getBoundingClientRect();
     shown = { ...found, caret, unitId, at: { left: box.left, top: box.top, bottom: box.bottom } };
     draw();

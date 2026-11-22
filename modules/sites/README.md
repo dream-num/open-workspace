@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SITE-01 to SITE-14, GLB-053; scenarios SAT-06 to SAT-18 ([the supplement](../../docs/requirements-copilot-sites.md)) |
 | Read first | [Sites](../../docs/design/sites.md), [Decision 0005](../../docs/decisions/0005-public-releases-only.md), [Google Sites, measured](../../docs/ui/sites.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/drive`; `modules/office` only for bound sites |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
+| Today | Static sites with Drive ownership, versioned drafts, private previews, publication and named viewers. The Sites home opens the editor and lists the available templates. |
 
 ## Owns
 
@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| S1 | Projects, drafts, previews, releases, static files, the bridge; drafts from programs, proposals, publishing and restoring (SAT-06, SAT-12, SAT-14, SAT-18) | planned |
+| S1 | Projects, drafts, previews, releases, static files, the bridge; drafts from programs, proposals, publishing and restoring (SAT-06, SAT-12, SAT-14, SAT-18) | in progress |
 | S2 | Binding on the server: stable references; seeing, writing and downloading the bound range as the visitor; the list and the form (SAT-08, SAT-10, SAT-11, SAT-15 to SAT-17) | planned |
 | S3 | Binding in the browser, joined to collaboration (SAT-07) | planned |
 | S4 | The company home: Admin › Sites, owned by the organization, the entry in the workspace's frame, landing after sign-in (SAT-13) | planned |
@@ -43,3 +43,11 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Data is read as the visitor, never as the author
 - Editing a site and editing its data are different permissions
 - Private bound data is never written into a release
+
+## Operating static sites
+
+Set `WORKSPACE_SITES_ORIGIN` to a dedicated hostname served by the API and `WORKSPACE_URL` to the address of the workspace. Keep the workspace session cookie host-only. On a single local machine, `http://127.0.0.1:3010` and `http://localhost:3010` can address the same process. A deployment without a content hostname supports drafts.
+
+An editor creates a Site or opens it from Drive. Draft versions include HTML, CSS, JavaScript and local assets. The preview runs in an opaque sandbox. A page can read its own display metadata with `window.workspace.info()`. The bridge verifies the current visitor against the Site and release on each request. Published viewers see the released version. The Share dialog manages draft editors separately from published viewers and publishers.
+
+From a folder with an `index.html`, run `pnpm cli sites push . --site <id> --base <version>`. Later pushes use the version recorded in the folder and report conflicts if the draft has changed. `pnpm cli sites publish .` requires publishing permission and the organization's `sites.programsPublish` setting. A binding proposal can be recorded and reviewed; applying sheet bindings is scheduled for S2.

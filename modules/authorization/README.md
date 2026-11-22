@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W5, W8, W13, W15, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W5, W8, W13, W15, EN1 (revocation on every way in), EN2 (protection as a policy extension), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | AUTH-01 to AUTH-13 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
 | Depends on | `platform/server-core`, `modules/organization` |

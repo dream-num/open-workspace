@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, K1, W9, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, K1, W9, EN1 (bounded sessions, back-channel logout), EN2 (browser keys, WebAuthn, DBSC, proofs), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ID-03, ID-04, ID-07, MCP-03, AG-02 to AG-04 |
 | Read first | [Guide: accounts](../../docs/guides/accounts.md), [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization) |
 | Depends on | `platform/server-core`, `modules/organization` |

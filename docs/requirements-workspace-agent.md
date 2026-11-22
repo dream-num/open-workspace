@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: the Workspace Agent
 
-Version: 1.2
-Date: 2026-11-21
+Version: 1.3
+Date: 2026-11-22
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, the Copilot module, identity and organizations, models, knowledge, every module the agent acts in, Admin, testing
 
-Written in English from the owner's statement of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day. Each person has a Workspace Agent of their own, which they name and give a face. It is the one the person talks to in Copilot, and it also works on its own: with its proactive mode on, which it is by default, and a model for it configured, it looks at the person's work on a schedule and when things happen, and helps: reminders, calendar entries, meeting summaries and to-dos, daily and weekly reports, a context document before a task or a meeting, reminders of to-dos' times, reminders and reports drawn from chat and mail. What affects only the person it does; what affects others it asks about first. The person sets how far it goes, and an administrator can set it for everyone, over the person's choice. The agent has an account of its own and speaks as itself, saying whose agent it is. Copilot is the person asking; the Workspace Agent is the same agent, also acting. Version 1.1, of the same day, adds the owner's statement that the agent works with the workspace's automation, for instance deciding when a flow that was set up should run, and the question of the load when everyone's agent runs at once: section 2.5 and the requirements on load in section 3. Version 1.2 adds the Agent page a person gets when proactive mode is on, and what happens when the agent's work fails (WSA-016, WSA-017). The choices are in [decision 0032](decisions/0032-workspace-agent.md) and [decision 0033](decisions/0033-flows-and-the-agent.md).
+Written in English from the owner's statement of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day. Each person has a Workspace Agent of their own, which they name and give a face. It is the one the person talks to in Copilot, and it also works on its own: with its proactive mode on, which it is by default, and a model for it configured, it looks at the person's work on a schedule and when things happen, and helps: reminders, calendar entries, meeting summaries and to-dos, daily and weekly reports, a context document before a task or a meeting, reminders of to-dos' times, reminders and reports drawn from chat and mail. What affects only the person it does; what affects others it asks about first. The person sets how far it goes, and an administrator can set it for everyone, over the person's choice. The agent has an account of its own and speaks as itself, saying whose agent it is. Copilot is the person asking; the Workspace Agent is the same agent, also acting. Version 1.1, of the same day, adds the owner's statement that the agent works with the workspace's automation, for instance deciding when a flow that was set up should run, and the question of the load when everyone's agent runs at once: section 2.5 and the requirements on load in section 3. Version 1.2 adds the Agent page a person gets when proactive mode is on, and what happens when the agent's work fails (WSA-016, WSA-017). Version 1.3, of 2026-11-22, adds the owner's request that administrators set what agents may do and each person configures their own agent within it, each level above with the greater priority, and the owner's answers of that day: four levels, the deployment, the organization, a group with administrators of its own and the person, the strictest rule winning; pictures from open robot and creature styles; an organization's own agent as a later package (WSA-005, WSA-060 to WSA-066). The choices are in [decision 0032](decisions/0032-workspace-agent.md), [decision 0033](decisions/0033-flows-and-the-agent.md), [decision 0041](decisions/0041-agent-runtime-pi.md) (the runtime), [decision 0042](decisions/0042-agent-permissions.md) (the levels) and [decision 0043](decisions/0043-agent-faces-and-names.md) (faces and names).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -27,7 +27,7 @@ What follows are requirements to implement and accept, not a description of code
 ### 2.1 One agent, the person's own
 
 **WSA-001 P0 Named and with a face**
-On first use the agent is offered with a name drawn at random from a list in the person's language, a persona and a picture; the person keeps them or changes them. The workspace ships names, personas (cheerful, calm, playful, precise and others, each a tone of writing and a short description) and a set of original pictures; the person may upload a picture of their own. Name, persona and picture show wherever the agent appears. A persona sets how the agent writes; like a profile, it grants nothing (COP-06).
+On first use the agent is offered with a name drawn at random from a list in the person's language, a persona and a picture; the person keeps them or changes them. The workspace ships names, short, friendly and fit for a company, personas (cheerful, calm, playful, precise and others, each a tone of writing and a short description) and pictures of robots and creatures drawn from open styles under CC0, each agent's from a seed of its own so that no two look alike; the person draws again, picks a style and a background, or uploads a picture of their own ([decision 0043](decisions/0043-agent-faces-and-names.md)). An organization may replace the names, limit the styles and turn uploads off. A name never repeats a member's, and is always followed by whose agent it is. The picture shows what the agent is doing: idle, thinking, working, waiting for its person, stopped or failed. Name, persona and picture show wherever the agent appears. A persona sets how the agent writes; like a profile, it grants nothing (COP-06).
 
 **WSA-002 P0 An account of its own, bound to its person**
 The agent is an account of the organization of the kind `agent`, bound to one member. It cannot sign in by itself and has no password; it acts only through the workspace's own runs. What it may do is, at every call, the intersection of its person's access at that moment, its autonomy (WSA-011) and the organization's policy: it never holds a grant its person does not. It appears as itself, "Mochi · Ada's agent", in the directory (PEO-001), in what it sends and in the audit, which names the agent, its person, the run and what started it. Suspending or removing the person suspends or removes the agent. This amends COP-10: Copilot's tasks run as the person's agent, by the person's delegation, with the same checks again on retry and resume.
@@ -37,6 +37,9 @@ The agent answers its person in Copilot while it works in the background, and bo
 
 **WSA-004 P0 Memory the person can see**
 The agent keeps notes on its person's work and preferences: how they like reports, who their manager is, when they work. The person reads, corrects and clears them. They belong to the person's data, are not shared with any other agent, and are not used to train anything.
+
+**WSA-005 P2 The organization's own agent**
+Later (package WA5): besides each person's agent, the organization may have one agent of its own, with a service account, a name, a face and a persona its administrators set, in shared spaces, Chat channels and the company home: it answers questions about the organization's public knowledge and posts what its administrators set it to. It holds only the grants its administrators give it, its rules are set by the deployment and the organization alone (WSA-060), and it never acts as a person.
 
 ### 2.2 Acting on its own
 
@@ -52,7 +55,7 @@ Three levels, for the agent as a whole and for each routine:
 | For me (default) | What affects only its person | What affects others |
 | For me and others, by my rules | What affects only its person, and what its person's rules allow toward others ("send my daily report to my manager at 18:00") | The rest |
 
-An administrator sets the organization's level for everyone or for a group, either as the most a person may choose or as the level everyone has, over the person's own; and may forbid kinds of act outright, such as mail outside the organization. The settings show the level in effect and where it comes from (CFG-04).
+An administrator sets the level for everyone or for a group, either as the most a person may choose or as the level everyone has, over the person's own; and may forbid kinds of act outright, such as mail outside the organization. The levels of administration, and everything else an agent's rules govern, are in section 2.7. The settings show the level in effect and where it comes from (CFG-04).
 
 **WSA-012 P0 Proposals**
 What the agent wants to do and may not do directly waits as a proposal: in one list in Copilot, with a notification, saying what, to whom, why and from which source. The person accepts it, changes it and accepts, or declines; a proposal no longer true when answered (the meeting has passed, the message was answered) lapses and says so. Accepting is the person's act, recorded as such.
@@ -124,10 +127,35 @@ When the agent sees its person repeat the same work ("every Friday you collect t
 ### 2.6 For programs and administrators
 
 **WSA-040 P0 Capabilities and events**
-The agent's settings, routines, proposals and activity are capabilities over HTTP, MCP, the command line and flows (AGF-001): `copilot.agent.get`, `update`, `stop`; `copilot.proposal.list`, `accept`, `decline`; `copilot.activity.list`, `undo`. Its acts are events (`copilot.agent.acted`, `copilot.proposal.created`), so flows and outside programs can follow them.
+The agent's settings, routines, proposals and activity are capabilities over HTTP, MCP, the command line and flows (AGF-001): `copilot.agent.get`, `update`, `stop`; `copilot.proposal.list`, `accept`, `decline`; `copilot.activity.list`, `undo`; `copilot.policy.get`, `update`, `explain` for the rules of section 2.7. Its acts are events (`copilot.agent.acted`, `copilot.proposal.created`), so flows and outside programs can follow them.
 
 **WSA-041 P0 Admin**
-Admin › Apps › Workspace Agent: whether proactive mode is on, the level for the organization and groups and whether it is a ceiling or fixed, the routines allowed, kinds of act forbidden, the budget, the model for `copilot.autonomous` (in AI models), the list of agents with their state, and the stop. Names, personas and pictures the organization offers can be added to or limited.
+Admin › Apps › Workspace Agent: whether proactive mode is on, the level for the organization and groups and whether it is a ceiling or fixed, the routines allowed, kinds of act forbidden, the budget, the model for `copilot.autonomous` (in AI models), the list of agents with their state, and the stop. Names, personas and pictures the organization offers can be added to or limited. The agents' rules of section 2.7 for the organization and each group, and the group administrators who set a group's; a group's administrators see the page for their group alone.
+
+### 2.7 What the agent may do: four levels
+
+[Decision 0042](decisions/0042-agent-permissions.md) has the reasons. In this section a **rule** is one thing an agent's permissions govern, and a **level** is who sets it.
+
+**WSA-060 P0 Four levels, each above the next**
+The deployment's administrators, the organization's administrators, a group's administrators and the person each set the agent's rules for the level below. A rule is set either as a ceiling, the most the levels below may allow, or as fixed, which the levels below cannot change. A level may narrow what the levels above leave open and never widen it. A group's administrators are given that role for that group by the organization's administrators, and set the rules of the group's members' agents within the organization's locks.
+
+**WSA-061 P0 What the rules govern**
+For the agent as a whole and, where it applies, for each routine: the autonomy level (WSA-011); proactive mode, working hours and the routines allowed; for each app, whether the agent may use it not at all, to read, or to change; for each kind of act by a capability's effect, reading, writing, acts that leave the workspace and acts that cannot be undone, whether it is allowed, asked first or forbidden; toward whom, only its person's own things, people of the organization, or outside; speaking for its person in Chat, mail, invitations and comments; the flows and outside connections it may run or propose; its daily budget and where its data may go to a model (A2); whether it keeps memory, and for how long.
+
+**WSA-062 P0 The strictest wins**
+Across the levels, and across every group its person belongs to, the rule in effect is the strictest: forbidden over asked first, asked first over allowed, the smallest limit, and of lists what all of them allow. Nothing a person sets makes the agent do what a level above forbids, and no group's rule loosens another group's.
+
+**WSA-063 P0 The person's own rules**
+Within what the levels above leave open, the person narrows further for their agent, as a whole and app by app: "never send mail for me", "ask me before deleting anything", "do not touch the Finance folder". What a level above has locked is shown, and cannot be changed.
+
+**WSA-064 P0 Where each rule comes from**
+The person's agent settings show each rule in effect, the level that set it and whether it is locked, and what is left for the person to choose. Admin shows the same for a person or a group, and what a change would do before it is saved. `copilot.policy.explain` answers it for programs.
+
+**WSA-065 P0 Checked at every call**
+Before every capability the agent calls, after its access has been cut to its person's (WSA-002), the rule in effect is checked. A change of a rule applies from the next call, inside a run that is already going too. A refused call says which rule refused it and at which level, to the agent, to its person in the activity list and in the audit.
+
+**WSA-066 P0 Asked first**
+An act whose rule is ask first becomes a proposal to the agent's person (WSA-012), or to an administrator where the rule names one, such as mail outside the organization needing an administrator's approval. The run goes on with what it may do and comes back to the act once it is answered; one not answered in the time the rule gives lapses and is reported.
 
 ## 3. Non-functional requirements
 
@@ -167,6 +195,13 @@ Admin › Apps › Workspace Agent: whether proactive mode is on, the level for 
 | WAT-19 | Ada turns proactive mode on | An Agent entry with Mochi's name and picture appears in the launcher; its page shows state, current work, proposals, activity, outputs, failures, budget and settings; turning the mode off removes the entry |
 | WAT-20 | Mochi's weekly report routine loses access to a sheet it reads | The Agent page shows one failure, "Mochi can no longer read Sales 2026; ask for access", with a button; after five failing weeks it is paused; access given back resumes it |
 | WAT-21 | The organization's model connection is down for an hour | Wakes are retried with backoff; Ada sees one notice, not one per wake; nothing is lost when the connection returns |
+| WAT-22 | The deployment forbids mail outside the organization; the organization sets deleting to ask first; the Sales group's administrator forbids posting in Chat channels; Ada is in Sales and in Projects, which allows posting | Ada's agent posts in no channel, deletes nothing without asking and sends no outside mail; her settings show each rule with "Sales group", "organization" and "deployment" and their locks |
+| WAT-23 | Ada sets "ask me before anything that leaves the workspace" and tries to allow outside mail | Her rule applies at once; allowing outside mail is not offered, with the reason that the deployment forbids it |
+| WAT-24 | An administrator forbids writing to Drive while Mochi is in the middle of a run that writes to three files | The write after the change is refused, the run goes on with what it may still do, and the activity list and the audit name the rule and the level |
+| WAT-25 | Grace administers the Sales group | She sets the rules of Sales members' agents within the organization's locks; she cannot change another group's rules, unlock what the organization locked, or loosen a rule for a member of Sales who is also in a stricter group |
+| WAT-26 | Ada opens Copilot for the first time, in English, then Bob in Chinese | Each agent is offered a name from its language's list and a robot or creature picture of its own; Ada draws again twice, picks a style and a background, and keeps it; no member's name is offered as an agent's |
+| WAT-27 | A program asks `copilot.policy.explain` over MCP about Ada's agent and `mail.message.send` | The answer gives the rule in effect, ask first, and the level and setting it comes from |
+| WAT-28 | Later (WA5): the organization's agent Atlas posts the weekly announcement in the All hands space | It appears as "Atlas · the organization's agent", with only the grants its administrators gave it; a member asking it for another's private file is told it cannot see it |
 
 ## 5. Relation to the main requirements
 
@@ -182,9 +217,12 @@ Admin › Apps › Workspace Agent: whether proactive mode is on, the level for 
 | WSA-040 | AGF-001 to AGF-005 |
 | WSA-027 to WSA-029 | AG-06 to AG-08, EVT-04 to EVT-06; [design/automation.md](design/automation.md) |
 | WSA-054 to WSA-057 | The queues of W14 and their priorities; NFR-02; KNO-051 |
+| WSA-060 to WSA-066 | CFG-04, ADM-01 to ADM-03, AUTH-01; group administrators (W16); [decision 0042](decisions/0042-agent-permissions.md) |
+| WSA-005 | ID-01, AG-02; the company home of S4 |
 
 ## 6. Open
 
 - **Where the agent writes to its person.** Proposed: Copilot's panel and notifications, and a direct conversation with the agent in Chat when Chat is installed.
 - **Agents talking to agents.** Proposed later: Ada's agent asking Bob's to find a time, each within its own person's rules, over the workspace's own capabilities first and A2A where outside agents are involved.
-- **The list of names, personas and pictures** shipped, in which languages. Proposed: twelve of each in English and Chinese at first, the pictures drawn for the project.
+- **Personas** shipped: proposed twelve, in English and Chinese at first. Names and pictures are settled by [decision 0043](decisions/0043-agent-faces-and-names.md).
+- **What else group administrators manage.** Proposed: they start with their members' agent rules (W16) and take other settings of their members as those settings declare a group layer.

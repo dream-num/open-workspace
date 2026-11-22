@@ -22,13 +22,9 @@ import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, S
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
+import { drivePages } from "./pages";
 import "./drive.css";
 
-/** The pages of Drive that list files. `folder` and `project` show what one container holds. */
-export const drivePages = {
-  "": "drive.page.home", files: "drive.page.files", projects: "drive.page.projects", shared: "drive.page.shared", recent: "drive.page.recent", starred: "drive.page.starred",
-  trash: "drive.page.trash", storage: "drive.page.storage",
-} as const;
 
 const navigation = [
   [{ page: "", icon: House }, { page: "projects", icon: FolderKanban }],

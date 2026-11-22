@@ -20,10 +20,11 @@ Proves: MAT-01.
 Needs: E1.
 
 1. Capture and measure Gmail's screens that [docs/ui/mail.md](../../docs/ui/mail.md) left out, as [docs/ui/references.md](../../docs/ui/references.md) says
-2. The inbox, reading, writing, replying, forwarding, attachments, sent mail, search
-3. Sending once: an id per send, its outcome checked after a timeout, no second delivery
-4. The menu of mailboxes from the avatar; each mailbox's data apart; late responses kept to their mailbox; a draft's sending address
-5. Shared mailboxes on Stalwart: create, members with reading, sending as and managing, sent mail kept in the shared mailbox, the real sender in the audit, removal
+2. The inbox, reading, writing, replying, forwarding, attachments, sent mail
+3. Search through `Email/query`: sender, recipient, subject, body, dates and attachments together, within a folder or the mailbox, by the mailbox in use and its rights; other providers' conditions, the rest disabled with the reason (MAIL-027)
+4. Sending once: an id per send, its outcome checked after a timeout, no second delivery
+5. The menu of mailboxes from the avatar; each mailbox's data apart; late responses kept to their mailbox; a draft's sending address
+6. Shared mailboxes on Stalwart: create, members with reading, sending as and managing, sent mail kept in the shared mailbox, the real sender in the audit, removal
 
 Proves: MAT-02; MAT-04's switching.
 
@@ -58,6 +59,17 @@ Needs: E1 to E4.
 3. Watching health, the queue, delays, bounces and storage errors; backing up and restoring both sides together on a separate instance
 
 Proves: MAT-05.
+
+## E8: Bringing old mail in
+
+Needs: E2, W14; E5 for the switch on the internet. [Decision 0046](../../docs/decisions/0046-old-mail-brought-in-with-vandelay.md).
+
+1. Prove Vandelay on a pinned release against a test IMAP server: the source left unmarked, dates kept, one message for several folders, progress a program reads, stopped and run again; check its license; write what fails into the decision and build that part in the module
+2. `services/mail-import`: a container with Vandelay and a small runner that starts a run with the credential it is handed, reports its state, keeps the archive on its own volume and erases it at the end
+3. The import's capabilities and events, the credential sealed and erased, the task on W14, counts per folder from the source's `STATUS` and the target's `Email/query`, failures without content, running again or retrying the failed only, the person told, the audit
+4. Admin › Apps › Mail › Bring mail in, and the guide for switching MX over
+
+Proves: MAT-11 to MAT-15.
 
 ## E6 and E7: later
 

@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W9, X2, X7 (skills, errors with a hint, [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md)), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W9, X2, EN3 (`backup`, `backup verify`, `restore`), X7 (skills, errors with a hint, [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md)), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ARC-04, MCP-05, ADM-06, AGF-005, AGF-006 ([every app for programs and agents](../../docs/requirements-agent-friendly.md)) |
 | Read first | [Architecture, section 7](../../docs/architecture.md#7-capabilities-and-the-execution-pipeline), [the MCP guide](../../docs/guides/mcp.md#from-a-terminal) |
 | Depends on | `platform/core` for the routes; the server's OAuth and HTTP API at run time |

@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W6, W13, W15, G2, G9, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W6, W13, W15, G2, G9, EN1 (the audit filtered and exported), EN2 (approvals), EN3 (why can or cannot, the held restore), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ADM-01 to ADM-06, ENV-05, GLB-016 |
 | Read first | [Architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
 | Depends on | `platform/server-core`; `modules/organization` and `modules/authorization` once they exist |

@@ -18,6 +18,7 @@
     "./localization": "./src/localization.ts",
     "./localization-settings": "./src/localization-settings.ts",
     "./organization": "./src/organization.ts",
+    "./people": "./src/people.ts",
     "./resource": "./src/resource.ts",
     "./subscription": "./src/subscription.ts",
     "./task": "./src/task.ts",

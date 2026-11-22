@@ -216,6 +216,7 @@ export default {
   "workspace.share.limitedByPolicy": "Limited by your organization's policy",
   "workspace.share.linkCopied": "Link copied",
   "workspace.share.locked": "Locked by your organization's administrator: {reason}",
+  "workspace.share.moduleSubject": "Members of a conversation",
   "workspace.share.moreSettings": "More settings",
   "workspace.share.notifyPeople": "Notify people",
   "workspace.share.notifyUnavailable": "Mail is not part of this workspace yet",

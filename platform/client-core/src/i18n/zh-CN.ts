@@ -218,6 +218,7 @@ export default {
   "workspace.share.limitedByPolicy": "受你的组织政策限制",
   "workspace.share.linkCopied": "已复制链接",
   "workspace.share.locked": "已被组织管理员锁定：{reason}",
+  "workspace.share.moduleSubject": "对话的成员",
   "workspace.share.moreSettings": "更多设置",
   "workspace.share.notifyPeople": "通知用户",
   "workspace.share.notifyUnavailable": "此工作区暂不包含邮件功能",

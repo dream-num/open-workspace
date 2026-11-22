@@ -1,56 +1,55 @@
 /*
  * Application UI layer for the editors. Class names carry the `ow-` prefix; Univer's own styles are untouched.
- * Colors and metrics follow the Google Sheets editor as measured on 2026-11-19; the palette variables
- * come from styles.css.
+ * Colors and metrics follow the Google Sheets editor as measured on 2026-11-19; the editor reads the active interface palette.
  */
 /*
  * The editor shell. The header was measured on the Google Slides editor on 2026-11-19: a 48px product link at
  * 8,7 with a 36px icon, the name at x=54 in 18px type with 28px star, move and save badges after it, the menu
  * bar at x=54 y=34, a 60px action cluster on the right, and a 40px toolbar pill below.
  */
-.editor-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--g-page); color: var(--g-ink); font: 400 14px/20px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; }
-.editor-shell :focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
-.editor-shell:fullscreen { background: var(--g-page); }
+.editor-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: 400 14px/20px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; }
+.editor-shell :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.editor-shell:fullscreen { background: var(--ow-color-page); }
 @media print {
   .editor-shell[data-print-restricted] { display: none; }
 }
 .editor-header { display: flex; align-items: flex-start; flex: 0 0 auto; min-height: 60px; padding-right: 12px; }
 .editor-home { display: inline-grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; margin: 7px 0 4px 8px; border-radius: 50%; }
-.editor-home:hover, .editor-tool:hover, .editor-round:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
+.editor-home:hover, .editor-tool:hover, .editor-round:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
 .editor-titleblock { display: flex; flex-direction: column; min-width: 0; margin-left: -2px; padding-top: 10px; }
 .editor-titlerow { display: flex; align-items: center; gap: 4px; height: 24px; }
 .editor-name { display: inline-grid; align-items: center; min-width: 0; max-width: min(44vw, 620px); margin-right: 4px; }
 .editor-name > span, .editor-name > input { grid-area: 1 / 1; min-width: 0; height: 24px; padding: 1px 6px; border: 1px solid transparent; border-radius: 4px; font: 400 18px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
 .editor-name > span { visibility: hidden; overflow: hidden; white-space: pre; }
-.editor-name > input { width: 100%; background: transparent; color: var(--g-ink); text-overflow: ellipsis; }
-.editor-name > input:hover { border-color: var(--g-line); }
-.editor-name > input:focus { border-color: var(--g-primary); outline: 1px solid var(--g-primary) !important; outline-offset: 0 !important; }
-.editor-tool { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; translate: 0 1.5px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--g-ink-variant); }
-.editor-tool.starred svg { color: var(--g-ink-variant); }
-.editor-tool:disabled { color: var(--g-ink-disabled, rgb(31 31 31 / 38%)); }
+.editor-name > input { width: 100%; background: transparent; color: var(--ow-color-on-surface); text-overflow: ellipsis; }
+.editor-name > input:hover { border-color: var(--ow-color-divider); }
+.editor-name > input:focus { border-color: var(--ow-color-primary); outline: 1px solid var(--ow-color-primary) !important; outline-offset: 0 !important; }
+.editor-tool { display: inline-grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; translate: 0 1.5px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); }
+.editor-tool.starred svg { color: var(--ow-color-on-surface-variant); }
+.editor-tool:disabled { color: var(--ow-color-on-surface-disabled); }
 /* Google's "View only" pill, for someone who may read and not change the file. */
-.editor-view-only { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 8px; padding: 0 12px 0 8px; border-radius: 14px; background: var(--g-surface-container, #e9eef6); color: var(--g-ink-variant); font: 500 14px/20px "Google Sans", Roboto, sans-serif; white-space: nowrap; }
-.save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; translate: 0 1.5px; padding: 0 5px; color: var(--g-ink-variant); font-size: 14px; white-space: nowrap; }
+.editor-view-only { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 8px; padding: 0 12px 0 8px; border-radius: 14px; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font: 500 14px/20px "Google Sans", Roboto, sans-serif; white-space: nowrap; }
+.save-status { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; translate: 0 1.5px; padding: 0 5px; color: var(--ow-color-on-surface-variant); font-size: 14px; white-space: nowrap; }
 .save-status .icon-button { display: inline-flex; gap: 4px; }
 .editor-titleblock .ow-menubar { height: 24px; margin: 0 0 2px; padding: 0; }
 .editor-header-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; height: 60px; margin-left: auto; padding-left: 16px; }
-.editor-round { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--g-ink-variant); }
-.editor-round:disabled { color: var(--g-ink-disabled); }
-.editor-header .secondary { height: 40px; min-height: 0; padding: 0 16px; border-color: var(--g-outline); color: var(--g-ink-variant); }
-.editor-header .secondary:hover { background: rgb(68 71 70 / 8%); }
-.editor-share > .popover-trigger { gap: 8px; height: 40px; padding: 0 12px 0 20px; border-radius: 20px; background: var(--g-secondary-container); color: var(--g-on-secondary-container); font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
-.editor-share > .popover-trigger:hover { background: var(--g-secondary-container); box-shadow: var(--g-elevation); }
+.editor-round { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); }
+.editor-round:disabled { color: var(--ow-color-on-surface-disabled); }
+.editor-header .secondary { height: 40px; min-height: 0; padding: 0 16px; border-color: var(--ow-color-outline); color: var(--ow-color-on-surface-variant); }
+.editor-header .secondary:hover { background: var(--ow-color-state-hover-variant); }
+.editor-share > .popover-trigger { gap: 8px; height: 40px; padding: 0 12px 0 20px; border-radius: 20px; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: 500 14px/20px "Google Sans", Roboto, "DM Sans Variable", sans-serif; }
+.editor-share > .popover-trigger:hover { background: var(--ow-color-secondary-container); box-shadow: var(--ow-elevation-control); }
 .editor-share > .popover-trigger .editor-caret { margin-left: 2px; fill: currentColor; }
 .editor-share .popover-items { min-width: 220px; }
-.editor-share .popover-items svg { color: var(--g-ink-variant); }
+.editor-share .popover-items svg { color: var(--ow-color-on-surface-variant); }
 .editor-share .popover-items button:disabled svg { color: inherit; }
 .univer-host { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; isolation: isolate; }
 .univer-mount { width: 100%; height: 100%; }
 .editor-message { min-height: 140px; }
 /* A document whose access was taken away while it was open: the page says so over it. */
-.editor-lost { position: absolute; inset: 120px 0 auto; z-index: 5; margin: 0 auto; max-width: 480px; background: #fff; }
-.editor-error { margin: 0; padding: 8px 18px; background: var(--g-error-container); color: #8c1d18; font-size: 13px; }
-.editor-toast { position: fixed; z-index: 1002; left: 24px; bottom: 24px; display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 4px; background: #303030; color: #f2f2f2; box-shadow: var(--g-elevation-menu); }
+.editor-lost { position: absolute; inset: 120px 0 auto; z-index: 5; margin: 0 auto; max-width: 480px; background: var(--ow-color-surface); }
+.editor-error { margin: 0; padding: 8px 18px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: 13px; }
+.editor-toast { position: fixed; z-index: 1002; left: 24px; bottom: 24px; display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 4px; background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-menu); }
 @media (max-width: 670px) {
   .editor-header { flex-wrap: wrap; }
   .editor-header-actions { height: 44px; gap: 4px; padding-left: 8px; }
@@ -72,52 +71,52 @@
 .editor-mobile .editor-share > .popover-trigger span { display: none; }
 
 .ow-menubar { display: flex; align-items: center; padding: 0 16px 0 14px; background: transparent; overflow: visible; }
-.ow-menubar-button { font: inherit; font-size: 14px; line-height: 20px; color: var(--g-ink); background: transparent; border: 0; border-radius: 4px; padding: 2px 7px; cursor: default; }
+.ow-menubar-button { font: inherit; font-size: 14px; line-height: 20px; color: var(--ow-color-on-surface); background: transparent; border: 0; border-radius: 4px; padding: 2px 7px; cursor: default; }
 .ow-menubar-button:hover, .ow-menubar-button[data-popup-open] { background: #ededed; }
-.ow-menubar-button:focus-visible { outline: 2px solid var(--g-primary); outline-offset: -2px; }
+.ow-menubar-button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; }
 
-.ow-menu { min-width: 280px; max-height: var(--available-height); padding: 6px 0; background: var(--g-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--g-elevation-menu); outline: 0; overflow-y: auto; }
+.ow-menu { min-width: 280px; max-height: var(--available-height); padding: 6px 0; background: var(--ow-color-surface); border-radius: 0 4px 4px 4px; box-shadow: var(--ow-elevation-menu); outline: 0; overflow-y: auto; }
 .ow-menu.nested { border-radius: 4px; }
-.ow-menu-item { display: grid; grid-template-columns: 25px 1fr auto auto; align-items: center; column-gap: 0; min-height: 32px; padding: 0 15px 0 13px; font-size: 14px; color: var(--g-ink); text-align: left; white-space: nowrap; outline: 0; cursor: default; }
+.ow-menu-item { display: grid; grid-template-columns: 25px 1fr auto auto; align-items: center; column-gap: 0; min-height: 32px; padding: 0 15px 0 13px; font-size: 14px; color: var(--ow-color-on-surface); text-align: left; white-space: nowrap; outline: 0; cursor: default; }
 .ow-menu-item[data-highlighted], .ow-menu-item[data-popup-open] { background: rgb(31 31 31 / 10%); }
-.ow-menu-item[aria-disabled="true"] { color: var(--g-ink-disabled); background: transparent; }
-.ow-menu-mark { display: inline-grid; place-items: center start; color: var(--g-ink-variant); }
+.ow-menu-item[aria-disabled="true"] { color: var(--ow-color-on-surface-disabled); background: transparent; }
+.ow-menu-mark { display: inline-grid; place-items: center start; color: var(--ow-color-on-surface-variant); }
 .ow-menu-item[aria-disabled="true"] .ow-menu-mark { color: inherit; }
-.ow-menu-item kbd { font: inherit; color: var(--g-ink-disabled); padding-left: 32px; }
-.ow-menu-arrow { color: var(--g-ink-variant); margin: 0 -8px 0 16px; }
-.ow-menu-separator { height: 0; margin: 8px 0; border-top: 1px solid var(--g-line); }
+.ow-menu-item kbd { font: inherit; color: var(--ow-color-on-surface-disabled); padding-left: 32px; }
+.ow-menu-arrow { color: var(--ow-color-on-surface-variant); margin: 0 -8px 0 16px; }
+.ow-menu-separator { height: 0; margin: 8px 0; border-top: 1px solid var(--ow-color-divider); }
 
 /* The toolbar pill: the menu search, the tools (which scroll sideways when they do not fit), then the mode and the
    control that hides the menus. */
-.ow-toolbar-bar { flex: 0 0 auto; display: flex; align-items: center; height: 40px; margin: 6px 16px 8px; padding: 0 8px; background: var(--g-tonal); border-radius: 28px; }
+.ow-toolbar-bar { flex: 0 0 auto; display: flex; align-items: center; height: 40px; margin: 6px 16px 8px; padding: 0 8px; background: var(--ow-color-surface-tonal); border-radius: 28px; }
 .ow-toolbar { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; height: 40px; overflow-x: auto; scrollbar-width: none; }
 .ow-toolbar-side { flex: 0 0 auto; display: flex; align-items: center; margin-left: 4px; }
-.ow-search { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 6px; width: 100px; height: 28px; margin-right: 3px; padding: 0 8px; color: var(--g-ink-variant); border-radius: 14px; }
-.ow-search:hover, .ow-search.open { background: var(--g-surface); }
-.ow-search.open { width: 220px; box-shadow: inset 0 0 0 1px var(--g-line); }
-.ow-search input { flex: 1; min-width: 0; height: 28px; padding: 0; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink); background: transparent; border: 0; outline: 0; }
+.ow-search { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 6px; width: 100px; height: 28px; margin-right: 3px; padding: 0 8px; color: var(--ow-color-on-surface-variant); border-radius: 14px; }
+.ow-search:hover, .ow-search.open { background: var(--ow-color-surface); }
+.ow-search.open { width: 220px; box-shadow: inset 0 0 0 1px var(--ow-color-divider); }
+.ow-search input { flex: 1; min-width: 0; height: 28px; padding: 0; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--ow-color-on-surface); background: transparent; border: 0; outline: 0; }
 .ow-toolbar-bar .ow-search input:focus, .ow-toolbar-bar .ow-search input:focus-visible { outline: 0; box-shadow: none; }
-.ow-search input::placeholder { color: var(--g-ink-variant); }
+.ow-search input::placeholder { color: var(--ow-color-on-surface-variant); }
 .ow-search-results { position: absolute; top: 34px; left: 0; z-index: 1001; min-width: 320px; }
 .ow-search-results .ow-list-item { cursor: pointer; }
-.ow-search-results [aria-disabled="true"] { color: var(--g-ink-disabled); cursor: default; }
-.ow-search-path { margin-left: auto; padding-left: 24px; font-size: 12px; color: var(--g-ink-variant); }
+.ow-search-results [aria-disabled="true"] { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.ow-search-path { margin-left: auto; padding-left: 24px; font-size: 12px; color: var(--ow-color-on-surface-variant); }
 /* Every control with an arrow keeps it off the edge: at least 6 px in a compact toolbar button, 12 px elsewhere. */
 .ow-tool.ow-mode { gap: 8px; padding: 0 12px; }
 .ow-mode-item { height: auto; padding-top: 6px; padding-bottom: 6px; gap: 4px; }
 .ow-mode-item b { display: block; font-weight: 500; }
-.ow-mode-item small { display: block; font-size: 12px; line-height: 16px; color: var(--g-ink-variant); }
-.ow-mode-item > svg { margin-left: 24px; color: var(--g-ink-variant); }
-.ow-list-item[data-disabled] { color: var(--g-ink-disabled); }
-.ow-list-item[data-disabled] small, .ow-list-item[data-disabled] .ow-list-mark { color: var(--g-ink-disabled); }
+.ow-mode-item small { display: block; font-size: 12px; line-height: 16px; color: var(--ow-color-on-surface-variant); }
+.ow-mode-item > svg { margin-left: 24px; color: var(--ow-color-on-surface-variant); }
+.ow-list-item[data-disabled] { color: var(--ow-color-on-surface-disabled); }
+.ow-list-item[data-disabled] small, .ow-list-item[data-disabled] .ow-list-mark { color: var(--ow-color-on-surface-disabled); }
 /* With the menus hidden only the toolbar is left above the document. */
 .editor-shell.menus-hidden .editor-header { display: none; }
-.ow-toolbar-separator { flex: 0 0 auto; width: 0; height: 20px; margin: 0 3px; border-left: 1px solid var(--g-line); }
+.ow-toolbar-separator { flex: 0 0 auto; width: 0; height: 20px; margin: 0 3px; border-left: 1px solid var(--ow-color-divider); }
 /* Toolbar controls, with the sizes measured on the Google editors: a 30 px box every 32 px, 14 px / 500 words. */
-.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 30px; height: 30px; margin: 0 1px; padding: 0; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); white-space: nowrap; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
-.ow-tool:hover:not(:disabled), .ow-tool[data-popup-open] { background: rgb(68 71 70 / 8%); }
-.ow-tool[aria-pressed="true"] { background: #d3e3fd; }
-.ow-tool:disabled { color: var(--g-ink-disabled); cursor: default; }
+.ow-tool { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 30px; height: 30px; margin: 0 1px; padding: 0; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--ow-color-on-surface-variant); white-space: nowrap; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.ow-tool:hover:not(:disabled), .ow-tool[data-popup-open] { background: var(--ow-color-state-hover-variant); }
+.ow-tool[aria-pressed="true"] { background: var(--ow-color-primary-container); }
+.ow-tool:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .ow-tool.labeled { padding: 0 12px; }
 .ow-tool[aria-haspopup] { min-width: 32px; }
 .ow-tool.with-arrow { gap: 0; min-width: 39px; padding: 0 6px 0 3px; }
@@ -126,27 +125,27 @@
 .ow-tool.ow-split { margin-right: 0; border-radius: 4px 0 0 4px; }
 .ow-tool.ow-split-arrow { min-width: 12px; width: 12px; margin-left: 0; border-radius: 0 4px 4px 0; }
 /* A dropdown: the value at a fixed width where Google fixes it, then the triangle 5 px after it. */
-.ow-tool-select { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: 30px; margin: 0 1px; padding: 0 13px 0 11px; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
-.ow-tool-select:hover, .ow-tool-select[data-popup-open] { background: rgb(68 71 70 / 8%); }
+.ow-tool-select { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: 30px; margin: 0 1px; padding: 0 13px 0 11px; font: 500 14px/28px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--ow-color-on-surface-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.ow-tool-select:hover, .ow-tool-select[data-popup-open] { background: var(--ow-color-state-hover-variant); }
 .ow-tool-value { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ow-tool-arrow { display: grid; place-items: center; flex: 0 0 13px; }
 /* The font size: a 24 px button on each side of a 34 px field, 3 px apart. */
 .ow-stepper { flex: 0 0 auto; margin: 0 1px; }
 .ow-stepper-group { display: flex; align-items: center; gap: 3px; }
-.ow-step { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--g-ink-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
-.ow-step:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }
-.ow-step:disabled { color: var(--g-ink-disabled); cursor: default; }
-.ow-step-value { width: 34px; height: 24px; padding: 0; font: 500 14px/22px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink-variant); text-align: center; background: transparent; border: 1px solid transparent; border-radius: 4px; }
-.ow-step-value:hover { border-color: var(--g-line); }
-.ow-step-value:focus { border-color: var(--g-primary); outline: 0; background: var(--g-surface); }
+.ow-step { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--ow-color-on-surface-variant); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.ow-step:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
+.ow-step:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.ow-step-value { width: 34px; height: 24px; padding: 0; font: 500 14px/22px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--ow-color-on-surface-variant); text-align: center; background: transparent; border: 1px solid transparent; border-radius: 4px; }
+.ow-step-value:hover { border-color: var(--ow-color-divider); }
+.ow-step-value:focus { border-color: var(--ow-color-primary); outline: 0; background: var(--ow-color-surface); }
 
 /* What a toolbar control opens. Base UI positions the layer; the popup is a Google menu. */
 .ow-layer { z-index: 1001; outline: 0; }
-.ow-popup { background: var(--g-surface); border-radius: 4px; box-shadow: var(--g-elevation-menu); outline: 0; }
+.ow-popup { background: var(--ow-color-surface); border-radius: 4px; box-shadow: var(--ow-elevation-menu); outline: 0; }
 .ow-list { min-width: max(120px, var(--anchor-width)); max-height: min(420px, var(--available-height)); padding: 6px 0; overflow-y: auto; }
-.ow-list-item { display: flex; align-items: center; height: 32px; padding: 0 24px 0 13px; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--g-ink); white-space: nowrap; outline: 0; cursor: default; }
-.ow-list-item[data-highlighted] { background: rgb(68 71 70 / 8%); }
-.ow-list-mark { display: inline-flex; flex: 0 0 25px; color: var(--g-ink-variant); }
+.ow-list-item { display: flex; align-items: center; height: 32px; padding: 0 24px 0 13px; font: 400 14px/20px Roboto, "DM Sans Variable", system-ui, sans-serif; color: var(--ow-color-on-surface); white-space: nowrap; outline: 0; cursor: default; }
+.ow-list-item[data-highlighted] { background: var(--ow-color-state-hover-variant); }
+.ow-list-mark { display: inline-flex; flex: 0 0 25px; color: var(--ow-color-on-surface-variant); }
 .ow-colors { padding: 8px; }
 
 @media (max-width: 670px) {
@@ -155,11 +154,11 @@
   .ow-search { display: none; }
 }
 
-.ow-popover-reset { display: block; width: 100%; height: 32px; margin-bottom: 6px; padding: 0 8px; font: inherit; font-size: 14px; color: var(--g-ink); text-align: left; background: transparent; border: 0; border-radius: 4px; }
+.ow-popover-reset { display: block; width: 100%; height: 32px; margin-bottom: 6px; padding: 0 8px; font: inherit; font-size: 14px; color: var(--ow-color-on-surface); text-align: left; background: transparent; border: 0; border-radius: 4px; }
 .ow-popover-reset:hover { background: rgb(31 31 31 / 10%); }
 .ow-swatches { display: grid; grid-template-columns: repeat(10, 18px); gap: 3px; }
 .ow-swatch { width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 50%; }
 .ow-swatch[aria-label="#ffffff"] { border-color: #dadce0; }
 .ow-swatch:hover { box-shadow: 0 0 0 2px rgb(31 31 31 / 25%); }
-.ow-popover-custom { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 6px; padding: 0 8px; font-size: 12px; font-weight: 500; letter-spacing: .8px; color: var(--g-ink-variant); text-transform: uppercase; border-top: 1px solid var(--g-line); cursor: pointer; }
+.ow-popover-custom { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-top: 6px; padding: 0 8px; font-size: 12px; font-weight: 500; letter-spacing: .8px; color: var(--ow-color-on-surface-variant); text-transform: uppercase; border-top: 1px solid var(--ow-color-divider); cursor: pointer; }
 .ow-popover-custom input { width: 28px; height: 20px; padding: 0; background: none; border: 0; cursor: pointer; }

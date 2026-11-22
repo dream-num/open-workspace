@@ -121,7 +121,7 @@ The application has its own interface layer with the job `@univerjs/ui` has, and
 | Shortcuts | Only the shell's own. Editing shortcuts are the SDK's |
 | Language | English and Chinese for the application's texts, switching the SDK's language with them. The browser's language is the default; the choice is remembered. The SDK's Chinese loads with an editor |
 
-Styles are plain CSS with an `ow-` class prefix. Univer's classes start with `univer-` and its variables with `--univer-tw-`. The shell and product home pages read their colors, typography, radii and control heights from the default interface's [token set](../../interfaces/google/tokens/). The editor stylesheet reads its original `--g-*` names as aliases during the migration.
+Styles are plain CSS with an `ow-` class prefix. Univer's classes start with `univer-` and its variables with `--univer-tw-`. The shell and product home pages read their colors, typography, radii and control heights from the default interface's [token set](../../interfaces/google/tokens/). The editor stylesheet reads the default pack's surface, text, state and elevation tokens directly. The toast and error banner use foreground and background pairs from the active theme.
 
 Toolbar behavior: a click on a format button keeps the canvas selection; focus is visible when the keyboard enters the toolbar, and editing continues afterwards. Buttons are pressed, not pressed or disabled, from the actual editing context; Sheets shows the active cell and does not scan the selection.
 

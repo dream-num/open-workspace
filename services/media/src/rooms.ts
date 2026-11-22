@@ -120,7 +120,15 @@ export class Rooms {
       return this.#operations.has(key) ? { state: "done", result: this.#operations.get(key) } : { state: "unknown" };
     }
     if (command.operationId && this.#operations.has(command.operationId)) return this.#operations.get(command.operationId);
-    const result = await this.#run(command);
+    let result: unknown;
+    try {
+      result = await this.#run(command);
+    } catch (error) {
+      // An object mediasoup closed on its own, as a consumer whose producer went, is gone: said as not found.
+      const name = (error as { name?: string }).name;
+      if (name === "NotFoundError" || name === "InvalidStateError") throw new Refusal("not_found", (error as Error).message);
+      throw error;
+    }
     if (command.operationId) {
       this.#operations.set(command.operationId, result);
       if (this.#operations.size > REMEMBERED) this.#operations.delete(this.#operations.keys().next().value!);

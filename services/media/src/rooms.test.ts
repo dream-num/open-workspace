@@ -72,6 +72,25 @@ test("an endpoint whose lease is not renewed loses its media, and one renewed ke
   assert.deepEqual((await run("room.inspect", "c5", 1)).endpoints, [], "closing an endpoint closes its media at once");
 });
 
+test("a track is received only by a device that can decode its codec, made paused and resumed when asked (RAT-14, RTC-030, RTC-031)", async () => {
+  const room = await run("room.ensure", "c7", 1);
+  const send = await run("transport.create", "c7", 1, "ada", { direction: "send" });
+  const recv = await run("transport.create", "c7", 1, "grace", { direction: "recv" });
+  const opus = room.rtpCapabilities.codecs.find((codec: { mimeType: string }) => codec.mimeType === "audio/opus");
+  const produced = await run("producer.create", "c7", 1, "ada", {
+    transport: send.id, kind: "audio", source: "microphone",
+    rtpParameters: { codecs: [{ mimeType: "audio/opus", payloadType: opus.preferredPayloadType, clockRate: 48_000, channels: 2 }], encodings: [{ ssrc: 11_111 }] },
+  });
+  await refused(run("consumer.create", "c7", 1, "grace", { transport: recv.id, producer: produced.id, rtpCapabilities: { codecs: [] } }), "unsupported");
+  await refused(run("consumer.create", "c7", 1, "ada", { transport: send.id, producer: produced.id, rtpCapabilities: room.rtpCapabilities }), "forbidden");
+  const consumed = await run("consumer.create", "c7", 1, "grace", { transport: recv.id, producer: produced.id, rtpCapabilities: room.rtpCapabilities });
+  assert.equal(consumed.kind, "audio");
+  assert.deepEqual(await run("consumer.resume", "c7", 1, "grace", { consumer: consumed.id }), { paused: false });
+  await refused(run("consumer.resume", "c7", 1, "ada", { consumer: consumed.id }), "forbidden");
+  await run("producer.close", "c7", 1, "ada", { producer: produced.id });
+  await refused(run("consumer.resume", "c7", 1, "grace", { consumer: consumed.id }), "not_found");
+});
+
 test("the RPC is answered only for the workspace's signature, fresh, over its own address", async () => {
   const server = serve(config, rooms);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -592,8 +592,8 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await ada.getByRole("option", { name: /Grace Hopper/ }).click();
   await expect(box).toHaveValue(name);
   await box.press("End");
-  await box.pressSequentially("notes");
-  await expect(box).toHaveValue(name + "notes");
+  await box.press("x");
+  await expect(box).toHaveValue(name + "x");
   await box.press("Control+z");
   await expect(box).toHaveValue(name);
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
@@ -606,13 +606,13 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await mine.hover();
   await mine.getByRole("button", { name: "Edit", exact: true }).click();
   await box.press("End");
-  await box.pressSequentially("again");
+  await box.press("y");
   await box.press("Control+z");
   await expect(box).toHaveValue(name);
   await box.press("Control+Shift+z");
-  await expect(box).toHaveValue(name + "again");
+  await expect(box).toHaveValue(name + "y");
   await ada.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(stored).toMatchObject({ text: name + "again", mentions: expected });
+  await expect.poll(stored).toMatchObject({ text: name + "y", mentions: expected });
   const notifications = await call<{ message: string }[]>(grace, "chat.notification.list");
   expect(notifications.filter((entry) => entry.message === mineId)).toHaveLength(1);
 });

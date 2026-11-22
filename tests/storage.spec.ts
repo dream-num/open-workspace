@@ -56,6 +56,24 @@ test("uploads, conversions and editing the same on both stores: the data directo
   await sameOnEveryStore(page, request, "", SERVER);
 });
 
+test("a preview opened during an upload displays the content when it arrives", async ({ page, request }) => {
+  await request.post(`${SERVER}/workspace-api/testing/reset`);
+  let resume!: () => void;
+  const uploading = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route("**/workspace-api/files/*/bytes", async (route) => { await uploading; await route.continue(); });
+  try {
+    await page.goto("/#/files");
+    await page.getByLabel("File upload").setInputFiles({ name: "delayed.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await cell(page, "delayed.csv").dblclick();
+    await expect(page.getByRole("status")).toHaveText("Waiting for file contents…");
+    await expect(page.getByRole("button", { name: "Open with Sheets" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
+  } finally { resume(); }
+  await expect(page.locator(".dv-paper pre")).toHaveText(csv.trim(), { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Open with Sheets" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
+});
+
 test.describe("object storage", () => {
   let standIn: StandIn;
   let child: ChildProcess | undefined;

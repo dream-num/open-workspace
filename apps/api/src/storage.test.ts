@@ -70,6 +70,8 @@ for (const store of ["local", "s3"] as const) {
     const stored = await call("PUT", routes.fileBytes(notes.id), text, octets(ada));
     assert.equal(stored.status, 200, JSON.stringify(stored.body));
     assert.equal((stored.body as FileView).size, text.length);
+    const firstRevision = (stored.body as FileView).savedAt;
+    assert.ok(firstRevision && firstRevision > notes.createdAt);
     assert.equal((await held()).length, 1);
     const whole = await call("GET", routes.fileContent(notes.id), undefined, ada);
     assert.equal(whole.status, 200);
@@ -104,6 +106,7 @@ for (const store of ["local", "s3"] as const) {
     const before = await held();
     const replaced = await call("PUT", routes.fileBytes(notes.id), "Second reading", octets(ada));
     assert.equal(replaced.status, 200);
+    assert.ok((replaced.body as FileView).savedAt! > firstRevision);
     assert.equal((await call("GET", routes.fileContent(notes.id), undefined, ada)).body, "Second reading");
     const after = await held();
     assert.equal(after.length, 2);

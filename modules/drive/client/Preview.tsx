@@ -28,16 +28,24 @@ export default function Preview({ file, files, back }: FileViewProps) {
   const [url, setUrl] = useState<string>();
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
+  const [waiting, setWaiting] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const viewer = viewerFor(file);
   const editors = editorsFor(file);
+  const awaitingBytes = waiting || (!file.savedAt && !blob);
   const Icon = uploadIcon(file);
 
   useEffect(() => {
     let live = true;
     let objectUrl: string | undefined;
-    void Promise.all([readContent(file.id), updateFile(file.id, { openedAt: Date.now() })]).then(async ([stored]) => {
+    setBlob(undefined);
+    setText(undefined);
+    setUrl(undefined);
+    setError("");
+    setWaiting(false);
+    void readContent(file.id).then(async (stored) => {
       if (!live) return;
+      if (stored === undefined) { setWaiting(true); return; }
       if (!(stored instanceof Blob)) throw new Error("The uploaded file is unavailable.");
       setBlob(stored);
       if (viewer === "markdown" || viewer === "text") {
@@ -50,7 +58,13 @@ export default function Preview({ file, files, back }: FileViewProps) {
       }
     }).catch((error: unknown) => { if (live) setError(errorText(error)); });
     return () => { live = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [file.id, viewer]);
+  }, [file.id, file.savedAt, viewer]);
+
+  useEffect(() => {
+    let live = true;
+    void updateFile(file.id, { openedAt: Date.now() }).catch((error: unknown) => { if (live) setError(errorText(error)); });
+    return () => { live = false; };
+  }, [file.id]);
 
   async function openWith(kind: Kind) {
     setError("");
@@ -70,10 +84,10 @@ export default function Preview({ file, files, back }: FileViewProps) {
       <Icon size={22} className="dv-kind" aria-hidden/>
       <h1 title={file.name}>{file.name}</h1>
       {editors.length > 0 && <div className="dv-open">
-        <button type="button" onClick={() => void openWith(editors[0])}>
+        <button type="button" disabled={awaitingBytes} onClick={() => void openWith(editors[0])}>
           <ProductIcon kind={editors[0]} size={20}/>{t("drive.openWithApp", { app: productName(editors[0]) })}
         </button>
-        {editors.slice(1).map((kind) => <button type="button" key={kind} onClick={() => void openWith(kind)}>
+        {editors.slice(1).map((kind) => <button type="button" key={kind} disabled={awaitingBytes} onClick={() => void openWith(kind)}>
           <ProductIcon kind={kind} size={20}/>{t(productName(kind))}
         </button>)}
       </div>}
@@ -92,6 +106,7 @@ export default function Preview({ file, files, back }: FileViewProps) {
     </header>
     {error && <p className="error dv-error" role="alert">{error}</p>}
     <div className={`dv-stage dv-${viewer}`}>
+      {waiting && <p role="status">{t("drive.waitingForFileContent")}</p>}
       {viewer === "image" && url && <img src={url} alt={file.name}/>}
       {viewer === "video" && url && <video src={url} controls/>}
       {viewer === "audio" && url && <div className="dv-card"><Icon size={56} strokeWidth={1.2}/><audio src={url} controls/></div>}
@@ -100,12 +115,12 @@ export default function Preview({ file, files, back }: FileViewProps) {
         <Suspense fallback={null}><Markdown source={text}/></Suspense></article>}
       {viewer === "text" && text !== undefined && <article className="dv-paper"><pre>{text}</pre>
         {(blob?.size ?? 0) > TEXT_LIMIT && <p className="dv-note">{t("drive.thePreviewShowsTheBeginningOf")}</p>}</article>}
-      {viewer === "none" && <div className="dv-card">
+      {viewer === "none" && !waiting && <div className="dv-card">
         <Icon size={56} strokeWidth={1.2}/>
         <strong>{t("drive.noPreviewAvailable")}</strong>
         <span>{formatBytes(file.size ?? 0)}</span>
         <div>
-          {editors[0] && <button type="button" className="primary" onClick={() => void openWith(editors[0])}>
+          {editors[0] && <button type="button" className="primary" disabled={awaitingBytes} onClick={() => void openWith(editors[0])}>
             {t("drive.openWithApp", { app: productName(editors[0]) })}</button>}
           <button type="button" className="secondary" disabled={!blob} onClick={() => { if (blob) download(blob, file.name); }}>
             <Download size={16}/> {t("drive.download")}</button>

@@ -295,7 +295,8 @@ export const files: ServerModule = {
             if (!current || current.parentId !== file.parentId || current.kind !== file.kind || driveIdOf(catalog, id) !== file.driveId) {
               throw new WorkspaceError("conflict", "The file moved or changed kind during the upload. Try again.");
             }
-            const entry = current.kind === "upload" ? { ...current, size: facts.size } : current;
+            const savedAt = Math.max(Date.now(), contentRevision(current) + 1);
+            const entry = current.kind === "upload" ? { ...current, size: facts.size, modifiedAt: savedAt, savedAt } : current;
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
             await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);

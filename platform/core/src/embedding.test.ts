@@ -8,6 +8,7 @@ const picker = { audience: "https://portal.example", entry: "picker", access: "r
 
 test("a picker can be empty, an editor addresses exactly one resource, and access stays explicit", () => {
   assert.ok(accepts(picker));
+  assert.ok(accepts(issueEmbedSession.input.examples[0]));
   assert.ok(accepts({ ...picker, resourceIds: ["first", "second"] }));
   assert.ok(accepts({ ...picker, entry: "editor", access: "edit", resourceIds: ["first"], lifetimeSeconds: 1 }));
   assert.equal(accepts({ ...picker, entry: "editor" }), false);

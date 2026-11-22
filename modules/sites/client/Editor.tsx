@@ -1,3 +1,4 @@
+import { attribute } from "./html";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isPage, siteEventTypes, siteThemes, type SiteNavigationItem, type SiteTheme } from "@open-workspace/sites-contracts";
 import type { FileViewProps } from "@open-workspace/client-core/apps";
@@ -12,7 +13,7 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import { appById } from "@open-workspace/client-core/apps";
 import { getProject, readFile, updateDraft, type Project } from "./api";
-import { EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
+import { DriveImageDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
@@ -121,10 +122,10 @@ export default function SiteEditor({ file }: FileViewProps) {
       return false;
     }
   }
-  async function insert(piece: string) {
+  async function insert(piece: string, media?: { path: string; driveFile: string }) {
     const current = await readFile(site, page).catch(() => undefined);
     if (!current) return;
-    await save({ put: [{ path: page, content: inserted(current.content, piece) }] });
+    await save({ put: [{ path: page, content: inserted(current.content, piece) }, ...(media ? [media] : [])] });
   }
   async function openSource() {
     const current = await readFile(site, page).catch((error: unknown) => { setNotice(errorText(error)); return undefined; });
@@ -263,7 +264,13 @@ export default function SiteEditor({ file }: FileViewProps) {
 
     {dialog === "share" && <ShareSiteDialog file={file} project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
     {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }}/>}
-    {(dialog === "embed" || dialog === "image") && <EmbedDialog mode={dialog} onClose={() => setDialog(undefined)} onInsert={(piece) => { setDialog(undefined); void insert(piece); }}/>}
+    {dialog === "image" && <DriveImageDialog onClose={() => setDialog(undefined)} onSelect={(id, extension, alt) => {
+      setDialog(undefined);
+      const path = `assets/${encodeURIComponent(id)}${extension}`;
+      const relative = "../".repeat(page.split("/").length - 1) + path;
+      void insert(`<p><img ${attribute("src", relative)} ${attribute("alt", alt)} style="max-width:100%"></p>`, { path, driveFile: id });
+    }}/>}
+    {dialog === "embed" && <EmbedDialog onClose={() => setDialog(undefined)} onInsert={(piece) => { setDialog(undefined); void insert(piece); }}/>}
     {dialog === "page" && <NewPageDialog taken={pages} onClose={() => setDialog(undefined)} onCreate={(path, title) => {
       setDialog(undefined);
       void save({ put: [{ path, content: newPage(title) }], settings: { navigation: [...navigation, { label: title, target: { page: path } }] } }).then((done) => { if (done) setPage(path); });

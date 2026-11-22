@@ -2,7 +2,7 @@ import { describe } from "./apps";
 import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
-import { moveIn, remote, type NewIds } from "./storage/remote";
+import { moveIn, remote, remoteUpload, type NewIds } from "./storage/remote";
 import type { FileStore } from "./storage/store";
 
 export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
@@ -108,6 +108,15 @@ export function subscribe(listener: () => void) {
 export const listFiles = async () => (await store()).list();
 export const readFile = async (id: string) => (await listFiles()).find((file) => file.id === id);
 export const readContent = async (id: string) => (await store()).content(id);
+
+/** Uploaded bytes, or undefined while the server has an entry awaiting its first upload. */
+export async function readUpload(id: string): Promise<Blob | undefined> {
+  const selected = await store();
+  if (selected === remote) return remoteUpload(id);
+  const bytes = await selected.content(id);
+  if (!(bytes instanceof Blob)) throw new Error("The uploaded file is unavailable.");
+  return bytes;
+}
 
 export async function createFile(kind: Kind, parentId: string | null, options: {
   name?: string; templateId?: string; blob?: File; preview?: string;

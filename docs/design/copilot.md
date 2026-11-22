@@ -147,7 +147,7 @@ the person's access at this moment (authorization, W5)
    = what the agent may do now, for this call: allowed, ask first, or forbidden, and why
 ```
 
-- **Kept as settings.** Each rule is a setting of the Copilot module with a layer for the deployment, the organization, each group and the person; the configuration service already keeps ceilings, locks, versions and history, and says where a value comes from. Groups are a layer the configuration service gains with W16, for every module that declares one.
+- **Kept as settings.** Each rule is a setting of the Copilot module with a layer for the deployment, the organization, each group and the person; the configuration service already keeps ceilings, locks, versions and history, and says where a value comes from. W16 provides the group layer for settings that declare it. The first rule is `copilot.agentExternalActions`, with the ordered values `forbidden`, `ask` and `allowed`. WA1 can add other narrowing rules to this service.
 - **Composed by the strictest.** For a kind of act: forbidden, then ask first, then allowed; for limits, the smallest; for lists, what all of them allow. A person in two groups gets the stricter of the two for every rule.
 - **Asked at the gate.** `beforeToolCall` gets the capability's id, effect, app and target, asks the composed rules and gets an answer with its reason; the answer is cached per run for a few seconds, and dropped on `copilot.policy.changed`, so a change applies from the next call.
 - **Explained.** `copilot.policy.explain` gives, for an agent and a capability or a kind of act, the rule in effect and the level and setting it comes from. The person's settings and Admin are drawn from it.

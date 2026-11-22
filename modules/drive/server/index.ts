@@ -1,9 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, readFile, rename, rm } from "node:fs/promises";
-import { resolve } from "node:path";
-import { Transform, type Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { createHash, randomUUID } from "node:crypto";
+import type { Readable } from "node:stream";
+import { isDeepStrictEqual } from "node:util";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { Action } from "@open-workspace/core/access";
 import {
@@ -21,14 +18,16 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
 import { adminFileCapabilities } from "./admin.ts";
+import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
 import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
-import { FILES_REPOSITORY, type OwnedFile } from "./repository.ts";
+import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -36,11 +35,12 @@ import { FILES_REPOSITORY, type OwnedFile } from "./repository.ts";
  * (platform/core/src/files.ts), which the page also follows when it keeps a catalog of its own without a server.
  *
  * An entry and an editor's snapshot are rows in the database, reached only through the repository. The bytes
- * of an uploaded file are files on disk, named by the entry's id. The catalog is the organization's; what each person
+ * of an uploaded file are in the deployment's store of bytes, the data directory or an object store, under a key
+ * a row names (blobs.ts). The catalog is the organization's; what each person
  * sees of it and may do there, every route and every capability asks the authorization service (access.ts).
  */
 
-// Ids are made here or come from a browser's catalog on import. Either way they also name files on disk.
+// Ids are made here or come from a browser's catalog on import. Either way they also make the keys of their bytes.
 const ID = "^[A-Za-z0-9_-]{1,80}$";
 const idParams = { type: "object", properties: { id: { type: "string", pattern: ID } }, required: ["id"] } as const;
 type WithId = { Params: { id: string } };
@@ -80,11 +80,22 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
     configuration: settings, events: fileEvents,
   },
-  async start({ app, config, allow, directory }, services) {
-    const repository = services.get(FILES_REPOSITORY);
+  async start({ app, config, allow }, services) {
+    const blobs = services.get(BLOB_STORAGE).area("blobs");
+    // Bytes a change stops naming go once it has committed. One that cannot be removed now is left to the sweep.
+    const filesRepository = services.get(FILES_REPOSITORY);
+    const release = async (keys: string[]) => {
+      try {
+        const named = new Set(await filesRepository.referencedBlobs(keys));
+        for (const key of new Set(keys)) if (!named.has(key)) await blobs.remove(key);
+      } catch (error) {
+        app.log.warn({ err: error }, "The unreferenced bytes will be checked again by the sweep.");
+      }
+    };
+    const repository = releasing(filesRepository, release);
     const configuration = services.get(CONFIGURATION);
     const events = services.find(EVENTS);
     const declaredTeamEvents = new Set(events?.definitions().map(({ type }) => type));
@@ -94,28 +105,23 @@ export const files: ServerModule = {
         await events.publish(caller.context, type, data, { subject });
       }
     };
-    /**
-     * Passes bytes on until there are more than `limit`, and then lets the rest go by unwritten, so that the request
-     * still ends and can be answered with the reason. Breaking it off would leave the browser with a closed connection.
-     */
-    const capped = (limit: number) => {
-      let seen = 0;
-      const stream = new Transform({
-        transform(chunk: Buffer, _encoding, next) {
-          seen += chunk.length;
-          next(null, seen > limit ? undefined : chunk);
-        },
-      });
-      return Object.assign(stream, { over: () => seen > limit });
-    };
     const authorization = services.find(AUTHORIZATION);
     const memberships = services.find(MEMBERSHIPS);
     const access = filesAccess(repository, authorization, memberships);
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
-    services.provide(DOCUMENTS, documentsOf(repository, announce, access));
+    services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
+      blobs, release,
+      largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
+    }));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
-    const blobs = await directory("blobs");
-    const blob = (id: string) => resolve(blobs, id);
+    // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
+    // removes the others find gone.
+    const sweep = () => sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME })
+      .catch((error: unknown) => app.log.warn({ err: error }, "The sweep of the store of bytes did not finish."));
+    const sweeping = setInterval(sweep, 60 * 60 * 1000);
+    const firstSweep = setTimeout(sweep, 60 * 1000);
+    sweeping.unref?.();
+    firstSweep.unref?.();
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -196,19 +202,30 @@ export const files: ServerModule = {
       const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
       const id = randomUUID();
-      if (stored?.kind === "bytes") await copyFile(blob(source), blob(id));
+      // The copy's bytes are its own, under a key of its own; their hash is the original's.
+      let content: StoredContent | undefined = stored;
+      const key = stored?.kind === "bytes" ? newBlobKey(id) : undefined;
+      if (key) {
+        const copied = await blobs.copy(blobOf(source, stored)!, key);
+        if (!copied) throw new CatalogError("The uploaded file is unavailable.");
+        content = { ...stored!, blob: key, size: copied.size };
+      }
       try {
         return await repository.atomically(async (store) => {
+          await access.checkMove(store, caller, source, parentId, ["duplicate"]);
+          if (!isDeepStrictEqual(await store.content(workspace, source), stored)) {
+            throw new WorkspaceError("conflict", "The source content changed while it was being copied. Try again.");
+          }
           const entry = { ...plan(await store.catalog(workspace), id), parentId };
           if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a shared drive.");
           await putNewFile(store, caller, entry);
           if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
-          if (stored) await store.putContent(workspace, id, stored);
+          if (content) await store.putContent(workspace, id, content);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
           return entry;
         });
       } catch (error) {
-        await rm(blob(id), { force: true });
+        if (key) await release([key]);
         throw error;
       }
     }
@@ -219,7 +236,7 @@ export const files: ServerModule = {
       scope.setErrorHandler((error, _request, reply) =>
         error instanceof CatalogError ? reply.code(409).send({ message: error.message })
           : isWorkspaceError(error) ? reply.code(statusOf[error.code]).send({ code: error.code, message: error.message }) : reply.send(error));
-      // The bytes of a file arrive as a stream and go to disk without being held in memory.
+      // The bytes of a file arrive as a stream and go to the store of bytes without being held in memory.
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 
       scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
@@ -257,31 +274,43 @@ export const files: ServerModule = {
         if (Number(request.headers["content-length"] ?? 0) > limit) {
           return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
         }
-        // The bytes land under a name nothing reads, and take the file's name only once they are all here. The
-        // name is this request's own, so that a second try does not meet what the first leaves behind.
-        const arriving = blob(`${id}.${randomUUID()}.part`);
+        // The bytes land under a key of their own that no row names, and become the file's content only once they
+        // are all here and verified, in the transaction that names them. A second try writes under another key.
+        const key = newBlobKey(id);
+        const pending = await blobs.begin(key);
+        let state: "pending" | "committed" | "named" = "pending";
         try {
-          const target = createWriteStream(arriving);
-          const cap = capped(limit);
-          await pipeline(request.body, cap, target);
-          if (cap.over()) return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
-          await access.check(caller, id, "edit");
+          const counted = { bytes: 0, hash: createHash("sha256") };
+          await pending.write(capped(request.body, limit, counted), { final: true });
+          if (counted.bytes > limit) {
+            await pending.abort();
+            return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
+          }
+          // What the request announced is what must have arrived.
+          const announced = Number(request.headers["content-length"]);
+          const facts = await pending.commit({ size: Number.isFinite(announced) ? announced : counted.bytes, sha256: counted.hash.digest("hex") });
+          state = "committed";
           await repository.atomically(async (store) => {
+            await access.checkMove(store, caller, id, null, ["edit"]);
             const catalog = await store.catalog(workspace);
             const current = catalog.find((entry) => entry.id === id);
             // A completed upload keeps the entry's current metadata. It must not put a moved file back in its old folder.
             if (!current || current.parentId !== file.parentId || current.kind !== file.kind || driveIdOf(catalog, id) !== file.driveId) {
               throw new WorkspaceError("conflict", "The file moved or changed kind during the upload. Try again.");
             }
-            await rename(arriving, blob(id));
-            const entry = current.kind === "upload" ? { ...current, size: target.bytesWritten } : current;
+            const savedAt = Math.max(Date.now(), contentRevision(current) + 1);
+            const entry = current.kind === "upload" ? { ...current, size: facts.size, modifiedAt: savedAt, savedAt } : current;
             await store.put(workspace, user, entry);
-            await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType });
+            await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
             await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
           });
+          state = "named";
           return reply.send(await access.view(caller, id));
-        } finally {
-          await rm(arriving, { force: true });
+        } catch (error) {
+          // Bytes no row names go at once: the try failed, and the file keeps what it had.
+          if (state === "committed") await release([key]);
+          if (state === "pending") await pending.abort().catch(() => undefined);
+          throw error;
         }
       });
 
@@ -327,7 +356,6 @@ export const files: ServerModule = {
           return ids;
         });
         await access.forget(workspace, removed);
-        await Promise.all(removed.map((id) => rm(blob(id), { force: true })));
         return reply.send({ removed });
       });
 
@@ -343,8 +371,17 @@ export const files: ServerModule = {
         if (!stored) return reply.code(204).send();
         if (file.driveId) await access.check(caller, file.id, "download");
         reply.header(CONTENT_KIND, stored.kind);
-        return stored.kind === "snapshot" ? reply.type("application/json").send(stored.body)
-          : reply.type(stored.mediaType || "application/octet-stream").send(createReadStream(blob(file.id)));
+        if (stored.kind === "snapshot") return reply.type("application/json").send(stored.body);
+        // Bytes are read from the store of bytes, whole or in the one range asked for, as a player seeking in a video asks.
+        const key = blobOf(file.id, stored)!;
+        const size = stored.size ?? (await blobs.stat(key))?.size;
+        const range = byteRange(request.headers.range, size);
+        reply.type(stored.mediaType || "application/octet-stream").header("Accept-Ranges", "bytes");
+        if (range === "unsatisfiable") return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+        const bytes = await blobs.read(key, range);
+        if (range) return reply.code(206).header("Content-Range", `bytes ${range.start}-${range.end}/${size}`).header("Content-Length", range.end - range.start + 1).send(bytes);
+        if (size !== undefined) reply.header("Content-Length", size);
+        return reply.send(bytes);
       });
 
       scope.put<WithId & { Body: { content: unknown; preview: string; base?: number } }>(routes.fileContent(":id"), {
@@ -365,8 +402,8 @@ export const files: ServerModule = {
           await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
           return entry;
         });
-        // An Office file that waited here to be converted has become the snapshot just saved.
-        await rm(blob(id), { force: true });
+        // An Office file that waited here to be converted has become the snapshot just saved: its bytes went with the
+        // change (blobs.ts).
         return reply.send(await access.view(caller, file.id));
       });
 
@@ -439,7 +476,6 @@ export const files: ServerModule = {
           const ids = (await repository.list(workspace, user)).map((file) => file.id);
           await repository.atomically((store) => store.remove(workspace, ids));
           await access.forget(workspace, ids);
-          await Promise.all(ids.map((id) => rm(blob(id), { force: true })));
           return reply.code(204).send();
         });
       }
@@ -487,7 +523,7 @@ export const files: ServerModule = {
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
         if (file.driveId) await access.check(callerOf(context), file.id, "download");
         if (stored.kind === "snapshot") return stored.body ?? "";
-        if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return readFile(blob(file.id), "utf8");
+        if (READABLE.test(stored.mediaType ?? "") && (stored.size ?? file.size ?? Infinity) <= READABLE_SIZE) return textOf(await blobs.read(blobOf(file.id, stored)!));
         return `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.`;
       }),
       capability<{ name: string; folder?: string; project?: boolean }>({
@@ -567,7 +603,13 @@ export const files: ServerModule = {
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
     }
-    return { status: (): ModuleStatus["files"] => ({ ready: true }), capabilities };
+    return {
+      status: (): ModuleStatus["files"] => ({ ready: true }), capabilities,
+      async close() {
+        clearInterval(sweeping);
+        clearTimeout(firstSweep);
+      },
+    };
   },
 };
 

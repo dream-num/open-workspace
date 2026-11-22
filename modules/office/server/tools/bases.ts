@@ -1,0 +1,291 @@
+import { BaseFieldType, getBasesEmptySnapshot, type BaseCellValue, type IBaseSnapshot } from "@univerjs/core";
+import type { FUniver } from "@univerjs/core/facade";
+import { ToolInputError } from "./define.ts";
+
+/*
+ * What a program does with a smart table, through the Facade of Univer's Bases: read a table's fields and records,
+ * add, change and delete records, and add, rename and delete tables and fields, as a person does in the grid.
+ *
+ * A program names fields and options the way a person sees them, by name, and gives values as JSON: a select field
+ * takes the option's name, a multiple select a list of names, a date an ISO date such as 2026-11-22 (with a time,
+ * 2026-11-22T14:30), a checkbox true or false, a link its address. The Base keeps them in its own forms: options by
+ * id, dates as serial numbers as spreadsheets count days, links as text and address.
+ */
+
+export type Base = ReturnType<FUniver["createBase"]>;
+type Table = Base["getTables"] extends () => (infer T)[] ? T : never;
+type Field = Table["getFields"] extends () => (infer F)[] ? F : never;
+
+export class BaseError extends ToolInputError {}
+
+/** A page of records answers this many unless asked for fewer or more, as Airtable's list of records does. */
+export const PAGE = 100;
+/** The most records one call reads or writes: ten of Airtable's pages. */
+export const MOST = 1000;
+
+export function openBase(api: FUniver, id: string, name: string, snapshot: unknown): Base {
+  const data = (snapshot as IBaseSnapshot | undefined) ?? getBasesEmptySnapshot(id);
+  return api.createBase({ ...data, id, name });
+}
+
+/** The types a program may give a new field, as the Base's interface offers them. */
+export const fieldTypes = [
+  BaseFieldType.Text, BaseFieldType.Number, BaseFieldType.Currency, BaseFieldType.Progress, BaseFieldType.Rating, BaseFieldType.Checkbox,
+  BaseFieldType.Date, BaseFieldType.SingleSelect, BaseFieldType.MultiSelect, BaseFieldType.Link, BaseFieldType.Email, BaseFieldType.Phone,
+] as const;
+/** What the Base works out itself, and a program does not write. */
+const computed = new Set<string>([BaseFieldType.Formula, BaseFieldType.Numbering, BaseFieldType.RecordId, BaseFieldType.CreatedAt, BaseFieldType.UpdatedAt,
+  BaseFieldType.CreatedBy, BaseFieldType.UpdatedBy, BaseFieldType.Attachment]);
+
+/** The colors the Base's own interface gives new options, in turn. */
+const COLORS = ["blue", "green", "orange", "purple", "red", "yellow", "cyan", "pink", "gray"];
+
+interface Option { id: string; name: string; color?: string }
+const optionsOf = (field: Field): Option[] => ((field.getConfig() as { options?: (Option | string)[] }).options ?? [])
+  .map((option) => typeof option === "string" ? { id: option, name: option } : option);
+
+/** A day as spreadsheets count them, from 30 December 1899, with the time of day as its fraction. */
+const EPOCH = Date.UTC(1899, 11, 30);
+const DAY = 86_400_000;
+function serialOf(value: unknown, field: string): number {
+  if (typeof value === "number") return value;
+  const match = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value.trim()) : null;
+  if (!match) throw new BaseError(`${field} takes a date such as 2026-11-22, or 2026-11-22T14:30 with a time.`);
+  const [, year, month, day, hour = "0", minute = "0", second = "0"] = match;
+  return (Date.UTC(+year, +month - 1, +day, +hour, +minute, +second) - EPOCH) / DAY;
+}
+function isoOf(serial: number) {
+  const at = new Date(EPOCH + Math.round(serial * DAY));
+  const date = at.toISOString().slice(0, 10);
+  return Number.isInteger(serial) ? date : `${date}T${at.toISOString().slice(11, 16)}`;
+}
+
+/** What a program gave for a field, in the form the Base keeps. */
+function stored(field: Field, value: unknown): BaseCellValue {
+  if (value === null || value === undefined || value === "") return null;
+  const name = field.getName();
+  const type = field.getType();
+  if (computed.has(type)) throw new BaseError(`${name} is worked out by the table and cannot be written.`);
+  const option = (given: unknown) => {
+    const options = optionsOf(field);
+    const text = String(given).trim();
+    const found = options.find((entry) => entry.id === text) ?? options.find((entry) => entry.name.toLowerCase() === text.toLowerCase());
+    if (!found) throw new BaseError(`${name} has no option "${text}". Its options are: ${options.map((entry) => entry.name).join(", ") || "none yet"}. Add one with office.base.reshape.`);
+    return found.id;
+  };
+  switch (type) {
+    case BaseFieldType.Number: case BaseFieldType.Currency: case BaseFieldType.Progress: case BaseFieldType.Rating: {
+      const number = typeof value === "number" ? value : Number(String(value).trim());
+      if (!Number.isFinite(number)) throw new BaseError(`${name} takes a number.`);
+      return number;
+    }
+    case BaseFieldType.Checkbox:
+      if (typeof value !== "boolean") throw new BaseError(`${name} takes true or false.`);
+      return value;
+    case BaseFieldType.Date: return serialOf(value, name);
+    case BaseFieldType.SingleSelect: return option(value);
+    case BaseFieldType.MultiSelect: return (Array.isArray(value) ? value : String(value).split(",")).map(option) as unknown as BaseCellValue;
+    case BaseFieldType.Link: {
+      if (typeof value === "object" && value && "url" in value) return value as unknown as BaseCellValue;
+      return { text: String(value), url: String(value) } as unknown as BaseCellValue;
+    }
+    default:
+      if (typeof value === "object") throw new BaseError(`${name} takes text.`);
+      return String(value);
+  }
+}
+
+/** A stored value as a program reads it: options by name, dates in ISO form. */
+function shown(field: Field, value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  switch (field.getType()) {
+    case BaseFieldType.SingleSelect: return optionsOf(field).find((option) => option.id === value)?.name ?? value;
+    case BaseFieldType.MultiSelect: {
+      const ids = Array.isArray(value) ? value : String(value).split(",").filter(Boolean);
+      return ids.map((id) => optionsOf(field).find((option) => option.id === id)?.name ?? id);
+    }
+    case BaseFieldType.Date: return typeof value === "number" ? isoOf(value) : value;
+    case BaseFieldType.Link: return typeof value === "object" && value && "url" in value ? (value as { url: string }).url : value;
+    default: return value;
+  }
+}
+
+/** A table by its name or id; the first one when none is named. */
+function tableOf(base: Base, given: string | undefined): Table {
+  const tables = base.getTables();
+  if (given === undefined) {
+    if (!tables[0]) throw new BaseError("The smart table has no table. Add one with office.base.reshape.");
+    return tables[0];
+  }
+  const table = base.getTableById(given) ?? base.getTableByName(given) ?? tables.find((each) => each.getName().toLowerCase() === given.toLowerCase());
+  if (!table) throw new BaseError(`There is no table "${given}". The tables are: ${tables.map((each) => each.getName()).join(", ")}.`);
+  return table;
+}
+function fieldOf(table: Table, given: string): Field {
+  const field = table.getFieldById(given) ?? table.getFieldByName(given) ?? table.getFields().find((each) => each.getName().toLowerCase() === given.toLowerCase());
+  if (!field) throw new BaseError(`${table.getName()} has no field "${given}". Its fields are: ${table.getFields().map((each) => each.getName()).join(", ")}.`);
+  return field;
+}
+
+const fieldView = (table: Table, field: Field) => {
+  const options = optionsOf(field).map((option) => option.name);
+  return { id: field.getId(), name: field.getName(), type: field.getType(), ...(field.getId() === table.getPrimaryFieldId() ? { primary: true } : {}), ...(options.length ? { options } : {}) };
+};
+const tablesOf = (base: Base) => base.getTables().map((table) => ({ id: table.getId(), name: table.getName(), records: table.getRecords().length }));
+type TableRecord = ReturnType<Table["getRecords"]>[number];
+const recordView = (table: Table, record: TableRecord) => {
+  const values: { [name: string]: unknown } = {};
+  const raw = record.getValues() ?? {};
+  for (const field of table.getFields()) {
+    const value = shown(field, raw[field.getId()]);
+    if (value !== null && value !== "" && !(Array.isArray(value) && !value.length)) values[field.getName()] = value;
+  }
+  return { id: record.getId(), values };
+};
+
+export interface TableView {
+  name: string;
+  tables: { id: string; name: string; records: number }[];
+  table: string;
+  fields: ReturnType<typeof fieldView>[];
+  records: ReturnType<typeof recordView>[];
+  total: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+/** A table's fields and a page of its records, in the order of its first view, as the grid shows them. */
+export function readTable(base: Base, given: string | undefined, page: { offset?: number; limit?: number } = {}): TableView {
+  const table = tableOf(base, given);
+  const offset = page.offset ?? 0;
+  const limit = page.limit ?? PAGE;
+  if (!Number.isInteger(offset) || offset < 0) throw new BaseError("offset is a whole number from 0.");
+  if (!Number.isInteger(limit) || limit < 1 || limit > MOST) throw new BaseError(`limit is a whole number from 1 to ${MOST}.`);
+  const view = table.getViews()[0];
+  const found = table.queryRecords({ offset, limit, ...(view ? { viewId: view.getId() } : {}) });
+  return {
+    name: base.getName(), tables: tablesOf(base), table: table.getName(),
+    fields: table.getFields().map((field) => fieldView(table, field)),
+    records: found.records.map((record) => recordView(table, record)),
+    total: found.total, offset: found.offset, hasMore: found.hasMore,
+  };
+}
+
+export interface RecordInput { id?: string; values: { [field: string]: unknown } }
+
+/**
+ * Adds the records without an id and changes the fields given of those with one; then deletes the ids in `remove`.
+ * Answers with the records written, as they are now.
+ */
+export function writeRecords(base: Base, given: string | undefined, records: RecordInput[] = [], remove: string[] = []) {
+  const table = tableOf(base, given);
+  if (!Array.isArray(records) || !Array.isArray(remove)) throw new BaseError("records and delete are lists.");
+  if (!records.length && !remove.length) throw new BaseError("Give records to write, or ids to delete.");
+  if (records.length + remove.length > MOST) throw new BaseError(`At most ${MOST} records are written at once.`);
+  // Every value is checked before anything is written, so that a call that is refused changes nothing.
+  const prepared = records.map((entry, index) => {
+    if (!entry || typeof entry !== "object" || typeof entry.values !== "object" || !entry.values) throw new BaseError(`Record ${index + 1} needs its values, by field name.`);
+    const existing = entry.id === undefined ? undefined : table.getRecordById(entry.id);
+    if (entry.id !== undefined && !existing) throw new BaseError(`${table.getName()} has no record ${entry.id}.`);
+    const values: { [id: string]: BaseCellValue } = {};
+    for (const [name, value] of Object.entries(entry.values)) {
+      const field = fieldOf(table, name);
+      values[field.getId()] = stored(field, value);
+    }
+    return { existing, values };
+  });
+  const missing = remove.filter((id) => !table.getRecordById(id));
+  if (missing.length) throw new BaseError(`${table.getName()} has no record ${missing.join(", ")}.`);
+  const written = prepared.map(({ existing, values }) => {
+    if (existing) {
+      existing.setValues(values);
+      return existing;
+    }
+    return table.addRecord(values);
+  });
+  if (remove.length) table.deleteRecords(remove);
+  return { table: table.getName(), records: written.map((record) => recordView(table, table.getRecordById(record.getId()) ?? record)), deleted: remove };
+}
+
+export const baseChanges = ["add_table", "rename_table", "delete_table", "add_field", "rename_field", "delete_field", "add_options"] as const;
+export type BaseChange = (typeof baseChanges)[number];
+
+/** Changes the tables of a smart table, or a table's fields. Answers with every table and the fields of the one changed. */
+export function reshapeBase(base: Base, change: BaseChange, given: { table?: string; field?: string; name?: string; type?: string; options?: string[] }) {
+  const name = () => {
+    const wanted = given.name?.trim();
+    if (!wanted) throw new BaseError("Give the new name in `name`.");
+    return wanted;
+  };
+  const optionList = (existing: Option[]) => (given.options ?? []).map((option) => option.trim()).filter(Boolean)
+    .filter((option, index, all) => all.indexOf(option) === index && !existing.some((entry) => entry.name.toLowerCase() === option.toLowerCase()))
+    .map((option, index) => ({ id: `opt-${Math.random().toString(36).slice(2, 10)}`, name: option, color: COLORS[(existing.length + index) % COLORS.length] }));
+  let table: Table;
+  // A Base's table and field names follow the rules of a worksheet's; the SDK says which one a name breaks.
+  try {
+    switch (change) {
+      case "add_table":
+        if (base.getTables().some((each) => each.getName().toLowerCase() === name().toLowerCase())) throw new BaseError(`There is a table named "${name()}" already.`);
+        table = base.insertTable(name());
+        break;
+      case "rename_table": table = tableOf(base, given.table); table.setName(name()); break;
+      case "delete_table":
+        table = tableOf(base, given.table);
+        if (base.getTables().length < 2) throw new BaseError("A smart table keeps at least one table.");
+        base.deleteTable(table);
+        table = base.getTables()[0];
+        break;
+      case "add_field": {
+        table = tableOf(base, given.table);
+        const type = given.type ?? BaseFieldType.Text;
+        if (!(fieldTypes as readonly string[]).includes(type)) throw new BaseError(`A program adds fields of the types ${fieldTypes.join(", ")}.`);
+        if (table.getFields().some((each) => each.getName().toLowerCase() === name().toLowerCase())) throw new BaseError(`${table.getName()} has a field named "${name()}" already.`);
+        const select = type === BaseFieldType.SingleSelect || type === BaseFieldType.MultiSelect;
+        table.addField(name(), type as BaseFieldType.Text, select ? { field: { config: { options: optionList([]) } } } : {});
+        break;
+      }
+      case "rename_field": {
+        table = tableOf(base, given.table);
+        if (!given.field) throw new BaseError("Name the field in `field`.");
+        fieldOf(table, given.field).setName(name());
+        break;
+      }
+      case "delete_field": {
+        table = tableOf(base, given.table);
+        if (!given.field) throw new BaseError("Name the field in `field`.");
+        const field = fieldOf(table, given.field);
+        if (field.getId() === table.getPrimaryFieldId()) throw new BaseError(`${field.getName()} is the table's primary field and cannot be deleted.`);
+        field.delete();
+        break;
+      }
+      case "add_options": {
+        table = tableOf(base, given.table);
+        if (!given.field) throw new BaseError("Name the field in `field`.");
+        const field = fieldOf(table, given.field);
+        if (field.getType() !== BaseFieldType.SingleSelect && field.getType() !== BaseFieldType.MultiSelect) throw new BaseError(`${field.getName()} is not a select field.`);
+        const existing = optionsOf(field);
+        const added = optionList(existing);
+        if (!added.length) throw new BaseError("Give the new options in `options`.");
+        field.setConfig({ ...field.getConfig(), options: [...existing, ...added] });
+        break;
+      }
+      default: throw new BaseError(`${String(change)} is not a change. The changes are ${baseChanges.join(", ")}.`);
+    }
+  } catch (error) {
+    if (error instanceof BaseError || !(error instanceof Error)) throw error;
+    // The Facade says in words which rule a name broke; anything else is not the caller's to fix.
+    if (/name/i.test(error.message)) throw new BaseError(error.message);
+    throw error;
+  }
+  return { tables: tablesOf(base), table: table.getName(), fields: table.getFields().map((field) => fieldView(table, field)) };
+}
+
+/** The few lines a file list shows of a smart table: the first records of its first table. */
+export function previewOf(base: Base) {
+  const table = base.getTables()[0];
+  if (!table) return "";
+  return table.getRecords().slice(0, 6).map((record) => {
+    const values = recordView(table, record).values;
+    return table.getFields().slice(0, 5).map((field) => String(values[field.getName()] ?? "").replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t");
+  }).join("\n");
+}

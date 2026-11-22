@@ -89,8 +89,13 @@ export function within(definition: ConfigDefinition, upper: ConfigValue, lower: 
   if (definition.type === "boolean") return upper === true || lower === false;
   if (definition.type === "integer" || definition.type === "number") return (lower as number) <= (upper as number);
   if (definition.type === "list") return (lower as string[]).every((item) => (upper as string[]).includes(item));
+  if (definition.type === "enum" && definition.options) {
+    const index = definition.options.indexOf(lower as string);
+    return index >= 0 && index <= definition.options.indexOf(upper as string);
+  }
   return lower === upper;
 }
 
 /** Which kinds of setting can be a limit. */
-export const narrowable = (definition: ConfigDefinition) => ["boolean", "integer", "number", "list"].includes(definition.type);
+export const narrowable = (definition: ConfigDefinition) => ["boolean", "integer", "number", "list"].includes(definition.type)
+  || (definition.type === "enum" && Boolean(definition.options?.length) && new Set(definition.options).size === definition.options!.length);

@@ -73,12 +73,26 @@ const firstOrganization = (now: string) => `
     FROM users;
 `;
 
+// An organization member can administer a group without becoming a member of it. Both references
+// include the workspace so no grant can cross organizations. Removing either end revokes the grant.
+const groupAdministrators = `
+  CREATE TABLE workspace_group_administrators (
+    workspace_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, group_id, user_id),
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, user_id) REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_group_administrators_user ON workspace_group_administrators (workspace_id, user_id);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
   sqlite: tables("INTEGER") + firstOrganization("CAST(strftime('%s', 'now') AS INTEGER) * 1000"),
   postgres: tables("BIGINT") + firstOrganization("(EXTRACT(EPOCH FROM now()) * 1000)::BIGINT"),
-}];
+}, { id: 72, name: "administrators of individual groups", sqlite: groupAdministrators, postgres: groupAdministrators }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string }
@@ -104,6 +118,14 @@ export const domainRow = (row: DomainRow): OrganizationDomain => ({
   domain: row.domain, workspace: row.workspace_id, verification: row.verification,
   ...(row.verified_at === null ? {} : { verifiedAt: Number(row.verified_at) }), addedAt: Number(row.added_at),
 });
+
+export interface AdministratorRow { user_id: string; name: string; email: string | null }
+export const administratorRow = (row: AdministratorRow) => ({ userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}) });
+
+/** An inactive member has no effective authority. Keep their assignment on the roster so an administrator can revoke it. */
+export const administeredGroupDirectory = `SELECT g.id, g.name FROM workspace_group_administrators AS a
+  JOIN workspace_groups AS g ON g.workspace_id = a.workspace_id AND g.id = a.group_id
+  JOIN memberships AS m ON m.workspace_id = a.workspace_id AND m.user_id = a.user_id AND m.state = 'active' AND m.role <> 'guest'`;
 
 export interface GroupRow { id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number }
 export const groupRow = (row: GroupRow): Group => ({

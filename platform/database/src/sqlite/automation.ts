@@ -1,5 +1,8 @@
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
-import { flowRow, flowValues, runRow, runValues, type FlowRow, type RunRow } from "../schema/automation.ts";
+import {
+  documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
+  type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow,
+} from "../schema/automation.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAutomation(database: SqliteDatabase): AutomationRepository {
@@ -14,7 +17,59 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const addRun = sql("INSERT INTO automation_runs (id, flow_id, workspace_id, event_id, correlation_id, task_id, suppressed, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const ranInChain = sql("SELECT 1 FROM automation_runs WHERE flow_id = ? AND correlation_id = ? AND event_id <> ? AND suppressed IS NULL LIMIT 1");
   const runsSince = sql("SELECT COUNT(*) AS n FROM automation_runs WHERE flow_id = ? AND at >= ? AND suppressed IS NULL");
+  const documentFlows = sql("SELECT * FROM automation_documents WHERE workspace_id = ? ORDER BY created_at, id");
+  const documentFlow = sql("SELECT * FROM automation_documents WHERE workspace_id = ? AND id = ?");
+  const startingDocuments = sql("SELECT * FROM automation_documents WHERE workspace_id = ? AND starter_event = ? AND enabled = 1 ORDER BY created_at, id");
+  const putDocumentFlow = sql(`INSERT INTO automation_documents (id, workspace_id, name, owner, created_at, enabled, active_revision, enabled_by, starter_event, paused, failing)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET name = excluded.name, owner = excluded.owner, enabled = excluded.enabled, active_revision = excluded.active_revision,
+      enabled_by = excluded.enabled_by, starter_event = excluded.starter_event, paused = excluded.paused, failing = excluded.failing`);
+  const removeDocumentFlow = sql("DELETE FROM automation_documents WHERE workspace_id = ? AND id = ?");
+  const putRevision = sql(`INSERT INTO automation_revisions (flow_id, workspace_id, revision, definition, saved_at, saved_by, verified) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (flow_id, revision) DO UPDATE SET definition = excluded.definition, saved_at = excluded.saved_at, saved_by = excluded.saved_by, verified = excluded.verified`);
+  const revision = sql("SELECT * FROM automation_revisions WHERE workspace_id = ? AND flow_id = ? AND revision = ?");
+  const revisions = sql("SELECT * FROM automation_revisions WHERE workspace_id = ? AND flow_id = ? ORDER BY revision DESC");
+  const runColumns = "id, flow_id, workspace_id, revision, mode, state, at, ended_at, event_id, correlation_id, task_id, actor, actor_id, reason, error, input, confirmed";
+  const addDocumentRun = sql(`INSERT INTO automation_document_runs (${runColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  const putDocumentRun = sql(`INSERT INTO automation_document_runs (${runColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET state = excluded.state, ended_at = excluded.ended_at, task_id = excluded.task_id, reason = excluded.reason, error = excluded.error,
+      confirmed = excluded.confirmed, revision = excluded.revision`);
+  const documentRun = sql("SELECT * FROM automation_document_runs WHERE workspace_id = ? AND id = ?");
+  const documentRanInChain = sql("SELECT 1 FROM automation_document_runs WHERE flow_id = ? AND correlation_id = ? AND event_id IS NOT NULL AND event_id <> ? AND state <> 'suppressed' LIMIT 1");
+  const documentRunsSince = sql("SELECT COUNT(*) AS n FROM automation_document_runs WHERE flow_id = ? AND mode = 'live' AND at >= ? AND state <> 'suppressed'");
+  const putStep = sql(`INSERT INTO automation_steps (run_id, step_key, position, pointer, name, iteration, state, attempt, started_at, duration_ms, input, output, error, marks)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (run_id, step_key) DO UPDATE SET position = excluded.position, state = excluded.state, attempt = excluded.attempt, started_at = excluded.started_at,
+      duration_ms = excluded.duration_ms, input = excluded.input, output = excluded.output, error = excluded.error, marks = excluded.marks`);
+  const steps = sql("SELECT * FROM automation_steps WHERE run_id = ? ORDER BY position, step_key");
   return repositoryOf<AutomationRepository>(database, {
+    documentFlows: (workspace) => (documentFlows.all(workspace) as DocumentFlowRow[]).map(documentFlowRow),
+    documentFlow: (workspace, id) => { const row = documentFlow.get(workspace, id) as DocumentFlowRow | undefined; return row && documentFlowRow(row); },
+    startingDocuments: (workspace, event) => (startingDocuments.all(workspace, event) as DocumentFlowRow[]).map(documentFlowRow),
+    putDocumentFlow: (entry) => void putDocumentFlow.run(...documentFlowValues(entry)),
+    removeDocumentFlow: (workspace, id) => void removeDocumentFlow.run(workspace, id),
+    putRevision: (entry) => void putRevision.run(...revisionValues(entry)),
+    revision: (workspace, flowId, number) => { const row = revision.get(workspace, flowId, number) as RevisionRow | undefined; return row && revisionRow(row); },
+    revisions: (workspace, flowId) => (revisions.all(workspace, flowId) as RevisionRow[]).map(revisionRow),
+    addDocumentRun: (run) => addDocumentRun.run(...documentRunValues(run)).changes > 0,
+    putDocumentRun: (run) => void putDocumentRun.run(...documentRunValues(run)),
+    documentRun: (workspace, id) => { const row = documentRun.get(workspace, id) as DocumentRunRow | undefined; return row && documentRunRow(row); },
+    documentRuns: (workspace, { flow: flowId, flows: flowIds, state, after, before, actor, limit }) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (flowId) { where.push("flow_id = ?"); values.push(flowId); }
+      if (flowIds) { where.push(flowIds.length ? `flow_id IN (${flowIds.map(() => "?").join(", ")})` : "0"); values.push(...flowIds); }
+      if (state) { where.push("state = ?"); values.push(state); }
+      if (after !== undefined) { where.push("at > ?"); values.push(after); }
+      if (before !== undefined) { where.push("at < ?"); values.push(before); }
+      if (actor) { where.push("actor_id = ?"); values.push(actor); }
+      return (database.prepare(`SELECT * FROM automation_document_runs WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values as never[], limit) as DocumentRunRow[]).map(documentRunRow);
+    },
+    documentRanInChain: (flowId, correlation, event) => Boolean(documentRanInChain.get(flowId, correlation, event)),
+    documentRunsSince: (flowId, since) => (documentRunsSince.get(flowId, since) as { n: number }).n,
+    putStep: (step) => void putStep.run(...stepValues(step)),
+    steps: (run) => (steps.all(run) as StepRow[]).map(stepRow),
+
     flows: (workspace) => (flows.all(workspace) as FlowRow[]).map(flowRow),
     flow: (workspace, id) => { const row = flow.get(workspace, id) as FlowRow | undefined; return row && flowRow(row); },
     starting: (workspace, event) => (starting.all(workspace, event) as FlowRow[]).map(flowRow),

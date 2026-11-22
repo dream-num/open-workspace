@@ -52,7 +52,7 @@ export default {
   "admin.developer.httpStatus": "HTTP status",
   "admin.developer.noDeliveries": "There are no delivery attempts for this subscription yet.",
   "admin.developer.noStatus": "No response",
-  "admin.developer.noSubscriptions": "This organization has no webhook subscriptions.",
+  "admin.developer.noSubscriptions": "No webhook subscriptions to show.",
   "admin.developer.owner": "Owner",
   "admin.developer.pause": "Pause subscription",
   "admin.developer.refreshDeliveries": "Refresh deliveries",

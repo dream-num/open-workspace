@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { DeliveryView, SubscriptionView } from "@open-workspace/core/subscription";
+import type { TaskView } from "@open-workspace/core/task";
 import { startReceiver } from "./support/receiver";
 import { SERVER, startEmpty, tool } from "./support/workspace";
 
@@ -167,7 +168,10 @@ test("an administrator pauses and resumes a webhook and sees a test delivery rea
     await page.getByRole("button", { name: "Resume subscription" }).click();
     await expect(page.getByText("Active", { exact: true })).toBeVisible();
     expect((await read()).state).toBe("active");
-    await page.getByRole("button", { name: "Send test delivery" }).click();
+    const send = page.getByRole("button", { name: "Send test delivery" });
+    const testing = page.waitForResponse((response) => response.url().endsWith("/workspace.subscription.test"));
+    await send.click();
+    const { id: task } = await (await testing).json() as TaskView;
     await expect(page.locator(".ad-main").getByRole("status")).toContainText("Test delivery succeeded.", { timeout: 20_000 });
     const attempt = page.getByRole("table", { name: "Delivery attempts" }).getByRole("row").filter({ hasText: "workspace.subscription.tested" });
     await expect(attempt).toContainText("Delivered");
@@ -175,6 +179,51 @@ test("an administrator pauses and resumes a webhook and sees a test delivery rea
     expect(receiver.at("/admin-hook").map(({ event }) => event.type)).toEqual(["workspace.subscription.tested"]);
     const log = await tool(request, "workspace_delivery_list", { subscription }) as DeliveryView[];
     expect(log).toMatchObject([{ test: true, outcome: "delivered", status: 204 }]);
+
+    await page.clock.install();
+    const lookup = "**/workspace-api/capabilities/workspace.task.get";
+    const follow = async () => {
+      await page.route("**/workspace-api/capabilities/workspace.subscription.test", (route) => route.fulfill({
+        json: { id: task, state: "queued" },
+      }), { times: 1 });
+      await send.click();
+      await expect(send).toBeDisabled();
+      await page.clock.runFor(1000);
+    };
+    // A temporary failure should leave this task pending and let its next status check succeed.
+    let lookups = 0;
+    const temporary = (route: Route) => ++lookups === 1
+      ? route.fulfill({ status: 503, json: { code: "unavailable", message: "Temporarily unavailable" } })
+      : route.continue();
+    await page.route(lookup, temporary);
+    await follow();
+    await expect(page.getByRole("alert")).toHaveText("Temporarily unavailable");
+    await expect(send).toBeDisabled();
+    await page.clock.runFor(1500);
+    await expect(page.locator(".ad-main").getByRole("status")).toContainText("Test delivery succeeded.");
+    await expect(send).toBeEnabled();
+    expect(lookups).toBe(2);
+    await page.unroute(lookup, temporary);
+
+    // In contrast, a definitive refusal should release the action and stop asking for that task.
+    for (const [status, code, message] of [
+      [401, "unauthenticated", "Sign in to see this task"],
+      [403, "forbidden", "You cannot see this task"],
+      [404, "not_found", "There is no such task"],
+    ] as const) {
+      lookups = 0;
+      const refuse = (route: Route) => {
+        lookups++;
+        return route.fulfill({ status, json: { code, message } });
+      };
+      await page.route(lookup, refuse);
+      await follow();
+      await expect(page.getByRole("alert")).toHaveText(message);
+      await expect(send).toBeEnabled();
+      await page.clock.runFor(4500);
+      expect(lookups).toBe(1);
+      await page.unroute(lookup, refuse);
+    }
   } finally {
     try { if (subscription) await tool(request, "workspace_subscription_delete", { id: subscription }); }
     finally { await receiver.stop(); }

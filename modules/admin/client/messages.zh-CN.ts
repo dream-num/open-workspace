@@ -83,7 +83,7 @@ export default {
   "admin.developer.httpStatus": "HTTP 状态",
   "admin.developer.noDeliveries": "此订阅还没有投递记录。",
   "admin.developer.noStatus": "无响应",
-  "admin.developer.noSubscriptions": "此组织没有 Webhook 订阅。",
+  "admin.developer.noSubscriptions": "暂无可显示的 Webhook 订阅。",
   "admin.developer.owner": "所有者",
   "admin.developer.pause": "暂停订阅",
   "admin.developer.refreshDeliveries": "刷新投递记录",

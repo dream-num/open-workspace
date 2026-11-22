@@ -29,6 +29,19 @@ test("picked names use UTF-16 ranges across emoji, newlines and repeated display
   ]);
 });
 
+test("a selected short name never claims the beginning of a different mention", () => {
+  const ada = { user: "ada", name: "Ada" }, adam = { user: "adam", name: "Adam" }, adaLee = { user: "ada-lee", name: "Ada Lee" };
+  const text = "@Adam then @Ada Lee, then @Ada.";
+  for (const selection of [[ada, adam, adaLee], [adaLee, adam, ada]]) {
+    assert.deepEqual(mentionsIn(text, selection), [
+      { user: "adam", start: 0, length: 5 },
+      { user: "ada-lee", start: 11, length: 8 },
+      { user: "ada", start: 26, length: 4 },
+    ]);
+  }
+  assert.deepEqual(mentionsIn("@Adam/@Ada_2/@Ada中/@Ada!", [ada]), [{ user: "ada", start: 19, length: 4 }]);
+});
+
 test("version 1 Chat events declare only change metadata and keep personal updates scoped to the inbox", () => {
   const events = Object.fromEntries(chatEvents.map(event => [event.type, event]));
   const personal = ["chat.read.changed", "chat.notification.created", "chat.preference.changed", "chat.membership.changed"];

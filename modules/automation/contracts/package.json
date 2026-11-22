@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/automation-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Open Workflow documents and Flows operations",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

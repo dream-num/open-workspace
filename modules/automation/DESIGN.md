@@ -8,20 +8,19 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+[`@open-workspace/automation-contracts`](contracts/index.ts) defines the authoring types, operation schemas and events shared by the client and server. The operation schema checks the document envelope. The verifier checks the full document against the pinned Open Workflow schema first, then checks the F1 subset, the registry, permissions, control flow and limits. [Open Workflow DSL v1.0.0 reference](https://github.com/open-workflow-specification/specification/blob/v1.0.0/dsl-reference.md), [v1.0.0 schema](https://github.com/open-workflow-specification/specification/blob/v1.0.0/schema/workflow.yaml).
 
-```ts
-interface FlowDefinition {
-  version: 1;
-  starter: { event: string; filter?: Expression } | { schedule: string } | { manual: true };
-  steps: Step[];
-  requires: { capability: string; version: number }[];
-}
-type Step = { id: string; call: string; input: Record<string, Expression | unknown> }
-          | { id: string; if: Expression; then: Step[]; else?: Step[] }
-          | { id: string; ai: "summarize" | "extract" | "classify" | "draft"; input: Expression; output: JsonSchema }
-          | { id: string; approve: { by: Expression } };
-```
+- Omit `schedule` for a manual flow. `schedule.cron` uses the owner's time zone. `schedule.on.one.with` filters a single CloudEvent by its registered type and optional attributes or data. Event-driven input is an array of events. The migrated W7 event is available at `$workflow.input[0]` in DSL expressions. [Event-driven schedules](https://github.com/open-workflow-specification/specification/blob/v1.0.0/dsl.md#event-driven-scheduling).
+- Each entry in `do` names one task. A `switch` case's `then` names the next task or supplies a flow directive. A nested `do` groups a branch into a sequence. A `for` defines its item, collection and task sequence. The runtime applies the organization's loop limit. The editor derives its layout from these tasks.
+- `automation.function.list` describes capabilities offered to the caller over the automation channel. The workspace registers those functions in the runtime's `default` catalog using the capability id and version, for example `office.document.create:1@default`. Tasks use this reference in `call` and pass arguments in `with`. The catalog includes input and output schemas, availability, effects and preview support. [Cataloged functions](https://github.com/open-workflow-specification/specification/blob/v1.0.0/dsl.md#using-cataloged-functions).
+- A document flow starts as a draft. Updates give the Drive content revision they read. Verification and `automation.flow.turnon` name the exact draft revision, and turning on checks it again before making it active. Subsequent runs use the active revision until another revision is verified and turned on. The lowercase ids `automation.flow.turnon` and `automation.flow.turnoff` follow the capability registry's naming rule.
+- Test runs name their draft revision and take chosen input. They preview tasks whose capabilities declare `preview: true`. A task that would act for real requires the caller's confirmation for its path at that revision before it runs. Run details use authorized references for inputs and outputs. Events carry identifiers and revisions. Resuming from a failed task comes with F3.
+
+The server keeps accepting W7's `{name, starter, step}` create and `{id, enabled}` update. Those forms return the one-step view, and creation through that form turns the flow on as before. The default lists keep the W7 flow and run projections. Document clients pass `format: "document"` to list document flows and runs. The migration must preserve W7 identifiers, filters, placeholder behavior and run history on both databases.
+
+Create, update and run use plain object input schemas for MCP clients. Their handlers call `checkFlowCreate`, `checkFlowUpdate` and `checkFlowRun` after schema validation and before changing any state.
+
+`automation.flow.delete` keeps its W7 request `{id}` and response `{deleted: id}`. It removes the flow and prevents new runs from its starter. Run history stays available. The F1 handler records `automation.flow.deleted` with `{id}` in the same transaction as the authorized deletion.
 
 ## Data
 
@@ -33,7 +32,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 ## How it works
 
 - A run executes as the person who turned the flow on; each step is a capability call through the pipeline with the flow, the event and the step as its idempotency key. Built for one step (`server/engine.ts`): `{{event.…}}` in a step's input is filled from the event, the only expression there is until F1.
-- A flow is an Open Workflow DSL 1.0 document ([decision 0036](../../docs/decisions/0036-flows-in-open-workflow.md)); expressions are the DSL's runtime expressions, jq by default, and W7's `{{event.…}}` placeholders are carried over to them.
+- A flow is an Open Workflow DSL 1.0 document ([decision 0036](../../docs/decisions/0036-flows-in-open-workflow.md)). The runtime uses the DSL's jq expressions and carries over W7's `{{event.…}}` placeholders.
 
 ## Interface
 

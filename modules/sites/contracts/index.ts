@@ -1,3 +1,4 @@
+import { routes } from "@open-workspace/core/api";
 import type { ResourceRef } from "@open-workspace/core/resource";
 
 /*
@@ -219,6 +220,13 @@ export const originPaths = {
   frame: (ticket: string, path = "") => `/t/${ticket}/${path}`,
   bridge: `/${RESERVED_FOLDER}/bridge.js`,
 };
+
+/** The workspace address that an authorized navigation resource opens. */
+export function siteResourceAddress(resource: ResourceRef): string | undefined {
+  if (resource.type === "drive.file") return routes.fileLink(encodeURIComponent(resource.id));
+  if (resource.type === PUBLISHED_SITE) return `/${sitesAddresses.view(resource.id)}`;
+  return undefined;
+}
 
 /**
  * The bridge between a Site's page in its frame and the workspace's page around it (SITE-10, SAT-12). The page posts a

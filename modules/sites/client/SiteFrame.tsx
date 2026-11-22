@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { BRIDGE, PUBLISHED_SITE, sitesAddresses, type SiteNavigationItem, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
+import { BRIDGE, siteResourceAddress, type SiteNavigationItem, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -96,9 +96,7 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
       {navigation.map(({ label, target }, index) => {
         if ("page" in target) return <a key={index} href={siteRoot + target.page} target={frameName}>{label}</a>;
         if ("url" in target) return <a key={index} href={target.url} target="_blank" rel="noopener noreferrer">{label}</a>;
-        const ref = target.resource;
-        const href = ref.type === "drive.file" ? `/d/${encodeURIComponent(ref.id)}`
-          : ref.type === PUBLISHED_SITE ? `/${sitesAddresses.view(ref.id)}` : undefined;
+        const href = siteResourceAddress(target.resource);
         return href ? <a key={index} href={href}>{label}</a> : null;
       })}
     </nav>}

@@ -33,7 +33,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 - The first script holds manifests; an app's page and an editor load when they are opened.
 - The page calls capabilities through one client, which carries the session and reports refusals with their reason.
-- On a workspace server the page keeps one WebSocket, the live channel (K2, `live.ts`): listeners name the types of event they want and are told to read again when they cannot know they saw everything, once subscribed and after a `reset`. The frame that holds the catalog listens to `files.file.*`.
+- On a workspace server the page keeps one WebSocket for its account and organization (K2, `live.ts`). Listeners name the event types they want. When they need a fresh read, the page first checks that the session still belongs to the same scope. A temporary session lookup failure keeps the last known identity. The catalog follows `files.file.*`, coalesces changes during a read, and discards superseded responses.
 - What a person may do with a file arrives with the file as capabilities; menus and buttons follow them and say why something is unavailable.
 
 ## Interface

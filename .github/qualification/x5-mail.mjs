@@ -5,6 +5,8 @@ const mail = "cc3de88693e39bb1a7b853ff92bd1b6ccfe94d98";
 execFileSync("git", ["fetch", "--no-tags", "origin", mail], { stdio: "inherit" });
 const paths = ["modules/mail/server", "modules/mail/contracts", "platform/database/src/schema/mail.ts", "platform/database/src/sqlite/mail.ts", "platform/database/src/postgres/mail.ts"];
 execFileSync("git", ["checkout", mail, "--", ...paths], { stdio: "inherit" });
+execFileSync("git", ["diff", "--exit-code", mail, "--", ...paths], { stdio: "inherit" });
+console.log("Verified original Mail modules, database stores and migration at", mail);
 function insert(path, replacements) {
   let content = readFileSync(path, "utf8");
   for (const [key, value] of replacements) {

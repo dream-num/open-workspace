@@ -1,17 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { CommandType, UniverInstanceType, type IMutationInfo } from "@univerjs/core";
-import type { FUniver } from "@univerjs/core/facade";
+import { UniverInstanceType } from "@univerjs/core";
 import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { CHANGED_ELSEWHERE, fileEntrySchema } from "@open-workspace/core/files";
+import { fileEntrySchema } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION } from "../collaboration.ts";
 import { appendText, DocError, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
-import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, SheetError, writeRows, type Change } from "./sheets.ts";
+import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
+import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, SheetError, writeRows, type Change, type Workbook } from "./sheets.ts";
 
 /*
  * The capabilities that make documents and change what is in them, for the editors built on Univer. A program
@@ -30,23 +30,21 @@ import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, S
  * change is saved to Drive conditionally, as before.
  */
 
-/** Runs `work` and gives back the mutations it ran that a document keeps: the ones collaboration carries. */
-async function recorded<T>(api: FUniver, work: () => T | Promise<T>) {
-  const mutations: IMutationInfo[] = [];
-  const listening = api.addEvent(api.Event.CommandExecuted, (event) => {
-    if (event.type === CommandType.MUTATION && !event.options?.onlyLocal && !event.options?.fromCollab) mutations.push({ id: event.id, params: event.params });
-  });
-  try {
-    return { result: await work(), mutations };
-  } finally { listening.dispose(); }
-}
-
 /** The kinds of file the Univer editors make, as the page's apps name them (modules/office/client). */
 const kinds = {
   sheet: UniverInstanceType.UNIVER_SHEET, doc: UniverInstanceType.UNIVER_DOC, smartdoc: UniverInstanceType.UNIVER_DOC,
   slide: UniverInstanceType.UNIVER_SLIDE, base: UniverInstanceType.UNIVER_BASE, board: UniverInstanceType.UNIVER_BOARD,
 } as const;
 type OfficeKind = keyof typeof kinds;
+
+/** A spreadsheet, as the tools open and keep it. */
+const workbooks: UnitKind<Workbook> = {
+  type: kinds.sheet,
+  // The file's id and name are the catalog's, whatever a snapshot that was copied or imported says.
+  open: (api, file, snapshot) => openWorkbook(api, file.id, file.name, snapshot),
+  save: (workbook) => workbook.save(),
+  preview: sheetPreview,
+};
 
 const present = (value: string | undefined) => value?.trim() ? value : undefined;
 const id = { type: "string", description: "The file's id, as drive.file.list gives it." };
@@ -102,47 +100,12 @@ export const office: ServerModule = {
     const documents = services.get(DOCUMENTS);
     const collaboration = services.find(COLLABORATION);
     const license = config.browserLicense;
+    const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });
 
-    /** The file a call was pointed at, if it is the caller's and of a kind the capability works on. */
-    async function fileOf(context: ExecutionContext, given: string, ...wanted: OfficeKind[]) {
-      const file = await documents.find(callerOf(context), given);
-      if (!file) throw new WorkspaceError("not_found", "There is no file with that id. Use drive.file.list to see the ids.");
-      if (!wanted.includes(file.kind as OfficeKind)) throw new WorkspaceError("invalid_input", `${file.name} is a ${file.kind} file. This works on ${wanted.join(" and ")} files.`);
-      return file;
-    }
-
-    /**
-     * A change is made to the content as it was read and saved as a change to that revision. An editor
-     * may save in the moment between: the change is then made again, to what the editor saved.
-     */
-    async function onLatest<T>(change: () => Promise<T>): Promise<T> {
-      for (let tries = 1; ; tries++) {
-        try { return await change(); } catch (error) {
-          if (!(error instanceof Error) || error.message !== CHANGED_ELSEWHERE) throw error;
-          if (tries === 3) throw new WorkspaceError("conflict", "The file kept being saved by someone else while this ran. Try again.");
-        }
-      }
-    }
-
-    /** Opens a spreadsheet without a page, lets `work` use it, and saves it when `work` changed it. */
-    async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: ReturnType<typeof openWorkbook>) => T | Promise<T>) {
-      const owner = callerOf(context);
+    /** Opens a spreadsheet without a page, lets `work` use it, and keeps what it changed when `saves` says so. */
+    async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: Workbook) => T | Promise<T>) {
       const file = await fileOf(context, given, "sheet");
-      if (collaboration) return withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
-        const { snapshot: before, revision } = await collaboration.read(owner, file.id);
-        const workbook = openWorkbook(api, file.id, file.name, before);
-        const { result, mutations } = await recorded(api, () => work(api, workbook));
-        if (saves) await collaboration.submit(owner, file.id, mutations.filter((mutation) => (mutation.params as { unitId?: string } | undefined)?.unitId === file.id), revision);
-        return result;
-      });
-      return onLatest(() => withUniver(license, { id: file.id, type: kinds.sheet }, async (api) => {
-        // Read here, once it is this call's turn, so that it sees what the call before it saved.
-        const { snapshot: before, revision } = await documents.read(owner, file.id);
-        const workbook = openWorkbook(api, file.id, file.name, before);
-        const result = await work(api, workbook);
-        if (saves) await documents.save(owner, file.id, { snapshot: keepResources(workbook.save(), before), preview: sheetPreview(workbook) }, revision);
-        return result;
-      }));
+      return (await onUnit(context, file, workbooks, saves, work)).result;
     }
 
     const capabilities: Capability[] = [
@@ -252,7 +215,7 @@ export const office: ServerModule = {
             const next = made.save();
             await replaceContent(api, document, next);
           });
-          await collaboration.submit(owner, file.id, mutations.filter((mutation) => (mutation.params as { unitId?: string } | undefined)?.unitId === file.id), revision);
+          await collaboration.submit(owner, file.id, ofUnit(mutations, file.id), revision);
           return textOf(document.save());
         });
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {

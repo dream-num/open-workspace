@@ -7,7 +7,7 @@ import type { FUniver } from "@univerjs/core/facade";
  * arrays of arrays, top to bottom.
  */
 
-type Workbook = ReturnType<FUniver["createWorkbook"]>;
+export type Workbook = ReturnType<FUniver["createWorkbook"]>;
 type Worksheet = ReturnType<Workbook["getActiveSheet"]>;
 /** What a cell holds for a program. A string that starts with "=" is a formula. `null` is an empty cell. */
 export type Cell = string | number | boolean | null;

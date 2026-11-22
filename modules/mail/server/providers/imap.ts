@@ -5,7 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Address, Folder, FolderRole, Message, ThreadSummary } from "@open-workspace/mail-contracts";
 import { compose, parse } from "../mime.ts";
 import type { UploadStore } from "../uploads.ts";
-import { abilitiesOf, type MailProvider, type OutgoingMessage, type ProviderAccount } from "./provider.ts";
+import { abilitiesOf, CredentialRefused, type MailProvider, type OutgoingMessage, type ProviderAccount } from "./provider.ts";
 
 /*
  * A mailbox on any server reached by IMAP and SMTP (MAIL-001, MAIL-007): read with IMAP, sent with SMTP and kept in
@@ -31,7 +31,7 @@ const ROLES: Record<string, FolderRole> = { "\\Sent": "sent", "\\Drafts": "draft
 
 export const settingsOf = (account: ProviderAccount) => account.mailbox.settings as unknown as ImapSettings;
 
-/** Opens the IMAP connection of a mailbox; a refused credential is `unauthenticated`. */
+/** Opens the IMAP connection of a mailbox; a refused credential is `CredentialRefused`. */
 export async function imapClient(settings: Pick<ImapSettings, "imapHost" | "imapPort" | "imapSecurity">, user: string, pass: string) {
   const client = new ImapFlow({
     host: settings.imapHost, port: settings.imapPort, secure: settings.imapSecurity === "tls", doSTARTTLS: settings.imapSecurity === "starttls" ? true : settings.imapSecurity === "none" ? false : undefined,
@@ -43,7 +43,7 @@ export async function imapClient(settings: Pick<ImapSettings, "imapHost" | "imap
   } catch (error) {
     const failure = error as { authenticationFailed?: boolean; responseText?: string; message: string };
     if (failure.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|authentication/i.test(`${failure.responseText ?? ""} ${failure.message}`)) {
-      throw new WorkspaceError("unauthenticated", `${settings.imapHost} refused the user name or the password. Check them, or make a new password for applications.`);
+      throw new CredentialRefused(`${settings.imapHost} refused the user name or the password. Check them, or make a new password for applications.`);
     }
     throw new WorkspaceError("unavailable", `${settings.imapHost}:${settings.imapPort} does not answer: ${failure.message}.`);
   }
@@ -65,7 +65,7 @@ const decoded = (text?: string) => (text ?? "").replace(/=\?([^?]+)\?([bBqQ])\?(
 export function imapProvider(options: { uploads: UploadStore; timeoutMs?: number }): MailProvider {
   async function withClient<T>(account: ProviderAccount, work: (client: ImapFlow) => Promise<T>): Promise<T> {
     const settings = settingsOf(account);
-    if (!account.credential) throw new WorkspaceError("unauthenticated", `The workspace has no password for ${account.mailbox.address}. Bind it again.`);
+    if (!account.credential) throw new CredentialRefused(`The workspace has no password for ${account.mailbox.address}. Bind it again.`);
     const client = await imapClient(settings, account.mailbox.login ?? account.mailbox.address, account.credential);
     try { return await work(client); } finally { await client.logout().catch(() => client.close()); }
   }
@@ -129,7 +129,8 @@ export function imapProvider(options: { uploads: UploadStore; timeoutMs?: number
     async test(account) {
       await withClient(account, async () => undefined);
       await smtp(account).verify().catch((error: Error & { responseCode?: number }) => {
-        throw new WorkspaceError(error.responseCode === 535 ? "unauthenticated" : "unavailable", `${settingsOf(account).smtpHost} did not accept the workspace: ${error.message}.`);
+        const reason = `${settingsOf(account).smtpHost} did not accept the workspace: ${error.message}.`;
+        throw error.responseCode === 535 ? new CredentialRefused(reason) : new WorkspaceError("unavailable", reason);
       });
     },
     async folders(account) {
@@ -254,8 +255,9 @@ export function imapProvider(options: { uploads: UploadStore; timeoutMs?: number
       } catch (error) {
         if (signal.aborted) throw error;
         const failure = error as Error & { responseCode?: number };
-        throw new WorkspaceError(failure.responseCode === 535 ? "unauthenticated" : failure.responseCode && failure.responseCode >= 500 ? "invalid_input" : "unavailable",
-          `${settingsOf(account).smtpHost} refused the message: ${failure.message}.`);
+        const reason = `${settingsOf(account).smtpHost} refused the message: ${failure.message}.`;
+        if (failure.responseCode === 535) throw new CredentialRefused(reason);
+        throw new WorkspaceError(failure.responseCode && failure.responseCode >= 500 ? "invalid_input" : "unavailable", reason);
       } finally { transport.close(); }
       // The server's Sent folder keeps a copy, with its Bcc, as mail programs keep one.
       const kept = await composed(account, message, true);

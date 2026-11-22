@@ -9,6 +9,7 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
 import { organizationAdministers } from "./instance.ts";
 import { compose, keyOf } from "./mime.ts";
 import { imapClient, type ImapSettings } from "./providers/imap.ts";
+import { CredentialRefused } from "./providers/provider.ts";
 import { jmapClient, type JmapClient } from "./providers/jmap.ts";
 import type { ImportItem, ImportRecord, InstanceRecord, MailboxRecord, MailRepository } from "./repository.ts";
 
@@ -84,7 +85,7 @@ export function createImporter(options: ImporterOptions) {
       const bound = await repository.mailbox(record.workspace, record.source.binding);
       password = bound?.secretRef ? await secrets.read(bound.secretRef) : undefined;
     } else if (record.source.secretRef) password = await secrets.read(record.source.secretRef);
-    if (!password) throw new WorkspaceError("unauthenticated", "The source's credential is gone: reconnect the source with a new import.");
+    if (!password) throw new CredentialRefused("The source's credential is gone: reconnect the source with a new import.");
     return { settings: { imapHost: record.source.host, imapPort: record.source.port, imapSecurity: record.source.security }, login: record.source.login, password };
   }
   async function targetOf(record: ImportRecord): Promise<{ mailbox: MailboxRecord; jmap: JmapClient }> {
@@ -101,7 +102,7 @@ export function createImporter(options: ImporterOptions) {
     try {
       return await imapClient(source.settings, source.login, source.password);
     } catch (error) {
-      if (error instanceof WorkspaceError && error.code === "unauthenticated") throw new WorkspaceError("unauthenticated", `The source refused its credential: reconnect the source. (${error.message})`);
+      if (error instanceof CredentialRefused) throw new CredentialRefused(`The source refused its credential: reconnect the source. (${error.message})`);
       throw error;
     }
   }
@@ -310,7 +311,7 @@ export function createImporter(options: ImporterOptions) {
               if (signal.aborted) break;
               const reason = (error as Error).message;
               // A connection lost, a credential refused or a full target stops the import with that reason (MAIL-103).
-              if (/full|quota/i.test(reason) || (error instanceof WorkspaceError && ["unauthenticated", "unavailable"].includes(error.code))) throw error;
+              if (/full|quota/i.test(reason) || error instanceof CredentialRefused || (error instanceof WorkspaceError && error.code === "unavailable")) throw error;
               item.reason = reason.slice(0, 200);
               counts.failed++;
               failures.push({ folder: folder.path, uid, size: item.size, reason: item.reason });
@@ -335,7 +336,7 @@ export function createImporter(options: ImporterOptions) {
       await tell(jmap, record, inbox, true).catch(() => undefined);
       return { state: "done" };
     } catch (error) {
-      const message = error instanceof WorkspaceError && error.code === "unauthenticated" ? "The source refused its credential: reconnect the source." : (error as Error).message;
+      const message = error instanceof CredentialRefused ? "The source refused its credential: reconnect the source." : (error as Error).message;
       await save({ state: "failed", reason: message, current: undefined });
       return { state: "failed" };
     } finally {

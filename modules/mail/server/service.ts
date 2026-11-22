@@ -9,7 +9,7 @@ import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import { cardHtml, cardsInText, cleanHtml } from "./clean.ts";
 import { parse } from "./mime.ts";
-import type { MailProvider, MessageChange, OutgoingMessage, ProviderAccount } from "./providers/provider.ts";
+import { CredentialRefused, type MailProvider, type MessageChange, type OutgoingMessage, type ProviderAccount } from "./providers/provider.ts";
 import type { AccessRecord, InstanceRecord, MailboxRecord, MailRepository, SendRecord } from "./repository.ts";
 
 /*
@@ -91,7 +91,7 @@ export function createMailService(options: ServiceOptions) {
       const what = { read: "read the mail of", sendAs: "send as", manage: "manage" }[need];
       throw new WorkspaceError("forbidden", `You may not ${what} ${mailbox.address}. An administrator of the mailbox can give you that right.`);
     }
-    if (mailbox.state === "reconnect") throw new WorkspaceError("unauthenticated", `${mailbox.address} needs to be connected again: its provider no longer accepts the workspace's access. Bind it again from the menu of mailboxes.`);
+    if (mailbox.state === "reconnect") throw new CredentialRefused(`${mailbox.address} needs to be connected again: its provider no longer accepts the workspace's access. Bind it again from the menu of mailboxes.`);
     const instance = mailbox.provider === "stalwart" ? await options.instanceOf(context.workspace) : undefined;
     if (mailbox.provider === "stalwart" && !instance) throw new WorkspaceError("not_configured", "Self-hosted mail is not connected. An administrator connects it in Admin › Apps › Mail.");
     return { mailbox, rights, provider: providerOf(mailbox.provider), account: await accountOf(mailbox, instance), ...(instance ? { instance } : {}) };
@@ -105,7 +105,7 @@ export function createMailService(options: ServiceOptions) {
     try {
       return await work();
     } catch (error) {
-      if (error instanceof WorkspaceError && error.code === "unauthenticated" && opened.mailbox.state === "ok" && opened.mailbox.provider !== "stalwart") {
+      if (error instanceof CredentialRefused && opened.mailbox.state === "ok" && opened.mailbox.provider !== "stalwart") {
         await repository.putMailbox({ ...opened.mailbox, state: "reconnect" });
         if (events) await events.publish(systemOf(opened.mailbox.workspace), "mail.binding.changed", { mailbox: opened.mailbox.id, provider: opened.mailbox.provider, change: "reconnect" }, { subject: opened.mailbox.id });
       }

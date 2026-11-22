@@ -305,7 +305,7 @@ test("MAT-06 and MAT-07 in the page: Gmail and Microsoft 365 are turned on in Ad
     // Revoked at Google: the menu asks to connect again, and doing so brings the same mailbox back.
     await stub(apis, "revoke", { provider: "gmail", email: gmail });
     const bound = ((await capability(request, "mail.mailbox.list")).body as Mailbox[]).find((entry) => entry.address === gmail)!;
-    expect((await capability(request, "mail.folder.list", { mailbox: bound.id })).status).toBe(401);
+    expect((await capability(request, "mail.folder.list", { mailbox: bound.id })).status).toBe(412);
     await page.reload();
     await mailboxButton(page).click();
     const again = page.getByRole("menuitemradio", { name: new RegExp(gmail) });

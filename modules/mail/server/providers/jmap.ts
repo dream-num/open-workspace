@@ -1,9 +1,10 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { CredentialRefused } from "./provider.ts";
 
 /*
  * A JMAP client (RFC 8620, RFC 8621): the session, method calls with back-references, and blobs up and down. One per
  * call of the service: it signs in with the credential it is handed and keeps nothing after. Errors become the
- * workspace's refusals: a refused credential is `unauthenticated`, a server out of reach `unavailable`.
+ * workspace's refusals: a refused credential is `CredentialRefused`, a server out of reach `unavailable`.
  */
 
 export const CORE = "urn:ietf:params:jmap:core";
@@ -63,7 +64,7 @@ export function jmapClient(options: JmapOptions) {
       throw new WorkspaceError("unavailable", `The mail server at ${new URL(url).host} does not answer: ${(error as Error).message}.`);
     }
     if (response.status === 401 || response.status === 403) {
-      throw new WorkspaceError("unauthenticated", `The mail server refused the credential of ${options.login}. An administrator connects it again, or the person binds the mailbox again.`);
+      throw new CredentialRefused(`The mail server refused the credential of ${options.login}. An administrator connects it again, or the person binds the mailbox again.`);
     }
     if (response.status >= 500) throw new WorkspaceError("unavailable", `The mail server answered ${response.status}.`);
     return response;

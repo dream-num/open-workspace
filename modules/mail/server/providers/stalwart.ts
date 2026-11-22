@@ -1,7 +1,7 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { domainOf, folderRoles, searchConditions, type Address, type Attachment, type DeliveryRecord, type Folder, type FolderRole, type MailQuery, type Message, type ThreadSummary } from "@open-workspace/mail-contracts";
 import { CORE, jmapClient, JmapMethodError, MAIL, PRINCIPALS, STALWART, SUBMISSION, type Invocation, type JmapClient } from "./jmap.ts";
-import { abilitiesOf, type MailProvider, type MessageChange, type OutgoingMessage, type ProviderAccount, type Submitted } from "./provider.ts";
+import { abilitiesOf, CredentialRefused, type MailProvider, type MessageChange, type OutgoingMessage, type ProviderAccount, type Submitted } from "./provider.ts";
 
 /*
  * Stalwart over JMAP (MAIL-002): mailboxes, search, drafts and submission by RFC 8621, and accounts, domains and
@@ -25,7 +25,7 @@ const MAX_BODY = 1_000_000;
 
 const clientOf = (account: ProviderAccount, timeoutMs?: number): JmapClient => {
   if (!account.address) throw new WorkspaceError("not_configured", "Self-hosted mail is not connected. An administrator connects it in Admin › Apps › Mail.");
-  if (!account.credential) throw new WorkspaceError("unauthenticated", `The workspace has no credential for ${account.mailbox.address}. An administrator sets the mailbox up again.`);
+  if (!account.credential) throw new CredentialRefused(`The workspace has no credential for ${account.mailbox.address}. An administrator sets the mailbox up again.`);
   return jmapClient({ address: account.address, login: account.mailbox.login ?? account.mailbox.address, secret: account.credential, timeoutMs });
 };
 

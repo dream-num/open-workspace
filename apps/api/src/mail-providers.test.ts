@@ -96,7 +96,7 @@ test("MAT-06: a Gmail mailbox bound through the organization's application reads
 
   // Revoked at Google: the next call says so, and the menu asks to connect again.
   await stub(apis.port, "revoke", { provider: "gmail", email: "ada@gmail.test" });
-  assert.equal((await capability("mail.folder.list", { mailbox: ada.id })).status, 401);
+  assert.equal((await capability("mail.folder.list", { mailbox: ada.id })).status, 412);
   assert.equal(((await capability("mail.mailbox.list")).body as { state: string }[])[0].state, "reconnect");
   // Binding it again makes it work again, as the same mailbox.
   await stub(apis.port, "user", { provider: "gmail", email: "ada@gmail.test" });
@@ -149,7 +149,7 @@ test("MAT-08: a mailbox by IMAP and SMTP on an allowed server, with a password f
   assert.equal((await capability("mail.binding.imap", { ...mailbox, password: "app-password-1" })).status, 403, "not until the organization allows IMAP");
   await capability("mail.provider.set", { provider: "imap", enabled: true, servers: ["127.0.0.1"], expectedVersion: 0 });
   const wrong = await capability("mail.binding.imap", { ...mailbox, password: "wrong-password" });
-  assert.equal(wrong.status, 401);
+  assert.equal(wrong.status, 412);
   assert.match(wrong.body.message, /refused the user name or the password/);
   const elsewhere = await capability("mail.binding.imap", { ...mailbox, imapHost: "localhost", password: "app-password-1" });
   assert.equal(elsewhere.status, 403);

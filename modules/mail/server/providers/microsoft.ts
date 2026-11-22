@@ -3,7 +3,7 @@ import type { Address, Folder, FolderRole, MailQuery, Message, ThreadSummary } f
 import { compose, parse } from "../mime.ts";
 import type { UploadStore } from "../uploads.ts";
 import type { OAuthAccess } from "./gmail.ts";
-import { abilitiesOf, type MailProvider, type OutgoingMessage, type ProviderAccount } from "./provider.ts";
+import { abilitiesOf, CredentialRefused, type MailProvider, type OutgoingMessage, type ProviderAccount } from "./provider.ts";
 
 /*
  * Microsoft 365 through Microsoft Graph (MAIL-001, MAIL-025): a person's mailbox, bound with their consent through the
@@ -45,7 +45,7 @@ export function microsoftProvider(options: { api: string; oauth: OAuthAccess; up
       signal: init.signal ?? AbortSignal.timeout(30_000),
     }).catch((error: Error) => { if (init.signal?.aborted) throw error; throw new WorkspaceError("unavailable", `Microsoft Graph does not answer: ${error.message}.`); });
     if (response.status === 401 && !retried) return call<T>(account, path, init, true);
-    if (response.status === 401) throw new WorkspaceError("unauthenticated", `Microsoft 365 no longer accepts the workspace's access to ${account.mailbox.address}. Connect it again from the menu of mailboxes.`);
+    if (response.status === 401) throw new CredentialRefused(`Microsoft 365 no longer accepts the workspace's access to ${account.mailbox.address}. Connect it again from the menu of mailboxes.`);
     if (response.status === 403) {
       const text = await response.text();
       throw new WorkspaceError("forbidden", /SendAs/i.test(text) ? `Microsoft 365 does not let you send as ${account.mailbox.address}.` : `Microsoft 365 refused it: ${text.slice(0, 200)}`);

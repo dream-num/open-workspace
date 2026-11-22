@@ -51,7 +51,7 @@ test("an IMAP mailbox is read without marking it, searched on the server, change
   const provider = imapProvider({ uploads: uploadStore(async () => directory) });
   const ada = account("ada@old.example", "app-password");
   await provider.test(ada);
-  await assert.rejects(provider.test(account("ada@old.example", "wrong")), { code: "unauthenticated" });
+  await assert.rejects(provider.test(account("ada@old.example", "wrong")), { code: "precondition_failed", name: "CredentialRefused" });
 
   const folders = await provider.folders(ada);
   assert.deepEqual(folders.map((folder) => [folder.name, folder.role ?? "", folder.total, folder.unread]), [

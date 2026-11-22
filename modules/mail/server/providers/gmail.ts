@@ -2,7 +2,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Address, Folder, FolderRole, MailQuery, Message, ThreadSummary } from "@open-workspace/mail-contracts";
 import { compose, parse } from "../mime.ts";
 import type { UploadStore } from "../uploads.ts";
-import { abilitiesOf, type MailProvider, type OutgoingMessage, type ProviderAccount } from "./provider.ts";
+import { abilitiesOf, CredentialRefused, type MailProvider, type OutgoingMessage, type ProviderAccount } from "./provider.ts";
 
 /*
  * Gmail through its API (MAIL-001, MAIL-007): a person's mailbox, bound with their consent through the application
@@ -14,7 +14,7 @@ import { abilitiesOf, type MailProvider, type OutgoingMessage, type ProviderAcco
 export interface OAuthAccess {
   /** A current access token for the account, refreshed and sealed again when it is about to end. */
   token(account: ProviderAccount): Promise<string>;
-  /** After the API refused the token: a new one, or `unauthenticated` when the person must sign in again. */
+  /** After the API refused the token: a new one, or `CredentialRefused` when the person must sign in again. */
   refresh(account: ProviderAccount): Promise<string>;
 }
 
@@ -51,7 +51,7 @@ export function gmailProvider(options: { api: string; oauth: OAuthAccess; upload
       signal: init.signal ?? AbortSignal.timeout(30_000),
     }).catch((error: Error) => { if (init.signal?.aborted) throw error; throw new WorkspaceError("unavailable", `Gmail does not answer: ${error.message}.`); });
     if (response.status === 401 && !retried) return call<T>(account, path, init, true);
-    if (response.status === 401) throw new WorkspaceError("unauthenticated", `Gmail no longer accepts the workspace's access to ${account.mailbox.address}. Connect it again from the menu of mailboxes.`);
+    if (response.status === 401) throw new CredentialRefused(`Gmail no longer accepts the workspace's access to ${account.mailbox.address}. Connect it again from the menu of mailboxes.`);
     if (response.status === 404) throw new WorkspaceError("not_found", "Gmail has no such message.");
     if (response.status === 403) throw new WorkspaceError("forbidden", `Gmail refused it: ${(await response.text()).slice(0, 200)}`);
     if (!response.ok) throw new WorkspaceError(response.status >= 500 ? "unavailable" : "invalid_input", `Gmail answered ${response.status}: ${(await response.text()).slice(0, 200)}`);

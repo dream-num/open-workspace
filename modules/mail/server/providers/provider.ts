@@ -1,4 +1,5 @@
 import type { Address, DeliveryRecord, Folder, MailQuery, Message, OutgoingAttachment, ProviderAbilities, ProviderKind, ThreadPage } from "@open-workspace/mail-contracts";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { MailboxRecord } from "../repository.ts";
 
 /*
@@ -7,6 +8,19 @@ import type { MailboxRecord } from "../repository.ts";
  * person instead. A provider is told which mailbox and is handed its credential, opened from the secrets for this
  * call only; it never keeps one. What it answers is raw: the service cleans HTML and checks access.
  */
+
+/**
+ * The provider refused the credential the workspace holds for a mailbox, or the workspace no longer holds one. The
+ * caller is signed in to the workspace; the mailbox must be bound or set up again. So the refusal is
+ * `precondition_failed`: `unauthenticated` would tell a program, the command line or the page that its own sign-in is
+ * gone. The service marks a bound mailbox for connecting again on this refusal alone.
+ */
+export class CredentialRefused extends WorkspaceError {
+  constructor(message: string) {
+    super("precondition_failed", message);
+    this.name = "CredentialRefused";
+  }
+}
 
 /** A mailbox with what reaches it: its record and its credential, opened for one call. */
 export interface ProviderAccount {
@@ -42,7 +56,7 @@ export interface MessageChange { unread?: boolean; starred?: boolean; folder?: s
 export interface MailProvider {
   readonly kind: ProviderKind;
   readonly abilities: ProviderAbilities;
-  /** Whether the credential still opens the mailbox; throws `unauthenticated` with the reason when not. */
+  /** Whether the credential still opens the mailbox; throws `CredentialRefused` with the reason when not. */
   test(account: ProviderAccount): Promise<void>;
   folders(account: ProviderAccount): Promise<Folder[]>;
   threads(account: ProviderAccount, query: MailQuery): Promise<ThreadPage>;

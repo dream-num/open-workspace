@@ -8,7 +8,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { organizationAdministers } from "./instance.ts";
 import type { OAuthAccess } from "./providers/gmail.ts";
 import type { ImapSettings } from "./providers/imap.ts";
-import type { MailProvider, ProviderAccount } from "./providers/provider.ts";
+import { CredentialRefused, type MailProvider, type ProviderAccount } from "./providers/provider.ts";
 import type { MailboxRecord, MailRepository, ProviderRecord } from "./repository.ts";
 
 /*
@@ -139,7 +139,8 @@ export function createBindings(options: BindingOptions) {
     }).catch((error: Error) => { throw new WorkspaceError("unavailable", `${provider === "gmail" ? "Google" : "Microsoft"} does not answer: ${error.message}.`); });
     const body = await response.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
     if (!response.ok || !body.access_token) {
-      throw new WorkspaceError(body.error === "invalid_grant" ? "unauthenticated" : "unavailable", `${provider === "gmail" ? "Google" : "Microsoft"} refused the sign-in: ${body.error_description ?? body.error ?? response.status}.`);
+      const reason = `${provider === "gmail" ? "Google" : "Microsoft"} refused the sign-in: ${body.error_description ?? body.error ?? response.status}.`;
+      throw body.error === "invalid_grant" ? new CredentialRefused(reason) : new WorkspaceError("unavailable", reason);
     }
     return { access_token: body.access_token, ...(body.refresh_token ? { refresh_token: body.refresh_token } : {}), expires_at: now() + (body.expires_in ?? 3600) * 1000 } as Tokens;
   }
@@ -253,11 +254,11 @@ export function createBindings(options: BindingOptions) {
   /** The current token of a bound mailbox, refreshed with the organization's application when it is about to end. */
   const oauth = (provider: "gmail" | "microsoft"): OAuthAccess => {
     async function tokensOf(account: ProviderAccount) {
-      try { return JSON.parse(account.credential ?? "") as Tokens; } catch { throw new WorkspaceError("unauthenticated", `${account.mailbox.address} needs to be connected again.`); }
+      try { return JSON.parse(account.credential ?? "") as Tokens; } catch { throw new CredentialRefused(`${account.mailbox.address} needs to be connected again.`); }
     }
     async function renewed(account: ProviderAccount) {
       const tokens = await tokensOf(account);
-      if (!tokens.refresh_token) throw new WorkspaceError("unauthenticated", `${account.mailbox.address} needs to be connected again.`);
+      if (!tokens.refresh_token) throw new CredentialRefused(`${account.mailbox.address} needs to be connected again.`);
       const next = await tokenRequest(provider, account.mailbox.workspace, { grant_type: "refresh_token", refresh_token: tokens.refresh_token });
       const kept = { ...next, refresh_token: next.refresh_token ?? tokens.refresh_token };
       account.credential = JSON.stringify(kept);

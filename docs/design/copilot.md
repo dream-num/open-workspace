@@ -79,7 +79,17 @@ The owner's measure for the agent runtime and for AG-UI is the experience: what 
 | It works across applications | The capability registry, not a list per application |
 | A simple question gets a quick answer | No agent loop where one answer does |
 
-Candidates for the first runtime, Codex among them, are compared against this table when package C1 starts. AG-UI is adopted if it shortens the way to this experience and left out if it does not. Both sit behind `AgentProvider` and the interaction adapter, so either choice can change later.
+The first runtime is chosen: `pi-agent-core` ([decision 0041](../decisions/0041-agent-runtime-pi.md)), compared against this table on 2026-11-22 with the Vercel AI SDK's own loop, the OpenAI Agents SDK, Mastra, LangGraph.js and Codex. Section 9 says how it is built in. AG-UI is adopted if it shortens the way to this experience and left out if it does not. Both sit behind `AgentProvider` and the interaction adapter, so either choice can change later.
+
+| A person expects | What gives it, with pi |
+| --- | --- |
+| It knows what I am looking at | The context envelope, made into the run's first messages by `transformContext`; pi knows nothing of it |
+| I see what it is doing | pi's `message_update` (`text_delta`) and `tool_execution_start`, `_update`, `_end`, turned into Copilot's run events |
+| It asks before what cannot be undone or leaves the workspace | `beforeToolCall`, which asks the agent's rules (section 10) and turns ask first into a proposal |
+| Its changes appear in the document I have open | Its tools are capabilities, which write through the collaboration path as a participant |
+| I can stop it and take a change back | `abort()` for the stop; `afterToolCall` records each act with what undoes it |
+| It works across applications | The tools are the capabilities its principal may call, from the registry |
+| A simple question gets a quick answer | One request with no tools when `copilot.fast` finds the question needs none; pi's loop only when tools are |
 
 ## 8. Many agents at once
 
@@ -98,3 +108,54 @@ Every member has an agent and proactive mode is on by default, so the design has
 
 A small organization runs all of it in the one process of a single machine; a larger one adds worker machines. The same measures apply from the first package, so growing is a matter of configuration, not of a new design. A load test with a simulated model proves WSA-054 before each release, and an organization can turn proactive mode on for a group first.
 
+## 9. The runtime: pi-agent-core inside the Copilot module
+
+[Decision 0041](../decisions/0041-agent-runtime-pi.md) has the reasons. The provider is `pi`, one `AgentProvider` in `modules/copilot/server`; nothing else imports pi.
+
+```text
+Copilot panel / a wake on W14 / a flow's agent step
+        │  a run: who (the agent, for its person), the use, the context, the target
+        ▼
+modules/copilot/server ── AgentProvider "pi"
+        │  new Agent({ initialState: { systemPrompt, tools, messages }, streamFn, beforeToolCall, afterToolCall,
+        │              transformContext, finishTurn })
+        ├─ streamFn ─────────► ModelService.generate (use, messages, tools, onText, signal)
+        │                       └─ the models module: connection, queue, fallbacks, budget, usage (A1, A2)
+        ├─ tools ────────────► capabilities the agent may call, by the catalog, narrowed by its rules
+        │                       └─ each call: the execution pipeline, as the agent for its person (WSA-002)
+        ├─ beforeToolCall ───► the rules in effect (section 10): allowed, ask first → a proposal, forbidden
+        ├─ afterToolCall ────► the activity list with what undoes it; the audit
+        └─ events ───────────► Copilot's run events ─► the panel, and AG-UI where it is used
+```
+
+- **One `Agent` per run.** The run's record holds its messages, under the retention policy; the pi `Agent` is made from it for the run and dropped at its end. A background wake is a short task on W14's queues, so nothing of pi stays in memory between wakes (section 8).
+- **The model call.** `streamFn` turns pi's transcript into the models module's messages, calls `generate` with the run's use (`copilot.chat` in conversation, `copilot.fast` to sort and `copilot.autonomous` to act in the background) and `onText`, and gives pi its assistant events: `start`, `text_delta`, the tool calls when the answer has them, and `done` or `error`. pi never holds a key, and no pi provider is registered.
+- **Tools.** Each capability becomes one pi tool with its id, its description and its input schema; `execute` runs it through the pipeline with the run's context and the signal, and returns its result as text and as `details`. A capability that runs as a task gives its task's id at once and its result in a later turn. Arguments are checked by pi against the schema and again by the pipeline.
+- **Steering and stopping.** What its person says during a run goes in with `steer`; what comes after with `followUp`; the stop of WSA-032 calls `abort()` on every run of the agent, which also aborts the model call through the signal.
+- **Long conversations.** `transformContext` drops or summarizes the oldest turns before the window fills, with the summary written by `copilot.fast` and kept in the run's record.
+
+## 10. What the agent may do: four levels
+
+[Decision 0042](../decisions/0042-agent-permissions.md) has the reasons, the requirements are WSA-060 to WSA-066.
+
+```text
+the person's access at this moment (authorization, W5)
+   ∩ the deployment's rules     ceiling or fixed
+   ∩ the organization's rules   ceiling or fixed, within the deployment's
+   ∩ each of the person's groups' rules, set by the group's administrators (W16), within the organization's
+   ∩ the person's own rules     narrowing only
+   = what the agent may do now, for this call: allowed, ask first, or forbidden, and why
+```
+
+- **Kept as settings.** Each rule is a setting of the Copilot module with a layer for the deployment, the organization, each group and the person; the configuration service already keeps ceilings, locks, versions and history, and says where a value comes from. Groups are a layer the configuration service gains with W16, for every module that declares one.
+- **Composed by the strictest.** For a kind of act: forbidden, then ask first, then allowed; for limits, the smallest; for lists, what all of them allow. A person in two groups gets the stricter of the two for every rule.
+- **Asked at the gate.** `beforeToolCall` gets the capability's id, effect, app and target, asks the composed rules and gets an answer with its reason; the answer is cached per run for a few seconds, and dropped on `copilot.policy.changed`, so a change applies from the next call.
+- **Explained.** `copilot.policy.explain` gives, for an agent and a capability or a kind of act, the rule in effect and the level and setting it comes from. The person's settings and Admin are drawn from it.
+
+## 11. Its face and its name
+
+[Decision 0043](../decisions/0043-agent-faces-and-names.md).
+
+- **Pictures.** Drawn on the server with `@dicebear/core` from five CC0 styles of `@dicebear/styles`: `pixelbot`, `voxel-bot`, `critters`, `thumbs` and `clay`, seeded with the agent's id; drawing again picks a new seed. The SVG is kept with the agent, like an uploaded picture, and is never fetched from an outside service. An organization limits the styles, adds its own pictures or turns uploads off.
+- **Names.** Twelve per language in the Copilot catalogs (English: Mochi, Pixel, Nova, Atlas, Juniper, Echo, Orbit, Sage, Biscuit, Comet, Kiwi, Tofu), replaced or extended by the organization, checked against the directory so that no agent takes a member's name, and shown with whose agent it is.
+- **Alive on the page.** A ring around the picture follows the agent's state, idle, thinking, working, waiting for its person, stopped, failed, in the header button, the panel and the Agent page; with reduced motion it changes color only.

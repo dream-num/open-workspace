@@ -87,10 +87,10 @@ const event = (type: string, description: string, data: EventDefinition["data"])
 
 /** The event subject is the existing project root, whose id and authorization apply to the Drive. */
 export const teamDriveEvents = {
-  created: event("drive.drive.created", "An organization created a team Drive.", byId),
-  changed: event("drive.drive.changed", "The settings, name, membership role, or trash state of a team Drive changed.",
+  created: event("drive.drive.created", "An organization created a shared drive.", byId),
+  changed: event("drive.drive.changed", "The settings, name, membership role, or trash state of a shared drive changed.",
     shape({ id: idSchema, fields: { type: "array", items: { enum: ["name", "settings", "members", "trashedAt"] }, minItems: 1, uniqueItems: true } }, ["id", "fields"])),
-  memberAdded: event("drive.drive.member.added", "A person joined a team Drive, with the role they were given in it.", member),
-  memberRemoved: event("drive.drive.member.removed", "A person's membership of a team Drive ended.",
+  memberAdded: event("drive.drive.member.added", "A person joined a shared drive, with the role they were given in it.", member),
+  memberRemoved: event("drive.drive.member.removed", "A person's membership of a shared drive ended.",
     shape({ id: idSchema, userId: idSchema }, ["id", "userId"])),
 } as const satisfies Record<string, EventDefinition>;

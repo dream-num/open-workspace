@@ -3,7 +3,7 @@ import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-
 import {
   domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.role, memberships.state, memberships.source, memberships.joined_at
   FROM memberships JOIN users ON users.id = memberships.user_id`;
@@ -20,7 +20,7 @@ const holding = (start: string) => `
 `;
 
 export function postgresOrganization(database: PostgresDatabase): OrganizationRepository {
-  return repositoryOf<OrganizationRepository>(database, {
+  const store = repositoryOf<OrganizationRepository>(database, {
     organization: async (on, id) => {
       const [row] = (await on.query<OrganizationRow>("SELECT * FROM workspaces WHERE id = $1", [id])).rows;
       return row && organizationRow(row);
@@ -118,5 +118,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
-  });
+  }, { readJoins: ["membershipsOf", "groupsOf"] });
+  return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

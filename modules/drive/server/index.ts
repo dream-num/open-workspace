@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
+import type { Action } from "@open-workspace/core/access";
 import {
   CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
@@ -60,7 +61,7 @@ const fileEvent = (type: string, description: string, properties: Record<string,
  * whoever needs the content reads it with their own permission.
  */
 const fileEvents = [
-  fileEvent("files.file.created", "A file, folder or project was made: new, copied, uploaded or opened with an editor.",
+  fileEvent("files.file.created", "A file, folder or shared drive was made: new, copied, uploaded or opened with an editor.",
     { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
   fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
@@ -138,21 +139,25 @@ export const files: ServerModule = {
       const { workspace, user } = caller;
       const { starred, openedAt, ...fields } = patch;
       const marking = "starred" in patch || "openedAt" in patch;
-      await access.check(caller, id, "read");
-      if ("trashedAt" in fields) await access.check(caller, id, fields.trashedAt ? "trash" : "restore");
+      const required: Action[] = ["read"];
+      if ("trashedAt" in fields) required.push(fields.trashedAt ? "trash" : "restore");
+      for (const action of required) await access.check(caller, id, action);
       const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
         ? await prepareMove(repository, access, caller, id, fields) : undefined;
-      if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) await access.check(caller, id, "edit");
+      if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) {
+        await access.check(caller, id, "edit");
+        required.push("edit");
+      }
       await repository.atomically(async (store) => {
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
         const catalog = await store.catalog(workspace);
         const previous = catalog.find((file) => file.id === id);
         if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
-          throw new CatalogError("A project cannot be converted to or from another kind.");
+          throw new CatalogError("A shared drive cannot be converted to or from another kind.");
         }
         const entry = planChange(catalog, id, fields, Date.now());
-        if (move) await move(store, catalog, entry);
+        if (move) await move(store, catalog, entry, required);
         else if (entry.parentId !== previous?.parentId) throw new WorkspaceError("conflict", "The file moved. Try the change again.");
         await store.put(workspace, user, entry);
         await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
@@ -195,7 +200,7 @@ export const files: ServerModule = {
       try {
         return await repository.atomically(async (store) => {
           const entry = { ...plan(await store.catalog(workspace), id), parentId };
-          if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a project.");
+          if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a shared drive.");
           await putNewFile(store, caller, entry);
           if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
           if (stored) await store.putContent(workspace, id, stored);
@@ -223,7 +228,7 @@ export const files: ServerModule = {
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
         preHandler: allow("write"),
         schema: {
-          summary: "Add a file, a folder or a project", description: "A file that has bytes, such as an upload, gets them next with PUT on its bytes.", tags,
+          summary: "Add a file, a folder or a shared drive", description: "A file that has bytes, such as an upload, gets them next with PUT on its bytes.", tags,
           body: {
             type: "object", required: ["kind", "name", "parentId"],
             properties: {
@@ -487,13 +492,13 @@ export const files: ServerModule = {
       }),
       capability<{ name: string; folder?: string; project?: boolean }>({
         ...command, id: "drive.folder.create", idempotent: false,
-        description: "Makes a folder, or a project: a top-level place for a team's files, next to My files. Answers with the new entry.",
+        description: "Makes a folder or a shared drive. A shared drive is a top-level place for an organization's files, next to My files. Answers with the new entry.",
         input: {
           type: "object", required: ["name"],
           properties: {
             name: { type: "string", description: "What to call it." },
-            folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
-            project: { type: "boolean", description: "True makes a project instead of a folder. A project is always at the top." },
+            folder: { type: "string", description: "The id of the folder or shared drive to make it in. Left out, it is made at the top." },
+            project: { type: "boolean", description: "True makes a shared drive instead of a folder. A shared drive is always at the top." },
           },
         },
         output: fileEntrySchema,
@@ -510,7 +515,7 @@ export const files: ServerModule = {
           properties: {
             id,
             name: { type: "string", description: "The new name." },
-            folder: { type: ["string", "null"], description: "The id of the folder or project to move it into, or null for the top." },
+            folder: { type: ["string", "null"], description: "The id of the folder or shared drive to move it into, or null for the top." },
             starred: { type: "boolean", description: "Whether it is starred." },
           },
         },

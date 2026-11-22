@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
@@ -58,6 +59,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const { repository } = options;
   const now = options.now ?? Date.now;
   const resolvers = new Map<string, ResourceResolver>();
+  const transactionReads = new AsyncLocalStorage<true>();
+  const readInTransaction = repository.withTransactionReads?.bind(repository);
   const unknown = () => new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
 
   const resolver = (type: string) => {
@@ -68,7 +71,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   async function subjectsOf(context: ExecutionContext): Promise<Subject[]> {
     if (context.actor.kind === "system") return [];
-    const groups = await options.groupsOf(context.workspace, context.actor.id).catch(() => [] as string[]);
+    const lookup = options.groupsOf(context.workspace, context.actor.id);
+    const groups = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
     return [{ kind: "user", id: context.actor.id }, ...groups.map((id): Subject => ({ kind: "group", id })),
       ...(context.role && context.role !== "guest" ? [{ kind: "members" } as Subject] : [])];
   }
@@ -261,6 +265,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
 
   return {
+    withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);

@@ -60,9 +60,23 @@ export async function openPostgres(url: string, migrations: Migration[], options
 export type Queryable = Pick<pg.Pool, "query">;
 
 /** The transaction the running code is inside of, with the database it belongs to and its connection. */
-const transacting = new AsyncLocalStorage<{ database: PostgresDatabase; open: boolean; client: Queryable }>();
+interface Transaction { database: PostgresDatabase; open: boolean; client: Queryable }
+const transacting = new AsyncLocalStorage<Transaction>();
+const reading = new AsyncLocalStorage<{ transaction: Transaction; open: boolean }>();
 const refusal = () => new Error("Inside `atomically`, use the repository it hands over.");
 const ended = () => new Error("This repository belongs to a transaction that has ended.");
+
+/** Lets designated repository reads use the current transaction's connection. */
+export async function withTransactionReads<T>(database: PostgresDatabase, work: () => Promise<T>): Promise<T> {
+  const transaction = transacting.getStore();
+  if (transaction?.database !== database || !transaction.open) throw new Error("Transaction reads require an active transaction.");
+  const scope = { transaction, open: true };
+  try {
+    return await reading.run(scope, work);
+  } finally {
+    scope.open = false;
+  }
+}
 
 /** Only the methods: a field that describes the store, such as `readOnly`, is not a statement. */
 type Statements<R> = { [K in keyof R as K extends "atomically" ? never : R[K] extends (...input: never[]) => unknown ? K : never]: R[K] extends (...input: infer I) => Promise<infer O> ? (on: Queryable, ...input: I) => Promise<O> : never };
@@ -80,8 +94,12 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  *   transaction's own repository once the transaction has ended. A transaction asked for inside one is part of it.
  * - `joins`: the platform's own stores (tasks, the outbox, the audit log) take part in whatever transaction of this
  *   database they are called in, on its connection, so a module's change and the event it publishes are kept together.
+ * - `readJoins`: only the named reads may also join inside an explicit transaction read scope.
  */
-export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>, options: { joins?: boolean } = {}): R {
+export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, statements: Statements<R>, options: {
+  joins?: boolean;
+  readJoins?: readonly Extract<keyof Statements<R>, string>[];
+} = {}): R {
   const methods = (on: Queryable, check: () => void) => Object.fromEntries(
     Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
       .map(([name, statement]) => [name, async (...input: unknown[]) => { check(); return statement(on, ...input); }]));
@@ -94,7 +112,8 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = { ...methods(client, during), atomically: async (inner: (store: R) => Promise<unknown>) => { during(); return inner(inside); } } as unknown as R;
     try {
-      await client.query("BEGIN");
+      // The advisory-lock statement may wait, so reads after it need a fresh snapshot.
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       await client.query("SELECT pg_advisory_xact_lock($1)", [TRANSACTING]);
       const result = await transacting.run(state, () => change(inside));
       await client.query("COMMIT");
@@ -118,5 +137,15 @@ export function repositoryOf<R extends Atomic<R>>(database: PostgresDatabase, st
     } as unknown as R;
     return store;
   }
-  return { ...methods(database.pool, outside), atomically: transaction } as unknown as R;
+  const reads = new Set<string>(options.readJoins);
+  const guarded = Object.fromEntries(
+    Object.entries(statements as Record<string, (on: Queryable, ...input: unknown[]) => Promise<unknown>>)
+      .map(([name, statement]) => [name, async (...input: unknown[]) => {
+        const scope = reading.getStore();
+        if (reads.has(name) && scope?.open && scope.transaction.open && scope.transaction.database === database
+          && scope.transaction === transacting.getStore()) return statement(scope.transaction.client, ...input);
+        outside();
+        return statement(database.pool, ...input);
+      }]));
+  return { ...guarded, atomically: transaction } as unknown as R;
 }

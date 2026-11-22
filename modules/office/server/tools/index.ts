@@ -154,7 +154,7 @@ export const office: ServerModule = {
           properties: {
             kind: { type: "string", enum: Object.keys(kinds) },
             name: { type: "string", description: "The file's name." },
-            folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
+            folder: { type: "string", description: "The id of the folder or shared drive to make it in. Left out, it is made at the top." },
             rows: { ...rowsOfCells, description: "For a sheet: its first rows, top to bottom, each a list of cells from column A. A cell is text, a number, true or false, or null for empty. Text that starts with = is a formula." },
             text: { type: "string", description: "For a smart doc: Markdown. For a doc: paragraphs, one per line." },
           },

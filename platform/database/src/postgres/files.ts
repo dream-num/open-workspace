@@ -87,5 +87,5 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
         WHERE file_contents.workspace_id = excluded.workspace_id
       `, [workspace, id, stored.kind, stored.body ?? null, stored.mediaType ?? null]);
     },
-  });
+  }, { readJoins: ["catalog", "teamDrives"] });
 }

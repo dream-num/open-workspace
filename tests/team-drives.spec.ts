@@ -48,7 +48,7 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
-test("a Team Drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
+test("a shared drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
   test.setTimeout(120_000);
   const stamp = Date.now();
   const projectName = `Research ${stamp}`;
@@ -67,10 +67,10 @@ test("a Team Drive retains files when its last manager leaves and an administrat
   expect((await ada.request.get(api(`files/${document}`))).status()).toBe(404);
 
   await visit(hedy, "#/admin");
-  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage Team Drives" }).click();
+  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage shared drives" }).click();
   await hedy.getByRole("searchbox", { name: "Name" }).fill(projectName);
   await hedy.getByRole("checkbox", { name: "No managers" }).check();
-  const results = hedy.getByRole("table", { name: "Manage Team Drives" });
+  const results = hedy.getByRole("table", { name: "Manage shared drives" });
   await expect(results.getByRole("row", { name: new RegExp(projectName) })).toContainText("No managers");
   await results.getByRole("button", { name: projectName, exact: true }).click();
   await expect(hedy.getByText("No members.", { exact: true })).toBeVisible();
@@ -87,8 +87,8 @@ test("a Team Drive retains files when its last manager leaves and an administrat
   await hedy.getByRole("textbox", { name: `Why ${copySetting} is locked` }).fill("Keep research in the Drive");
   await hedy.getByRole("button", { name: `Lock ${copySetting}` }).click();
   await expect(hedy.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
-  await hedy.getByRole("button", { name: "Back to Team Drives" }).click();
-  await expect(hedy.getByText("No Team Drives match.")).toBeVisible();
+  await hedy.getByRole("button", { name: "Back to shared drives" }).click();
+  await expect(hedy.getByText("No shared drives match.")).toBeVisible();
 
   const memberState = (state: "active" | "suspended") => call(hedy, "organization.member.update", { userId: graceId, state });
   await memberState("suspended");
@@ -110,7 +110,7 @@ test("a Team Drive retains files when its last manager leaves and an administrat
   const marker = "Restricted text";
   expect(await call(grace, "office.sheet.write", { id: document, rows: [[marker]] })).toMatchObject({ values: [[marker]] });
   await visit(grace, `#/project/${drive.id}`);
-  await grace.getByRole("button", { name: "Manage project" }).click();
+  await grace.getByRole("button", { name: "Manage shared drive" }).click();
   const manage = grace.getByRole("dialog", { name: `Manage “${projectName}”` });
   await expect(manage.getByRole("checkbox", { name: copySetting })).toBeDisabled();
   await expect(manage.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
@@ -140,6 +140,20 @@ test("a Team Drive retains files when its last manager leaves and an administrat
   await ada.emulateMedia({ media: "screen" });
 
   await manage.getByRole("button", { name: "Close" }).click();
+  await call(grace, "drive.access.grant", { id: folder, subject: { kind: "user", id: adaId }, role: "editor" });
+  await grace.getByRole("gridcell", { name: folderName, exact: true }).click({ button: "right" });
+  await menuItem(grace, "Share").hover();
+  await grace.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
+  const share = grace.getByRole("dialog", { name: `Share “${folderName}”` });
+  await expect(share.getByText("People with access through the shared drive keep it when you remove direct access here.")).toBeVisible();
+  await expect(share.getByText("Grace Hopper", { exact: true })).toHaveCount(0);
+  const directRole = share.getByRole("combobox", { name: "Role of Ada Lovelace" });
+  await expect(directRole).toHaveValue("editor");
+  await directRole.selectOption({ label: "Remove direct access" });
+  await expect(directRole).toHaveCount(0);
+  expect(await file(ada, folder)).toMatchObject({ driveId: drive.id, role: "viewer" });
+  await share.getByRole("button", { name: "Done" }).click();
+
   await moveFolder(grace, folderName, "My files");
   const outside = await file(grace, document);
   expect(outside.driveId).toBeUndefined();

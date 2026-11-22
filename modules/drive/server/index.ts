@@ -496,12 +496,15 @@ export const files: ServerModule = {
         input: {
           type: "object", required: ["name"],
           properties: {
-            name: { type: "string", description: "What to call it." },
+            name: { type: "string", description: "What to call it.", examples: ["Plans"] },
             folder: { type: "string", description: "The id of the folder or shared drive to make it in. Left out, it is made at the top." },
             project: { type: "boolean", description: "True makes a shared drive instead of a folder. A shared drive is always at the top." },
           },
         },
-        output: fileEntrySchema,
+        output: {
+          ...fileEntrySchema,
+          examples: [{ id: "folder-1", name: "Plans", kind: "folder", parentId: null, createdAt: 1767225600000, modifiedAt: 1767225600000 }],
+        },
       }, async ({ name, folder, project }, context) => {
         const caller = callerOf(context);
         const made = await create(caller, { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null });

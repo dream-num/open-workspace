@@ -19,17 +19,41 @@
       {
         "from": "./exchange",
         "export": "exchange",
-        "order": 10
+        "order": 10,
+        "display": {
+          "name": "Office import and export",
+          "translations": {
+            "zh-CN": {
+              "name": "Office 导入导出"
+            }
+          }
+        }
       },
       {
         "from": "./covers",
         "export": "covers",
-        "order": 20
+        "order": 20,
+        "display": {
+          "name": "File covers",
+          "translations": {
+            "zh-CN": {
+              "name": "文件封面"
+            }
+          }
+        }
       },
       {
         "from": "./tools",
         "export": "office",
-        "order": 40
+        "order": 40,
+        "display": {
+          "name": "Document tools",
+          "translations": {
+            "zh-CN": {
+              "name": "文档工具"
+            }
+          }
+        }
       }
     ]
   }

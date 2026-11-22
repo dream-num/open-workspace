@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023; [WSA-001 to WSA-066](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Outside assistants use the MCP endpoint. |
+| Today | `contracts/` defines the versioned agent.md profile and its organization and personal configuration setting. The server module is still a placeholder. Outside assistants use the MCP endpoint. |
 
 ## Owns
 
@@ -29,7 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| C1.1 | Contracts and the module; the profile kept by the configuration service (SAT-03) | planned |
+| C1.1 | Contracts and the module; the profile kept by the configuration service (SAT-03) | in progress. The profile contract and configuration declaration have tests. Profile routes and the settings interface are pending. |
 | C1.2 | The context protocol with a provider for sheets; acting as the person (SAT-02, SAT-04) | planned |
 | C1.3 | The agent provider `pi` on pi-agent-core, its `streamFn` over the models module and capabilities as its tools ([design](../../docs/design/copilot.md#9-the-runtime-pi-agent-core-inside-the-copilot-module)); the interaction adapter (SAT-01, SAT-05) | planned |
 | G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |

@@ -1,3 +1,5 @@
+import type { JsonSchema } from "./capability.ts";
+
 /*
  * The refusals every part of the workspace answers with. A code says what kind of refusal it is, so that a
  * program can act on it; the message says it in words, for the person. Each protocol shows them its own way:
@@ -9,15 +11,54 @@ export const errorCodes = [
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
 
-/** What a refusal looks like on the wire. */
-export interface ErrorBody { code: ErrorCode; message: string }
+type DetailValue = string | number | boolean | null | DetailValue[] | { [key: string]: DetailValue };
+
+/** Guidance a capability can publish to the caller that was refused (AGF-019). */
+export interface ErrorGuidance {
+  /** Public facts such as a field and its allowed values, or text from an existing producer. */
+  detail?: string | { [key: string]: DetailValue };
+  /** The next action for the caller. */
+  hint?: string;
+  /** Whether the caller can retry this request. Absence means the producer gave no advice. */
+  retryable?: boolean;
+  /** Seconds to wait before retrying, when the producer knows the delay. */
+  retryAfter?: number;
+}
+
+/** What a refusal looks like on the wire. Older producers send only code and message. */
+export interface ErrorBody extends ErrorGuidance { code: ErrorCode; message: string }
+
+export const errorBodySchema = {
+  type: "object", required: ["code", "message"],
+  properties: {
+    code: { type: "string", enum: [...errorCodes] }, message: { type: "string" },
+    detail: { anyOf: [{ type: "object" }, { type: "string" }] }, hint: { type: "string" }, retryable: { type: "boolean" },
+    retryAfter: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Seconds to wait before retrying." },
+  },
+} satisfies JsonSchema;
 
 export class WorkspaceError extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  readonly #guidance: ErrorGuidance;
+  constructor(code: ErrorCode, message: string, guidance: ErrorGuidance = {}) {
     super(message);
     this.name = "WorkspaceError";
     this.code = code;
+    const { retryAfter } = guidance;
+    if (retryAfter !== undefined && (!Number.isSafeInteger(retryAfter) || retryAfter < 0)) {
+      throw new RangeError("retryAfter must be a non-negative whole number of seconds.");
+    }
+    this.#guidance = { detail: guidance.detail, hint: guidance.hint, retryable: guidance.retryable, retryAfter };
+  }
+
+  /** Protocol adapters publish these fields, never a stack or an exception's private context. */
+  toBody(): ErrorBody {
+    const { detail, hint, retryable, retryAfter } = this.#guidance;
+    return {
+      code: this.code, message: this.message,
+      ...(detail !== undefined && { detail }), ...(hint !== undefined && { hint }),
+      ...(retryable !== undefined && { retryable }), ...(retryAfter !== undefined && { retryAfter }),
+    };
   }
 }
 

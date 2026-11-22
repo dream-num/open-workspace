@@ -38,12 +38,12 @@ async function localServer(context: TestContext) {
   }));
   context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
   const seen: string[] = [];
-  const call = async (method: "GET" | "POST", url: string, payload?: object) => {
-    const response = await server.app.inject({ method, url, payload });
+  const call = async (method: "GET" | "POST", url: string, payload?: object, requestId?: string) => {
+    const response = await server.app.inject({ method, url, payload, headers: requestId ? { "x-request-id": requestId } : {} });
     seen.push(response.body);
     return { status: response.statusCode, body: response.body ? response.json() : undefined };
   };
-  const capability = (id: string, input: object = {}) => call("POST", `/workspace-api/capabilities/${id}`, input);
+  const capability = (id: string, input: object = {}, requestId?: string) => call("POST", `/workspace-api/capabilities/${id}`, input, requestId);
   const mcp = async (method: string, params: object) => {
     const response = await server.app.inject({
       method: "POST", url: "/workspace-api/mcp", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
@@ -134,24 +134,30 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   assert.equal((await capability("models.use.update", { use: "modelsfixture.summary", expectedVersion: 1, fallbacks: [{ connection: id, model: "whisper-1" }] })).status, 400);
 
   await script("gpt-4.1", [{ status: 500 }]);
-  assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" })).body.summary, "Answer from gpt-4.1-mini: Minutes");
+  assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" }, "failure")).body.summary, "Answer from gpt-4.1-mini: Minutes");
   await script("gpt-4.1", [{ status: 429, retryAfter: 1 }]);
   const started = Date.now();
-  assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" })).body.summary, "Answer from gpt-4.1: Minutes");
+  assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" }, "short-limit")).body.summary, "Answer from gpt-4.1: Minutes");
   assert.ok(Date.now() - started >= 1000, "it waited for the second the provider asked for");
   await script("gpt-4.1", [{ status: 429, retryAfter: 600 }]);
-  assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" })).body.summary, "Answer from gpt-4.1-mini: Minutes");
+  assert.equal((await capability("modelsfixture.text.summarize", { text: "Minutes" }, "long-limit")).body.summary, "Answer from gpt-4.1-mini: Minutes");
   const resting = ((await capability("models.model.list")).body as { model: string; restingUntil?: number }[]).find((model) => model.model === "gpt-4.1")!;
   assert.ok(resting.restingUntil! > Date.now() + 500_000);
   // Streamed, the answer arrives in pieces.
-  assert.ok((await capability("modelsfixture.text.summarize", { text: "Minutes", stream: true })).body.pieces > 1);
+  assert.ok((await capability("modelsfixture.text.summarize", { text: "Minutes", stream: true }, "resting")).body.pieces > 1);
 
-  const usage = ((await capability("models.usage.list", { use: "modelsfixture.summary" })).body as { model: string; outcome: string; attempt: number; detail?: string }[]).reverse();
-  assert.deepEqual(usage.map((entry) => `${entry.model} ${entry.outcome} ${entry.attempt}`), [
-    "gpt-4.1 failed 0", "gpt-4.1-mini done 1", "gpt-4.1 rate_limited 0", "gpt-4.1 done 0", "gpt-4.1 rate_limited 0", "gpt-4.1-mini done 1",
-    "gpt-4.1 rate_limited 0", "gpt-4.1-mini done 1",
-  ]);
-  assert.match(usage[2].detail!, /asked to wait 1 s/);
+  const usage = (await capability("models.usage.list", { use: "modelsfixture.summary" })).body as {
+    requestId: string; at: number; model: string; outcome: string; attempt: number; detail?: string;
+  }[];
+  assert.equal(usage.length, 8);
+  const attempts = (requestId: string) => usage.filter((entry) => entry.requestId === requestId)
+    .sort((left, right) => left.attempt - right.attempt || left.at - right.at)
+    .map(({ model, outcome, attempt }) => [model, outcome, attempt]);
+  assert.deepEqual(attempts("failure"), [["gpt-4.1", "failed", 0], ["gpt-4.1-mini", "done", 1]]);
+  assert.deepEqual(attempts("short-limit"), [["gpt-4.1", "rate_limited", 0], ["gpt-4.1", "done", 0]]);
+  assert.deepEqual(attempts("long-limit"), [["gpt-4.1", "rate_limited", 0], ["gpt-4.1-mini", "done", 1]]);
+  assert.deepEqual(attempts("resting"), [["gpt-4.1", "rate_limited", 0], ["gpt-4.1-mini", "done", 1]]);
+  assert.match(usage.find((entry) => entry.requestId === "short-limit" && entry.outcome === "rate_limited")?.detail ?? "", /asked to wait 1 s/);
   assert.equal(((await capability("models.usage.list", { outcome: "failed" })).body as unknown[]).length, 1);
 });
 

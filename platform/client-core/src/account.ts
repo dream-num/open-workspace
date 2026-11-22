@@ -10,19 +10,65 @@ import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMetho
 const at = (path: string) => window.location.origin + path;
 const understood = (answer: unknown) => Array.isArray((answer as Session | null)?.methods) ? answer as Session : undefined;
 
-let pending: Promise<Session | undefined> | undefined;
+/** A temporary transport error leaves the last confirmed identity in place. An explicit denial replaces it. */
+export function createSessionReader(fetchSession: () => Promise<Response>) {
+  let confirmed: Session | undefined;
+  let pending: Promise<Session | undefined> | undefined;
+
+  async function ask(): Promise<Session> {
+    const response = await fetchSession();
+    if (response.status === 401 || response.status === 403) {
+      return { principal: null, methods: confirmed?.methods ?? [] };
+    }
+    if (!response.ok) throw new Error("The session could not be read.");
+    const answer = understood(await response.json());
+    if (!answer) throw new Error("The response has no workspace session.");
+    return answer;
+  }
+
+  function read(): Promise<Session | undefined> {
+    if (pending) return pending;
+    const request: Promise<Session | undefined> = ask().then((answer) => {
+      if (pending !== request) return pending ?? confirmed;
+      confirmed = answer;
+      return confirmed;
+    }, () => {
+      if (pending !== request) return pending ?? confirmed;
+      pending = undefined;
+      return confirmed;
+    });
+    pending = request;
+    return request;
+  }
+  return {
+    read,
+    refresh() {
+      pending = undefined;
+      const request = read();
+      // Consumers of the cached session keep the last identity. A caller checking before a scoped read
+      // also needs to tell a fresh answer apart from that fallback.
+      return request.then((answer) => pending === request ? answer : undefined);
+    },
+  };
+}
+
+const sessions = createSessionReader(() => fetch(at(routes.session), { cache: "no-store" }));
+
 /** Asks the server once who this browser is. `undefined` when there is no server to ask. */
-export function session() {
-  return pending ??= fetch(at(routes.session), { cache: "no-store" })
-    .then(async (response) => response.ok ? understood(await response.json()) : undefined)
-    .catch(() => undefined);
+export const session = sessions.read;
+
+/** Identifies both the active organization and the person whose view of it this page holds. */
+export function sessionScope(who: Session | null | undefined) {
+  const principal = who?.principal;
+  return principal?.workspace ? JSON.stringify([principal.workspace.id, principal.user.id]) : undefined;
 }
 
 const listeners = new Set<() => void>();
 /** Said by whoever finds that the server no longer knows this browser, as when the session ran out. */
 export function sessionEnded() {
-  pending = undefined;
+  const fresh = sessions.refresh();
   listeners.forEach((listener) => listener());
+  return fresh;
 }
 
 /** The session, kept current: `undefined` while asking, `null` without a server. */

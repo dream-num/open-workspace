@@ -6,9 +6,11 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W6.
 
-1. The contracts package; `AgentProfile` kept as configuration with organization and personal scope
+1. Define the versioned profile record, update schema and configuration declaration for organization and personal scope.
+2. Register the setting when the module starts and connect authorized profile reads and updates to the configuration service.
+3. Show the effective source and lock in settings and verify persistence on both databases.
 
-Proves: SAT-03.
+Proves: SAT-03. The contract tests exercise the existing configuration service's personal override, source, version conflict and organization lock.
 
 ## C1.2: Context and acting
 

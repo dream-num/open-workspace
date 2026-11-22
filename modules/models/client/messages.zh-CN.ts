@@ -1,5 +1,6 @@
 // The AI models pages' messages in Simplified Chinese.
 export default {
+  "models.connections.reload": "重新加载连接",
   "models.actions": "操作",
   "models.admin.models.ai.name": "AI 模型",
   "models.cancel": "取消",

@@ -24,7 +24,15 @@
       {
         "export": "modelsFixture",
         "from": "./fixture",
-        "order": 148
+        "order": 148,
+        "display": {
+          "name": "AI models test fixture",
+          "translations": {
+            "zh-CN": {
+              "name": "AI 模型测试夹具"
+            }
+          }
+        }
       }
     ]
   }

@@ -38,6 +38,12 @@ interface Page<T> { items: T[]; next?: string }
 interface TaskHandle { taskId: string; state: "queued" | "running" | "waiting" | "failed" | "done" | "cancelled" }
 ```
 
+## Errors shared with programs
+
+The published contract in `src/errors.ts` requires `code` and `message`. A module may pass guidance as the third argument of `WorkspaceError`. Its `detail` is a JSON object with facts that the caller may see, such as the name of an invalid field and its allowed values. Readers also accept an existing producer's text detail, as used by automation flow runs. A `hint` tells the caller what to do next. A producer that knows whether the same request can be retried sets `retryable`. When it knows how long to wait, `retryAfter` gives whole seconds, including zero. An absent flag gives no retry advice.
+
+Adapters can call `error.toBody()` and validate or describe its JSON with `errorBodySchema`. Existing two-argument errors produce their original two fields. Callers can accept additional fields as the contract grows. A producer knows whether a write can be safely retried and can tell the caller to reuse its idempotency key in the hint ([decision 0035](../../docs/decisions/0035-ways-in-for-agents.md)).
+
 ## How it works
 
 - The schema is the source and the TypeScript type follows from it, so what is validated and what is typed cannot drift.

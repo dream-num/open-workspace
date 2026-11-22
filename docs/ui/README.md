@@ -131,7 +131,7 @@ The light context starts with the existing shell and home values, including the 
 
 The dark context is selected with `data-theme="dark"` on the document element. The generated styles and the contrast checker use the same resolved token values. The text roles for panels, action buttons, selected states, errors and inverse surfaces must meet 4.5:1 in both contexts.
 
-Univer receives the primary and neutral ramps through its theme API in editors and in the light render page. SDK typography, radii, and panels whose colors come from other SDK ramps or authored content retain their own values. The Drive and editor stylesheet migrations and new signed-in reference measurements are pending.
+Univer receives the primary and neutral ramps through its theme API in editors and in the light render page. SDK typography, radii, and panels whose colors come from other SDK ramps or authored content retain their own values. Drive and the editor shell take their control sizes, typography, colors and elevations from the pack. The file preview keeps a dark stage and light document surface in both contexts. Fresh signed-in Drive and Docs comparisons at both widths are pending.
 
 ## Size budget
 

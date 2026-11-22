@@ -34,6 +34,15 @@
     "divider-subtle": {"$value": {"colorSpace": "srgb", "components": [0.2666667, 0.2784314, 0.2745098], "hex": "#444746"}},
     "switch-track": {"$value": {"colorSpace": "srgb", "components": [0.6588235, 0.7803922, 0.9803922], "hex": "#a8c7fa", "alpha": 0.45}},
     "thumbnail-hover": {"$value": "{palette.primary.200}"},
+    "menu-bar-hover": {"$value": "{color.surface-container}"},
+    "item-highlight": {"$value": {"colorSpace": "srgb", "components": [0.9098039, 0.9176471, 0.9294118], "hex": "#e8eaed", "alpha": 0.1}},
+    "swatch-outline": {"$value": "{color.outline}"},
+    "swatch-ring": {"$value": {"colorSpace": "srgb", "components": [0.9098039, 0.9176471, 0.9294118], "hex": "#e8eaed", "alpha": 0.25}},
+    "raised-surface-hover": {"$value": "{color.surface-container}"},
+    "tonal-surface-hover": {"$value": {"colorSpace": "srgb", "components": [0.2235294, 0.2313725, 0.2470588], "hex": "#393b3f"}},
+    "track": {"$value": "{color.divider-soft}"},
+    "inverse-primary": {"$value": "{palette.primary.700}"},
+    "inverse-hover": {"$value": {"colorSpace": "srgb", "components": [0.0, 0.0, 0.0], "hex": "#000000", "alpha": 0.1}},
     "icon-shade": {"$value": "{palette.neutral.0}"}
   }
 }

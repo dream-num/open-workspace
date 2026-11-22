@@ -65,6 +65,9 @@
       "$type": "dimension"
     },
     "line": {
+      "prose": {"$type": "number", "$value": 1.7},
+      "prose-heading": {"$type": "number", "$value": 1.3},
+      "code": {"$type": "number", "$value": 1.6},
       "16": {"$value": {"value": 16, "unit": "px"}},
       "18": {"$value": {"value": 18, "unit": "px"}},
       "19": {"$value": {"value": 19, "unit": "px"}},
@@ -78,6 +81,10 @@
       "48": {"$value": {"value": 48, "unit": "px"}},
       "64": {"$value": {"value": 64, "unit": "px"}},
       "$type": "dimension"
+    },
+    "scale": {
+      "$type": "number",
+      "inline-code": {"$value": 0.9}
     },
     "weight": {
       "$type": "fontWeight",
@@ -106,6 +113,7 @@
     "circle": {"$type": "number", "$value": 50}
   },
   "control-height": {
+    "16": {"$value": {"value": 16, "unit": "px"}},
     "14": {"$value": {"value": 14, "unit": "px"}},
     "18": {"$value": {"value": 18, "unit": "px"}},
     "20": {"$value": {"value": 20, "unit": "px"}},
@@ -137,6 +145,25 @@
     "on-paper-tab": {"$value": "{palette.neutral.600}"},
     "primary-shade": {"$value": "{palette.neutral.1000}"},
     "on-avatar": {"$value": "{palette.neutral.0}"},
+    "file-icon-document": {"$value": "{palette.primary.400}"},
+    "file-icon-sheet": {"$value": {"colorSpace": "srgb", "components": [0.0588235, 0.6156863, 0.345098], "hex": "#0f9d58"}},
+    "file-icon-slide": {"$value": {"colorSpace": "srgb", "components": [0.8901961, 0.454902, 0.0], "hex": "#e37400"}},
+    "file-icon-media": {"$value": {"colorSpace": "srgb", "components": [0.8509804, 0.1882353, 0.145098], "hex": "#d93025"}},
+    "preview-stage": {"$value": "{palette.neutral.800}"},
+    "on-preview-stage": {"$value": "{palette.neutral.200}"},
+    "on-preview-stage-variant": {"$value": "{palette.neutral.300}"},
+    "preview-focus": {"$value": "{palette.primary.200}"},
+    "preview-outline": {"$value": "{palette.neutral.500}"},
+    "preview-control": {"$value": {"colorSpace": "srgb", "components": [0.1764706, 0.1843137, 0.1921569], "hex": "#2d2f31"}},
+    "preview-control-hover": {"$value": {"colorSpace": "srgb", "components": [0.2352941, 0.2509804, 0.2627451], "hex": "#3c4043"}},
+    "preview-hover": {"$value": {"colorSpace": "srgb", "components": [0.8901961, 0.8901961, 0.8901961], "hex": "#e3e3e3", "alpha": 0.12}},
+    "preview-video": {"$value": "{palette.neutral.1000}"},
+    "preview-document-text": {"$value": "{palette.neutral.800}"},
+    "preview-document-muted": {"$value": "{palette.neutral.600}"},
+    "preview-document-border": {"$value": "{palette.neutral.300}"},
+    "preview-document-divider": {"$value": "{palette.neutral.200}"},
+    "preview-document-panel": {"$value": "{palette.neutral.100}"},
+    "preview-document-link": {"$value": "{palette.primary.600}"},
     "scrim": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.32}}
   },
   "elevation": {

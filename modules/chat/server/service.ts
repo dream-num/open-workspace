@@ -93,10 +93,9 @@ export function createChat(deps: ChatDeps) {
   /** The conversation and the caller's membership, or not found: someone not in it learns nothing of it. */
   async function within(context: ExecutionContext, id: string) {
     const role = await callerRole(context);
-    const conversation = await repository.conversation(context.workspace, id);
-    if (!conversation || conversation.deletedAt) throw notFound();
-    const member = await repository.member(context.workspace, id, context.actor.id);
-    if (!member || member.state !== "active") throw notFound();
+    const entry = await repository.conversationMembership(context.workspace, id, context.actor.id);
+    if (!entry || entry.conversation.deletedAt || entry.member.state !== "active") throw notFound();
+    const { conversation, member } = entry;
     if (role === "guest" && !admitsGuests(conversation)) throw notFound();
     return { conversation, member, role };
   }

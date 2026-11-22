@@ -45,7 +45,7 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
 
   test(`${name}: members keep their role, state, history and preferences`, async () => {
     const store = await make();
-    await store.putConversation(conversation("c1"));
+    await store.putConversation(conversation("c1", { changedAt: 15 }));
     await store.putMember(member("c1", "ada", { role: "manager" }));
     await store.putMember(member("c1", "grace", { addedAt: 2, firstPosition: 7, history: { mode: "last", count: 20 }, addedBy: "ada", notify: "all", muted: true, starred: true }));
     assert.deepEqual(await store.member("default", "c1", "grace"), member("c1", "grace", { addedAt: 2, firstPosition: 7, history: { mode: "last", count: 20 }, addedBy: "ada", notify: "all", muted: true, starred: true }));
@@ -57,6 +57,14 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMember(member("c1", "bea", { addedAt: 1 }));
     assert.deepEqual(await store.activeMemberIds("default", "c1", true), ["bea", "zoe", "grace"]);
     assert.deepEqual(await store.activeMemberIds("other", "c1", true), []);
+    await store.putConversation(conversation("c1", { workspace: "other" }));
+    await store.putMember(member("c1", "lin", { workspace: "other" }));
+    const room = await store.conversation("default", "c1");
+    const grace = await store.member("default", "c1", "grace");
+    assert.deepEqual(await store.conversationMembership("default", "c1", "grace"), { conversation: room, member: grace });
+    assert.equal((await store.conversationMembership("default", "c1", "ada"))?.member.state, "left");
+    assert.equal(await store.conversationMembership("other", "c1", "grace"), undefined);
+    assert.equal(await store.conversationMembership("default", "c1", "lin"), undefined);
   });
 
   test(`${name}: notification candidates include selected active members and unmuted All subscribers`, async () => {

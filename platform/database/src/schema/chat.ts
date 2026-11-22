@@ -286,6 +286,13 @@ export const chatStatements: ChatStatements = {
     const [row] = yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?", workspace, conversation, user);
     return row && memberRow(row);
   },
+  *conversationMembership(workspace, conversation, user) {
+    const [row] = yield q(`SELECT c.*, m.conversation_id, m.user_id, m.role, m.state, m.first_position, m.history,
+        m.added_by, m.added_at, m.notify, m.muted, m.starred, m.changed_at AS member_changed_at
+      FROM chat_conversations c JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id
+      WHERE c.workspace_id = ? AND c.id = ? AND m.user_id = ?`, workspace, conversation, user);
+    return row && { conversation: conversationRow(row), member: memberRow({ ...row, changed_at: row.member_changed_at }) };
+  },
   *members(workspace, conversation) {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? ORDER BY added_at, user_id", workspace, conversation)).map(memberRow);
   },

@@ -66,6 +66,7 @@ Decisions so far:
 | [0038](decisions/0038-outside-subscriptions.md) | Outside subscriptions: the host's capabilities, owned by an app's grant or an administrator; a task per delivery on the queue `events.outside`; access asked as the owner before each attempt; retries over a day and a half, then paused; public https addresses only, against server-side request forgery; callbacks as subscriptions made before their task; a cursor over what the organization keeps |
 | [0039](decisions/0039-controlled-chat-search.md) | Workspace owns Chat search and its history grants, with Matrix/Tuwunel behind a private origin and a controlled SDK ingress |
 | [0040](decisions/0040-team-drive-ownership.md) | Team Drive ownership follows the catalog ancestry, with stable file IDs and atomic transfer to a personal owner when moving out |
+| [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
 
 ## Rules
 

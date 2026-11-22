@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
+import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry, Channel } from "@open-workspace/core/capability";
 import { administers } from "@open-workspace/core/organization";
+import { Subscriptions } from "./developer-subscriptions";
 import "./developer.css";
 
 const channels: readonly Channel[] = ["http", "mcp", "cli", "automation"];
+const developerAddress = "#/admin/p/console.developers";
 
 function CapabilityDetails({ entry }: { entry: CatalogEntry }) {
   const t = useT();
@@ -71,15 +74,24 @@ function Catalog() {
   </section>;
 }
 
-export default function Developer() {
+export default function Developer({ route }: AdminPageProps) {
   const t = useT();
   const session = useSession();
   const principal = session?.principal;
+  const [section, subscription] = route.split("/");
+  const subscriptions = section === "subscriptions";
+  const workspace = `${principal?.user.id ?? ""}:${principal?.workspace?.id ?? ""}`;
   return <>
     <h1>{t("admin.admin.console.developers.name")}</h1>
     {session === undefined ? <p className="ad-message" role="status">{t("admin.loading")}</p>
       : principal?.kind === "person" && (principal.scopes.includes("admin") || administers(principal.workspace?.role))
-        ? <Catalog key={`${principal.user.id}:${principal.workspace?.id ?? ""}`}/>
+        ? <>
+          <nav className="ad-developer-nav" aria-label={t("admin.admin.console.developers.name")}>
+            <a href={developerAddress} aria-current={!subscriptions ? "page" : undefined}>{t("admin.developer.capabilities")}</a>
+            <a href={`${developerAddress}/subscriptions`} aria-current={subscriptions ? "page" : undefined}>{t("admin.developer.subscriptions")}</a>
+          </nav>
+          {subscriptions ? <Subscriptions key={workspace} root={`${developerAddress}/subscriptions`} id={subscription}/> : <Catalog key={workspace}/>}
+        </>
         : <p className="ad-error" role="alert">{t("admin.notAdministrator")}</p>}
   </>;
 }

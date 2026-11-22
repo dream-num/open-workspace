@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const source = new URL("../google/tokens/", import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, source), "utf8"));
@@ -92,6 +93,7 @@ const pairs = [
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
   ["on-secondary-container", "secondary-container"], ["error", "surface"],
   ["on-error-container", "error-container"], ["on-inverse-surface", "inverse-surface"],
+  ["settings-detail", "page"], ["settings-detail", "surface"],
   ["on-paper-tab", "paper-tab"], ["inverse-primary", "inverse-surface"],
   ["on-preview-stage", "preview-stage"], ["on-preview-stage", "preview-control"],
   ["on-preview-stage-variant", "preview-stage"], ["preview-document-text", "paper"],
@@ -102,6 +104,19 @@ export function lowContrast(tokens) {
   return pairs.flatMap(([foreground, background]) => {
     const ratio = contrast(tokenValue(tokens, `color.${foreground}`), tokenValue(tokens, `color.${background}`));
     return ratio < 4.5 ? [{ foreground, background, ratio }] : [];
+  });
+}
+
+/** Finds retired variables in first-party CSS, including module styles outside the four U1 sheets. */
+export function retiredStyleProblems(root) {
+  const files = globSync("{apps,connectors,engines,interfaces,modules,packages,platform,protocols,services}/**/*.css", {
+    cwd: root,
+    exclude: (path) => ["node_modules", "dist", "build", "coverage"].includes(basename(path)),
+  });
+  return files.flatMap((file) => {
+    const css = readFileSync(join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const names = new Set(css.match(/--g-[\w-]+/g) ?? []);
+    return [...names].map((name) => `${file}: retired token ${name}`);
   });
 }
 
@@ -151,6 +166,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error(`${theme}: ${foreground} on ${background} is ${ratio.toFixed(2)}:1, expected at least 4.5:1.`);
       process.exitCode = 1;
     }
+  }
+  for (const problem of retiredStyleProblems(fileURLToPath(new URL("../../", import.meta.url)))) {
+    console.error(problem);
+    process.exitCode = 1;
   }
   for (const file of migrated) {
     const problems = styleProblems(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"));

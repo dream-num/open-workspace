@@ -122,6 +122,8 @@ export default {
   "admin.service.mail": "邮件",
   "admin.service.media": "图片和视频编辑",
   "admin.service.meet": "会议",
+  "admin.service.models": "AI 模型",
+  "admin.service.modelsfixture": "AI 模型测试夹具",
   "admin.service.office": "文档工具",
   "admin.service.organization": "组织",
   "admin.service.region": "数据区域",

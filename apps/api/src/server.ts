@@ -9,6 +9,7 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
+import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
@@ -27,7 +28,7 @@ import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
 import { organizationSettings, platformSettings } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
-import { sealedSecrets, secretKey } from "@open-workspace/server-core/config/secrets";
+import { SECRETS, sealedSecrets, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { manifestProblems } from "@open-workspace/server-core/manifest";
@@ -73,6 +74,8 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
+  // A module made for the tests is not there at all unless the server runs for them.
+  available = available.filter((module) => !module.manifest.testing || config.testing);
   if (!databaseKinds.includes(config.database as DatabaseKind)) {
     throw new SettingError(`WORKSPACE_DATABASE=${config.database} is not a database this server has. Choose "sqlite", the default, or "postgres".`);
   }
@@ -105,11 +108,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
     throw new SettingError(wrong.join(" "));
   }
   const definitions = [...platformSettings, ...organizationSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
+  // The settings' secrets and those modules keep of their own, such as the keys of connections to models, sealed alike.
+  const secrets = sealedSecrets(database.config, () => secretKey(config.secretKey, join(config.data, "secret.key")));
   let configuration;
   try {
     configuration = createConfiguration({
-      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config,
-      secrets: sealedSecrets(database.config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
+      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config, secrets,
     });
   } catch (error) {
     await database.close();
@@ -180,7 +184,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
+    .bind(MODELS_REPOSITORY, database.models)
     .bind(CONFIG_REPOSITORY, database.config)
+    .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);

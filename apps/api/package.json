@@ -20,6 +20,7 @@
     "@open-workspace/mail-server": "workspace:*",
     "@open-workspace/media-server": "workspace:*",
     "@open-workspace/meet-server": "workspace:*",
+    "@open-workspace/models-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
     "@open-workspace/protocol-http": "workspace:*",

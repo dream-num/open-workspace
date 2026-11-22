@@ -24,13 +24,31 @@ The Admin console (`modules/admin/client`), against the Google Admin console. Bu
 | Reporting › Tasks | Not there: Google runs its own queues | The organization's tasks with their state, place in line, what they wait for, who asked, the attempts and the last error, with Cancel and Try again; for the deployment's administrators the queues with their limits and whether one rests. It reads again every five seconds |
 | Account › Organizations | Not there: a Google account is one organization | For the deployment's administrators only: every organization of the deployment, how many people each has, "Create organization" with an owner to invite, and a way to work in it |
 
+## AI models
+
+Built 2026-11-22 with A1 from the console's structure and its pages already recorded above; not measured, and not yet put beside the console's own generative AI settings, which the lead captures in the owner's browser ([references.md](references.md)).
+
+| Part | Google Admin console | Here |
+| --- | --- | --- |
+| Where | Apps › Google Workspace › Gemini (generative AI), and a service's settings rows for its AI features | Apps › AI models, one page after the services' settings |
+| Layout | A service's page: settings as rows of a card, a row opening to change it | Tabs under the heading, 48 px high with a 3 px underline on the chosen one: Connections, Models, Uses, Policies, Usage. Tables on the console's card (`ad-table`), switches and buttons of the console's rows |
+| Connections | Not there: Google runs its own models | A table with the name and address, the provider, the region, whether data leaves the company, whether a key is set, and the last test (working with its count of models, or the reason it failed); Add connection opens a dialog with the provider, name, address, key and region, and "Runs on our own machines"; each row has Test, Edit and Remove |
+| Models | Not there | A table with what each model can do as chips, its price per million tokens, whether its data leaves the company, a switch, and Edit for capabilities and price |
+| Uses | A switch per AI feature of a service, on or off for the organization | Defaults by kind at the top (a choice of model per kind), then a table per module: the use with its description, id and kind, its model ("Default for its kind" or one chosen), its fallbacks in order with Add and remove, its status with the reason when it cannot run, and its switch |
+| Policies | Who may use Gemini, by unit | Greyed: policies and budgets come with A2 |
+| Usage | Reports › Apps usage, with Gemini's own counts | Every call newest first: when, use, who, model and connection, tokens in and out, the estimated cost, the time and the outcome with its reason; a filter by outcome and Show more |
+
 ## What differs
 
 - The server's own settings are shown with the variable that sets them and cannot be changed here; the console has no such part, since Google runs its own servers.
 - A save names the version it read. When someone saved in between, the row says so and offers to reload, rather than overwriting.
-- A secret is shown as set or not set, never as its value.
+- A secret is shown as set or not set, never as its value. So is a connection's key in AI models.
+- AI models has connections, models and usage, which Google's console does not: Google runs its own models, and this workspace calls the providers and servers an administrator connects.
 - The organization's pages are offered to its owners and administrators as well as the deployment's; the deployment's own settings and its organizations stay with the deployment's administrators. The server decides either way ([decision 0020](../decisions/0020-organizations.md)).
 
 ## To measure
 
 The Overview's service status column and its switch against the console's "Service status", row height and padding, the navigation's widths and the active entry's shape, the card's border and radius, the edit state of a row, the search results page, the Users and Groups tables and their dialogs. Captured in the owner's Chrome, with the owner typing the password.
+
+AI models against the console's Generative AI settings: the tab bar, the tables, the dialog that adds a connection, a settings row opened. Left to the lead, who captures the console in the owner's browser.
+

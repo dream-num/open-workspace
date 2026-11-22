@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
+
+/* What every store of the models module does, run against each (memory here, both databases in platform/database). */
+
+const connection = (id: string, change: Partial<ModelConnection> = {}): ModelConnection => ({
+  id, name: `Connection ${id}`, preset: "openai-compatible", address: "http://127.0.0.1:9/v1", keyRef: "secret:00000000-0000-4000-8000-000000000001",
+  region: "eu", private: false, limits: { concurrency: 2, requestsPerMinute: 60, timeoutMs: 30_000 }, enabled: true,
+  health: { at: 150, ok: true, models: 2 }, version: 1, createdAt: 100, changedAt: 150, changedBy: "ada", ...change,
+});
+const model = (connectionId: string, id: string, change: Partial<ModelEntry> = {}): ModelEntry => ({
+  connection: connectionId, model: id, name: id.toUpperCase(), capabilities: ["chat", "tools"], corrected: false, contextLength: 128_000,
+  price: { input: 0.15, output: 0.6 }, enabled: true, ...change,
+});
+const record = (id: string, change: Partial<UsageRecord> = {}): UsageRecord => ({
+  id, workspace: "default", at: 100, actor: { id: "ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary",
+  connection: "c1", model: "small", operation: "generate", inputTokens: 12, outputTokens: 30, costMicros: 20, durationMs: 840,
+  outcome: "done", requestId: "r1", attempt: 0, ...change,
+});
+
+export function modelsRepositoryContract(name: string, make: () => ModelsRepository | Promise<ModelsRepository>) {
+  test(`${name}: connections and their models are kept as given, and a connection goes with its models and defaults`, async () => {
+    const store = await make();
+    const bare: ModelConnection = { id: "c2", name: "Own server", preset: "openai-compatible", private: true, limits: { concurrency: 1, timeoutMs: 60_000 }, enabled: false, version: 3, createdAt: 200, changedAt: 200, changedBy: "ada" };
+    await store.putConnection(connection("c1"));
+    await store.putConnection(bare);
+    assert.deepEqual(await store.connections(), [connection("c1"), bare]);
+    assert.deepEqual(await store.connection("c2"), bare);
+    assert.equal(await store.connection("c9"), undefined);
+    await store.putConnection(connection("c1", { name: "Renamed", health: { at: 300, ok: false, message: "The key was refused." }, version: 2 }));
+    assert.deepEqual((await store.connection("c1"))?.health, { at: 300, ok: false, message: "The key was refused." });
+
+    const embedding = model("c1", "embed", { capabilities: ["embedding"], corrected: true, contextLength: undefined, price: undefined, enabled: false });
+    delete embedding.contextLength;
+    delete embedding.price;
+    await store.putModel(model("c1", "small"));
+    await store.putModel(embedding);
+    await store.putModel(model("c2", "local"));
+    assert.deepEqual((await store.models()).map((entry) => `${entry.connection}/${entry.model}`), ["c1/embed", "c1/small", "c2/local"]);
+    assert.deepEqual(await store.models("c1"), [embedding, model("c1", "small")]);
+    await store.putModel(model("c1", "small", { capabilities: ["chat"], corrected: true }));
+    assert.deepEqual((await store.models("c1"))[1].capabilities, ["chat"]);
+
+    await store.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: 400, changedBy: "ada" });
+    await store.putDefault({ kind: "embedding", model: { connection: "c1", model: "embed" }, changedAt: 400, changedBy: "ada" });
+    await store.putDefault({ kind: "fast", model: { connection: "c2", model: "local" }, changedAt: 400, changedBy: "ada" });
+    assert.deepEqual((await store.defaults()).map((entry) => `${entry.kind} ${entry.model.connection}/${entry.model.model}`), ["chat c1/small", "embedding c1/embed", "fast c2/local"]);
+    await store.removeModel("c1", "embed");
+    assert.deepEqual((await store.defaults()).map((entry) => entry.kind), ["chat", "fast"], "a default goes with its model");
+    await store.removeDefault("fast");
+    await store.putDefault({ kind: "fast", model: { connection: "c2", model: "local" }, changedAt: 500, changedBy: "ada" });
+    await store.removeConnection("c1");
+    assert.deepEqual((await store.connections()).map((entry) => entry.id), ["c2"]);
+    assert.deepEqual((await store.models()).map((entry) => entry.model), ["local"]);
+    assert.deepEqual((await store.defaults()).map((entry) => entry.kind), ["fast"]);
+  });
+
+  test(`${name}: each organization's uses are its own, and a change replaces the setting`, async () => {
+    const store = await make();
+    const use = (workspace: string, id: string, change: Partial<UseSetting> = {}): UseSetting => ({
+      workspace, use: id, enabled: true, model: { connection: "c1", model: "small" }, fallbacks: [{ connection: "c2", model: "local" }], version: 1, changedAt: 100, changedBy: "ada", ...change,
+    });
+    const off: UseSetting = { workspace: "default", use: "copilot.chat", enabled: false, fallbacks: [], version: 1, changedAt: 100, changedBy: "ada" };
+    await store.putUse(use("default", "minutes.summary"));
+    await store.putUse(off);
+    await store.putUse(use("other", "minutes.summary", { enabled: false }));
+    assert.deepEqual(await store.uses("default"), [off, use("default", "minutes.summary")]);
+    assert.deepEqual(await store.use("other", "minutes.summary"), use("other", "minutes.summary", { enabled: false }));
+    assert.equal(await store.use("other", "copilot.chat"), undefined);
+    await store.putUse(use("default", "minutes.summary", { fallbacks: [], version: 2 }));
+    assert.deepEqual((await store.use("default", "minutes.summary"))?.fallbacks, []);
+  });
+
+  test(`${name}: usage is each organization's, newest first, by use and outcome, a page at a time`, async () => {
+    const store = await make();
+    const bare = record("u3", { at: 300, outcome: "failed", detail: "The provider answered 500.", inputTokens: undefined, outputTokens: undefined, costMicros: undefined, attempt: 1 });
+    delete bare.inputTokens;
+    delete bare.outputTokens;
+    delete bare.costMicros;
+    await store.addUsage(record("u1"));
+    await store.addUsage(record("u2", { at: 200, use: "copilot.chat", module: "copilot" }));
+    await store.addUsage(bare);
+    await store.addUsage(record("u4", { workspace: "other", at: 400 }));
+    assert.deepEqual(await store.usage("default", { limit: 10 }), [bare, record("u2", { at: 200, use: "copilot.chat", module: "copilot" }), record("u1")]);
+    assert.deepEqual((await store.usage("default", { limit: 10, use: "minutes.summary" })).map((entry) => entry.id), ["u3", "u1"]);
+    assert.deepEqual((await store.usage("default", { limit: 10, outcome: "failed" })).map((entry) => entry.id), ["u3"]);
+    assert.deepEqual((await store.usage("default", { limit: 1, before: 300 })).map((entry) => entry.id), ["u2"]);
+    assert.deepEqual((await store.usage("other", { limit: 10 })).map((entry) => entry.id), ["u4"]);
+  });
+
+  test(`${name}: what is changed together is kept together, or not at all`, async () => {
+    const store = await make();
+    await assert.rejects(store.atomically(async (inside) => {
+      await inside.putConnection(connection("c1"));
+      await inside.putModel(model("c1", "small"));
+      throw new Error("The test of the connection failed.");
+    }), /The test of the connection failed/);
+    assert.deepEqual(await store.connections(), []);
+    await store.atomically(async (inside) => {
+      await inside.putConnection(connection("c1"));
+      await inside.putModel(model("c1", "small"));
+    });
+    assert.deepEqual((await store.models()).map((entry) => entry.model), ["small"]);
+  });
+}

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { UnitAction } from "@univerjs/protocol";
 import { routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
 import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { FILES_REPOSITORY, type FilesRepository } from "@open-workspace/drive-server/repository";
+import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
+import { Bindings } from "@open-workspace/server-core/host";
 import type { ServerModule, Token } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
 import { accountsServer } from "./testing.ts";
@@ -172,32 +175,75 @@ test("removal keeps team files in place and Admin can appoint a new manager with
   }
 });
 
-test("a move uses the permissions held when its file transaction starts (W15)", async (context) => {
-  let beforeFileTransaction: (() => Promise<void>) | undefined;
-  const available = installed.map<ServerModule>((module) => module.manifest.id !== "files" ? module : {
+function latch() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { open, wait };
+}
+
+function withRepository<Store>(module: ServerModule, bound: Token<Store>, wrap: (repository: Store) => Store): ServerModule {
+  return {
     ...module,
     start(server, services) {
-      const repository = services.get(FILES_REPOSITORY);
-      const files: FilesRepository = {
+      const repositories = new Bindings().bind(bound, wrap(services.get(bound)));
+      return module.start(server, {
+        ...services,
+        get: (token) => repositories.get(token) ?? services.get(token),
+      });
+    },
+  };
+}
+
+async function moveTransactionContract(context: TestContext, databaseUrl?: string) {
+  let beforeFileTransaction: (() => Promise<void>) | undefined;
+  let insideFileTransaction: (() => Promise<void>) | undefined;
+  let nextOrganizationTransaction: {
+    ready: ReturnType<typeof latch>;
+    mayQueue: ReturnType<typeof latch>;
+    queued: ReturnType<typeof latch>;
+    started: boolean;
+  } | undefined;
+  const available = installed.map((module) => {
+    if (module.manifest.id === "files") {
+      return withRepository(module, FILES_REPOSITORY, (repository): FilesRepository => ({
         ...repository,
         async atomically(change) {
           // Arrange changes before the real transaction without changing the repository's locking.
           const before = beforeFileTransaction;
+          const inside = insideFileTransaction;
           beforeFileTransaction = undefined;
+          insideFileTransaction = undefined;
           await before?.();
-          return repository.atomically(change);
+          return repository.atomically(async (store) => {
+            await inside?.();
+            return change(store);
+          });
         },
-      };
-      return module.start(server, {
-        ...services,
-        get<T>(token: Token<T>): T {
-          return token.key === FILES_REPOSITORY.key ? files as T : services.get(token);
+      }));
+    }
+    if (module.manifest.id === "organization") {
+      return withRepository(module, ORGANIZATION_REPOSITORY, (repository) => ({
+        ...repository,
+        async atomically(change) {
+          const next = nextOrganizationTransaction;
+          nextOrganizationTransaction = undefined;
+          if (!next) return repository.atomically(change);
+          next.ready.open();
+          await next.mayQueue.wait;
+          const write = repository.atomically((store) => {
+            next.started = true;
+            return change(store);
+          });
+          next.queued.open();
+          return write;
         },
-      });
-    },
+      }));
+    }
+    return module;
   });
   const { call, capability, database, mcp, person, app } = await accountsServer(context, {
     WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,organization,authorization,admin",
+    ...(databaseUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl } : {}),
   }, available);
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
@@ -239,9 +285,12 @@ test("a move uses the permissions held when its file transaction starts (W15)", 
 
   const group = await capability("organization.group.save", { name: "Archives" }, hedy);
   assert.equal(group.status, 200, JSON.stringify(group.body));
-  const edge = { id: group.body.id, kind: "user", member: "ada" };
+  const nested = await capability("organization.group.save", { name: "Research" }, hedy);
+  assert.equal(nested.status, 200, JSON.stringify(nested.body));
+  const edge = { id: group.body.id, kind: "group", member: nested.body.id };
+  assert.equal((await capability("organization.group.add", { id: nested.body.id, kind: "user", member: "ada" }, hedy)).status, 200);
   assert.equal((await capability("organization.group.add", edge, hedy)).status, 200);
-  const inherited = { id: parent.id, subject: { kind: "group", id: edge.id }, role: "editor" };
+  const inherited = { id: parent.id, subject: { kind: "group", id: group.body.id }, role: "editor" };
   assert.equal((await capability("drive.access.grant", inherited, grace)).status, 200);
   const program = await app("Move notes", ada);
   const move = { name: "drive_file_update", arguments: { id: source.id, folder: target.id } };
@@ -263,14 +312,51 @@ test("a move uses the permissions held when its file transaction starts (W15)", 
   assert.deepEqual(await state(), beforeMove);
   assert.equal((await capability("organization.member.update", { userId: "ada", state: "active" }, hedy)).status, 200);
 
-  const accepted = await mcp("tools/call", move, program.headers);
+  // Keeping a direct viewer lets Ada read the result even if the later group change has already finished.
+  assert.equal((await capability("drive.access.grant", { ...direct, role: "viewer" }, grace)).status, 200);
+  const revoke = { ready: latch(), mayQueue: latch(), queued: latch(), started: false };
+  nextOrganizationTransaction = revoke;
+  const removing = capability("organization.group.remove", edge, hedy);
+  const locked = latch();
+  const mayMove = latch();
+  let accepted: Awaited<ReturnType<typeof mcp>>;
+  try {
+    await Promise.race([revoke.ready.wait, removing.then(() => assert.fail("The group command did not reach its transaction."))]);
+    insideFileTransaction = async () => { locked.open(); await mayMove.wait; };
+    const moving = mcp("tools/call", move, program.headers);
+    await Promise.race([locked.wait, moving.then(() => assert.fail("The move did not take the transaction lock."))]);
+    revoke.mayQueue.open();
+    await revoke.queued.wait;
+    assert.equal(revoke.started, false, "The group change waits until the move releases the transaction lock.");
+    mayMove.open();
+    accepted = await moving;
+    assert.equal((await removing).status, 200);
+  } finally {
+    revoke.mayQueue.open();
+    mayMove.open();
+  }
   assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   assert.ok(!accepted.body.result.isError, JSON.stringify(accepted.body));
   assert.equal(JSON.parse(accepted.body.result.content[0].text).parentId, target.id);
-  assert.equal((await capability("organization.group.remove", edge, hedy)).status, 200);
+  assert.equal((await call("GET", routes.file(target.id), undefined, ada)).body.role, "viewer");
   const after = await state();
   assert.equal(after.entries.find(({ id }) => id === source.id)?.parentId, target.id);
   assert.deepEqual(after.entries.map(({ owner }) => owner), ["grace", "grace"]);
   assert.deepEqual(after.content, beforeMove.content);
   assert.equal(after.events.length, beforeMove.events.length + 1);
+}
+
+test("sqlite: a move uses the permissions held when its file transaction starts (W15)", { timeout: 15_000 }, (context) =>
+  moveTransactionContract(context));
+
+test("postgres: a move uses the permissions held when its file transaction starts (W15)", {
+  timeout: 15_000, skip: process.env.WORKSPACE_TEST_DATABASE_URL ? false : "requires the PostgreSQL test service",
+}, async (context) => {
+  const postgres = await startTestPostgres();
+  try {
+    const url = await postgres.database();
+    await context.test("move authorization and membership changes share a transaction lock", (checks) => moveTransactionContract(checks, url));
+  } finally {
+    await postgres.stop();
+  }
 });

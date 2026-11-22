@@ -27,7 +27,9 @@ export async function accountsServer(context: TestContext, variables: Record<str
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
   });
   const server = await compose(config, available);
-  const database = await openWorkspaceDatabase("sqlite", { directory: data });
+  const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
+    directory: data, url: config.databaseUrl,
+  });
   context.after(async () => {
     await server.close();
     await database.close();

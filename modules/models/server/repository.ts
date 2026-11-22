@@ -92,6 +92,13 @@ export interface UseSetting {
 export type UsageOutcome = "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled";
 
 /** One attempt at a call, as usage keeps it: who, for what, through which model, at what cost and how it ended. */
+export function checkedAudioSeconds(seconds: number | undefined): number | undefined {
+  if (seconds !== undefined && (!Number.isFinite(seconds) || seconds < 0)) {
+    throw new RangeError("Audio usage needs a finite, nonnegative duration in seconds.");
+  }
+  return seconds;
+}
+
 export interface UsageRecord {
   id: string;
   workspace: string;

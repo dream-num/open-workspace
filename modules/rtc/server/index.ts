@@ -36,7 +36,14 @@ export const rtc: ServerModule = {
     const events = services.find(EVENTS);
     const memberships = services.find(MEMBERSHIPS);
     const authorization = services.find(AUTHORIZATION);
-    const log = (error: unknown) => app.log.error(error);
+    // In the end-to-end tests the server's log is not shown: the last errors are kept for the test hook to tell.
+    const recent: string[] = [];
+    const log = (error: unknown) => {
+      app.log.error(error);
+      if (!config.testing) return;
+      recent.push(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+      if (recent.length > 40) recent.shift();
+    };
 
     const keyed = await configuration.secret("rtc.grantKey");
     const grantKey = keyed ? createHash("sha256").update(keyed).digest() : randomBytes(32);
@@ -95,7 +102,7 @@ export const rtc: ServerModule = {
     });
 
     const signaling = createSignaling({
-      service, grantKey, identify, isOn, log, page: config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined,
+      service, grantKey, identify, isOn, log, ...(config.testing ? { refused: (method: string, code: string, message: string) => log(`${method} refused (${code}): ${message}`) } : {}), page: config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined,
       leaseSeconds: async () => await configuration.value<number>("rtc.leaseSeconds") ?? 5,
     });
     http.on("upgrade", (request, socket, head) => { signaling.upgrade(request, socket, head); });
@@ -108,11 +115,10 @@ export const rtc: ServerModule = {
         return reply.code(204).send();
       });
       app.get(`${API}/testing/rtc/sessions`, { preHandler: allow("read"), schema: { hide: true } }, async (request) =>
-        ({ open: signaling.open((request.query as { call?: string }).call) }));
+        ({ open: signaling.open((request.query as { call?: string }).call), errors: recent }));
     }
 
     return {
-      status: () => ({ ready: true }),
       capabilities: rtcCapabilities(service, {
         health: () => media.health(), iceUrls, turnSecret: async () => Boolean(await configuration.secret("rtc.turnSecret")),
       }),

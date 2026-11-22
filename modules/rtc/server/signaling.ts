@@ -89,6 +89,8 @@ export function createSignaling(options: {
   leaseSeconds(workspace: string): Promise<number>;
   page?: string;
   log?(error: unknown): void;
+  /** Told of each request refused, as the end-to-end tests want to see. */
+  refused?(method: string, code: SignalingErrorCode, message: string): void;
 }): Signaling {
   const { service } = options;
   const { repository, media, now } = service.internals;
@@ -331,6 +333,7 @@ export function createSignaling(options: {
     }, (error: unknown) => {
       const code = codeOf(error);
       if (code === "internal") log(error);
+      else options.refused?.(request.method, code, error instanceof Error ? error.message : String(error));
       send(session, { version: SIGNALING_VERSION, requestId: request.requestId, ok: false, error: { code, message: error instanceof Error ? error.message : String(error) } });
       // A session refused at its opening is ended: it is bound to nothing.
       if (request.method === "session.open" && !session.endpoint) session.websocket.close(closeCodes.policy, "refused");

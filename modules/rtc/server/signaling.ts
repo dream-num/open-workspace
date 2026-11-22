@@ -152,6 +152,14 @@ export function createSignaling(options: {
     for (const other of byCall(call.id)) {
       if (other !== session && other.endpoint === endpoint.id) { other.left = true; other.websocket.close(closeCodes.normal, "replaced"); sessions.delete(other.id); }
     }
+    // A session that opens again for the same endpoint, after a dropped connection or a refresh, starts its media
+    // afresh: what the old session made is closed, so nothing is left behind or made twice (RTC-034).
+    if (endpoint.connectionEpoch > 1) {
+      const stale = (await repository.tracks(session.workspace, call.id)).filter((track) => track.endpoint === endpoint.id && track.state !== "closed");
+      for (const track of stale) await repository.putTrack({ ...track, state: "closed" });
+      for (const track of stale) service.sessions.notify(call.id, "producer.closed", { producer: track.id, participant: track.participant, source: track.source });
+      if (call.media.room) await media.call("endpoint.close", { call: call.id, epoch: call.media.epoch, endpoint: endpoint.id }).catch(log);
+    }
     const placed = await placeMedia(call);
     const snapshot = await service.snapshot(session.workspace, call.id, participant.id, endpoint.id);
     return { snapshot, connectionEpoch: endpoint.connectionEpoch, media: { state: placed.state, ...(placed.reason ? { reason: placed.reason } : {}), mediaEpoch: placed.epoch, rtpCapabilities: placed.rtpCapabilities ?? null } };

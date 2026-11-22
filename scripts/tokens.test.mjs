@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { contrast, lowContrast, readTokens, stylesheet, styleProblems, tokenValue } from "../interfaces/tools/tokens.mjs";
+import { contrast, lowContrast, readTokens, retiredStyleProblems, stylesheet, styleProblems, tokenValue } from "../interfaces/tools/tokens.mjs";
 
 test("the checked-in CSS comes from the two token contexts", () => {
   const path = new URL("../interfaces/google/tokens.css", import.meta.url);
@@ -43,6 +45,23 @@ test("the editor shell reads known interface tokens directly", () => {
   const path = new URL("../platform/client-core/src/ui/ui.css", import.meta.url);
   const css = readFileSync(path, "utf8");
   assert.doesNotMatch(css, /var\(\s*--g-/);
-  const unknown = styleProblems(css).filter((problem) => problem.startsWith("unknown token "));
-  assert.deepEqual(unknown, []);
+  assert.deepEqual(styleProblems(css), []);
+});
+
+test("the swatch label is content and its border is checked as a color", () => {
+  assert.deepEqual(styleProblems('.swatch[aria-label="#ffffff"] { border-color: #fff; }'), [
+    'use a token for "#fff"',
+  ]);
+});
+
+test("retired aliases in module CSS are reported without scanning dependencies", (context) => {
+  const root = mkdtempSync(join(tmpdir(), "workspace-tokens-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const module = join("modules", "localization");
+  mkdirSync(join(root, module, "client"), { recursive: true });
+  mkdirSync(join(root, module, "node_modules"), { recursive: true });
+  const settings = join(module, "client", "settings.css");
+  writeFileSync(join(root, settings), ".field { border-color: var(--g-line); }");
+  writeFileSync(join(root, module, "node_modules", "vendor.css"), ":root { --g-vendor: red; }");
+  assert.deepEqual(retiredStyleProblems(root), [`${settings}: retired token --g-line`]);
 });

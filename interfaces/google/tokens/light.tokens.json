@@ -6,6 +6,7 @@
     "surface": {"$value": "{palette.neutral.0}"},
     "on-surface": {"$value": "{palette.neutral.800}"},
     "on-surface-variant": {"$value": "{palette.neutral.600}"},
+    "settings-detail": {"$value": {"colorSpace": "srgb", "components": [0.2784314, 0.3294118, 0.4039216], "hex": "#475467"}},
     "on-surface-muted": {"$value": "{palette.neutral.500}"},
     "on-surface-disabled": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f", "alpha": 0.38}},
     "outline": {"$value": "{palette.neutral.400}"},
@@ -34,6 +35,15 @@
     "divider-subtle": {"$value": {"colorSpace": "srgb", "components": [0.9215686, 0.9215686, 0.9215686], "hex": "#ebebeb"}},
     "switch-track": {"$value": {"colorSpace": "srgb", "components": [0.0431373, 0.3411765, 0.8156863], "hex": "#0b57d0", "alpha": 0.45}},
     "thumbnail-hover": {"$value": "{palette.primary.400}"},
+    "menu-bar-hover": {"$value": {"colorSpace": "srgb", "components": [0.9294118, 0.9294118, 0.9294118], "hex": "#ededed"}},
+    "item-highlight": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f", "alpha": 0.1}},
+    "swatch-outline": {"$value": {"colorSpace": "srgb", "components": [0.854902, 0.8627451, 0.8784314], "hex": "#dadce0"}},
+    "swatch-ring": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f", "alpha": 0.25}},
+    "raised-surface-hover": {"$value": {"colorSpace": "srgb", "components": [0.9294118, 0.9490196, 0.9803922], "hex": "#edf2fa"}},
+    "tonal-surface-hover": {"$value": {"colorSpace": "srgb", "components": [0.8823529, 0.8980392, 0.9176471], "hex": "#e1e5ea"}},
+    "track": {"$value": {"colorSpace": "srgb", "components": [0.8823529, 0.8901961, 0.8823529], "hex": "#e1e3e1"}},
+    "inverse-primary": {"$value": "{palette.primary.200}"},
+    "inverse-hover": {"$value": {"colorSpace": "srgb", "components": [1.0, 1.0, 1.0], "hex": "#ffffff", "alpha": 0.1}},
     "icon-shade": {"$value": "{palette.neutral.1000}"}
   }
 }

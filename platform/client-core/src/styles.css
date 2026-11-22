@@ -3,29 +3,7 @@
  * Each page keeps its own layout next to its component: drive/drive.css, home/home.css and ui/ui.css.
  * The colors were read from the Google Drive and Google Sheets interfaces on 2026-11-19.
  */
-/* The editor stylesheet still reads these aliases while its migration waits for the Drive changes. */
 :root {
-  --g-page: var(--ow-color-page);
-  --g-surface: var(--ow-color-surface);
-  --g-ink: var(--ow-color-on-surface);
-  --g-ink-variant: var(--ow-color-on-surface-variant);
-  --g-ink-muted: var(--ow-color-on-surface-muted);
-  --g-ink-disabled: var(--ow-color-on-surface-disabled);
-  --g-outline: var(--ow-color-outline);
-  --g-outline-variant: var(--ow-color-outline-variant);
-  --g-line: var(--ow-color-divider);
-  --g-line-soft: var(--ow-color-divider-soft);
-  --g-primary: var(--ow-color-primary);
-  --g-primary-container: var(--ow-color-primary-container);
-  --g-surface-container: var(--ow-color-surface-container);
-  --g-secondary-container: var(--ow-color-secondary-container);
-  --g-on-secondary-container: var(--ow-color-on-secondary-container);
-  --g-tonal: var(--ow-color-surface-tonal);
-  --g-hover: var(--ow-color-state-hover);
-  --g-error: var(--ow-color-error);
-  --g-error-container: var(--ow-color-error-container);
-  --g-elevation: var(--ow-elevation-control);
-  --g-elevation-menu: var(--ow-elevation-menu);
   color: var(--ow-color-on-surface);
   background: var(--ow-color-page);
   font-family: var(--ow-font-family-display);

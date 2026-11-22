@@ -1,4 +1,5 @@
 import type { Scope } from "@open-workspace/core/api";
+import type { ErrorBody } from "@open-workspace/core/errors";
 import type { Actor } from "@open-workspace/core/context";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import type { TaskPriority, TaskState } from "@open-workspace/core/task";
@@ -21,7 +22,8 @@ export interface TaskRecord {
   state: TaskState;
   input: unknown;
   output?: unknown;
-  error?: { code: string; message: string };
+  /** Why it failed or waits, as the refusal it ended with: what is at fault and what to do, when it says (AGF-019). */
+  error?: { code: string; message: string; detail?: ErrorBody["detail"]; hint?: string };
   attempts: number;
   maxAttempts: number;
   /** Not to be taken before this time. */

@@ -1,46 +1,65 @@
 import { COVER_CROP, coverUnits, routes, type CoverUnit, type ModuleStatus } from "@open-workspace/core/api";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { Picture, type Capability } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
-import { createCoverRenderer, isContentError } from "./renderer.ts";
+import { createCoversClient, CoverRefused } from "./client.ts";
 
 /**
- * File covers: a picture of a file's first page, drawn from its saved content by Univer's render page
- * (pnpm build:render) in a headless browser. The page asks for one after a file was edited and left, and for
- * files whose cover is missing or older than their content.
+ * File covers: a picture of a file's first page, drawn from its saved content by the covers service, the optional
+ * service under services/covers that runs Univer's render page in a headless Chromium (decision 0016). The workspace
+ * reaches it by its address and carries no browser itself. The page asks for a cover after a file was edited and
+ * left, and for files whose cover is missing or older than their content; without the service, files show a plain
+ * page in their place.
  */
+const settings: ConfigDefinition[] = [{
+  key: "covers.serviceUrl", version: 1, type: "url", label: "Covers service",
+  description: "The address of the service that draws file covers, such as http://covers:3020 (services/covers). Without it, files show a plain page where their cover would be.",
+  scopes: [], effect: "restart",
+}, {
+  key: "covers.serviceToken", version: 1, type: "secret", label: "Covers service token",
+  description: "The bearer token the covers service asks for, when it is started with one (its COVERS_TOKEN).",
+  scopes: [], effect: "restart",
+}];
+
+/** Why covers cannot be drawn here, for a person who can do something about it. */
+const missing = (reason: ModuleStatus["covers"]["reason"]) => reason === "service"
+  ? "File covers are off: no covers service is reachable. Start services/covers and set WORKSPACE_COVERS_SERVICE_URL to its address; until then files show a plain page."
+  : reason === "page"
+    ? "File covers are off: the covers service has no render page. Run `pnpm build:render` and give the service the dist-render folder."
+    : "File covers are off: the covers service found no Chrome, Chromium or Edge. Set UNIVER_RENDER_BROWSER for the service.";
+
 export const covers: ServerModule = {
-  manifest: { id: "covers", version: "0.1.0", platform: 1 },
-  start({ app, config, allow }) {
-    const renderer = createCoverRenderer({ pageRoot: config.renderPage, license: config.browserLicense });
+  manifest: { id: "covers", version: "0.1.0", platform: 1, optional: [CONFIGURATION], configuration: settings },
+  async start({ app, config, allow }, services) {
+    const configuration = services.find(CONFIGURATION);
+    const url = await configuration?.value<string>("covers.serviceUrl");
+    const token = await configuration?.secret("covers.serviceToken");
+    const client = createCoversClient({ url: url || undefined, token: token || undefined, license: config.browserLicense });
 
     app.post<{ Params: { unit: CoverUnit }; Body: Record<string, unknown> }>(routes.cover(":unit"), {
       preHandler: allow("read"),
       bodyLimit: WHOLE_FILE,
       schema: {
         summary: "Draw the first page of a file",
-        description: `Takes a file's saved content and answers with a PNG. When only part of the picture is the cover, the ${COVER_CROP} header gives that part as left,top,width,height.`,
+        description: `Takes a file's saved content and answers with a PNG, drawn by the covers service. When only part of the picture is the cover, the ${COVER_CROP} header gives that part as left,top,width,height.`,
         tags: ["covers"],
         params: { type: "object", properties: { unit: { type: "string", enum: [...coverUnits] } }, required: ["unit"] },
         body: { type: "object" },
       },
     }, async (request, reply) => {
       try {
-        const image = await renderer.render(request.params.unit, request.body);
-        // The part of the picture that is the cover, when the renderer could only draw more than that.
-        if (image.crop) reply.header(COVER_CROP, [image.crop.left, image.crop.top, image.crop.width, image.crop.height].join(","));
+        const image = await client.render(request.params.unit, request.body);
+        if (image.crop) reply.header(COVER_CROP, image.crop);
         return reply.type("image/png").send(Buffer.from(image.bytes));
       } catch (error) {
-        // 422: this content cannot be drawn, so asking again is pointless. 503: the renderer had trouble (it
-        // timed out or lost its browser) and the next request starts a fresh one.
-        return reply.code(isContentError(error) ? 422 : 503).send({ message: error instanceof Error ? error.message : String(error) });
+        // 422: this content cannot be drawn, so asking again is pointless. 503: the service is not there or busy.
+        const content = error instanceof CoverRefused && error.content;
+        if (!content && error instanceof CoverRefused && error.retryAfter) reply.header("Retry-After", String(error.retryAfter));
+        return reply.code(content ? 422 : 503).send({ message: error instanceof Error ? error.message : String(error) });
       }
     });
-
-    /** Why covers cannot be drawn here, for a person who can do something about it. */
-    const missing = (reason: "page" | "browser" | undefined) => reason === "page"
-      ? "File covers are off: run `pnpm build:render` once to build the render page."
-      : "File covers are off: no Chrome, Chromium or Edge was found. Set UNIVER_RENDER_BROWSER to a browser executable.";
 
     const render: Capability<{ unit: CoverUnit; content: Record<string, unknown> }> = {
       definition: {
@@ -57,29 +76,28 @@ export const covers: ServerModule = {
         },
         output: { type: "string", description: "A PNG picture." },
       },
-      // It can run where covers can be drawn: the render page is built and a browser is there.
+      // It can run where covers can be drawn: the covers service is set, reachable and ready.
       async availability() {
-        const { ready, reason } = await renderer.status();
-        return ready ? { state: "ready" } : { state: "not_configured", reason: missing(reason) };
+        const { ready, reason } = await client.status();
+        return ready ? { state: "ready" } : { state: reason === "service" && !url ? "not_configured" : "unavailable", reason: missing(reason) };
       },
       async run({ unit, content }) {
         try {
-          return new Picture((await renderer.render(unit, content)).bytes, "image/png");
+          return new Picture((await client.render(unit, content)).bytes, "image/png");
         } catch (error) {
-          if (isContentError(error)) throw new WorkspaceError("invalid_input", error instanceof Error ? error.message : String(error));
-          throw new WorkspaceError("unavailable", error instanceof Error ? error.message : String(error));
+          const message = error instanceof Error ? error.message : String(error);
+          throw new WorkspaceError(error instanceof CoverRefused && error.content ? "invalid_input" : "unavailable", message);
         }
       },
     };
 
     return {
       capabilities: [render as Capability],
-      status: (): Promise<ModuleStatus["covers"]> => renderer.status(),
+      status: (): Promise<ModuleStatus["covers"]> => client.status(),
       async notes() {
-        const { ready, reason } = await renderer.status();
+        const { ready, reason } = await client.status();
         return ready ? [] : [missing(reason)];
       },
-      close: () => renderer.close(),
     };
   },
 };

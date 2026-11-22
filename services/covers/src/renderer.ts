@@ -1,4 +1,4 @@
-// File covers, drawn on the server. A cover is a picture of a file's first page: it is rendered by Univer's own
+// File covers, drawn by this service. A cover is a picture of a file's first page: it is rendered by Univer's own
 // render page in a headless browser (@univer-cli/univer-render-runtime) and captured with
 // @univer-cli/unit-screenshot, the same pair univer-workspace uses for its screenshots. Univer's headless Node
 // runtime has the document model but no canvas, so a real browser is what makes the picture match the editor.
@@ -6,9 +6,10 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createUnitScreenshot, isUnitScreenshotError, type UnitScreenshotInput } from "@univer-cli/unit-screenshot";
 import { createUniverRenderRuntime, isUniverRenderError, resolveUniverRenderBrowser } from "@univer-cli/univer-render-runtime";
-// The Unit types the screenshot SDK draws are the cover units of platform/core/src/api.ts. PDF Units are not among them.
-import type { CoverUnit } from "@open-workspace/core/api";
 
+/** The Unit types the screenshot SDK draws: the workspace's cover units (platform/core/src/api.ts). PDF is not among them. */
+export const coverUnits = ["sheet", "doc", "slide", "board", "base"] as const;
+export type CoverUnit = (typeof coverUnits)[number];
 
 type Runtime = Awaited<ReturnType<typeof createUniverRenderRuntime>>;
 type Snapshot = Record<string, unknown>;

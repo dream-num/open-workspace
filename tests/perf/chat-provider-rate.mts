@@ -3,6 +3,7 @@
  * The workspace server, worker, browser, and Matrix SDK are outside the timed
  * messages. CHAT_NATIVE_HISTORY_DB optionally names the SQLite database paired
  * with a fresh copy of the deep-history fixture. Only its room ID is read.
+ * CHAT_NATIVE_EVENT_TIMING=1 reads the resulting event timestamps after the timed sends.
  */
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
@@ -89,6 +90,9 @@ try {
   for (let first = 0; first < count; first += 16) {
     identities.push(...await Promise.all(users.slice(first,first+16).map(user => matrix("POST", "/login", fixtureLogin(user)))));
   }
+  const correlate = process.env.CHAT_NATIVE_EVENT_TIMING === "1";
+  const wireAt: number[] = [];
+  const headersAt: number[] = [];
   const before = providerUsage();
   const cpu = process.cpuUsage();
   const started = Date.now();
@@ -104,7 +108,15 @@ try {
     const body = { msgtype: "m.text", body: mention + " load " + n, "m.mentions": { user_ids: [identities[recipient].user_id] },
       [RECORD]: { id, mentions: [{ user: users[recipient], start: 0, length: mention.length }], everyone: false, files: [] } };
     sent.push(matrix("PUT", "/rooms/" + encodeURIComponent(rooms[group]) + "/send/m.room.message/" + id, body, identities[sender].access_token,
-      () => { write = Date.now(); writes.push(write-launch); }, () => { responses.push(Date.now()-write); }));
+      () => {
+        write = Date.now();
+        writes.push(write - launch);
+        if (correlate) wireAt[n] = write;
+      }, () => {
+        const headers = Date.now();
+        responses.push(headers - write);
+        if (correlate) headersAt[n] = headers;
+      }));
   }
   const settled = await Promise.allSettled(sent);
   const done = Date.now();
@@ -121,6 +133,42 @@ try {
     clientCpuUs: process.cpuUsage(cpu), providerBefore: before, providerAfter: after, clockTicksPerSecond: process.env.CHAT_CLOCK_TICKS,
   }));
   assert.equal(confirmed, count);
+  if (correlate) {
+    // Read the two timelines only after the last timed confirmation. The public event IDs match
+    // the client transactions even when other room events appear in the paginated results.
+    const events = new Map<string, number>();
+    for (const group of [0, 1]) {
+      const pending = new Set<string>();
+      for (const [n, result] of settled.entries()) {
+        if (n % 2 === group && result.status === "fulfilled") pending.add(result.value.event_id);
+      }
+      let cursor: string | undefined;
+      for (let page = 0; page < 30 && pending.size; page++) {
+        const path = new URL(`/_matrix/client/v3/rooms/${encodeURIComponent(rooms[group])}/messages`, base);
+        path.search = new URLSearchParams({ dir: "b", limit: "100", ...(cursor ? { from: cursor } : {}) }).toString();
+        const response = await fetch(path, { headers: { authorization: "Bearer " + identities[group * size].access_token }, signal: AbortSignal.timeout(30_000) });
+        assert.equal(response.status, 200);
+        const data = await response.json() as { chunk: { event_id: string; origin_server_ts: number }[]; end?: string };
+        for (const event of data.chunk) {
+          if (!pending.delete(event.event_id)) continue;
+          assert.ok(Number.isFinite(event.origin_server_ts));
+          events.set(event.event_id, event.origin_server_ts);
+        }
+        if (!data.end || data.end === cursor) break;
+        cursor = data.end;
+      }
+      assert.equal(pending.size, 0, "Every confirmed event should be readable by its room member");
+    }
+    const beforeEvent: number[] = [];
+    const afterEvent: number[] = [];
+    for (const [n, result] of settled.entries()) {
+      assert.ok(result.status === "fulfilled");
+      const origin = events.get(String(result.value.event_id))!;
+      beforeEvent.push(origin - wireAt[n]);
+      afterEvent.push(headersAt[n] - origin);
+    }
+    console.log("CHAT_NATIVE_EVENT_TIMING", JSON.stringify({ wireToEventOrigin: summary(beforeEvent), eventOriginToHeaders: summary(afterEvent) }));
+  }
 } finally {
   await provider.close();
   agent.destroy();

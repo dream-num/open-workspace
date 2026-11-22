@@ -8,14 +8,17 @@ export function memoryTasks(): TaskRepository {
   const waitingStates: TaskState[] = ["queued", "waiting", "retrying"];
   const order = (left: TaskRecord, right: TaskRecord) =>
     (left.priority === right.priority ? 0 : left.priority === "interactive" ? -1 : 1) || left.createdAt - right.createdAt || left.id.localeCompare(right.id);
+  const byKey = (workspace: string, kind: string, key: string) => [...tasks.values()].find(
+    (task) => task.workspace === workspace && task.kind === kind && task.idempotencyKey === key);
   const store: TaskRepository = {
     async add(task) {
       const there = task.idempotencyKey === undefined ? undefined
-        : [...tasks.values()].find((entry) => entry.workspace === task.workspace && entry.kind === task.kind && entry.idempotencyKey === task.idempotencyKey);
+        : byKey(task.workspace, task.kind, task.idempotencyKey);
       if (there) return copy(there);
       tasks.set(task.id, copy(task));
       return copy(task);
     },
+    async byKey(workspace, kind, key) { const found = byKey(workspace, kind, key); return found && copy(found); },
     async get(id) { const found = tasks.get(id); return found && copy(found); },
     async list({ workspace, actor, queue, states, before, limit }) {
       return [...tasks.values()].filter((task) => (!workspace || task.workspace === workspace) && (!actor || task.actor.id === actor)

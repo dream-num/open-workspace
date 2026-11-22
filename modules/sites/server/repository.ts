@@ -1,0 +1,103 @@
+import type { SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
+
+/** A version's theme, navigation and logo: `null` theme is the default one. */
+export interface SiteSettings { theme: SiteTheme | null; navigation: SiteNavigationItem[]; logo: string | null }
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * What the sites module keeps (docs/design/sites.md, sections 1 and 2), each row with its organization. A Site's entry
+ * in the catalog, its name, folder, owner and sharing, is Drive's; this is its source: the draft's versions, each a
+ * list of files whose bytes are kept once by their hash, the releases, and what agents propose. Nothing here is a
+ * credential, and no bound data is ever kept here (SITE-07).
+ */
+
+export interface StoredProject {
+  workspace: string;
+  /** The Site's id, which is its Drive file's id. */
+  id: string;
+  /** The draft's version: 0 before anything was written, then one more for each change. */
+  version: number;
+  address: string | null;
+  editorsPublish: boolean;
+  /** The release its address serves. */
+  release: string | null;
+  createdAt: number;
+  createdBy: SitePerson;
+  updatedAt: number;
+  updatedBy: SitePerson;
+}
+
+export interface StoredVersion {
+  workspace: string;
+  site: string;
+  version: number;
+  files: SiteFile[];
+  /** How the Workspace draws it, part of the source a release fixes. */
+  settings: SiteSettings;
+  createdAt: number;
+  createdBy: SitePerson;
+  /** The app that sent it, by name, when an app did. */
+  via: string | null;
+}
+
+export interface StoredRelease {
+  workspace: string;
+  id: string;
+  site: string;
+  number: number;
+  version: number;
+  publishedAt: number;
+  publishedBy: SitePerson;
+  via: string | null;
+  restoredFrom: string | null;
+}
+
+export interface StoredProposal {
+  workspace: string;
+  id: string;
+  site: string;
+  kind: string;
+  content: Record<string, unknown>;
+  note: string | null;
+  proposedBy: SitePerson;
+  via: string | null;
+  state: "open" | "accepted" | "rejected";
+  createdAt: number;
+  decidedAt: number | null;
+  decidedBy: SitePerson | null;
+}
+
+export interface SitesRepository {
+  project(workspace: string, id: string): Promise<StoredProject | undefined>;
+  /** The Sites of an organization, or those among `ids`. */
+  projects(workspace: string, ids?: string[]): Promise<StoredProject[]>;
+  /** The Site whose published address has this name. */
+  projectAt(workspace: string, address: string): Promise<StoredProject | undefined>;
+  /** Adds a Site. Refuses one that is there already, which a second start of the same Site meets. */
+  addProject(project: StoredProject): Promise<boolean>;
+  /**
+   * Stores a Site's fields as given, when its draft is still at `expectedVersion`: answers whether it was. A change of
+   * the draft and a change of its settings both name the version they read.
+   */
+  putProject(project: StoredProject, expectedVersion: number): Promise<boolean>;
+  removeProject(workspace: string, id: string): Promise<void>;
+  version(workspace: string, site: string, version: number): Promise<StoredVersion | undefined>;
+  /** Newest first. */
+  versions(workspace: string, site: string, limit: number): Promise<StoredVersion[]>;
+  addVersion(version: StoredVersion): Promise<void>;
+  /** The bytes of these hashes that are kept, in base64. */
+  blobs(workspace: string, hashes: string[]): Promise<Map<string, string>>;
+  /** Keeps bytes under their hash; bytes kept already stay as they are. */
+  putBlob(workspace: string, hash: string, base64: string, size: number): Promise<void>;
+  release(workspace: string, id: string): Promise<StoredRelease | undefined>;
+  /** Newest first. */
+  releases(workspace: string, site: string): Promise<StoredRelease[]>;
+  addRelease(release: StoredRelease): Promise<void>;
+  proposal(workspace: string, id: string): Promise<StoredProposal | undefined>;
+  /** Newest first. */
+  proposals(workspace: string, site: string): Promise<StoredProposal[]>;
+  putProposal(proposal: StoredProposal): Promise<void>;
+  atomically<T>(change: (store: SitesRepository) => Promise<T>): Promise<T>;
+}
+
+export const SITES_REPOSITORY = token<SitesRepository>("sites.repository", "the Sites' drafts, versions, releases and proposals");

@@ -2,9 +2,12 @@ import { setTimeout as wait } from "node:timers/promises";
 import {
   ExchangeServiceError, type ExchangeTask, type ExportInput, type ExportTaskResult, type ImportInput, type ImportTaskResult, type IUniverExchangeService,
 } from "@univerjs-pro/collaboration-exchange-service";
+import type { IUniverFileService } from "@univerjs-pro/collaboration-file-service";
+import { token } from "@open-workspace/server-core/module";
+import { buffer } from "node:stream/consumers";
 import type { CollabContext } from "@univerjs-pro/collaboration-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { errorCodes, type ErrorCode, WorkspaceError } from "@open-workspace/core/errors";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 
 /*
@@ -24,6 +27,8 @@ export interface ConversionOptions {
   concurrency: number;
   /** How often a running conversion is looked at, in milliseconds. */
   pollMs?: number;
+  /** Additional formats supported by exchange-node, executed by the same queue worker. */
+  additionalExport?: (input: ExportInput, context: ExecutionContext, signal: AbortSignal) => Promise<ExportTaskResult | undefined>;
 }
 
 /** The SDK's view of the caller, from the workspace's context of a task. */
@@ -33,7 +38,9 @@ const collabContext = (context: ExecutionContext): CollabContext => ({ userID: c
 function refusal(error: unknown): WorkspaceError {
   if (error instanceof WorkspaceError) return error;
   const code = (error as { code?: string } | undefined)?.code;
-  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "The file could not be converted.";
+  const detail = (error as { message?: unknown } | undefined)?.message;
+  const message = typeof detail === "string" ? detail : typeof error === "string" ? error : "The file could not be converted.";
+  if (errorCodes.includes(code as ErrorCode)) return new WorkspaceError(code as ErrorCode, message);
   // A conversion the SDK refused stays refused; only one that broke down is worth another attempt.
   return new WorkspaceError(code === "PERMISSION_DENIED" ? "forbidden" : code === "FILE_NOT_FOUND" ? "not_found" : code ? "invalid_input" : "unavailable", message);
 }
@@ -68,7 +75,8 @@ export function queuedConversions(service: IUniverExchangeService, tasks: Tasks,
   tasks.define({
     kind: KINDS.export, queue: CONVERSIONS_QUEUE, maxAttempts: 2,
     description: "Converts a document of the editors into an Office or PDF file to download.",
-    run: (input: ExportInput, { context, signal }) => convert("export", input, context, signal),
+    run: async (input: ExportInput, { context, signal }) =>
+      await options.additionalExport?.(input, context, signal) ?? convert("export", input, context, signal),
   });
 
   async function enqueue(kind: "import" | "export", input: ImportInput | ExportInput, context: CollabContext) {
@@ -101,5 +109,34 @@ export function queuedConversions(service: IUniverExchangeService, tasks: Tasks,
       return { taskID, kind, status: "pending" };
     },
     dispose: () => service.dispose(),
+  };
+}
+
+/** Converts the authorized unit through the same queue and SDK file service the editors use. */
+export type DocumentExporter = (input: ExportInput, caller: ExecutionContext) => Promise<Uint8Array>;
+export const DOCUMENT_EXPORT = token<{ convert?: DocumentExporter }>("exchange.document-export", "queued Office conversion for document tools");
+
+export function documentExporter(service: IUniverExchangeService, files: IUniverFileService, tasks: Tasks): DocumentExporter {
+  return async (input, caller) => {
+    const as = collabContext(caller);
+    const id = await service.createExportTask(input, as);
+    for (;;) {
+      if (caller.taskId && (await tasks.get(caller.taskId))?.cancelRequested) {
+        await tasks.cancel(id);
+        throw new WorkspaceError("conflict", "The export was cancelled.");
+      }
+      const task = await service.getTask(id, as);
+      if (task.status === "failed") throw refusal(task.error);
+      if (task.status === "done" && task.kind === "export") {
+        const { fileID } = task.result;
+        try {
+          return await buffer((await files.openDownload({ fileID }, as)).content);
+        } finally {
+          // The SDK expires temporary export files even if their immediate cleanup fails.
+          await files.deleteFile(fileID, as).catch(() => undefined);
+        }
+      }
+      await wait(100);
+    }
   };
 }

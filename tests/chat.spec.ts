@@ -536,10 +536,10 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await ada.route("**/capabilities/chat.message.send", async (route) => {
     await route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), conversation: "unavailable-room" }) });
   }, { times: 1 });
-  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect(box).toHaveValue(marked);
   await expect(ada.locator(".ch-composer").getByRole("alert")).toBeVisible();
-  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => find(marked)).toMatchObject({ everyone: false, mentions: [
     { user: ids.grace, start: first + 1, length: name.length }, { user: ids.grace, start: marked.lastIndexOf(name), length: name.length },
   ] });
@@ -571,11 +571,13 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await ada.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => find(marked)).toMatchObject({ id: sent.id, mentions: [], everyone: false });
   await expect(box).toHaveValue("Queued " + name + " ");
-  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => find("Queued " + name + " ")).toMatchObject({ mentions: [{ user: ids.grace, start: 7, length: name.length }] });
 
   await box.fill("Attention ");
   await pick("all", "Everyone");
-  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => find("Attention @all ")).toMatchObject({ everyone: true, mentions: [] });
+  const broadcast = (await find("Attention @all "))!;
+  await expect.poll(() => notifications(hedy, broadcast.id)).toHaveLength(1);
 });

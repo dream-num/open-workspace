@@ -79,7 +79,8 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
   const candidates = mention ? others.filter((person) => person.name.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 8) : [];
   const allowsAll = conversation.may.mentionEveryone.allowed && (!mention || "all".startsWith(mention.query.toLowerCase()));
 
-  function suggest(value: string, caret: number) {
+  function suggest(value: string, caret: number, end = caret) {
+    if (end !== caret) { setMention(undefined); return; }
     const before = value.slice(0, caret);
     const found = /(^|\s)@([^\s@]{0,30})$/.exec(before);
     setMention(found ? { query: found[2], start: caret - found[2].length - 1, index: 0 } : undefined);
@@ -266,7 +267,7 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
           beforeInput.current = undefined;
           suggest(value, selectionStart);
         }} onKeyDown={keyDown} onPaste={pasted}
-        onClick={(event) => suggest(event.currentTarget.value, event.currentTarget.selectionStart)}/>
+        onSelect={(event) => suggest(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}/>
       <div className="ch-tools">
         <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>

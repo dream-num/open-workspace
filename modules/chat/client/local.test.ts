@@ -51,6 +51,7 @@ test("a range from before the edit decides which identical mention survives", as
   const draft = { text: "🎉 @Lee @Lee", picked: [first, second] };
   assert.deepEqual(applyInput(draft, draft.text, 7, { start: 3, end: 7, type: "insertFromPaste" }).picked, [second]);
   assert.deepEqual(applyInput(draft, "🎉 @Lee", 3, { start: 8, end: 8, type: "deleteWordBackward" }).picked, [{ ...second, start: 3 }]);
+  assert.deepEqual(replaceText(draft, 7, 7, "山").picked, [{ ...second, start: 9 }]);
   const changed = replaceText(draft, 5, 6, "a");
   assert.deepEqual(replaceText(changed, 5, 6, "e").picked, [second]);
   assert.deepEqual(readDraft(JSON.parse('{"text":"@Lee @Lee","picked":[{"name":"Lee","user":"grace"}]}')), { text: "@Lee @Lee", picked: [] });

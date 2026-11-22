@@ -7,13 +7,16 @@ export interface TextSelection { start: number; end: number; type: string }
 
 /** Replacing any part of a selected name removes its reference, even if the replacement has the same letters. */
 export function replaceText(draft: ComposerDraft, start: number, end: number, value: string): ComposerDraft {
+  const text = draft.text.slice(0, start) + value + draft.text.slice(end);
   const shift = value.length - (end - start);
   const picked: PickedMention[] = [];
   for (const entry of draft.picked) {
-    if (entry.start + entry.length <= start) picked.push(entry);
+    const stop = entry.start + entry.length;
+    if (stop === start && /^[\p{L}\p{M}\p{N}\p{Pc}]/u.test(text.slice(start))) continue;
+    if (stop <= start) picked.push(entry);
     else if (entry.start >= end) picked.push({ ...entry, start: entry.start + shift });
   }
-  return { text: draft.text.slice(0, start) + value + draft.text.slice(end), picked };
+  return { text, picked };
 }
 
 /** beforeinput gives the range before a paste, selection replacement or IME edit. Deletion may expand a collapsed range. */

@@ -26,7 +26,7 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
-test("the command line signs in with a code Grace confirms on the page, works as her, and logs out (W9)", async () => {
+test("the command line signs in with a code Grace confirms on the page, works as her, reads its skills, edits a sheet, and logs out (W9, AGT-13)", async () => {
   test.setTimeout(90_000);
   const [hedy, page] = accounts;
   const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
@@ -59,7 +59,7 @@ test("the command line signs in with a code Grace confirms on the page, works as
     // An administrative capability needs the grant to say so, which this one does not.
     const refused = cli(home, "call", "identity.client.list");
     expect(await refused.ended).toBe(4);
-    expect(refused.errors()).toContain("identity.client.list was refused (forbidden)");
+    expect(refused.errors()).toContain("forbidden: ");
 
     // Every capability is a command of its own, read from the catalog (X2): a folder, a file uploaded into it and
     // downloaded again, and the list as a table.
@@ -85,13 +85,32 @@ test("the command line signs in with a code Grace confirms on the page, works as
     expect(await help.ended, help.errors()).toBe(0);
     expect(help.output()).toContain("--name <string>  required");
 
+    // A coding agent reads the skill from the server, written for its version, and edits a sheet without any list of
+    // tools: the commands it names are the ones it runs (AGT-13).
+    const version = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
+    const skill = cli(home, "skills", "get", "core");
+    expect(await skill.ended, skill.errors()).toBe(0);
+    expect(skill.output()).toContain(`This is Open Workspace ${version}.`);
+    expect(skill.output()).toContain("`open-workspace drive file list`");
+    const sheet = cli(home, "office", "document", "create", "--kind", "sheet", "--name", `${name} budget`, "--folder", folder.id, "--data", JSON.stringify({ rows: [["Item", "Cost"]] }));
+    expect(await sheet.ended, sheet.errors()).toBe(0);
+    const book = JSON.parse(sheet.output()) as { id: string };
+    const sheets = cli(home, "office", "sheet", "read", book.id);
+    expect(await sheets.ended, sheets.errors()).toBe(0);
+    const first = (JSON.parse(sheets.output()) as { sheets: { name: string }[] }).sheets[0].name;
+    const written = cli(home, "office", "sheet", "write", book.id, "--sheet", first, "--cell", "A2", "--rows", JSON.stringify([["Pens", 2]]));
+    expect(await written.ended, written.errors()).toBe(0);
+    const read = cli(home, "office", "sheet", "read", book.id);
+    expect(await read.ended, read.errors()).toBe(0);
+    expect((JSON.parse(read.output()) as { values: unknown[][] }).values).toEqual([["Item", "Cost"], ["Pens", 2]]);
+
     // Logging out takes the access back; the folder goes too, so the next run finds the workspace as it was.
     const logout = cli(home, "logout");
     expect(await logout.ended, logout.errors()).toBe(0);
     const after = cli(home, "files");
     expect(await after.ended).toBe(3);
     expect(after.errors()).toContain("Not signed in");
-    await remove(page, uploaded.id, innerFolder.id, folder.id);
+    await remove(page, book.id, uploaded.id, innerFolder.id, folder.id);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

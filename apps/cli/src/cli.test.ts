@@ -29,6 +29,11 @@ const catalog = [
   { id: "admin.setting.list", kind: "query", description: "Settings.", input: { type: "object" }, channels: ["http"], availability: { state: "ready" } },
   { id: "admin.event.list", kind: "query", description: "Events.", input: { type: "object", properties: { type: { type: "string" }, limit: { type: "integer" } } }, channels: ["http"], availability: { state: "ready" } },
   { id: "drive.admin.access.grant", kind: "command", description: "Not for this channel.", input: { type: "object" }, channels: ["mcp"], availability: { state: "ready" } },
+  { id: "admin.event.purge", kind: "command", description: "Purges events.", input: { type: "object" }, channels: ["http"], availability: { state: "ready" } },
+  {
+    id: "office.sheet.reshape", kind: "command", description: "Changes a sheet's shape.", channels: ["http"], availability: { state: "ready" },
+    input: { type: "object", required: ["id", "change"], properties: { id: { type: "string" }, sheet: { type: "string" }, change: { type: "string" }, at: { type: ["string", "integer"] } } },
+  },
 ];
 
 function fakeServer() {
@@ -38,6 +43,7 @@ function fakeServer() {
   let refresh = "refresh-1";
   let revoked = false;
   let tasks = 0;
+  let away = false;
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -85,11 +91,34 @@ function fakeServer() {
           return answer(200, { id: "t1", kind: "office.document.export", state: tasks < 2 ? "running" : "done", result: { file: "f9" } });
         }
         if (url.pathname === "/workspace-api/capabilities/admin.setting.list") return answer(403, { code: "forbidden", message: "Only the organization's administrators see its settings." });
+        if (url.pathname === "/workspace-api/capabilities/admin.event.purge") {
+          return answer(403, { code: "forbidden", message: "admin.event.purge needs permission to administer.", detail: { scopes: ["administer"] }, hint: "Sign in again asking for the scope administer.", retryable: false });
+        }
+        if (url.pathname === "/workspace-api/capabilities/office.sheet.reshape") {
+          return answer(400, { code: "invalid_input", message: 'There is no sheet named "Costs". The sheets are: Sheet1.', detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1"] } }, hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `office.sheet.read` first.", retryable: false });
+        }
+        if (url.pathname === "/workspace-api/capabilities/workspace.skills.list") return answer(200, [{ name: "core", description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md" }]);
+        if (url.pathname === "/workspace-api/capabilities/workspace.skills.get") {
+          const { name } = JSON.parse(String(init.body)) as { name: string };
+          if (name !== "core") return answer(404, { code: "not_found", message: `There is no skill ${name}.`, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.", retryable: false });
+          return answer(200, { name, description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md", text: "---\nname: core\n---\n\nThis is Open Workspace 4.5.6. Find before you write: `open-workspace drive file list`.\n" });
+        }
         if (url.pathname === "/workspace-api/capabilities") return answer(200, catalog);
         return answer(404, { code: "not_found", message: "No such capability." });
     }
   }) as typeof globalThis.fetch;
-  return { fetch, calls, expire: () => { access = "gone"; }, isRevoked: () => revoked };
+  const reached = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    // The catalog still comes; the call itself gets no answer, as when a connection drops while it runs.
+    if (away && String(input).includes("/workspace-api/capabilities/")) throw new TypeError("fetch failed");
+    return fetch(input, init);
+  }) as typeof globalThis.fetch;
+  return {
+    fetch: reached, calls, expire: () => { access = "gone"; }, isRevoked: () => revoked,
+    /** The grant is taken back elsewhere: its refresh token stops working. */
+    revoke: () => { revoked = true; },
+    /** The server stops answering, or answers again. */
+    unreachable: (gone: boolean) => { away = gone; },
+  };
 }
 
 function terminal(context: TestContext, fetch: typeof globalThis.fetch) {
@@ -131,7 +160,7 @@ test("login signs in with a device code, keeps the tokens for its owner alone, a
 
   // A refusal says why; input that is not JSON is caught before anything is sent.
   assert.equal(await run("call", "admin.setting.list", '{"scope":"organization"}'), exitCodes.forbidden);
-  assert.equal(err.pop(), "admin.setting.list was refused (forbidden): Only the organization's administrators see its settings.");
+  assert.equal(err.pop(), "forbidden: Only the organization's administrators see its settings.");
   assert.equal(await run("call", "drive.file.list", "{oops"), exitCodes.usage);
   assert.match(err.pop()!, /not JSON/);
 
@@ -219,7 +248,7 @@ test("every capability served over HTTP is a command, its flags read by its inpu
 
   // Refusals end with the exit code of their kind.
   assert.equal(await run("call", "drive.missing.thing"), exitCodes.not_found);
-  assert.match(err.pop()!, /\(not_found\)/);
+  assert.match(err.pop()!, /^not_found: /);
   assert.equal(await run("admin", "setting", "list"), exitCodes.forbidden);
   assert.equal(await run("frobnicate", "now"), exitCodes.usage);
   assert.match(err.pop()!, /^frobnicate now is not a command/);
@@ -340,4 +369,56 @@ test("sites push sends a folder as the draft based on the version it last made, 
   assert.equal(await run("sites", "push", folder, "--base", "7"), 0);
   assert.equal(await run("sites", "publish", folder), 0);
   assert.equal(out.pop(), `Published version 8 of the draft as release 1: ${SERVER}/s/plans`);
+});
+
+test("skills come from the server, written for its version, with capabilities named as commands (AGT-13)", async (context) => {
+  const { run, out, err } = await signedIn(context);
+  out.length = 0;
+  assert.equal(await run("skills", "list"), 0);
+  assert.deepEqual(out.splice(0), ["core         How to work here."]);
+  assert.equal(await run("skills", "get", "core"), 0);
+  const text = out.splice(0).join("\n");
+  assert.match(text, /This is Open Workspace 4\.5\.6\./);
+  assert.match(text, /`open-workspace drive file list`/);
+  assert.equal(await run("skills", "get", "core", "--json"), 0);
+  assert.deepEqual(JSON.parse(out.splice(0).join("\n")).version, "4.5.6");
+  assert.equal(await run("skills", "get", "nope"), exitCodes.not_found);
+  assert.equal(err.pop(), "not_found: There is no skill nope.\nhint: List the skills with `open-workspace workspace skills list`.");
+  assert.equal(await run("skills", "get"), exitCodes.usage);
+});
+
+test("a refusal is code and message with a hint in the command line's terms, or JSON with --json (AGF-019, AGT-14)", async (context) => {
+  const { run, err } = await signedIn(context);
+  assert.equal(await run("office", "sheet", "reshape", "f1", "insert_rows", "--sheet", "Costs"), exitCodes.invalid_input);
+  assert.equal(err.pop(), 'invalid_input: There is no sheet named "Costs". The sheets are: Sheet1.\nhint: Read the workbook with `open-workspace office sheet read` first.');
+  assert.equal(await run("office", "sheet", "reshape", "f1", "insert_rows", "--sheet", "Costs", "--json"), exitCodes.invalid_input);
+  assert.deepEqual(JSON.parse(err.pop()!), {
+    code: "invalid_input", message: 'There is no sheet named "Costs". The sheets are: Sheet1.', detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1"] } },
+    hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `open-workspace office sheet read` first.", retryable: false,
+  });
+  // A scope the sign-in lacks is put right by signing in again with it.
+  assert.equal(await run("admin", "event", "purge"), exitCodes.forbidden);
+  assert.equal(err.pop(), 'forbidden: admin.event.purge needs permission to administer.\nhint: Run open-workspace login --scope "read write administer" to sign in again with administer.');
+});
+
+test("an access that ran out and cannot be renewed exits 3 and says to log in (AGT-15)", async (context) => {
+  const { run, err, server } = await signedIn(context);
+  // An access token that ran out is renewed with the refresh token, and the command goes on.
+  server.expire();
+  assert.equal(await run("drive", "file", "list"), 0);
+  // Once the grant is taken back, the refresh fails too: the command says to log in, with the exit code for it.
+  server.expire();
+  server.revoke();
+  assert.equal(await run("drive", "file", "list"), exitCodes.unauthenticated);
+  assert.equal(err.pop(), "unauthenticated: This terminal's access ran out or was taken back.\nhint: Run open-workspace login to sign in again.");
+});
+
+test("a change that got no answer says its result is unknown and names the key to run it again with (AGF-019)", async (context) => {
+  const { run, err, server } = await signedIn(context);
+  server.unreachable(true);
+  assert.equal(await run("drive", "folder", "create", "Plans", "--key", "k-1"), exitCodes.unavailable);
+  const [said, hint] = err.pop()!.split("\n");
+  assert.match(said, /^unavailable: drive\.folder\.create got no answer, so whether it took effect is unknown\./);
+  assert.equal(hint, "hint: Run the same command again with --key k-1: if it took effect, the answer is its result and nothing is done twice.");
+  server.unreachable(false);
 });

@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const source = new URL("../google/tokens/", import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, source), "utf8"));
@@ -106,11 +107,22 @@ export function lowContrast(tokens) {
   });
 }
 
+/** Finds retired variables in first-party CSS, including module styles outside the four U1 sheets. */
+export function retiredStyleProblems(root) {
+  const files = globSync("{apps,connectors,engines,interfaces,modules,packages,platform,protocols,services}/**/*.css", {
+    cwd: root,
+    exclude: (path) => ["node_modules", "dist", "build", "coverage"].includes(basename(path)),
+  });
+  return files.flatMap((file) => {
+    const css = readFileSync(join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const names = new Set(css.match(/--g-[\w-]+/g) ?? []);
+    return [...names].map((name) => `${file}: retired token ${name}`);
+  });
+}
+
 export function styleProblems(css, tokens = readTokens()) {
   const available = new Set([...tokens.keys()].map(property));
   const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const legacy = [...new Set(source.match(/--g-[\w-]+/g) ?? [])]
-    .map((name) => `retired token ${name}`);
   const missing = [...new Set([...source.matchAll(/var\((--ow-[\w-]+)/g)].map(([, name]) => name))]
     .filter((name) => !available.has(name)).map((name) => `unknown token ${name}`);
   // An attribute selector may identify authored content, such as a white palette swatch.
@@ -121,7 +133,7 @@ export function styleProblems(css, tokens = readTokens()) {
   const heights = [...source.matchAll(/\b(?:min-)?height:\s*(\d+)px\b/g)]
     .filter(([, size]) => available.has(`--ow-control-height-${size}`)).map(([declaration]) => declaration);
   const literal = new Set([...colors, ...radii, ...fonts, ...heights]);
-  return [...legacy, ...missing, ...[...literal].map((value) => `use a token for "${value}"`)];
+  return [...missing, ...[...literal].map((value) => `use a token for "${value}"`)];
 }
 
 export function stylesheet(light = readTokens("light"), dark = readTokens("dark")) {
@@ -154,6 +166,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error(`${theme}: ${foreground} on ${background} is ${ratio.toFixed(2)}:1, expected at least 4.5:1.`);
       process.exitCode = 1;
     }
+  }
+  for (const problem of retiredStyleProblems(fileURLToPath(new URL("../../", import.meta.url)))) {
+    console.error(problem);
+    process.exitCode = 1;
   }
   for (const file of migrated) {
     const problems = styleProblems(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"));

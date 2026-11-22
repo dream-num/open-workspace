@@ -5,6 +5,8 @@
   "type": "module",
   "description": "What every server module is built on: settings, identity, the module contract, the capability registry and its pipeline, ports between modules",
   "exports": {
+    "./extension-module": "./src/extension-module.ts",
+    "./extension-installation": "./src/extension-installation.ts",
     "./audit": "./src/audit.ts",
     "./authorization": "./src/authorization.ts",
     "./call-permissions": "./src/call-permissions.ts",
@@ -19,6 +21,7 @@
     "./config/testing": "./src/config/testing.ts",
     "./config/values": "./src/config/values.ts",
     "./cookies": "./src/cookies.ts",
+    "./embedding": "./src/embedding.ts",
     "./documents": "./src/documents.ts",
     "./events": "./src/events/bus.ts",
     "./events/live": "./src/events/live.ts",

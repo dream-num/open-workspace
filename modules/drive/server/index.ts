@@ -578,22 +578,28 @@ export const files: ServerModule = {
         input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
         output: fileEntrySchema,
       }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: undefined }))),
-      capability<{ id: string; name?: string }>({
+      capability<{ id: string; name?: string; expectedKind?: string }>({
         ...command, id: "drive.file.copy", idempotent: false,
         description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
         input: {
           type: "object", required: ["id"],
           properties: {
             id: { type: "string", description: "The id of the file to copy." },
+            expectedKind: { type: "string", description: "When given, the source must still have this kind when the copy is committed." },
             name: { type: "string", description: "The copy's name. Left out, it is \"Copy of\" and the original's name." },
           },
         },
         output: fileEntrySchema,
-      }, async ({ id, name }, context) => {
+      }, async ({ id, name, expectedKind }, context) => {
         const caller = callerOf(context);
         const source = await allowed(caller, id, "duplicate");
         const made = await derive(caller, source.id,
-          (all, copyId) => planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now()));
+          (all, copyId) => {
+            if (expectedKind !== undefined && all.find(file => file.id === source.id)?.kind !== expectedKind) {
+              throw new WorkspaceError("conflict", "The source file kind changed. Read it before copying.");
+            }
+            return planCopy(all, source.id, copyId, name === undefined ? `Copy of ${source.name}` : named(name), Date.now());
+          });
         return described((await access.view(caller, made.id))!);
       }),
     ];

@@ -1,3 +1,4 @@
+import type { EmbedMutation } from "@open-workspace/core/embedding";
 import type { FormFactor } from "../formFactor";
 import type { Locale } from "../i18n";
 import type { Kind, WorkspaceFile } from "../model";
@@ -31,6 +32,8 @@ export interface SelectionFormat {
 export interface EditorEvents {
   /** The content changed. The shell saves it. */
   edited(): void;
+  /** A persistable, unit-scoped change offered to a host that commits through the collaboration service. */
+  mutation?(change: EmbedMutation): void;
   /** Something happened that may change what a menu or a tool should show, such as a move of the selection. */
   acted(): void;
   /** The editor finished loading more of itself, so entries that were unavailable may be available now. */

@@ -15,12 +15,15 @@ import { HelpDialog, SettingsDialog } from "@open-workspace/client-core/home/dia
 import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { Miniature } from "@open-workspace/client-core/Miniature";
-import { useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
+import { useSession } from "@open-workspace/client-core/account";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { extensionText } from "@open-workspace/core/extensions";
+import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
 import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
-import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
+import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { drivePages } from "./pages";
@@ -138,6 +141,10 @@ function useStorageEstimate(files: WorkspaceFile[]) {
 export function Drive({ route, files }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
+  const extensions = session?.extensions ?? [];
+  const locales = messageFallbacks(locale);
+  const brand = extensions.find(extension => extension.brand)?.brand;
   const [, page = "", id] = route.split("/");
   const [query, setQuery] = useState("");
   const [type, setType] = useState<TypeFilter>();
@@ -388,6 +395,10 @@ export function Drive({ route, files }: AppPageProps) {
       ...(one ? [{ id: "rename", label: t("drive.rename"), icon: <Pencil size={20}/>, ...denied(can(file, "canEdit")), run: () => setAction({ type: "name", file }) }] : []),
       ...(one && !isContainer(file.kind) ? [{ id: "copy", label: t("drive.makeACopy"), icon: <Copy size={20}/>, ...denied(can(file, "canDuplicate")),
         run: () => perform(() => duplicateFile(file.id, t("drive.copyOf", { name: file.name })), t("drive.fileCopied")) }] : []),
+      ...(one && !isContainer(file.kind) ? extensions.flatMap(extension => (extension.fileActions ?? [])
+        .filter(action => action.allowedKinds.includes(file.kind))
+        .map(action => ({ id: action.id, label: extensionText(action.label, locales), icon: <Copy size={20}/>,
+          ...denied(can(file, "canDuplicate")), run: () => perform(async () => { await callCapability(action.id, { id: file.id }); filesChanged(); }, t("drive.fileCopied")) }))) : []),
       "separator",
       ...(one && mayManageDrive(file) ? [{ id: "manage-drive", label: t("drive.teamDrives.manage"), icon: <Users size={20}/>,
         run: () => setManagedDrive(file) }] : []),
@@ -594,7 +605,7 @@ export function Drive({ route, files }: AppPageProps) {
   return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
     <header className="dr-bar">
       <button type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
-      <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{t("drive.drive")}</span></a>
+      <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
       <form className="dr-search" role="search" onSubmit={(event) => event.preventDefault()}>
         <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
         <input ref={search} type="search" placeholder={t("drive.searchInDrive")} aria-label={t("drive.searchInDrive")} value={query}
@@ -637,6 +648,10 @@ export function Drive({ route, files }: AppPageProps) {
             </Fragment>;
           })}
         </div>)}
+        {extensions.map(extension => extension.navigation?.length ? <div key={extension.id} className="dr-nav-group">
+          {extension.navigation.map((link, index) => <a key={index} href={link.href}><i/><Link size={20}/>
+            <span>{extensionText(link.label, locales)}</span></a>)}
+        </div> : null)}
       </nav>
       {estimate && <a className="dr-storage" href="#/storage">
         <span className="dr-meter"><i style={{ width: `${Math.min(100, Math.max(estimate.quota ? estimate.usage / estimate.quota * 100 : 0, 1))}%` }}/></span>

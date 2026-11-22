@@ -5,6 +5,11 @@
  * as it is and answer with the entry to store, or throw a `CatalogError` that says what is wrong.
  */
 import type { FileCapabilities, Role } from "./access.ts";
+import type { ResourceRef } from "./resource.ts";
+
+/** The same reference identifies a file in its picker, permission checks and program interfaces. */
+export const FILE_RESOURCE_TYPE = "drive.file";
+export const fileRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: FILE_RESOURCE_TYPE, id });
 
 /**
  * What a file is. `folder`, `project` and `upload` belong to the catalog itself; every other kind is declared

@@ -253,6 +253,6 @@ export const recording: ServerModule = {
       },
       run: async (input: { recording: string; user: string; role: ArtifactRole }, context: ExecutionContext) => ({ recording: await recordings.share(context, input.recording, input.user, input.role) }),
     } as Capability];
-    return { status: () => ({ ready: true }), capabilities };
+    return { capabilities };
   },
 };

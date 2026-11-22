@@ -71,6 +71,6 @@ export const meet: ServerModule = {
       },
     });
     for (const rules of service.rules) calls.origin(rules);
-    return { status: () => ({ ready: true }), capabilities: meetCapabilities(service) };
+    return { capabilities: meetCapabilities(service) };
   },
 };

@@ -1,4 +1,4 @@
-name: Complete M1 public Chat event and mention contracts verification
+name: Complete G2 concurrent organization task settings verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0ed81989ac66b2dce23a7cebeb81180b248a87a0
+          ref: 2c3703ed35cd8cb4d832baf05573f104d9caadf8
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 0ed81989ac66b2dce23a7cebeb81180b248a87a0
+      - run: test "$(git rev-parse HEAD)" = 2c3703ed35cd8cb4d832baf05573f104d9caadf8
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
@@ -36,7 +36,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: M1 public Chat event and mention contracts-playwright
+          name: G2 concurrent organization task settings-playwright
           path: |
             test-results/
             playwright-report/

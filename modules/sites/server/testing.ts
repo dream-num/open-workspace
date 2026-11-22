@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SitesRepository, StoredBinding, StoredProject, StoredProposal, StoredRelease, StoredSubmission, StoredVersion } from "./repository.ts";
+import type { SitesRepository, StoredBinding, StoredHome, StoredProject, StoredProposal, StoredRelease, StoredSubmission, StoredVersion } from "./repository.ts";
 
 /* What every store of the sites module does, run against each (memory here, both databases in platform/database). */
 
@@ -109,6 +109,25 @@ export function sitesRepositoryContract(name: string, make: () => SitesRepositor
     assert.equal(await store.submission("default", "b2", "sub-1"), undefined);
     await store.removeProject("default", "s1");
     assert.deepEqual(await store.bindings("default", "s1"), []);
+  });
+
+  test(`${name}: an organization has at most one company home, changed from the version it was read at`, async () => {
+    const store = await make();
+    const home: StoredHome = {
+      workspace: "default", site: "s1", drive: "d1", name: "Company Home", logo: { type: "image/png", data: "iVBORw0KGgo=" }, theme: { primary: "#0b8043" },
+      navigation: [{ label: "Handbook", target: { resource: { workspace: "default", type: "drive.file", id: "doc-1" } } }], version: 1, changedAt: 100, changedBy: ada,
+    };
+    assert.equal(await store.home("default"), undefined);
+    assert.equal(await store.putHome(home, 1), false, "there is none to change yet");
+    assert.equal(await store.putHome(home, 0), true);
+    assert.deepEqual(await store.home("default"), home);
+    assert.equal(await store.home("other"), undefined);
+    const renamed = { ...home, name: "Intranet", logo: null, theme: null, navigation: [], drive: null, version: 2 };
+    assert.equal(await store.putHome(renamed, 0), false, "a stale change changes nothing");
+    assert.equal(await store.putHome(renamed, 1), true);
+    assert.deepEqual(await store.home("default"), renamed);
+    await store.removeHome("default");
+    assert.equal(await store.home("default"), undefined);
   });
 
   test(`${name}: what is stored together stays together or not at all`, async () => {

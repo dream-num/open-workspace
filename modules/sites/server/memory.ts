@@ -1,11 +1,11 @@
-import type { SitesRepository, StoredBinding, StoredProject, StoredProposal, StoredRelease, StoredSubmission, StoredVersion } from "./repository.ts";
+import type { SitesRepository, StoredBinding, StoredHome, StoredProject, StoredProposal, StoredRelease, StoredSubmission, StoredVersion } from "./repository.ts";
 
 /* The Sites in memory: the repository's second implementation, for tests. */
 export function memorySites(): SitesRepository {
   let state = {
     projects: new Map<string, StoredProject>(), versions: new Map<string, StoredVersion>(), blobs: new Map<string, string>(),
     releases: new Map<string, StoredRelease>(), proposals: new Map<string, StoredProposal>(),
-    bindings: new Map<string, StoredBinding>(), submissions: new Map<string, StoredSubmission>(),
+    bindings: new Map<string, StoredBinding>(), submissions: new Map<string, StoredSubmission>(), homes: new Map<string, StoredHome>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (...parts: (string | number)[]) => parts.join("\u0000");
@@ -100,6 +100,13 @@ export function memorySites(): SitesRepository {
       if (found) found.result = copy(result);
     },
     async releaseSubmission(workspace, binding, id) { state.submissions.delete(key(workspace, binding, id)); },
+    async home(workspace) { const found = state.homes.get(workspace); return found && copy(found); },
+    async putHome(home, expectedVersion) {
+      if ((state.homes.get(home.workspace)?.version ?? 0) !== expectedVersion) return false;
+      state.homes.set(home.workspace, copy(home));
+      return true;
+    },
+    async removeHome(workspace) { state.homes.delete(workspace); },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

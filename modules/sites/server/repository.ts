@@ -95,6 +95,25 @@ export interface StoredSubmission {
   submittedAt: number;
 }
 
+/**
+ * An organization's company home (SITE-12): which Site, the team Drive that holds it, and what the workspace draws
+ * around it, its name, logo, theme and navigation. Who sees it and who publishes it are grants on the Site.
+ */
+export interface StoredHome {
+  workspace: string;
+  site: string;
+  /** The team Drive the Site was moved into when it was designated. */
+  drive: string | null;
+  name: string;
+  /** A picture, as its media type and its bytes in base64. */
+  logo: { type: string; data: string } | null;
+  theme: { primary: string; surface?: string } | null;
+  navigation: SiteNavigationItem[];
+  version: number;
+  changedAt: number;
+  changedBy: SitePerson;
+}
+
 export interface SitesRepository {
   project(workspace: string, id: string): Promise<StoredProject | undefined>;
   /** The Sites of an organization, or those among `ids`. */
@@ -136,6 +155,10 @@ export interface SitesRepository {
   completeSubmission(workspace: string, binding: string, id: string, result: Record<string, unknown>): Promise<void>;
   /** Lets a submission's id go again after adding its record failed. */
   releaseSubmission(workspace: string, binding: string, id: string): Promise<void>;
+  home(workspace: string): Promise<StoredHome | undefined>;
+  /** Stores the company home when it is still at `expectedVersion`, 0 for none: answers whether it was. */
+  putHome(home: StoredHome, expectedVersion: number): Promise<boolean>;
+  removeHome(workspace: string): Promise<void>;
   atomically<T>(change: (store: SitesRepository) => Promise<T>): Promise<T>;
 }
 

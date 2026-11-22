@@ -60,10 +60,17 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `organization.member.list` | `organization_member_list` | The organization's members with their roles and states. Not for guests |
 | `organization.group.list` | `organization_group_list` | The organization's groups. Not for guests |
 | `organization.group.members` | `organization_group_members` | The direct members of a group: people and groups |
-| `automation.flow.create` | `automation_flow_create` | Makes a flow that runs as the caller: when an event of its starter's type happens (`files.file.created`, say, optionally only where its data has given values), it calls its step's capability with its input, `{{event.data.name}}` and the like filled from the event |
-| `automation.flow.list`, `automation.flow.update`, `automation.flow.delete` | `automation_flow_list`, `automation_flow_update`, `automation_flow_delete` | The organization's flows; switching one on or off; deleting one |
+| `automation.flow.create` | `automation_flow_create` | Makes a flow that runs as the caller. With `definition`, an Open Workflow document, a flow kept as a Drive file, off, to check and turn on; with `name`, `starter` and `step`, W7's flow of one step, on at once |
+| `automation.flow.list`, `.get`, `.update`, `.delete`, `.revision.list` | `automation_flow_list`, `automation_flow_get`, `automation_flow_update`, `automation_flow_delete`, `automation_flow_revision_list` | The flows (with `format: "document"`, those kept as files the caller may see, `starter: "manual"` for those a person runs); one flow at its draft or a revision; a new draft against the revision it was made from; deleting one, its file to Trash; its saved revisions |
+| `automation.flow.verify` | `automation_flow_verify` | The checks before a flow is turned on, for a revision, as the caller: each finding names its step by a JSON Pointer and says how to fix it |
+| `automation.flow.turnon`, `.turnoff` | `automation_flow_turnoff` (turning on is HTTP and the command line only) | Turns a checked revision on, to run as the caller, or a flow off. An agent drafts and checks; a person turns on (FLW-042) |
+| `automation.flow.run` | `automation_flow_run` | A live run of a flow that is on, by whom it runs as, with the values a manual flow asks for (Copilot's @), or a test run of a draft revision that previews and waits for confirmations |
+| `automation.run.get`, `.resume`, `.cancel` | `automation_run_get`, `automation_run_resume`, `automation_run_cancel` | A run step by step, with what went in and out for whom it ran as; resuming it from the step that stopped; cancelling it |
+| `automation.function.list`, `automation.starter.list`, `automation.template.list` | `automation_function_list`, `automation_starter_list`, `automation_template_list` | The steps a flow may call, the events it may start on, Discover's templates |
+| `automation.flow.draft` | `automation_flow_draft` | A flow described in words, drafted by the model the organization chose and saved off with what its checks found |
+| `automation.ai.ask`, `.extract`, `.summarize`, `.classify`, `.write`, `.decide` | `automation_ai_ask` and the others | The AI steps of flows, each answering in its declared shape; Decide answers yes or no with its reason |
 | `models.preset.list`, `models.connection.list`, `.create`, `.update`, `.remove`, `.test`, `models.model.list`, `.update`, `models.default.set`, `models.use.list`, `.update`, `models.usage.list` | Where administration is opened | Admin › Apps › AI models: connections to model providers with sealed keys, said only to be set or not, a test that fetches their models, what each model can do, the defaults by kind, each use's model, fallbacks and switch for the organization, and its usage. Connections, models and defaults are for the deployment's administrators, uses and usage for the organization's |
-| `automation.run.list` | `automation_run_list` | The times flows were set off: each with its event and how it went, or why it was stopped (it set itself off, or it ran as often as it may this minute) |
+| `automation.run.list` | `automation_run_list` | The times flows were set off: each with its event and how it went, or why it was stopped (it set itself off, or it ran as often as it may this minute). With `format: "document"`, Activity: runs filtered by flow, state and time |
 
 A capability that runs as a task also takes `callback`, an https address told once, signed, when the task ends.
 
@@ -106,7 +113,6 @@ A capability that reads or changes a spreadsheet or a document works on the file
 
 - Changing what is in presentations, smart tables and whiteboards; they can be made and organized.
 - Formatting, charts and filters in sheets. An export capability.
-- Flows of several steps, with conditions and AI steps, kept as files (F1).
 - An idempotency key over MCP; it is HTTP's header today.
 - Notifications that the tool list changed: they need sessions, which the endpoint does not keep.
 - Approval policies for administration over MCP beyond the person's own rights (ADM-06's approvals).

@@ -38,7 +38,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `workspace.subscription.test` | `workspace_subscription_test` | Sends a test delivery, as a task |
 | `workspace.delivery.list` | `workspace_delivery_list` | A subscription's log of attempts |
 | `workspace.event.list` | `workspace_event_list` | The organization's events after a cursor, oldest first, as the caller may read them: what a subscriber missed |
-| `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where covers can be drawn |
+| `office.page.render` | `office_page_render` | Draws the first page of a Univer snapshot as a PNG. Offered where the covers service is set and ready (`services/covers`) |
 | `drive.file.list` | `drive_file_list` | Lists the files and folders the caller has, their own and those shared with them, without Trash; each says whether it is the caller's and their role on it |
 | `drive.file.read` | `drive_file_read` | Reads one file: an editor's file as its Univer snapshot, an uploaded text file as text |
 | `drive.folder.create` | `drive_folder_create` | Makes a folder or a project |
@@ -56,6 +56,18 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `office.sheet.reshape` | `office_sheet_reshape` | Inserts or deletes rows and columns; adds, renames or deletes a sheet |
 | `office.doc.read` | `office_doc_read` | Reads a document's text, a paragraph per line, headings marked with `#` |
 | `office.doc.write` | `office_doc_write` | Adds paragraphs at the end, or replaces everything (Markdown for a smart doc) |
+| `office.slide.read` | `office_slide_read` | Reads a presentation: each slide with its layout, speaker notes and what is on it, placeholders with what they hold (title, body), each with its text and place |
+| `office.slide.add` | `office_slide_add` | Adds slides made from the layouts (`title`, `title_and_body`, `title_only`, `section_header`, `two_columns`, `blank`) with their title, body bullets and notes; a new presentation's empty first slide is taken by the first one |
+| `office.slide.change` | `office_slide_change` | Sets a slide's title, body, notes or one element's text; moves, duplicates or deletes a slide; deletes an element |
+| `office.base.read` | `office_base_read` | Reads a smart table: its tables, a table's fields and a page of its records (100 unless asked otherwise), values by field name |
+| `office.base.write` | `office_base_write` | Adds, changes and deletes records; values by field name, options by name, dates as `2026-11-22`; every value is checked before anything is written |
+| `office.base.reshape` | `office_base_reshape` | Adds, renames and deletes tables and fields; adds options to a select |
+| `office.board.read` | `office_board_read` | Reads a whiteboard: everything on it with its type, kind of shape, text, place and size, and the ends of each connector |
+| `office.board.add` | `office_board_add` | Adds sticky notes, shapes, text and connectors; one without a place goes to the right of what is there; a connector names its ends by id or by an earlier item's key |
+| `office.board.change` | `office_board_change` | Sets an element's text, moves, resizes, colors or deletes it |
+| `office.document.export` | `office_document_export` | Exports a document to an Office file kept in Drive beside it: xlsx, csv or tsv for a spreadsheet or smart table, docx for a document, pptx for a presentation or whiteboard |
+
+Each call of an `office` tool is a task of the `documents` queue ([decision 0047](../decisions/0047-document-tools-wait-their-turn.md)): it waits its turn, at most `office.documents.waitSeconds` (30 s) before it gives its place up having changed nothing, and the worker does the work. The tool answers as before; the caller finds the call among its tasks (`workspace_task_list`). Each change a tool makes is the event `office.document.changed`, and each export `office.document.exported`.
 | `organization.organization.get` | `organization_organization_get` | The organization the caller works in, its join policy and the caller's role |
 | `organization.member.list` | `organization_member_list` | The organization's members with their roles and states. Not for guests |
 | `organization.group.list` | `organization_group_list` | The organization's groups. Not for guests |

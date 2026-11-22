@@ -28,6 +28,8 @@ import { automationRepositoryContract } from "@open-workspace/automation-server/
 import { postgresAutomation } from "./automation.ts";
 import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
 import { postgresModels } from "./models.ts";
+import { calendarRepositoryContract } from "@open-workspace/calendar-server/testing";
+import { postgresCalendar } from "./calendar.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -90,6 +92,11 @@ modelsRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresModels(database);
+});
+calendarRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresCalendar(database);
 });
 auditContract("postgres", async () => {
   const database = await fresh();

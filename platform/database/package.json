@@ -9,6 +9,7 @@
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/automation": "./src/postgres/automation.ts",
+    "./postgres/calendar": "./src/postgres/calendar.ts",
     "./postgres/collaboration": "./src/postgres/collaboration.ts",
     "./postgres/database": "./src/postgres/database.ts",
     "./postgres/files": "./src/postgres/files.ts",
@@ -19,6 +20,7 @@
     "./sqlite/access": "./src/sqlite/access.ts",
     "./sqlite/accounts": "./src/sqlite/accounts.ts",
     "./sqlite/automation": "./src/sqlite/automation.ts",
+    "./sqlite/calendar": "./src/sqlite/calendar.ts",
     "./sqlite/collaboration": "./src/sqlite/collaboration.ts",
     "./sqlite/database": "./src/sqlite/database.ts",
     "./sqlite/files": "./src/sqlite/files.ts",
@@ -31,6 +33,7 @@
   "dependencies": {
     "@open-workspace/authorization-server": "workspace:*",
     "@open-workspace/automation-server": "workspace:*",
+    "@open-workspace/calendar-server": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",

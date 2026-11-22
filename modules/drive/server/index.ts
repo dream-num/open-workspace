@@ -7,6 +7,7 @@ import {
   CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -491,6 +492,11 @@ export const files: ServerModule = {
     const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
     const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
       definition, run,
+      // Each command below returns one file entry, including creates and copies whose input has no result id.
+      ...(definition.kind === "command" && { authorizeResult: async (_input: Input, context: ExecutionContext, output: unknown) => {
+        const result = output as { id: string };
+        await access.check(callerOf(context), result.id, "read");
+      } }),
       // A store that only reads cannot do what a command would change.
       availability: () => definition.kind === "command" && repository.readOnly ? readOnly : { state: "ready" },
     } as Capability);

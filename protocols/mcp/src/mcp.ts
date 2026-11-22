@@ -166,8 +166,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
           return refusalOf(known ? { code: "unsupported", message: `${params.name} is not offered to MCP clients here.` }
             : { code: "not_found", message: `There is no tool called ${params.name}.`, hint: "List the tools with tools/list; add ?toolsets=all to the address to list every one." });
         }
-        // A command's key: the agent's, to send it again without doing it twice, or one of the call's own, so that an
-        // answer cut for its length continues from the key rather than by doing the command again.
+        // Only the caller chooses a key. Read cursors have their own authorization and never repeat a command.
         const entry = catalog.find((each) => each.id === tool.id)!;
         const command = entry.kind === "command";
         const own = IDEMPOTENCY_ARGUMENT in ((entry.input.properties ?? {}) as Record<string, unknown>);
@@ -194,7 +193,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
             return { content: [text(part.text), ...(part.cursor ? [text(continuation(part.cursor, part.length))] : [])], structuredContent: { truncated: part.truncated, ...(part.cursor ? { cursor: part.cursor } : {}), length: part.length } };
           }
           const answer = textOf(output);
-          const part = await options.results.offer(answer, entry.kind, tool.id, call, context, registry);
+          const part = await options.results.offer(output, entry.kind, tool.id, call, context, registry);
           if (!("cursor" in part) || !part.cursor) return { content: [text(answer)] };
           return { content: [text(part.text), text(continuation(part.cursor, part.length!))], structuredContent: { truncated: true, cursor: part.cursor!, length: part.length! } };
         } catch (error) {

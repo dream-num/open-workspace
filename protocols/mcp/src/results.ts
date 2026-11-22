@@ -16,7 +16,7 @@ export const continuation = (cursor: string, length: number) =>
 export interface Part { text: string; truncated: boolean; cursor?: string; length: number }
 interface Grant {
   id: string; input: unknown; secret: string;
-  kind: "query" | "command"; text?: string; digest?: string; pictureDigest?: string; picture?: { bytes: string; mimeType: string };
+  kind: "query" | "command"; text?: string; json?: boolean; digest?: string; pictureDigest?: string; picture?: { bytes: string; mimeType: string };
 }
 
 export function createResultStore(store: IdempotencyRepository = memoryIdempotency(), now = Date.now) {
@@ -50,15 +50,18 @@ export function createResultStore(store: IdempotencyRepository = memoryIdempoten
   async function read(grant: Grant, context: ExecutionContext, registry: CapabilityRegistry) {
     // Queries recheck their own resource access. Commands only recheck policy and resource permissions.
     if (grant.kind === "query") return registry.execute(grant.id, grant.input, context);
-    await registry.authorizeResult(grant.id, grant.input, context);
-    return grant.picture ? new Picture(Buffer.from(grant.picture.bytes, "base64"), grant.picture.mimeType) : grant.text;
+    const output = grant.picture ? new Picture(Buffer.from(grant.picture.bytes, "base64"), grant.picture.mimeType)
+      : grant.json ? JSON.parse(grant.text!) : grant.text;
+    await registry.authorizeResult(grant.id, grant.input, context, output);
+    return output;
   }
   return {
-    async offer(result: string | Picture, kind: "query" | "command", id: string, input: unknown, context: ExecutionContext, registry: CapabilityRegistry) {
+    async offer(output: unknown, kind: "query" | "command", id: string, input: unknown, context: ExecutionContext, registry: CapabilityRegistry) {
+      const result = output instanceof Picture ? output : textOf(output);
       if (typeof result === "string" && result.length <= RESULT_LIMIT) return { text: result };
-      if (kind === "command") await registry.authorizeResult(id, input, context);
+      if (kind === "command") await registry.authorizeResult(id, input, context, output);
       const grant: Grant = { id, input, kind, secret: randomBytes(32).toString("base64url"),
-        ...(typeof result === "string" ? { digest: digest(result), ...(kind === "command" && { text: result }) } :
+        ...(typeof result === "string" ? { digest: digest(result), ...(kind === "command" && { text: result, json: typeof output !== "string" }) } :
           { pictureDigest: createHash("sha256").update(result.bytes).digest("hex"), ...(kind === "command" && { picture: { bytes: Buffer.from(result.bytes).toString("base64"), mimeType: result.mimeType } }) }) };
       const key = await keep(grant, context);
       return typeof result === "string" ? page(result, grant, key, 0) : { download: ticket(grant, key, 0) };

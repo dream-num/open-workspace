@@ -249,6 +249,18 @@ scenario("separate grants can repeat their own writes while a one-time subscript
     try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null"]); }
     finally { db.close(); }
   }
+  const bob = await person("bob", "member");
+  const bobApp = await app("Notes editor", bob);
+  const shared = { id: first, subject: { kind: "user", id: "bob" } };
+  assert.equal((await capability("drive.access.grant", { ...shared, role: "editor" }, ada)).status, 200);
+  const update = () => invoke(bobApp.headers, "drive_file_update", { id: first, name: "Shared plans", idempotencyKey: "rename" });
+  const renamed = await update();
+  assert.ok(!renamed.isError);
+  assert.deepEqual(await update(), renamed);
+  assert.equal((await capability("drive.access.revoke", shared, ada)).status, 200);
+  const denied = await update();
+  assert.equal(denied.isError, true);
+  assert.ok(["not_found", "forbidden"].includes(denied.structuredContent.code));
   const records = (await capability("workspace.subscription.list", {}, a.headers)).body as { id: string }[];
   assert.equal(records.filter(entry => entry.id === subscription.id).length, 1);
 });

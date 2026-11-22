@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import { memoryAudit } from "./audit.ts";
-import { contextFor, createRegistry, type Capability } from "./capabilities.ts";
+import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 
 /* The rules of the catalog and the stages of the pipeline (capabilities.ts). */
@@ -162,7 +162,7 @@ test("a command with an idempotency key runs once, answers the same again, and r
   const registry = createRegistry({ idempotency: memoryIdempotency() });
   let runs = 0;
   let fail = true;
-  registry.register([note({ run: (input) => {
+  registry.register([note({ authorizeResult() {}, run: (input) => {
     runs++;
     if (fail) { fail = false; throw new Error("The disk is full."); }
     return { id: `n${runs}:${input.text}` };
@@ -337,9 +337,25 @@ test("receipt keys belong to the OAuth grant and a one-time response is never st
   const once = { ...ctx("first"), idempotencyKey: "one-time" };
   assert.deepEqual(await registry.execute("notes.key.create", { text: "test" }, once), { id: "example-credential" });
   await assert.rejects(registry.execute("notes.key.create", { text: "test" }, once), /one-time result/);
-  assert.deepEqual(saved, [one, two, null]);
+  assert.deepEqual(saved, [{ value: one }, { value: two }, null]);
   const now = Date.now();
   await store.claim({ workspace: "default", actor: "u1", key: "old", capability: "notes.note.add", fingerprint: "old", createdAt: now, expiresAt: now + 60_000 });
   await assert.rejects(registry.execute("notes.note.add", { text: "new" }, { ...ctx("second"), idempotencyKey: "old" }), /older receipt/);
   assert.equal(calls, 2);
+});
+
+
+test("keyed image commands and commands without a read check report completion without replaying the effect", async () => {
+  const registry = createRegistry({ idempotency: memoryIdempotency() });
+  let writes = 0;
+  registry.register([
+    note({ run() { writes++; return { id: "one" }; } }),
+    note({ definition: definition({ id: "notes.image.create" }), authorizeResult() {}, run() { writes++; return new Picture(new Uint8Array([1]), "image/png"); } }),
+  ]);
+  for (const id of ["notes.note.add", "notes.image.create"]) {
+    const context = { ...person(), idempotencyKey: id };
+    await registry.execute(id, { text: "hello" }, context);
+    await assert.rejects(registry.execute(id, { text: "hello" }, context), /operation completed/);
+  }
+  assert.equal(writes, 2);
 });

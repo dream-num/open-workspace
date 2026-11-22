@@ -1,7 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
+import { newBlobKey } from "./blobs.ts";
 import type { FilesAccess } from "./access.ts";
 import { putNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
@@ -11,8 +13,8 @@ export type Announce = (caller: Caller, type: string, data: Record<string, unkno
 
 /** Where an upload's bytes are kept, and the largest upload the caller's organization takes, in bytes (index.ts). */
 export interface UploadBytes {
-  write(id: string, bytes: Uint8Array): Promise<void>;
-  remove(id: string): Promise<void>;
+  blobs: BlobStorage;
+  release(keys: string[]): Promise<void>;
   largest(caller: Caller): Promise<number>;
 }
 
@@ -59,8 +61,13 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       const largest = await uploads.largest(caller);
       if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
-      await uploads.write(id, bytes);
+      const key = newBlobKey(id);
+      const pending = await uploads.blobs.begin(key);
+      let committed = false;
       try {
+        await pending.write([bytes], { final: true });
+        const facts = await pending.commit({ size: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") });
+        committed = true;
         const result = await repository.atomically(async (store) => {
           const { workspace } = caller;
           await access.checkMove(store, caller, source, file.parentId, ["export"]);
@@ -75,15 +82,16 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
           }
           const entry = planCreate(catalog, { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
           await putNewFile(store, caller, entry);
-          await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType });
+          await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType, blob: key, ...facts });
           await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
           await publication.created(entry);
           return entry;
         });
-        if (result.id !== id) await uploads.remove(id);
+        if (result.id !== id) await uploads.release([key]);
         return result;
       } catch (error) {
-        await uploads.remove(id);
+        if (committed) await uploads.release([key]);
+        else await pending.abort().catch(() => undefined);
         throw error;
       }
     },

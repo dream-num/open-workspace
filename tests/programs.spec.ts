@@ -55,6 +55,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
+    "recording_permission_check",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
@@ -64,11 +65,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "admin running", "organization running", "authorization running",
-      "localization running", "models running", "modelsfixture running", "automation running", "flowsfixture running"]);
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "organization running", "authorization running",
+      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "automation running", "flowsfixture running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));
+    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites", "transcription", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

@@ -74,12 +74,14 @@ export interface EditorSession {
 
 /** Where a collaborated document stands with the server. */
 export interface CollaborationState {
-  /** Called whenever the state changes: `saved` once the server has every change, `saving` while it has not. */
-  watch(listener: (state: "saved" | "saving" | "offline" | "conflict") => void): () => void;
-  /** Waits until the server has every change made here. */
+  /** Called whenever the state changes: `saved` once the server has every change and the local recovery state is current. */
+  watch(listener: (state: "saved" | "saving" | "offline" | "conflict" | "error") => void): () => void;
+  /** Waits until the server has every change made here and the browser has recorded the acknowledgement. */
   flush(): Promise<void>;
   /** Whether a change made here has not reached the server yet. */
   pending(): boolean;
+  /** Whether the local recovery state for this document still has to be written before unloading. */
+  pendingCache?(): boolean;
   /** Opens the editor's version history, where the person may see versions. */
   history?(): unknown;
 }

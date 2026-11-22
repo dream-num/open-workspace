@@ -25,6 +25,22 @@ export function auditContract(name: string, make: () => AuditRepository | Promis
     assert.deepEqual((await store.list({ workspace: "default", capability: "drive.file.trash", limit: 10 })).map((entry) => entry.id), ["a3"]);
     assert.deepEqual((await store.list({ workspace: "default", before: "a3", limit: 1 })).map((entry) => entry.id), ["a2"]);
   });
+
+  test(`${name}: audit preserves the exact service, origin and resource revision alongside a person's records`, async () => {
+    const store = await make();
+    const request = record("request");
+    const service = record("service", {
+      actor: { id: "worker", name: "Worker", kind: "system" }, taskId: "t-2", outcome: "forbidden",
+      operation: {
+        service: "processor", onBehalfOf: request.actor.id,
+        parent: { workspace: "default", type: "example.session", id: "session-1" },
+        resource: { workspace: "default", type: "example.output", id: "output-1" }, resourceRevision: 3, model: "model-1",
+      },
+    });
+    await store.add(request);
+    await store.add(service);
+    assert.deepEqual(await store.list({ workspace: "default", limit: 2 }), [service, request]);
+  });
 }
 
 export function idempotencyContract(name: string, make: () => IdempotencyRepository | Promise<IdempotencyRepository>) {

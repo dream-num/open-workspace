@@ -37,7 +37,9 @@ Proves: AT-08, AT-09.
 
 Needs: W6.
 
-1. The switch, and a test that nothing shows it
+The Office server registers `features.worktree.enabled` with a default of `false`. An organization can record the disabled value. A request to enable document branches is rejected.
+
+The API tests cover discovery, refused writes, version history for the setting and a queued branch operation on SQLite and PostgreSQL. Browser and CLI checks exercise the normal entry points.
 
 Proves: AT-10, AT-47.
 

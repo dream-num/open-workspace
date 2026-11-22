@@ -1,6 +1,7 @@
 import type { Delegation } from "@open-workspace/core/api";
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import type { ErrorCode } from "@open-workspace/core/errors";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
 /*
@@ -24,6 +25,15 @@ export interface AuditRecord {
   taskId?: string;
   /** The app the call came through, when an app acted for the actor (AG-03). */
   delegation?: Delegation;
+  /** Service and resource identifiers for this operation. Content and credentials stay out of the audit. */
+  operation?: {
+    service?: string;
+    onBehalfOf?: string;
+    parent?: ResourceRef;
+    resource?: ResourceRef;
+    resourceRevision?: number;
+    model?: string;
+  };
 }
 
 export interface AuditFilter {

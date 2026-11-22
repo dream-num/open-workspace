@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import pg from "pg";
+import { openBlobStores } from "@open-workspace/connector-storage";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import type { StoredBlob } from "@open-workspace/server-core/storage";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
 
@@ -15,10 +18,19 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const data = await mkdtemp(join(tmpdir(), "workspace-office-outbox-"));
     const postgres = kind === "postgres" ? await startTestPostgres() : undefined;
     const url = await postgres?.database();
+    const storageEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) => key === "WORKSPACE_STORAGE" || key.startsWith("WORKSPACE_S3_")));
+    const prefix = `t1-recovery-${kind}-${randomUUID()}`;
     const config = (worker: string, modules?: string) => readConfig({
-      WORKSPACE_DATA: data, WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url, WORKSPACE_WORKER: worker,
+      ...storageEnvironment, WORKSPACE_S3_PREFIX: prefix, WORKSPACE_DATA: data, WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url, WORKSPACE_WORKER: worker,
       WORKSPACE_MODULES: modules, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER_INTERVAL: "50",
     });
+    const { stores } = openBlobStores(config("off").storage, data);
+    const blobs = stores.area("blobs");
+    const objects = async () => {
+      const listed: StoredBlob[] = [];
+      for await (const item of blobs.list()) listed.push(item);
+      return listed;
+    };
     let api = await compose(config("off"));
     const pgClient = url ? new pg.Client({ connectionString: url }) : undefined;
     const sqlite = url ? undefined : new DatabaseSync(join(data, "workspace.sqlite"));
@@ -68,10 +80,22 @@ for (const kind of ["sqlite", "postgres"] as const) {
       await until(async () => (await status()).state === "retrying");
       const copies = async () => (await ok("drive.file.list", {})).filter((entry: { name: string }) => entry.name === "Notes.docx");
       assert.equal((await copies()).length, 0);
-      assert.deepEqual(await readdir(join(data, "blobs")), []);
+      assert.deepEqual(await objects(), []);
       await restore();
       assert.equal((await ok("office.document.export", { id: file.id }, "one-export")).id, task.id);
       await until(async () => (await status()).state === "done");
+      const [copy] = await copies();
+      const published = await objects();
+      assert.equal(published.length, 1);
+      const object = published[0];
+      assert.ok(object.key.startsWith(copy.id + "."));
+      const result = (await status()).output;
+      assert.deepEqual([copy.id, object.size], [result.id, result.size]);
+      const digest = createHash("sha256");
+      for await (const chunk of await blobs.read(object.key)) digest.update(chunk);
+      const rowQuery = "SELECT blob_key, size, sha256 FROM file_contents WHERE file_id = ";
+      const row = pgClient ? (await pgClient.query(rowQuery + "$1", [copy.id])).rows[0] : sqlite!.prepare(rowQuery + "?").get(copy.id)!;
+      assert.deepEqual([row.blob_key, Number(row.size), row.sha256], [object.key, object.size, digest.digest("hex")]);
       assert.equal((await copies()).length, 1);
       assert.equal((await events("office.document.exported")).length, 1);
       // The original actor can still follow a queue entry made under the older capability-wide key after upgrading.
@@ -92,6 +116,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal(await ok("office.doc.write", fallback, "snapshot-change"), "Initial\nAppend once");
     } finally {
       await api.close();
+      await stores.close();
       await pgClient?.end();
       sqlite?.close();
       await postgres?.stop();

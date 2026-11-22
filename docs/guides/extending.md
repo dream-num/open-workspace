@@ -159,6 +159,8 @@ export const meet: AppManifest = {
 
 The page starts with the platform's product bar (`ProductBar` from `@open-workspace/client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
 
+**A panel beside every page.** An app may also name `panel`, a component given `{ current, onClose }`: every header, the product bar, the products' home pages, the editors and Drive, then has a button with the app's mark by the launcher that opens the panel on the right of whatever page is open, as Flows' panel sits beside every app as Workspace Studio's sits beside Gemini ([modules/automation/client/manifest.tsx](../../modules/automation/client/manifest.tsx), `platform/client-core/src/panels.tsx`). One panel is open at a time, and it closes when the page goes to another app.
+
 ## A server module
 
 A module is an object with a manifest and a `start` function ([platform/server-core/src/module.ts](../../platform/server-core/src/module.ts)). The manifest says what the module is and what it needs: its id, its version, the version of the module contract it was built for (`PLATFORM_API`), and the services it requires, uses when they are there, and provides, each named by a token. `start` is handed a context (the settings, the Fastify application, the HTTP server for WebSocket upgrades, who is calling, a guard for routes, and a data folder of its own) and the services its manifest names. It has two kinds of caller, the page through routes and programs through capabilities, and serves both from the same code. Both are told who is calling, as a `Principal`.
@@ -260,6 +262,8 @@ A capability is what a program or a flow can ask a module to do (platform/core/s
 - `idempotent`: always true for a query;
 - `openWorld`: whether it reaches beyond the workspace, the Internet or another system, as verifying a domain in DNS does; true for an `external` effect;
 - `leftOut`: for each of `http`, `mcp`, `cli` and `automation` missing from `channels`, the reason in a sentence of at least 30 characters, written for the person reading the catalog and the agent looking for another way. Administration gives `administrationLeftOut` from platform/core/src/capability.ts. A capability on the command line is on HTTP too, since the command line calls it there.
+
+**For flows.** A capability served on `automation` is a step of flows without anyone editing a list. Two optional parts make it a better one: `preview: true` in its definition, with an implementation that answers what it would do and changes nothing when `context.preview` is set, so that a test run previews it instead of asking before it acts (FLW-021); and `check(input, context)` beside `run`, answering findings (`code`, `message`, `fix`, `path`) about what the input points at, such as a column a row is written to, which the checks before a flow is turned on show on its card (FLW-020). The automation module's test fixture shows both ([modules/automation/server/fixture.ts](../../modules/automation/server/fixture.ts)).
 
 MCP clients see `effect`, `idempotent` and `openWorld` as the tool's `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`, and `GET /workspace-api/capabilities` lists `leftOut` beside the channels. An event declared in a manifest is refused without a schema of its data that names its fields, each with a type or a description.
 

@@ -76,6 +76,8 @@ test("the lists hold the chosen features only, and the entries still depend on e
   const { written } = moduleLists(root, complete(loadFeatures(root), []));
   const text = (file) => written.find((entry) => entry.file === file).text;
   assert.match(text("apps/api/src/modules.ts"), /export const installed: ServerModule\[\] = \[accounts, files\];/);
+  assert.match(text("apps/api/src/modules.ts"), /\[files\.manifest\.id\]: features\["drive"\]/);
+  assert.ok(text("apps/api/src/modules.ts").includes("云端硬盘"));
   assert.match(text("apps/web/src/apps/modules.ts"), /export const installedApps: AppManifest\[\] = \[drive\];/);
   assert.deepEqual(Object.keys(JSON.parse(text("apps/web/package.json")).dependencies), ["@x/chat-client", "@x/drive-client", "@x/office-client"]);
   assert.doesNotMatch(readFileSync(join(root, "apps/api/package.json"), "utf8"), /office/);

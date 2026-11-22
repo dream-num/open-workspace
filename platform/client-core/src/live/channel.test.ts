@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { connectLive } from "./channel.ts";
+
+const fileChanged = (id: string, workspace = "one"): EventEnvelope => ({
+  specversion: "1.0", id, workspace, type: "files.file.changed", typeversion: 1, module: "files", actorid: "writer",
+  actorkind: "person", subject: "file", requestid: id, correlationid: id, source: `/workspaces/${workspace}/modules/files`,
+  time: "2026-11-22T00:00:00Z", datacontenttype: "application/json", data: {},
+});
+
+function browser(context: TestContext) {
+  const sockets: TestSocket[] = [];
+  class TestSocket {
+    readonly sent: unknown[] = [];
+    closing = false;
+    onopen?: () => void;
+    onmessage?: (frame: { data: string }) => void;
+    onclose?: () => void;
+    constructor() { sockets.push(this); }
+    send(frame: string) { this.sent.push(JSON.parse(frame)); }
+    frame(message: unknown) { this.onmessage?.({ data: JSON.stringify(message) }); }
+    close() { this.closing = true; }
+  }
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  context.mock.method(Math, "random", () => 0);
+  for (const [name, value] of Object.entries({
+    WebSocket: TestSocket,
+    window: Object.assign(new EventTarget(), { setTimeout, clearTimeout }),
+    document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    context.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  return sockets;
+}
+
+const options = { url: "wss://workspace.example/workspace-api/live", workspace: "one", backoff: { first: 100, longest: 400 } };
+const types = ["files.file.*"];
+
+test("backoff keeps growing when the socket upgrades and then immediately loses the server", (context) => {
+  const sockets = browser(context);
+  const channel = connectLive(options);
+  channel.listen(types, () => {});
+  for (const delay of [50, 100, 200, 200]) {
+    const previous = sockets.length;
+    const last = sockets.at(-1)!;
+    last.onopen?.();
+    last.onclose?.();
+    const stop = channel.listen(types, () => {});
+    stop();
+    context.mock.timers.tick(delay - 1);
+    assert.equal(sockets.length, previous);
+    context.mock.timers.tick(1);
+    assert.equal(sockets.length, previous + 1);
+  }
+  const healthy = sockets.at(-1)!;
+  healthy.onopen?.();
+  healthy.frame({ type: "event", event: fileChanged("received") });
+  healthy.onclose?.();
+  context.mock.timers.tick(49);
+  assert.equal(sockets.length, 5);
+  context.mock.timers.tick(1);
+  assert.equal(sockets.length, 6);
+  channel.close();
+});
+
+test("a new listener never inherits late frames or a cursor from the retiring socket", (context) => {
+  const sockets = browser(context);
+  const channel = connectLive(options);
+  const events: string[] = [];
+  const stop = channel.listen(types, ({ id }) => events.push(id));
+  const [first] = sockets;
+  first.onopen?.();
+  first.frame({ type: "event", event: fileChanged("first") });
+  stop();
+  assert.equal(first.closing, true);
+
+  channel.listen(types, ({ id }) => events.push(id));
+  first.frame({ type: "event", event: fileChanged("late") });
+  assert.equal(sockets.length, 1);
+  first.onclose?.();
+  const [, second] = sockets;
+  second.onopen?.();
+  assert.deepEqual(second.sent, [{ type: "subscribe", types }]);
+  second.frame({ type: "event", event: fileChanged("other", "two") });
+  second.frame(null);
+  second.frame({ type: "event" });
+  second.frame({ type: "event", event: fileChanged("first") });
+  second.frame({ type: "event", event: fileChanged("first") });
+  assert.deepEqual(events, ["first", "first"]);
+
+  second.onclose?.();
+  context.mock.timers.tick(50);
+  const [, , resumed] = sockets;
+  resumed.onopen?.();
+  assert.deepEqual(resumed.sent, [{ type: "subscribe", types, after: "first" }]);
+  channel.close();
+});
+
+test("a reset waits for the current workspace and can continue on the same subscription", async (context) => {
+  const sockets = browser(context);
+  const confirmed: ((current: boolean) => void)[] = [];
+  const channel = connectLive({ ...options, onReset: () => new Promise<boolean>((resolve) => { confirmed.push(resolve); }) });
+  const readAgain: string[] = [];
+  const delivered: string[] = [];
+  channel.listen(types, ({ id }) => delivered.push(id), (reason) => readAgain.push(reason));
+  const [socket] = sockets;
+  socket.onopen?.();
+  assert.deepEqual(readAgain, []);
+  confirmed[0](true);
+  await Promise.resolve();
+  assert.deepEqual(readAgain, ["connected"]);
+  socket.frame({ type: "event", event: fileChanged("event") });
+  socket.frame({ type: "reset", reason: "Expired" });
+  assert.deepEqual(readAgain, ["connected"]);
+  confirmed[1](false);
+  await Promise.resolve();
+  assert.deepEqual(readAgain, ["connected"]);
+  assert.equal(socket.closing, false);
+  socket.frame({ type: "reset", reason: "Refresh" });
+  confirmed[2](true);
+  await Promise.resolve();
+  assert.deepEqual(readAgain, ["connected", "Refresh"]);
+  socket.frame({ type: "event", event: fileChanged("event") });
+  assert.deepEqual(delivered, ["event", "event"]);
+  channel.close();
+});
+
+test("an over-limit listener leaves existing subscriptions intact", (context) => {
+  const sockets = browser(context);
+  const channel = connectLive(options);
+  const held = Array.from({ length: 63 }, (_, index) => `files.file.changed${index}`);
+  channel.listen(types, () => {});
+  const stop = channel.listen(held, () => {});
+  const [socket] = sockets;
+  socket.onopen?.();
+  assert.throws(() => channel.listen(["files.file.next"], () => {}), /subscription limit/);
+  assert.deepEqual(socket.sent, [{ type: "subscribe", types: [...types, ...held] }]);
+  stop();
+  channel.listen(["files.file.next"], () => {});
+  assert.deepEqual(socket.sent.slice(1), [
+    { type: "unsubscribe", types: held }, { type: "subscribe", types: ["files.file.next"] },
+  ]);
+  channel.close();
+});

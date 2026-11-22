@@ -114,6 +114,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
+    withTransactionReads: repository.withTransactionReads?.bind(repository),
     async of(user) {
       return (await repository.membershipsOf(user)).filter((entry) => entry.state === "active")
         .map(({ workspace, name, role }) => ({ id: workspace, name, role }));
@@ -188,8 +189,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     if (!text) throw new WorkspaceError("invalid_input", `${what} is needed.`);
     return text;
   };
-  const group = async (context: ExecutionContext, id: string) => {
-    const found = await repository.group(context.workspace, id);
+  const group = async (context: ExecutionContext, id: string, store = repository) => {
+    const found = await store.group(context.workspace, id);
     if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
     return found;
   };
@@ -406,8 +407,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
     }, async ({ id }, context) => {
       check.administering(context);
-      await group(context, id);
-      await repository.removeGroup(context.workspace, id);
+      // Group membership is part of the authorization a file transaction reads.
+      await repository.atomically(async (store) => {
+        await group(context, id, store);
+        await store.removeGroup(context.workspace, id);
+      });
       return { removed: id };
     }),
     capability<{ id: string }>({
@@ -427,14 +431,16 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {
       check.administering(context);
-      await group(context, id);
-      if (kind === "user" && !await repository.member(context.workspace, member)) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
-      if (kind === "group") {
-        await group(context, member);
-        if (member === id || (await repository.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
-      }
-      await repository.addGroupMember(context.workspace, id, kind, member);
-      return repository.groupMembers(context.workspace, id);
+      return repository.atomically(async (store) => {
+        await group(context, id, store);
+        if (kind === "user" && !await store.member(context.workspace, member)) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+        if (kind === "group") {
+          await group(context, member, store);
+          if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
+        }
+        await store.addGroupMember(context.workspace, id, kind, member);
+        return store.groupMembers(context.workspace, id);
+      });
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
@@ -443,9 +449,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: { type: "array", items: groupMemberSchema },
     }, async ({ id, kind, member }, context) => {
       check.administering(context);
-      await group(context, id);
-      await repository.removeGroupMember(context.workspace, id, kind, member);
-      return repository.groupMembers(context.workspace, id);
+      return repository.atomically(async (store) => {
+        await group(context, id, store);
+        await store.removeGroupMember(context.workspace, id, kind, member);
+        return store.groupMembers(context.workspace, id);
+      });
     }),
   ];
 }

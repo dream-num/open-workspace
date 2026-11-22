@@ -36,6 +36,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 ## Rules here
 
+- Authorization may open a transaction read scope for the repository methods listed in the [database design](DESIGN.md#how-it-works). Use transaction-bound repositories for writes.
 - All SQL lives here. A module declares an interface and holds no SQL
 - A module's files here, `schema/<module>.ts`, `sqlite/<module>.ts` and `postgres/<module>.ts`, are changed by whoever works on that module, with its line in `open.ts`; the runners, the harness and the moving command by whoever works on this part
 - A migration that has shipped is never edited

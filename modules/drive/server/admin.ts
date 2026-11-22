@@ -106,7 +106,7 @@ export function adminFileCapabilities(options: {
   return [
     capability<{ query?: string; owner?: string; trashed?: boolean; limit?: number; after?: string }>({
       ...lookUp, id: "drive.admin.file.search",
-      description: "Finds files, folders and projects of the organization, whoever's they are, by a part of their name or their owner, the latest changed first. Answers what each is and where, never what is in it. For the organization's administrators.",
+      description: "Finds files, folders and projects of the organization, whoever's they are, by a part of their name or their owner, the latest changed first. Answers what each is and where, never what is in it. For the organization's administrators. Omit after on the first request. For the next page, keep the filters and send the last file's id as after. A short or empty page marks the end of a stable results list.",
       input: {
         type: "object", additionalProperties: false,
         properties: {
@@ -116,8 +116,15 @@ export function adminFileCapabilities(options: {
           limit: { type: "integer", minimum: 1, maximum: 200 },
           after: { type: "string", description: "The id of the last file of the page before." },
         },
+        examples: [{ limit: 1 }, { limit: 1, after: "folder-1" }],
       },
-      output: { type: "array", items: fileSchema },
+      output: {
+        type: "array", items: fileSchema,
+        examples: [[{
+          id: "folder-1", name: "Plans", kind: "folder", parentId: null, owner: { id: "user-1" }, path: [], trashed: false,
+          createdAt: 1767225600000, modifiedAt: 1767225600000,
+        }], []],
+      },
     }, async ({ query, owner, trashed, limit = 50, after }, context) => {
       administering(context);
       const catalog = await repository.catalog(context.workspace);

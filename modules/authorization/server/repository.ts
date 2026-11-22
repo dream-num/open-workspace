@@ -40,6 +40,8 @@ export interface AccessRepository {
   /** Forgets everything of these resources. */
   forget(workspace: string, type: string, resources: string[]): Promise<void>;
   atomically<T>(change: (store: AccessRepository) => Promise<T>): Promise<T>;
+  /** Runs designated permission reads inside a workspace transaction already in progress. */
+  withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
 }
 
 export const ACCESS_REPOSITORY = token<AccessRepository>("authorization.repository", "where grants and settings are kept");

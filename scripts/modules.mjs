@@ -16,7 +16,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installedFeatures } from "./features.mjs";
+import { installedFeatures, loadFeatures } from "./features.mjs";
 import { readManifest, workspacePackages } from "./workspace.mjs";
 
 const sides = {
@@ -27,6 +27,27 @@ const sides = {
   admin: { entry: "apps/web", file: "apps/web/src/apps/admin.ts", type: "AdminPage", typeFrom: "@open-workspace/client-core/admin", name: "installedAdminPages",
     doc: "The pages modules add to the Admin console, in the order each section shows them." },
 };
+
+// The deployment, including a server-only service, supplies the page with the names of the services it has.
+function serverLabels(root, selected, entries) {
+  const label = ({ name, translations }) => ({
+    name,
+    translations: Object.fromEntries(Object.entries(translations ?? {}).filter(([, value]) => value.name).map(([tag, value]) => [tag, value.name])),
+  });
+  const features = Object.fromEntries(loadFeatures(root).filter(({ id }) => selected.has(id)).map((feature) => [feature.id, label(feature)]));
+  const rows = [];
+  for (const entry of entries) {
+    if (!entry.display && !features[entry.feature]) continue;
+    const value = entry.display ? JSON.stringify(label(entry.display)) : `features[${JSON.stringify(entry.feature)}]`;
+    rows.push(entry.many
+      ? `  ...Object.fromEntries(${entry.export}.map(({ manifest }) => [manifest.id, ${value}])),`
+      : `  [${entry.export}.manifest.id]: ${value},`);
+  }
+  return [
+    `const features: Record<string, { name: string; translations: Record<string, string> }> = ${JSON.stringify(features, null, 2)};`,
+    "export const serviceLabels = { ...features,", ...rows, "};", "",
+  ];
+}
 
 /**
  * The two lists, and the entries' manifests when a module's package is missing from their dependencies. `selected`
@@ -51,7 +72,7 @@ export function moduleLists(root, selected) {
         const entry = { package: manifest.name, from, export: item.export, many: Boolean(item.many), order: item.order };
         all[side].push(entry);
         const feature = /^modules\/([^/]+)\//.exec(dir)?.[1];
-        if (!feature || selected.has(feature)) entries[side].push(entry);
+        if (!feature || selected.has(feature)) entries[side].push({ ...entry, feature, display: item.display });
       }
     }
   }
@@ -77,6 +98,7 @@ export function moduleLists(root, selected) {
       `/** ${rules.doc} */`,
       `export const ${rules.name}: ${rules.type}[] = [${list.map((entry) => entry.many ? `...${entry.export}` : entry.export).join(", ")}];`,
       "",
+      ...(side === "server" ? serverLabels(root, selected, list) : []),
     ].join("\n");
     written.push({ file: rules.file, text });
     // The entry depends on every module's package, chosen or not, so that the lockfile is one for every choice.

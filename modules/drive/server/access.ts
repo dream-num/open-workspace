@@ -63,9 +63,9 @@ export function placementsOf(catalog: OwnedFile[], drives = new Map<string, Stor
 const everything = Object.fromEntries(Object.keys(capabilityOf).map((name) => [name, true])) as unknown as FileCapabilities;
 
 export function filesAccess(repository: FilesRepository, authorization: Authorization | undefined, memberships?: Memberships) {
-  async function placements(caller: Caller, catalog: OwnedFile[]) {
+  async function placements(caller: Caller, catalog: OwnedFile[], store = repository) {
     if (!catalog.some((file) => file.kind === "project")) return placementsOf(catalog);
-    const drives = new Map((await repository.teamDrives(caller.workspace, caller.user)).map((drive) => [drive.id, drive]));
+    const drives = new Map((await store.teamDrives(caller.workspace, caller.user)).map((drive) => [drive.id, drive]));
     return placementsOf(catalog, drives, (drive, file, parents) => {
       const role = drive.role && driveFileRole[drive.role];
       const root = file.id === drive.id;
@@ -142,8 +142,24 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     };
   }
 
+  /** Refuses unless the caller may do the action to the file. */
+  async function check(caller: Caller, id: string, action: Action, store = repository) {
+    if (!authorization || !caller.context) {
+      const catalog = await store.catalog(caller.workspace);
+      const granted = (await reach(caller, catalog, await placements(caller, catalog, store))).get(id);
+      if (!granted) throw unknown();
+      const capability = Object.entries(capabilityOf).find(([, mapped]) => mapped === action)?.[0] as keyof FileCapabilities | undefined;
+      const allowed = capability ? granted.capabilities[capability]
+        : action === "restore" ? granted.capabilities.canTrash : atLeast(granted.role, "editor");
+      if (!allowed) throw new WorkspaceError("forbidden", "The project does not allow that action.");
+      return;
+    }
+    await authorization.check(caller.context, fileRef(caller.workspace, id), action);
+  }
+
   return {
     reach,
+    check,
     /** The catalog as the caller may see it. */
     async visible(caller: Caller) {
       const catalog = await repository.catalog(caller.workspace);
@@ -164,18 +180,25 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const file = byId.get(id);
       return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId) : undefined;
     },
-    /** Refuses unless the caller may do the action to the file. */
-    async check(caller: Caller, id: string, action: Action) {
-      if (!authorization || !caller.context) {
-        const granted = (await reach(caller, await repository.catalog(caller.workspace))).get(id);
-        if (!granted) throw unknown();
-        const capability = Object.entries(capabilityOf).find(([, mapped]) => mapped === action)?.[0] as keyof FileCapabilities | undefined;
-        const allowed = capability ? granted.capabilities[capability]
-          : action === "restore" ? granted.capabilities.canTrash : atLeast(granted.role, "editor");
-        if (!allowed) throw new WorkspaceError("forbidden", "The project does not allow that action.");
-        return;
-      }
-      await authorization.check(caller.context, fileRef(caller.workspace, id), action);
+    /** Rechecks the same permission rules while the file transaction holds the write lock. */
+    async checkMove(store: FilesRepository, caller: Caller, id: string, parentId: string | null, actions: Action[]) {
+      const checkBoth = async (current: Caller) => {
+        for (const action of actions) await check(current, id, action, store);
+        if (parentId) await check(current, parentId, "create_child", store);
+      };
+      const context = caller.context;
+      if (!context) return checkBoth(caller);
+      const directory = context.actor.kind === "system" ? undefined : memberships;
+      const scope = authorization ?? directory;
+      if (!scope) return checkBoth(caller);
+      if (!scope.withTransactionReads) throw new WorkspaceError("unavailable", "The workspace could not check access for this move.");
+      return scope.withTransactionReads(async () => {
+        if (!directory) return checkBoth(caller);
+        // The principal was established before the transaction. Use the current role without widening scopes.
+        const role = (await directory.of(caller.user)).find((entry) => entry.id === caller.workspace)?.role;
+        if (!role) throw unknown();
+        await checkBoth({ ...caller, context: { ...context, role } });
+      });
     },
     async may(caller: Caller, id: string, action: Action) {
       try { await this.check(caller, id, action); return true; } catch { return false; }

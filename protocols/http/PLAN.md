@@ -11,6 +11,15 @@ Needs: W2 of `platform/server-core`.
 
 Proves: Every existing route test; the OpenAPI document validated.
 
+## X3: OpenAPI and generated client
+
+Needs: W2 of `protocols/http`.
+
+1. Describe capability results, refusals, retry headers, request examples and pagination in the running OpenAPI document.
+2. Export the document as a release asset and generate the TypeScript client from it.
+
+Proves: The document and the running HTTP adapter agree. A client can follow a page and repeat a command with the same idempotency key for one effect.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -20,14 +20,16 @@ const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export type Headers = Record<string, string>;
 export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
 
-export async function accountsServer(context: TestContext, variables: Record<string, string> = {}) {
+export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1]) {
   const data = mkdtempSync(join(tmpdir(), "workspace-accounts-"));
   const config = readConfig({
     WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
   });
-  const server = await compose(config);
-  const database = await openWorkspaceDatabase("sqlite", { directory: data });
+  const server = await compose(config, available);
+  const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
+    directory: data, url: config.databaseUrl,
+  });
   context.after(async () => {
     await server.close();
     await database.close();

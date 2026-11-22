@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
+import type { Action } from "@open-workspace/core/access";
 import {
   CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
@@ -138,11 +139,15 @@ export const files: ServerModule = {
       const { workspace, user } = caller;
       const { starred, openedAt, ...fields } = patch;
       const marking = "starred" in patch || "openedAt" in patch;
-      await access.check(caller, id, "read");
-      if ("trashedAt" in fields) await access.check(caller, id, fields.trashedAt ? "trash" : "restore");
+      const required: Action[] = ["read"];
+      if ("trashedAt" in fields) required.push(fields.trashedAt ? "trash" : "restore");
+      for (const action of required) await access.check(caller, id, action);
       const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
         ? await prepareMove(repository, access, caller, id, fields) : undefined;
-      if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) await access.check(caller, id, "edit");
+      if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) {
+        await access.check(caller, id, "edit");
+        required.push("edit");
+      }
       await repository.atomically(async (store) => {
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
@@ -152,7 +157,7 @@ export const files: ServerModule = {
           throw new CatalogError("A project cannot be converted to or from another kind.");
         }
         const entry = planChange(catalog, id, fields, Date.now());
-        if (move) await move(store, catalog, entry);
+        if (move) await move(store, catalog, entry, required);
         else if (entry.parentId !== previous?.parentId) throw new WorkspaceError("conflict", "The file moved. Try the change again.");
         await store.put(workspace, user, entry);
         await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
@@ -491,12 +496,15 @@ export const files: ServerModule = {
         input: {
           type: "object", required: ["name"],
           properties: {
-            name: { type: "string", description: "What to call it." },
+            name: { type: "string", description: "What to call it.", examples: ["Plans"] },
             folder: { type: "string", description: "The id of the folder or project to make it in. Left out, it is made at the top." },
             project: { type: "boolean", description: "True makes a project instead of a folder. A project is always at the top." },
           },
         },
-        output: fileEntrySchema,
+        output: {
+          ...fileEntrySchema,
+          examples: [{ id: "folder-1", name: "Plans", kind: "folder", parentId: null, createdAt: 1767225600000, modifiedAt: 1767225600000 }],
+        },
       }, async ({ name, folder, project }, context) => {
         const caller = callerOf(context);
         const made = await create(caller, { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null });

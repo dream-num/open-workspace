@@ -90,7 +90,7 @@ export const teamDriveEvents = {
   created: event("drive.drive.created", "An organization created a team Drive.", byId),
   changed: event("drive.drive.changed", "The settings, name, membership role, or trash state of a team Drive changed.",
     shape({ id: idSchema, fields: { type: "array", items: { enum: ["name", "settings", "members", "trashedAt"] }, minItems: 1, uniqueItems: true } }, ["id", "fields"])),
-  memberAdded: event("drive.drive.member.added", "A person joined a team Drive.", member),
+  memberAdded: event("drive.drive.member.added", "A person joined a team Drive, with the role they were given in it.", member),
   memberRemoved: event("drive.drive.member.removed", "A person's membership of a team Drive ended.",
     shape({ id: idSchema, userId: idSchema }, ["id", "userId"])),
 } as const satisfies Record<string, EventDefinition>;

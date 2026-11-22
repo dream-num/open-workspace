@@ -18,7 +18,7 @@ import { check, narrowable, within, type ServerConfigDefinition } from "./values
  */
 
 /** The places a setting is resolved for. A layer whose place is not given is passed over. */
-export interface ConfigContext { organization?: string; installation?: string; user?: string }
+export interface ConfigContext { organization?: string; installation?: string; group?: string; user?: string }
 
 export interface ChangeRequest {
   /** The new value; `undefined` removes the place's own value, so that it inherits again. */
@@ -63,8 +63,8 @@ export const CONFIGURATION = token<ConfigurationService>("workspace.configuratio
 /** The places a call is made from: its workspace, which is the organization until W4 brings more, and its person. */
 export const placesOf = (workspace: string, user?: string): ConfigContext => ({ organization: workspace, user });
 
-const layerOf: Record<ConfigScope, ConfigLayer> = { organization: "organization", installation: "installation", user: "user" };
-const scopeNames: Record<ConfigScope, string> = { organization: "an organization", installation: "an installation", user: "a person" };
+const layerOf: Record<ConfigScope, ConfigLayer> = { organization: "organization", installation: "installation", group: "group", user: "user" };
+const scopeNames: Record<ConfigScope, string> = { organization: "an organization", installation: "an installation", group: "a group", user: "a person" };
 
 export function createConfiguration(options: {
   definitions: ServerConfigDefinition[];
@@ -99,6 +99,10 @@ export function createConfiguration(options: {
   const placeOf = (scope: ConfigScope, at: ConfigContext) => {
     const id = at[scope];
     if (!id) throw new WorkspaceError("invalid_input", `A change for ${scopeNames[scope]} names which one.`);
+    if (scope === "group") {
+      if (!at.organization) throw new WorkspaceError("invalid_input", "A group setting needs its organization.");
+      return JSON.stringify([at.organization, id]);
+    }
     return id;
   };
   const parse = (definition: ServerConfigDefinition, stored: StoredSetting): ConfigValue | undefined => {
@@ -127,7 +131,7 @@ export function createConfiguration(options: {
       if (scope === below) break;
       const id = at[scope];
       if (!id || !definition.scopes.includes(scope)) continue;
-      const stored = await store.get(scope, id, definition.key);
+      const stored = await store.get(scope, placeOf(scope, at), definition.key);
       if (!stored) continue;
       found.push({ layer: layerOf[scope], value: parse(definition, stored), lock: stored.lock ?? undefined, changedAt: stored.changedAt });
     }

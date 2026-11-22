@@ -201,3 +201,19 @@ test("every variable the server reads is a platform setting, so none is reported
   assert.ok(read.length > 5);
   assert.deepEqual(read.filter((name) => !declared.has(name)), []);
 });
+
+test("only settings that declare the group scope can be set for a named group of one organization", async () => {
+  const scoped = { key: "example.groupLimit", version: 1, type: "integer", label: "Limit", description: "A limit.",
+    default: 5, scopes: ["organization", "group", "user"], effect: "live", narrows: true } satisfies ConfigDefinition;
+  const legacy = { ...scoped, key: "example.organizationLimit", scopes: ["organization"] } satisfies ConfigDefinition;
+  const repository = memoryConfig();
+  const definitions = [scoped, legacy];
+  const config = createConfiguration({ definitions, deployment: loadDeployment(definitions, {}), repository, secrets: sealedSecrets(repository, Buffer.alloc(32)) });
+  const at = { organization: "north", group: "sales" };
+  const request = { actor: "grace", value: 2, expectedVersion: 0 };
+  await config.change(scoped.key, "group", at, request);
+  assert.deepEqual(await config.resolve(scoped.key, at), { key: scoped.key, source: "group", value: 2 });
+  assert.equal(await config.value(scoped.key, { organization: "south", group: "sales" }), 5);
+  await assert.rejects(config.change(legacy.key, "group", at, request), { code: "forbidden" });
+  await assert.rejects(config.change(scoped.key, "group", { group: "sales" }, request), { code: "invalid_input" });
+});

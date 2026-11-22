@@ -89,8 +89,8 @@ async function seeded(context: TestContext) {
   // A Site with one version of one page, whose bytes are kept once by their hash.
   const sites = sqliteSites(database);
   const ada = { id: "u-ada", name: "Ada" };
-  await files.put("default", "u-ada", { id: "site", name: "Team site", kind: "site", parentId: null, createdAt: now, modifiedAt: now });
-  await files.put("default", "u-ada", { id: "photo", name: "Badge.svg", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "image/svg+xml" });
+  await files.put("default", "u-ada", { id: "site", name: "Team site", kind: "site", parentId: null, createdAt: now + 4, modifiedAt: now + 4 });
+  await files.put("default", "u-ada", { id: "photo", name: "Badge.svg", kind: "upload", parentId: null, createdAt: now + 5, modifiedAt: now + 5, mediaType: "image/svg+xml" });
   const media = { path: "badge.svg", driveFile: "photo", hash: "h2", type: "image/svg+xml", size: 11 };
   await files.putContent("default", "photo", { kind: "bytes", blob: "photo.v1", sha256: media.hash, size: media.size, mediaType: media.type });
   assert.equal(await sites.retainFile("default", "site", { source: "photo", key: "photo.v1", hash: media.hash }), true);

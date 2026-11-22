@@ -188,8 +188,11 @@ export interface ModuleStatus {
     licensed: boolean;
     exportQuota: { limit: number | null; remaining: number | null } | null;
   };
-  /** Whether covers can be drawn: that needs the render page built (`page`) and a Chromium browser (`browser`). */
-  covers: { ready: boolean; reason?: "page" | "browser" };
+  /**
+   * Whether covers can be drawn: that needs the covers service set and reachable (`service`), with its render page built
+   * (`page`) and a Chromium browser (`browser`).
+   */
+  covers: { ready: boolean; reason?: "page" | "browser" | "service" };
   /** Present when the server keeps the file catalog and the content, so the page stores nothing itself. */
   files: { ready: boolean };
   /** The deployment's public language choices for the sign-in page. */

@@ -52,7 +52,7 @@ export const chat: ServerModule = {
       async handle(event) {
         const data = event.data as { userId: string; removed?: boolean; state?: string };
         if (data.removed) await service.forget(event.workspace, data.userId, "membership");
-        else if (data.state === "suspended") await provider.revoke(event.workspace, data.userId).catch(() => undefined);
+        else if (data.state === "suspended") await provider.revoke(event.workspace, data.userId);
       },
     });
     let retention: NodeJS.Timeout | undefined;

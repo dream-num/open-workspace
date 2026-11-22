@@ -330,6 +330,9 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       const subject = person(workspace, user);
       try {
         await call(workspace, subject, "POST", "/logout/all", {});
+      } catch (error) {
+        // Organizations without a provider have no Chat session to revoke. Configured provider failures must be retried by the event queue.
+        if (!(error instanceof WorkspaceError && error.code === "not_configured")) throw error;
       } finally {
         sessions.delete(`${workspace}\u0000${subject}`);
       }

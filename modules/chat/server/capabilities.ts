@@ -234,9 +234,17 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         mentions: { type: "array", items: mention }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
+        expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
+        expectedUser: string("Refuse if the signed-in person changed since the message was composed."),
       }, ["conversation"]),
       output: message,
-    }, (input, context) => chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string })),
+    }, (input, context) => {
+      if ((input.expectedWorkspace !== undefined && input.expectedWorkspace !== context.workspace)
+        || (input.expectedUser !== undefined && input.expectedUser !== context.actor.id)) {
+        throw new WorkspaceError("precondition_failed", "The account or organization for this message changed.");
+      }
+      return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
+    }),
     command({
       id: "chat.message.edit", idempotent: true,
       description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by user id and place in the new text.",

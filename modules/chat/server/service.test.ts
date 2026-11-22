@@ -26,6 +26,19 @@ async function space(setup: ReturnType<typeof chatFor>, people: string[], extra:
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
 
+test("CHAT-005: session revocation can be retried after membership removal without repeating its event", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const revoke = setup.provider.revoke.bind(setup.provider);
+  setup.provider.revoke = async () => { throw new WorkspaceError("unavailable", "Homeserver unavailable."); };
+  await assert.rejects(setup.chat.forget("acme", "grace", "membership"), /Homeserver unavailable/);
+  assert.equal((await setup.repository.member("acme", room.id, "grace"))?.state, "removed");
+  setup.provider.revoke = revoke;
+  await setup.chat.forget("acme", "grace", "membership");
+  assert.equal(setup.of("chat.member.removed").length, 1);
+  await chatFor("").provider.revoke("acme", "grace");
+});
+
 test("CAT-01: two members exchange messages in a thread, and each reads the other's in order", async () => {
   const setup = chatFor(homeserver.url);
   const { call } = setup;
@@ -95,7 +108,10 @@ test("CAT-04: a message sent twice with the same id, as after going offline, arr
   const setup = chatFor(homeserver.url);
   const room = await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
   const id = "offline-0001-ada";
-  const first = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "sent while offline", id }, as("ada"));
+  const queued = { conversation: room.id, text: "sent while offline", id, expectedUser: "ada", expectedWorkspace: "acme" };
+  assert.equal(await refusal(setup.call("chat.message.send", queued, as("grace"))), "precondition_failed");
+  assert.equal(await refusal(setup.call("chat.message.send", queued, as("ada", "other"))), "precondition_failed");
+  const first = await setup.call<ChatMessage>("chat.message.send", queued, as("ada"));
   const second = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "sent while offline", id }, as("ada"));
   assert.equal(first.id, second.id);
   const page = await setup.call<Page>("chat.message.list", { conversation: room.id }, as("grace"));

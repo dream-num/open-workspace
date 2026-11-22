@@ -1058,7 +1058,7 @@ export function createChat(deps: ChatDeps) {
         const conversation = await repository.conversation(workspace, member.conversation);
         if (conversation && !conversation.deletedAt && conversation.kind !== "direct") await removePerson(context, conversation, user, reason);
       }
-      await provider.revoke(workspace, user).catch(() => undefined);
+      await provider.revoke(workspace, user);
     },
 
     textOf,

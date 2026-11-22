@@ -37,7 +37,8 @@ export const chatApi = {
   locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
   search: (input: { query: string; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
     callCapability<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", input),
-  send: (conversation: string, draft: Draft) => callCapability<ChatMessage>("chat.message.send", { conversation, ...draft }),
+  send: (conversation: string, draft: Draft, expectedWorkspace: string, expectedUser: string) =>
+    callCapability<ChatMessage>("chat.message.send", { conversation, ...draft, expectedWorkspace, expectedUser }),
   edit: (conversation: string, message: string, text: string, mentions: Mention[], everyone: boolean) =>
     callCapability<ChatMessage>("chat.message.edit", { conversation, message, text, mentions, everyone }),
   removeMessage: (conversation: string, message: string) => callCapability("chat.message.remove", { conversation, message }),

@@ -12,7 +12,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } 
 import { chatApi, type Draft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
-import { drafts } from "./local";
+import type { ChatStorage } from "./local";
 import { Avatar, External } from "./Message";
 
 /*
@@ -25,8 +25,8 @@ import { Avatar, External } from "./Message";
 type Picked = { user: string; name: string };
 interface Attached { id: string; name: string; uploading?: boolean }
 
-export function Composer({ conversation, thread, me, people, catalog, editing, onSend, onEdit, onCancelEdit, label, placeholder }: {
-  conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+export function Composer({ drafts, conversation, thread, me, people, catalog, editing, onSend, onEdit, onCancelEdit, label, placeholder }: {
+  drafts: ChatStorage["drafts"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
   editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
@@ -56,7 +56,7 @@ export function Composer({ conversation, thread, me, people, catalog, editing, o
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing?.id]);
-  useEffect(() => { if (!editing) drafts.set(conversation.id, thread, { text, picked }); }, [text, picked, conversation.id, thread, editing]);
+  useEffect(() => { if (!editing) drafts.set(conversation.id, thread, { text, picked }); }, [drafts, text, picked, conversation.id, thread, editing]);
   // The field grows with what is written, up to a third of the window.
   useEffect(() => {
     const element = field.current;

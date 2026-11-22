@@ -8,41 +8,58 @@ import type { Draft } from "./api";
  * however often it is tried.
  */
 
-const DRAFTS = "open-workspace.chat.drafts";
-const OUTBOX = "open-workspace.chat.outbox";
-
-function read<T>(key: string, fallback: T): T {
-  try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return fallback; }
-}
-const write = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or off */ } };
-const draftKey = (conversation: string, thread?: string) => `${conversation}/${thread ?? ""}`;
-
 export interface SavedDraft { text: string; picked: { user: string; name: string }[] }
-
-export const drafts = {
-  get: (conversation: string, thread?: string): SavedDraft | undefined => read<Record<string, SavedDraft>>(DRAFTS, {})[draftKey(conversation, thread)],
-  set(conversation: string, thread: string | undefined, draft: SavedDraft) {
-    const all = read<Record<string, SavedDraft>>(DRAFTS, {});
-    if (draft.text.trim()) all[draftKey(conversation, thread)] = draft;
-    else delete all[draftKey(conversation, thread)];
-    write(DRAFTS, all);
-  },
-  clear(conversation: string, thread?: string) {
-    const all = read<Record<string, SavedDraft>>(DRAFTS, {});
-    delete all[draftKey(conversation, thread)];
-    write(DRAFTS, all);
-  },
-};
-
-/** A message waiting to be sent, or that could not be. */
 export interface Pending extends Draft { id: string; conversation: string; at: number; failed?: boolean; mentions?: Mention[] }
+export type ChatStorage = ReturnType<typeof chatStorage>;
 
-export const outbox = {
-  all: (): Pending[] => read<Pending[]>(OUTBOX, []),
-  of: (conversation: string, thread?: string) => outbox.all().filter((entry) => entry.conversation === conversation && (entry.thread ?? "") === (thread ?? "")),
-  put(entry: Pending) { write(OUTBOX, [...outbox.all().filter((other) => other.id !== entry.id), entry]); },
-  remove(id: string) { write(OUTBOX, outbox.all().filter((entry) => entry.id !== id)); },
-};
+function read<T>(key: string): T | undefined {
+  try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return undefined; }
+}
+function write(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or off */ }
+}
+function remove(key: string) {
+  try { localStorage.removeItem(key); } catch { /* storage off */ }
+}
+
+/** Old unscoped drafts and messages have no known author and cannot safely be restored or sent. */
+export function chatStorage(workspace: string, user: string) {
+  const scope = JSON.stringify([workspace, user]);
+  const draftKey = (conversation: string, thread?: string) =>
+    `open-workspace.chat.draft.${scope}.${JSON.stringify([conversation, thread ?? ""])}`;
+  const prefix = `open-workspace.chat.pending.${scope}.`;
+  function all(): Pending[] {
+    const entries: Pending[] = [];
+    try {
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (!key?.startsWith(prefix)) continue;
+        const entry = read<Pending>(key);
+        if (entry && key === prefix + entry.id) entries.push(entry);
+      }
+    } catch { /* storage off */ }
+    return entries.sort((left, right) => left.at - right.at);
+  }
+
+  return {
+    scope, workspace, user,
+    drafts: {
+      get: (conversation: string, thread?: string) => read<SavedDraft>(draftKey(conversation, thread)),
+      set(conversation: string, thread: string | undefined, draft: SavedDraft) {
+        const key = draftKey(conversation, thread);
+        if (draft.text.trim()) write(key, draft);
+        else remove(key);
+      },
+      clear: (conversation: string, thread?: string) => remove(draftKey(conversation, thread)),
+    },
+    outbox: {
+      all,
+      of: (conversation: string, thread?: string) => all().filter((entry) => entry.conversation === conversation && entry.thread === thread),
+      put: (entry: Pending) => write(prefix + entry.id, entry),
+      remove: (id: string) => remove(prefix + id),
+    },
+  };
+}
 
 /** An id for a message, made on this device: 8 to 64 letters, digits and dashes, as the server takes them. */
 export const messageId = () => `m-${crypto.randomUUID()}`;

@@ -13,7 +13,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { chatApi, type Draft } from "./api";
 import { Composer } from "./Composer";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
-import { messageId, outbox, type Pending } from "./local";
+import { messageId, type ChatStorage, type Pending } from "./local";
 import { Avatar, Card, External, MessageView, timeOf, type MessageActions } from "./Message";
 
 /*
@@ -30,9 +30,9 @@ export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">,
 const DAY = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
 const retryable = (error: unknown) => !(error instanceof CapabilityRefusal) || ["unavailable", "internal", "rate_limited"].includes(error.code);
 
-function usePending(conversation: string, thread?: string) {
+function usePending(outbox: ChatStorage["outbox"], conversation: string, thread?: string) {
   const [pending, setPending] = useState<Pending[]>(() => outbox.of(conversation, thread));
-  const refresh = useCallback(() => setPending(outbox.of(conversation, thread)), [conversation, thread]);
+  const refresh = useCallback(() => setPending(outbox.of(conversation, thread)), [outbox, conversation, thread]);
   useEffect(refresh, [refresh]);
   return { pending, refresh };
 }
@@ -85,8 +85,8 @@ function Timeline({ messages, pending, conversation, me, people, actions, highli
   return <>{shown}</>;
 }
 
-export function Conversation({ id, thread, message, me, catalog, onLeft, onChanged }: {
-  id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; onLeft(): void; onChanged(): void;
+export function Conversation({ storage, id, thread, message, me, catalog, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
   const [view, setView] = useState<ConversationView>();
@@ -106,8 +106,9 @@ export function Conversation({ id, thread, message, me, catalog, onLeft, onChang
   const scroller = useRef<HTMLDivElement>(null);
   const threadScroller = useRef<HTMLDivElement>(null);
   const readFrom = useRef<number>(undefined);
-  const main = usePending(id);
-  const threadPending = usePending(id, openThread);
+  const { outbox } = storage;
+  const main = usePending(outbox, id);
+  const threadPending = usePending(outbox, id, openThread);
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
 
   const people = useMemo(() => {
@@ -294,12 +295,12 @@ export function Conversation({ id, thread, message, me, catalog, onLeft, onChang
     if (!which) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
     try {
       const { id: _id, conversation: _conversation, at: _at, failed: _failed, ...rest } = pending;
-      const sent = await chatApi.send(id, { ...rest, id: pending.id });
+      const sent = await chatApi.send(id, { ...rest, id: pending.id }, storage.workspace, storage.user);
       outbox.remove(pending.id);
       if (which) setReplies((current) => merge(current, [sent]));
       else setMessages((current) => merge(current, [sent]));
     } catch (failure) {
-      if (retryable(failure)) outbox.put({ ...pending, failed: true });
+      if (retryable(failure) || (failure instanceof CapabilityRefusal && failure.code === "precondition_failed")) outbox.put({ ...pending, failed: true });
       else { outbox.remove(pending.id); throw failure; }
     } finally {
       main.refresh();
@@ -387,7 +388,7 @@ export function Conversation({ id, thread, message, me, catalog, onLeft, onChang
           <Timeline messages={messages} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
-        <Composer key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
+        <Composer drafts={storage.drafts} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
           onSend={(draft) => send(draft)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
           label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
       </div>
@@ -410,7 +411,7 @@ export function Conversation({ id, thread, message, me, catalog, onLeft, onChang
               <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
           </article>)}
         </div>
-        <Composer key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing}
+        <Composer drafts={storage.drafts} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing}
           onSend={(draft) => send(draft, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
           label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
       </aside>}

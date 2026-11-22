@@ -9,9 +9,10 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppsLauncher, appPath, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Star, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import "./chat.css";
 import { chatApi } from "./api";
+import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
 import { NewConversationDialog, NewSpaceDialog } from "./Dialogs";
 import { Avatar } from "./Message";
@@ -31,6 +32,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const locale = useLocale();
   const who = useSession();
   const me = who?.principal?.user.id ?? "";
+  const workspace = who?.principal?.workspace?.id;
+  const storage = useMemo(() => workspace && me ? chatStorage(workspace, me) : undefined, [workspace, me]);
   const place = chatPlace(route);
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
@@ -112,9 +115,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     </div>
   </header>;
 
-  if (!status) return <main className="ch"><>{bar}</><p className="ch-wait" role="status">{t("chat.loading")}</p></main>;
   // Without a message server Chat says so, and nothing else in the workspace changes (AT-20).
-  if (!ready) {
+  if (status && !ready) {
     return <main className="ch">{bar}
       <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
         <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
@@ -122,6 +124,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </section>
     </main>;
   }
+
+  if (!status || !storage) return <main className="ch"><>{bar}</><p className="ch-wait" role="status">{t("chat.loading")}</p></main>;
 
   const direct = (conversations ?? []).filter((view) => view.kind !== "space");
   const spaces = (conversations ?? []).filter((view) => view.kind === "space");
@@ -163,7 +167,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </nav>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       <div className="ch-content">
-        {place.view === "conversation" ? <Conversation key={place.conversation} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files}
+        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>

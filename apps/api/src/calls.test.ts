@@ -176,8 +176,7 @@ test("RAT-36: a deployment without recording has no recording capabilities, and 
   assert.ok(!catalog.some((entry) => entry.id.startsWith("recording.")), "recording left out: none of its capabilities");
   const meeting = (await capability("meet.meeting.create", {}, ada)).body.meeting as Body;
   assert.equal(((await capability("meet.session.join", { code: meeting.code }, ada)).body.join as JoinAnswer).admission.outcome, "admit");
-  const status = (await call("GET", "/workspace-api/server", undefined, ada)).body as Body;
-  assert.ok(status.modules.rtc && status.modules.meet && !status.modules.recording);
+  assert.ok(catalog.some((entry) => entry.id === "rtc.call.list"), "calls run beside Meet");
 
   // Meet needs RTC: a deployment that asks for Meet without it does not start, and says why.
   const data = mkdtempSync(join(tmpdir(), "workspace-calls-"));

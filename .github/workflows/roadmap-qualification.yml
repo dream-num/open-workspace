@@ -1,4 +1,4 @@
-name: Complete W16 group contracts verification
+name: Complete S1 catalog integration verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,22 +21,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 58edc9004e33740b726f97689f184e524b2665e4
+          ref: 0ebdf441449a97c35adb183510701bd3ba2aecd9
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 58edc9004e33740b726f97689f184e524b2665e4
+      - run: test "$(git rev-parse HEAD)" = 0ebdf441449a97c35adb183510701bd3ba2aecd9
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+      - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Repeat the S1 catalog integration browser cases on PostgreSQL
+        run: pnpm test:e2e tests/sites.spec.ts tests/programs.spec.ts
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: W16 group contracts-playwright
+          name: S1 catalog integration-playwright
           path: |
             test-results/
             playwright-report/

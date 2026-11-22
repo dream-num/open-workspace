@@ -1,3 +1,4 @@
+import { workflowSchemaError } from "./schema.ts";
 import { Ajv, type ValidateFunction } from "ajv";
 import { flowDslVersion, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, references, type Node } from "@open-workspace/automation-contracts/expression";
@@ -113,12 +114,18 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
 
   // 1. The document, as the DSL defines it.
   const head = definition?.document;
-  if (!head || head.dsl !== flowDslVersion) error("document_version", `A flow is an Open Workflow ${flowDslVersion} document.`, `Set document.dsl to "${flowDslVersion}".`, "/document");
   for (const field of ["namespace", "name", "version"] as const) {
     if (typeof head?.[field] !== "string" || !head[field]) error("document_field", `The document has no ${field}.`, `Give document.${field}.`, `/document/${field}`);
   }
   if (!Array.isArray(definition?.do)) {
     error("no_steps", "The flow has no list of steps.", "Add a step after the starter.", "/do");
+    return { findings, functions };
+  }
+
+  const schemaError = workflowSchemaError(definition);
+  if (schemaError) {
+    const pointer = schemaError.pointer;
+    error(pointer === "/document/dsl" ? "document_version" : "document_schema", `Open Workflow ${flowDslVersion}: ${pointer} ${schemaError.message}.`, "Correct this part of the draft to match the Open Workflow document format.", pointer);
     return { findings, functions };
   }
 

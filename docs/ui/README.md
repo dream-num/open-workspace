@@ -153,3 +153,5 @@ Univer receives the primary and neutral ramps through its theme API in editors a
 | Context menus | The SDK's own. Whether to rebuild them after Google's is undecided |
 | The same file in two windows | The second to save is told that the file changed elsewhere and to reload. Editing together waits for collaboration |
 | What was not measured | Drive's viewer; Google's list view (taken from its Storage page); the pixels of toolbar icons |
+
+[Flows](flows.md) covers the editor, its panel and the outstanding Workspace Studio reference measurements.

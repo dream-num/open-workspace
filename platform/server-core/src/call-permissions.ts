@@ -1,0 +1,65 @@
+import type { AdmissionState, ArtifactAction, CallAction, CallPolicy, JoinGrantClaims, MediaObjectBinding, ParticipantRole } from "@open-workspace/core/call";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { IdempotencyRepository } from "./idempotency.ts";
+import { token } from "./module.ts";
+
+/** Read by the permission service from the call's authoritative owner, on every action. */
+export interface CallMembership {
+  workspace: string;
+  call: string;
+  participant: string;
+  user: string;
+  role: ParticipantRole;
+  admission: AdmissionState;
+  policy: CallPolicy;
+  policyRevision: number;
+  mediaEpoch: number;
+}
+export interface CallAuthority {
+  membership(workspace: string, call: string, user: string): Promise<CallMembership | undefined>;
+  endpoint(workspace: string, call: string, endpoint: string): Promise<{ participant: string; active: boolean } | undefined>;
+  mediaObject(workspace: string, call: string, objectId: string): Promise<MediaObjectBinding | undefined>;
+}
+export interface RtcPermissions {
+  /** R2 attaches the source of membership and endpoint ownership. With no authority every lookup is refused. */
+  register(authority: CallAuthority): void;
+  check(context: ExecutionContext, call: string, action: CallAction): Promise<CallMembership>;
+  issue(context: ExecutionContext, call: string, endpoint: string): Promise<string>;
+  consume(context: ExecutionContext, call: string, endpoint: string, grant: string): Promise<JoinGrantClaims>;
+  /** Only a current producer may be subscribed to. Changes to a media object always require the caller's own endpoint. */
+  media(context: ExecutionContext, call: string, endpoint: string, objectId: string, action: "manage" | "subscribe"): Promise<void>;
+}
+export const RTC_PERMISSIONS = token<RtcPermissions>("rtc.permissions", "current call permissions and scoped join grants");
+export const JOIN_GRANT_USES = token<Pick<IdempotencyRepository, "claim">>("rtc.grant-uses", "durable one-use join grant claims");
+
+export const artifactTypes = ["recording.recording", "transcription.transcript", "minutes.summary"] as const;
+export type ArtifactType = typeof artifactTypes[number];
+export interface ArtifactPlacement {
+  resource: ResourceRef;
+  callId: string;
+  owner: string;
+  revision: number;
+  /** Required for any wider share. The call's origin is the source of its recording. */
+  source: ResourceRef;
+}
+export interface ArtifactAuthority {
+  get(workspace: string, id: string): Promise<ArtifactPlacement | undefined>;
+}
+export interface ArtifactJobGrant {
+  service: "recorder" | "speech" | "summary";
+  taskId: string;
+  onBehalfOf: string;
+  resource: ResourceRef;
+  revision: number;
+  action: ArtifactAction;
+  model?: string;
+}
+export interface ArtifactPermissions {
+  register(type: ArtifactType, source: ArtifactAuthority): void;
+  record(context: ExecutionContext, call: string, action: "recording.start" | "recording.stop"): Promise<void>;
+  artifact(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
+  /** Workers receive this narrow grant with the durable task; the region decision is made for the current operation. */
+  job(context: ExecutionContext, grant: ArtifactJobGrant, regionAllows: (resource: ResourceRef) => Promise<boolean>): Promise<void>;
+}
+export const ARTIFACT_PERMISSIONS = token<ArtifactPermissions>("recording.permissions", "permissions on meeting recordings, transcripts and minutes");

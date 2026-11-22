@@ -169,9 +169,12 @@ const guardEdits = `
   ALTER TABLE chat_messages ADD COLUMN retaining INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE chat_messages ADD COLUMN pending_edits TEXT NOT NULL DEFAULT '[]';
 `;
+const broadcastIndex = `CREATE INDEX chat_messages_broadcasts ON chat_messages (workspace_id, conversation_id, position)
+  WHERE everyone = 1 AND removed_at IS NULL AND notice IS NULL;`;
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
+  { id: 112, name: "chat: index visible broadcasts for unread counts", sqlite: broadcastIndex, postgres: broadcastIndex },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -388,16 +391,25 @@ export const chatStatements: ChatStatements = {
     });
   },
   *unread(workspace, user) {
+    // A joined read marker gives the timeline index one starting position, even for a long, mostly read room.
+    const after = (read: string) => `CASE WHEN cm.first_position > COALESCE(${read}.position, 0) THEN cm.first_position - 1 ELSE COALESCE(${read}.position, 0) END`;
+    const eligible = `m.sender <> cm.user_id AND ${notRemovedNorNotice}`;
     const rows = yield q(`SELECT cm.conversation_id,
         (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id AND m.thread_id = ''
-          AND m.position >= cm.first_position AND m.sender <> cm.user_id AND ${notRemovedNorNotice} AND m.position > ${readOf("cm.user_id")}) AS unread,
-        (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id
-          AND m.position >= cm.first_position AND m.sender <> cm.user_id AND ${notRemovedNorNotice} AND ${mentionsUser("cm.user_id")}
-          AND m.position > ${readOf("cm.user_id")}) AS mentions,
-        (SELECT COUNT(*) FROM chat_follows f WHERE f.workspace_id = cm.workspace_id AND f.conversation_id = cm.conversation_id AND f.user_id = cm.user_id AND f.following = 1
-          AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id AND m.thread_id = f.thread_id
-            AND m.position >= cm.first_position AND m.sender <> cm.user_id AND ${notRemovedNorNotice} AND m.position > ${readOf("cm.user_id")})) AS thread_unread
-      FROM chat_members cm WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' ORDER BY cm.conversation_id`, workspace, user);
+          AND m.position > ${after("main_read")} AND ${eligible}) AS unread,
+        (SELECT COUNT(*) FROM chat_mentions x JOIN chat_messages m ON m.workspace_id = x.workspace_id AND m.id = x.message_id
+          WHERE x.workspace_id = cm.workspace_id AND x.user_id = cm.user_id AND x.conversation_id = cm.conversation_id AND x.position >= cm.first_position
+            AND m.everyone = 0 AND ${eligible} AND m.position > ${readOf("cm.user_id")})
+        + (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id
+          AND m.everyone = 1 AND m.position >= cm.first_position AND ${eligible} AND m.position > ${readOf("cm.user_id")}) AS mentions,
+        (SELECT COUNT(*) FROM chat_follows f LEFT JOIN chat_reads thread_read ON thread_read.workspace_id = f.workspace_id
+            AND thread_read.conversation_id = f.conversation_id AND thread_read.thread_id = f.thread_id AND thread_read.user_id = f.user_id
+          WHERE f.workspace_id = cm.workspace_id AND f.conversation_id = cm.conversation_id AND f.user_id = cm.user_id AND f.following = 1
+            AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id
+              AND m.thread_id = f.thread_id AND m.position > ${after("thread_read")} AND ${eligible})) AS thread_unread
+      FROM chat_members cm LEFT JOIN chat_reads main_read ON main_read.workspace_id = cm.workspace_id AND main_read.conversation_id = cm.conversation_id
+        AND main_read.user_id = cm.user_id AND main_read.thread_id = ''
+      WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' ORDER BY cm.conversation_id`, workspace, user);
     return rows.map((row) => ({ conversation: String(row.conversation_id), unread: Number(row.unread), mentions: Number(row.mentions), threadUnread: Number(row.thread_unread) }));
   },
   *threadUnread(workspace, user, conversation, roots, from) {

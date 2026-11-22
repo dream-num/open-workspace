@@ -71,3 +71,27 @@ An independently reviewed third change reads only the expected recipients' roles
 | Provider confirmation to timeline insertion p95 | 1,555 ms | 1,705 ms |
 
 The read badge and removed member's open page updated in 63 ms and 194 ms during the three-page run. All 500 messages reached the timeline. CHAT-120 and the 100-completed-sends/second workload are still open. A separate instrumented single-page run matched 1,000 request IDs. At p95, launch to Workspace HTTP ingress took 306 ms, ingress to creation of the Matrix PUT took 2 ms, and Matrix request creation to response headers took 3,336 ms. The last interval includes socket scheduling, transport and homeserver processing.
+
+## Combined release fixture and transport controls
+
+The candidate layered selective role prefetch onto the other membership projection changes (source tree `b1785e17f56cd3ef0f4c5290a27625f03941f436`). The client was the verified 3209a187 artifact. The combined fixture copied the stopped 100,000-message Tuwunel and SQLite history, granted full history to 498 further members through Chat, added a second 500-person space, and drained fixture outbox work before timing the ten-second burst. Three Chromium pages observed the timeline, read badge and removal.
+
+| Measurement | Combined fixture, ordinary run |
+| --- | ---: |
+| Send scheduling / socket writes per second | 100.00 / 21.88 |
+| Sends acknowledged | 1,000/1,000 |
+| Acknowledgements per second through drain | 12.87 |
+| All timeline insertions / insertions within 1 s | 500/500 / 9/500 |
+| Open timeline p95 | 69,315 ms |
+| Notifications visible via recipient API within 5 s | 0/10 |
+| Second page read badge / removed member's restricted page | 38,803 / 40,124 ms |
+
+In a separate diagnostic run, 1,000 application sends correlated across Node's inbound HTTP and outgoing Matrix HTTP channels. Launch to workspace ingress p95 was 72,945 ms, ingress to Matrix PUT creation 2 ms, creation to socket write 279 ms, and write to response headers 1,375 ms. The workspace SQLite unread summary was invoked 511 times and consumed 64.269 s in an 88.69 s measured window. Earlier columns' fresh-room results cannot substitute for this combined test.
+
+The direct controls used the released Tuwunel and the same 1,000 already signed-in synthetic senders, two real 500-person rooms and message payloads. Each used a fresh copy; the application server and SDK were absent from the timed requests. The shared Linux machine reported 9 logical CPUs and 10,451,427,328 bytes of RAM; Node was v24.22.3. In the empty-room control, actual native HTTP writes to response headers took 763 ms median and 1,143 ms p95, 1,000 sends succeeded, and the homeserver consumed 21.70 CPU seconds. In the deep-room control, those figures were 156/350 ms, 1,000 successes and 20.50 CPU seconds. Each is a single run. Use `tests/perf/chat-provider-rate.mts` for transport controls and `CHAT_LOAD_HISTORY_DIR` with the deployment probe for combined acceptance.
+
+On the same 100,000-message fixture, an independently checked unread-query change added migration 112 and started main and thread counts from the reader's high-water mark. It indexed active broadcasts separately from explicit mentions. The two formulas returned identical counts for 120 independently generated user snapshots. All three repository implementations passed their contracts. The application source for the first combined load run with this change was Git tree `0e4a7faeac99e1da9840789a8ac53952ffee20a0`.
+
+The generator wrote 100.08 requests/s to sockets. All 1,000 sends were confirmed, averaging 64.52 completions/s. The browser displayed 500/500 and 89 within one second; timeline p95 was 10.878s. Two of ten notification samples met five seconds. The second page's read badge took 8.661s and the removed member's open page took 8.643s. These results improve the combined fixture from 12.87 completions/s but still miss its release targets.
+
+A separate sequential control compared the officially released x86-64 and x86-64-v3 Tuwunel 2.0.0 executables on copies of the deep fixture. Each confirmed 1,000/1,000 at a target of 100/s. The x86-64 build completed 91.99/s and the v3 build 98.06/s. Socket write to response headers measured 587/962 ms and 50/180 ms at median/p95 respectively. The v3 asset SHA-256 was `e9041222f163393b45a269cbd1d92a100f466764aed29abc584e5c202cb3ec62`. These single native HTTP runs leave the Workspace release gate open.

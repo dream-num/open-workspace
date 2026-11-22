@@ -14,14 +14,19 @@
  * DOM. Notifications are observed through the recipient's normal API. The read
  * and removal probes run after the burst, using another session of that person.
  * Set CHAT_LOAD_DEVICE_PROBE=1 for two additional open pages observing a read
- * and removal during the burst in a separate three-member space. No provider
- * history is prepopulated by this concurrent delivery test.
+ * and removal during the burst in a separate three-member space. To include the
+ * 100,000-message history in the receiving room, copy both completed, stopped
+ * chat-deep-history.mts fixtures. Start Matrix on its copy and point
+ * CHAT_LOAD_HISTORY_DIR to the workspace copy. The burst extends both copies.
+ * CHAT_LOAD_TRACE=1 separately times workspace ingress and outbound Matrix
+ * requests through Node diagnostics channels; ordinary runs omit that option.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { performance } from "node:perf_hooks";
 import { accountsServer, PAGE, type Headers } from "../../apps/api/src/testing.ts";
@@ -51,7 +56,10 @@ assert.ok(Number.isInteger(count) && count >= 6 && count % 2 === 0 && count <= 1
 assert.ok(Number.isInteger(duration) && duration >= 1 && duration <= 60);
 assert.ok(Number.isInteger(rate) && rate >= 1 && rate <= 100);
 const half = count / 2;
+const historyDirectory = process.env.CHAT_LOAD_HISTORY_DIR;
 const users = Array.from({ length: count }, (_, index) => `perf-${index.toString().padStart(4, "0")}`);
+
+if (historyDirectory) users.splice(0, 2, "writer", "reader");
 
 test("CAT-27: send through a workspace backed by the released Matrix homeserver", async (context) => {
   const homeserver = new URL(process.env.WORKSPACE_CHAT_MATRIX_URL ?? "http://127.0.0.1:13313");
@@ -61,7 +69,9 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   assert.ok(version.ok);
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_CHROME });
   context.after(() => browser.close());
+  if (historyDirectory) assert.equal(await readFile(join(historyDirectory, "chat-history-fixture.txt"), "utf8"), "CAT-27 deep history v1\n");
   const setup = await accountsServer(context, {
+    ...(historyDirectory ? { WORKSPACE_DATA: historyDirectory } : {}),
     WORKSPACE_WEB_ROOT: resolve("dist"), WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "200",
     WORKSPACE_MODULES: "files,drive,organization,authorization,admin,chat",
     WORKSPACE_CHAT_MATRIX_URL: homeserver.origin, WORKSPACE_CHAT_MATRIX_JWT_KEY: "only-for-tests-chat-key",
@@ -76,6 +86,12 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
     if (!response.ok) throw new Error(`${name}: ${response.status} ${value.code} ${value.message}`);
     return value;
   }
+  const [existing] = historyDirectory ? await setup.database.chat.allConversations("default", 2) : [];
+  if (historyDirectory) {
+    assert.ok(existing?.name === "Deep history" && existing.lastPosition === 100_001, "requires a fresh copy of the completed deep-history fixture");
+    const members = await setup.database.chat.members("default", existing.id);
+    assert.deepEqual(members.map(member => member.user).sort(), ["reader", "writer"]);
+  }
   const sessions: Headers[] = [];
   for (const id of users) {
     const headers = await setup.person(id, "member", "default", 60 * 60_000);
@@ -86,9 +102,17 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const rooms: string[] = [];
   for (let group = 0; group < 2; group++) {
     const first = group * half;
-    const room = await cap(sessions[first], "chat.conversation.create", {
+    const seeded = group === 0 && existing;
+    const room = seeded || await cap(sessions[first], "chat.conversation.create", {
       kind: "space", name: `Load room ${group}`, people: users.slice(first + 1, first + half),
     }, 1_200_000);
+    if (seeded) {
+      const tail = await cap(sessions[first], "chat.message.list", { conversation: room.id, limit: 1 });
+      assert.equal(tail.messages[0].text, "Deep history 100000", "workspace and Tuwunel fixture copies must match");
+      await cap(sessions[first], "chat.member.add", {
+        conversation: room.id, people: users.slice(2, half), history: { mode: "all" },
+      }, 1_200_000);
+    }
     const members = await cap(sessions[first], "chat.member.list", { conversation: room.id });
     assert.equal(members.length, half);
     rooms.push(room.id);
@@ -128,6 +152,15 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const devices = process.env.CHAT_LOAD_DEVICE_PROBE === "1" ? await prepareDeviceProbe(
     browser, cap, sessions, users, await setup.person(users[1], "member", "default", 3_600_000),
   ) : undefined;
+  if (existing) {
+    const deadline = Date.now() + 120_000;
+    while ((await setup.database.work.outbox.undispatched(1)).length) {
+      assert.ok(Date.now() < deadline, "fixture setup events must drain before timing the burst");
+      await sleep(100);
+    }
+  }
+  const trace = process.env.CHAT_LOAD_TRACE === "1" ? (await import("./chat-load-stages.mts")).traceProviderSends(homeserver) : undefined;
+  if (trace) context.after(() => trace.stop());
   const worker = new Worker(new URL("./chat-load-worker.mjs", import.meta.url), {
     workerData: { page: PAGE, sessions, users, rooms, rate, duration, device: devices && { room: devices.room, message: devices.message } },
   });
@@ -141,7 +174,7 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const flushSpan = Math.max(...flushed) - Math.min(...flushed);
   const sentSpanMs = samples.at(-1)!.launched - samples[0].launched;
   console.log("CHAT_GENERATOR_REPORT", JSON.stringify({
-    users: count, membersPerSpace: half, targetRate: rate, scheduled: samples.length,
+    users: count, membersPerSpace: half, initialHistory: existing ? 100_000 : 0, targetRate: rate, scheduled: samples.length,
     socketFlushed: flushed.length, socketFlushRate: observedRate(flushed.length, flushSpan),
     launchedSpanMs: sentSpanMs, measuredLaunchRate: observedRate(samples.length, sentSpanMs),
     launchLagP95Ms: p95(samples.map(sample => sample.launched - sample.due)),
@@ -172,6 +205,21 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
     sentAtToAck: distribution(confirmed.map(sample => sample.acknowledged - sample.sentAt)),
     sentAtToPage: distribution(inserted.map(sample => seen[sample.id] - sample.sentAt)),
   }));
+  if (trace) {
+    const measured = confirmed.flatMap(sample => {
+      const timing = trace.times.get(sample.id);
+      return timing && timing.put !== undefined && timing.wire !== undefined && timing.response !== undefined ?
+        [{ launched: sample.launched, received: timing.received, put: timing.put, wire: timing.wire, response: timing.response }] : [];
+    });
+    console.log("CHAT_MATRIX_STAGES", JSON.stringify({
+      launchToWorkspace: distribution(measured.map(item => item.received - item.launched)),
+      workspaceToPut: distribution(measured.map(item => item.put - item.received)),
+      putToWire: distribution(measured.map(item => item.wire - item.put)),
+      wireToResponse: distribution(measured.map(item => item.response - item.wire)),
+      putToResponse: distribution(measured.map(item => item.response - item.put)),
+    }));
+    assert.equal(measured.length, confirmed.length, "every successful send should be correlated to its provider response");
+  }
   assert.equal(confirmed.length, acknowledged.length, "each acknowledged send must carry a provider timestamp");
 
   const marker = randomUUID();

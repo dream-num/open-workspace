@@ -145,6 +145,38 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual((await store.followed("default", "grace", 10)).map((entry) => entry.thread), ["m2"]);
   });
 
+  test(`${name}: unread broadcasts and personal mentions use each timeline's own read and membership floor`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "grace", { firstPosition: 10 }));
+    const both = { everyone: true, mentions: ["grace"] };
+    await store.putMessage(message("before-join", 9, both));
+    await store.putMessage(message("first-visible", 10, both));
+    await store.putMessage(message("own", 11, { ...both, sender: "grace" }));
+    await store.putMessage(message("notice", 12, { ...both, notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
+    await store.putMessage(message("root", 13, { ...both, removedAt: 14, removedBy: "author" }));
+    await store.putMessage(message("broadcast-reply", 14, { thread: "root", everyone: true }));
+    await store.putMessage(message("named-reply", 15, { thread: "root", mentions: ["grace"] }));
+    await store.putMessage(message("named-main", 16, { mentions: ["grace", "grace"] }));
+    await store.putFollow({ workspace: "default", conversation: "c1", thread: "root", user: "grace", following: true, at: 1 });
+    const counts = async (unread: number, mentions: number, threadUnread: number) => {
+      assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread, mentions, threadUnread }]);
+    };
+    const read = (thread: string, position: number) => store.putRead({ workspace: "default", conversation: "c1", user: "grace", thread, position, at: position });
+    await counts(2, 4, 1);
+    await read("", 10);
+    await counts(1, 3, 1);
+    await read("root", 14);
+    await counts(1, 2, 1);
+    await read("", 16);
+    await counts(0, 1, 1);
+    // A personal mention becoming a broadcast stays one mention; a removed reply counts toward neither total.
+    await store.putMessage(message("named-reply", 15, { thread: "root", ...both }));
+    await counts(0, 1, 1);
+    await store.putMessage(message("named-reply", 15, { thread: "root", ...both, removedAt: 17 }));
+    await counts(0, 0, 0);
+  });
+
   test(`${name}: reactions, notifications, pauses, the provider's place and upload folders are kept`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

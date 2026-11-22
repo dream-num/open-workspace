@@ -11,7 +11,9 @@ const agent = new Agent({ keepAlive: true, maxSockets: 1200 });
 function capability(user, id, input, onFlushed) {
   return new Promise((resolve, reject) => {
     const req = request(page + "/workspace-api/capabilities/" + id, {
-      method: "POST", agent, headers: { ...sessions[user], "content-type": "application/json" },
+      method: "POST", agent, headers: { ...sessions[user], "content-type": "application/json",
+        ...(process.env.CHAT_LOAD_TRACE === "1" && id === "chat.message.send" ? { "x-request-id": input.id } : {}),
+      },
       signal: AbortSignal.timeout(120_000),
     }, (response) => {
       response.setEncoding("utf8");

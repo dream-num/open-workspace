@@ -699,6 +699,9 @@ importers:
       '@open-workspace/contacts-client':
         specifier: workspace:*
         version: link:../../modules/contacts/client
+      '@open-workspace/copilot-client':
+        specifier: workspace:*
+        version: link:../../modules/copilot/client
       '@open-workspace/drive-client':
         specifier: workspace:*
         version: link:../../modules/drive/client

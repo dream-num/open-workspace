@@ -10,7 +10,7 @@ A file can move between locations with different owners and access rules. Drive 
 
 For a move, including a restore that changes the parent, evaluate the required permissions with the authorization service inside the transaction that writes the new placement. Grant changes and organization membership changes that affect this evaluation follow the same write ordering. A change committed before the move obtains its lock participates in the decision. A later change can take effect after the move completes.
 
-A transaction may explicitly admit the repository reads its authorization decision requires. Each adapter restricts this access by method, binds it to the active transaction and ends it when the callback completes. Each module continues to own its writes. A denied move leaves the placement, ownership and outbox as they were.
+A transaction may explicitly admit the repository reads its authorization decision requires. Each adapter restricts this access by method, binds it to the active transaction and ends it when the callback completes. Each module continues to own its writes. A denied move leaves the placement, ownership and outbox as they were. When a deployment loads Organization without Authorization, Drive uses the same transaction for its membership read. Any installed adapter used for these checks must support transaction-scoped reads.
 
 ## Consequences
 

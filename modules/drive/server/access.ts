@@ -187,12 +187,15 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         if (parentId) await check(current, parentId, "create_child", store);
       };
       const context = caller.context;
-      if (!authorization || !context) return checkBoth(caller);
-      if (!authorization.withTransactionReads) throw new WorkspaceError("unavailable", "The workspace could not check access for this move.");
-      return authorization.withTransactionReads(async () => {
-        if (!memberships || context.actor.kind === "system") return checkBoth(caller);
+      if (!context) return checkBoth(caller);
+      const directory = context.actor.kind === "system" ? undefined : memberships;
+      const scope = authorization ?? directory;
+      if (!scope) return checkBoth(caller);
+      if (!scope.withTransactionReads) throw new WorkspaceError("unavailable", "The workspace could not check access for this move.");
+      return scope.withTransactionReads(async () => {
+        if (!directory) return checkBoth(caller);
         // The principal was established before the transaction. Use the current role without widening scopes.
-        const role = (await memberships.of(caller.user)).find((entry) => entry.id === caller.workspace)?.role;
+        const role = (await directory.of(caller.user)).find((entry) => entry.id === caller.workspace)?.role;
         if (!role) throw unknown();
         await checkBoth({ ...caller, context: { ...context, role } });
       });

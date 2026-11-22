@@ -346,8 +346,52 @@ async function moveTransactionContract(context: TestContext, databaseUrl?: strin
   assert.equal(after.events.length, beforeMove.events.length + 1);
 }
 
+async function moveWithoutAuthorization(context: TestContext, databaseUrl?: string) {
+  let beforeFileTransaction: (() => Promise<void>) | undefined;
+  const available = installed.map((module) => module.manifest.id !== "files" ? module
+    : withRepository(module, FILES_REPOSITORY, (repository): FilesRepository => ({
+      ...repository,
+      async atomically(change) {
+        const before = beforeFileTransaction;
+        beforeFileTransaction = undefined;
+        await before?.();
+        return repository.atomically(change);
+      },
+    })));
+  const { call, capability, database, person } = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,organization",
+    ...(databaseUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl } : {}),
+  }, available);
+  const ada = await person("ada", "member");
+  const hedy = await person("hedy", "admin");
+  const create = async (name: string) => {
+    const answer = await call("POST", routes.files, { kind: "folder", name, parentId: null }, ada);
+    assert.equal(answer.status, 201, JSON.stringify(answer.body));
+    return answer.body as FileView;
+  };
+  const source = await create("Notes");
+  const target = await create("Archive");
+
+  const move = (parentId: string | null) => call("PATCH", routes.file(source.id), { parentId }, ada);
+  const allowed = await move(target.id);
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  const catalog = await database.files.catalog("default");
+  const events = await database.work.outbox.list({ workspace: "default", type: "files.file.changed", limit: 100 });
+  beforeFileTransaction = async () => {
+    const suspend = await capability("organization.member.update", { userId: "ada", state: "suspended" }, hedy);
+    assert.equal(suspend.status, 200, JSON.stringify(suspend.body));
+  };
+  const denied = await move(null);
+  assert.equal(denied.status, 404, JSON.stringify(denied.body));
+  assert.deepEqual(await database.files.catalog("default"), catalog);
+  assert.deepEqual(await database.work.outbox.list({ workspace: "default", type: "files.file.changed", limit: 100 }), events);
+}
+
 test("sqlite: a move uses the permissions held when its file transaction starts (W15)", { timeout: 15_000 }, (context) =>
   moveTransactionContract(context));
+
+test("sqlite: files check current membership in a reduced module set (W15)", { timeout: 15_000 }, (context) =>
+  moveWithoutAuthorization(context));
 
 test("postgres: a move uses the permissions held when its file transaction starts (W15)", {
   timeout: 15_000, skip: process.env.WORKSPACE_TEST_DATABASE_URL ? false : "requires the PostgreSQL test service",
@@ -356,6 +400,7 @@ test("postgres: a move uses the permissions held when its file transaction start
   try {
     const url = await postgres.database();
     await context.test("move authorization and membership changes share a transaction lock", (checks) => moveTransactionContract(checks, url));
+    await context.test("files check current membership in a reduced module set", async (checks) => moveWithoutAuthorization(checks, await postgres.database()));
   } finally {
     await postgres.stop();
   }

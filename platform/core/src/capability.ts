@@ -1,4 +1,5 @@
 import type { Scope } from "./api.ts";
+import type { ErrorCode } from "./errors.ts";
 
 /*
  * A capability is something a module offers to the outside: a query or a command, described once and served
@@ -62,6 +63,31 @@ export interface CapabilityDefinition {
    * who has it can say a lot (W13). Queries are otherwise not recorded.
    */
   audited?: boolean;
+  /**
+   * Calls worth showing a program or a model: an input, and the output it answers with when that helps (AGF-002). The
+   * description of the HTTP API carries them; a capability without one is described by an input made from its schema.
+   */
+  examples?: readonly CapabilityExample[];
+  /**
+   * The refusals of its own besides those every call can meet (the input, the sign-in, the scopes, the service, a
+   * limit, the server's own error), such as `not_found` for a resource it names or `conflict` for a rule of its
+   * catalog. The description of the HTTP API lists them with their statuses; absent, they are worked out from the
+   * definition.
+   */
+  errors?: readonly ErrorCode[];
+  /**
+   * The MCP toolsets it is listed in besides its module's own, such as `core` for finding, reading and writing what
+   * people work on (AGF-017). A toolset chooses what is listed, never what is allowed.
+   */
+  toolsets?: readonly string[];
+}
+
+/** One call of a capability, to show how it is used. */
+export interface CapabilityExample {
+  /** What the call does, in a few words: "A folder at the top of My Drive". */
+  summary: string;
+  input: Record<string, unknown>;
+  output?: unknown;
 }
 
 /**

@@ -188,6 +188,9 @@ test("CAT-25: an edited and a removed message, a thread under a removed root, an
   const page = await call<Page>("chat.message.list", { conversation: room.id }, as("grace"));
   const shown = page.messages.find((message) => message.id === root.id)!;
   assert.deepEqual([shown.removed?.by, shown.text, shown.replies?.replies], ["author", "", 1]);
+  assert.deepEqual(await call("chat.message.locate", { conversation: room.id, thread: root.id }, as("grace")), {
+    conversation: "ok", thread: "ok", message: "none",
+  });
   assert.deepEqual((await call<Page>("chat.message.list", { conversation: room.id, thread: root.id }, as("grace"))).messages.map((message) => message.text), ["under it"]);
   for (let index = 0; index < 120; index++) await call("chat.message.send", { conversation: room.id, text: `m${index}` }, as(index % 2 ? "ada" : "grace"));
   const pages: ChatMessage[][] = [];

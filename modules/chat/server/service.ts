@@ -744,7 +744,12 @@ export function createChat(deps: ChatDeps) {
         if (!found || found.conversation !== input.conversation || found.position < member.firstPosition) return "missing" as const;
         return found.removedAt ? "removed" as const : "ok" as const;
       };
-      const thread = await state(input.thread);
+      let thread = await state(input.thread);
+      // A removed root leaves a readable thread as long as a reply survives within this member's history.
+      if (thread === "removed" && input.thread) {
+        const replies = await repository.threads(context.workspace, input.conversation, [input.thread], member.firstPosition);
+        if (replies.length) thread = "ok";
+      }
       const message = await state(input.message);
       const reason = thread === "missing" ? "That thread is no longer in the conversation."
         : thread === "removed" && message !== "ok" ? "The message that started the thread was removed."

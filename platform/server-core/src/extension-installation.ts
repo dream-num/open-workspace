@@ -2,6 +2,7 @@ import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { parseExtension, type ExtensionManifest } from "@open-workspace/core/extensions";
+import { SettingError, type ServerModule } from "./module.ts";
 
 export type ExtensionState = "enabled" | "disabled" | "uninstalled";
 export interface ExtensionInstallation { generation: number; state: ExtensionState; manifest: ExtensionManifest }
@@ -12,6 +13,13 @@ type Change = { operation: "install"; manifest: ExtensionManifest } |
 const filename = /^([a-z][a-z0-9]{1,62})\.([1-9]\d{0,9})\.json$/;
 const directoryOf = (data: string) => join(data, "extensions");
 const missing = (failure: unknown) => (failure as NodeJS.ErrnoException).code === "ENOENT";
+
+/** Identity and the host namespace are also present outside the generated optional server-module list. */
+export function checkExtensionId(id: string, available: Pick<ServerModule, "manifest">[]) {
+  if (id === "workspace" || id === "accounts" || id === "identity" || available.some(module => module.manifest.id === id)) {
+    throw new SettingError("Extension ID " + id + " is reserved by the host.");
+  }
+}
 
 /** The deployment CLI alone writes this journal. Its last complete generation is authoritative after a restart. */
 export async function extensionInstallations(data: string): Promise<ExtensionInstallation[]> {

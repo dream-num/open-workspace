@@ -100,3 +100,26 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
     assert.ok((await capability("drive.file.list", {}, ada)).body.some((file: { id: string }) => file.id === copyId));
   });
 });
+
+test("the deployment CLI rejects reserved IDs before install and permits recovery of an old conflicting entry", async t => {
+  const data = await mkdtemp(join(tmpdir(), "extension-collision-"));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const conflicting = { ...manifest, id: "files", fileActions: [] };
+  const path = join(data, "files.json");
+  await writeFile(path, JSON.stringify(conflicting));
+  const cli = (...args: string[]) => execFileSync(process.execPath, [
+    "--experimental-strip-types", "scripts/extensions.ts", args[0], "--data", data, ...args.slice(1),
+  ], { stdio: "pipe", encoding: "utf8" });
+  assert.throws(() => cli("install", path), /files is reserved by the host/);
+  assert.equal(cli("list"), "");
+
+  // Simulate a journal created before the CLI check existed.
+  await changeExtension(data, { operation: "install", manifest: conflicting });
+  assert.match(cli("disable", "files", "1.0.0"), /disabled/);
+  assert.throws(() => cli("enable", "files", "1.0.0"), /files is reserved by the host/);
+  assert.match(cli("uninstall", "files", "1.0.0"), /uninstalled/);
+  const { call, person } = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: "organization,authorization,files" });
+  const owner = await person("ada", "owner");
+  assert.equal((await call("GET", routes.session, undefined, owner)).body.extensions, undefined);
+  assert.equal((await call("GET", routes.files, undefined, owner)).status, 200);
+});

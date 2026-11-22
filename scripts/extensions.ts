@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseExtension } from "../platform/core/src/extensions.ts";
-import { changeExtension, extensionInstallations } from "../platform/server-core/src/extension-installation.ts";
+import { changeExtension, checkExtensionId, extensionInstallations } from "../platform/server-core/src/extension-installation.ts";
 
 const usage = "extensions <list|install|upgrade|enable|disable|uninstall> --data <workspace-data> [manifest.json|module-id] [current-version]";
 async function run(args: string[]) {
@@ -16,9 +16,11 @@ async function run(args: string[]) {
   let result;
   if (operation === "install" || operation === "upgrade") {
     const manifest = parseExtension(JSON.parse(await readFile(target, "utf8")));
+    checkExtensionId(manifest.id, (await import("../apps/api/src/modules.ts")).installed);
     if (operation === "install" && !expectedVersion) result = await changeExtension(data, { operation, manifest });
     else if (operation === "upgrade" && expectedVersion) result = await changeExtension(data, { operation, manifest, expectedVersion });
   } else if (expectedVersion && (operation === "enable" || operation === "disable" || operation === "uninstall")) {
+    if (operation === "enable") checkExtensionId(target, (await import("../apps/api/src/modules.ts")).installed);
     result = await changeExtension(data, { operation, id: target, expectedVersion });
   }
   if (!result) throw new Error(usage);

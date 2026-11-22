@@ -324,6 +324,8 @@ export interface JoinGrantClaims {
   jti: string;
   /** The call's policy revision it was made under. */
   policy: number;
+  /** The media binding for which this grant was issued. */
+  epoch: number;
 }
 
 export const CALL_DEFAULTS = {
@@ -373,13 +375,17 @@ export const callViewSchema = {
     policy: policySchema, policyRevision: integer, revision: integer, mediaEpoch: integer,
   },
 } as const;
+export const endpointViewSchema = {
+  type: "object", required: ["id", "clientKind", "mode", "state"],
+  properties: { id: text, clientKind: { enum: [...clientKinds] }, mode: { enum: [...endpointModes] }, state: { enum: [...endpointStates] } },
+} as const;
 export const participantViewSchema = {
   type: "object", required: ["id", "user", "role", "admission", "endpoints", "stopped"],
   properties: {
     id: { type: "string", description: "The participant's id in the call." },
     user: { type: "object", required: ["id", "name"], properties: { id: text, name: text, picture: text } },
     role: { enum: [...participantRoles] }, admission: { enum: [...admissionStates] },
-    endpoints: { type: "array", items: { type: "object", required: ["id", "clientKind", "mode", "state"], properties: { id: text, clientKind: { enum: [...clientKinds] }, mode: { enum: [...endpointModes] }, state: { enum: [...endpointStates] } } } },
+    endpoints: { type: "array", items: endpointViewSchema },
     hand: { type: "integer", description: "When the hand was raised, in milliseconds since 1970." },
     stopped: { type: "object", required: ["audio", "video", "screen"], description: "What a host stopped.", properties: { audio: { type: "boolean" }, video: { type: "boolean" }, screen: { type: "boolean" } } },
     joinedAt: integer,
@@ -406,4 +412,26 @@ export const joinAnswerSchema = {
     iceServers: { type: "array", items: { type: "object", required: ["urls"], properties: { urls: { type: "array", items: text }, username: text, credential: text } } },
     media: { type: "object", required: ["state"], properties: { state: { enum: ["ready", "not_configured", "unavailable"] }, reason: text } },
   },
+} as const;
+
+/** The authoritative ownership of a transport, published source or subscription (RTC-024). */
+export interface MediaObjectBinding {
+  workspace: string;
+  call: string;
+  endpoint: string;
+  epoch: number;
+  kind: "transport" | "producer" | "consumer";
+  /** A suspended or closed source cannot be subscribed to. */
+  active: boolean;
+}
+export const mediaObjectBindingSchema = {
+  type: "object", required: ["workspace", "call", "endpoint", "epoch", "kind", "active"],
+  properties: { workspace: text, call: text, endpoint: text, epoch: { ...integer, minimum: 0 },
+    kind: { enum: ["transport", "producer", "consumer"] }, active: { type: "boolean" } },
+} as const;
+export const joinGrantSchema = {
+  type: "object", required: ["v", "aud", "org", "call", "participant", "endpoint", "sub", "actions", "iat", "exp", "jti", "policy", "epoch"],
+  properties: { v: { const: 1 }, aud: { const: JOIN_GRANT_AUDIENCE }, org: text, call: text, participant: text, endpoint: text, sub: text,
+    actions: { type: "array", items: { enum: [...callActions] }, uniqueItems: true },
+    iat: { ...integer, minimum: 0 }, exp: { ...integer, minimum: 0 }, jti: text, policy: { ...integer, minimum: 0 }, epoch: { ...integer, minimum: 0 } },
 } as const;

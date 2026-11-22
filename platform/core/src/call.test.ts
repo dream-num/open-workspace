@@ -43,3 +43,28 @@ test("an artifact is reached by its owner and its grants, and by no role of the 
   assert.equal(mayRecord("host", false), false, "where the organization lets nobody record, not even a host");
   assert.equal(mayRecord("cohost", true), true);
 });
+
+test("wire schemas require scoped bindings and preserve the source of each independent artifact", async () => {
+  const { Ajv } = await import("ajv");
+  const { joinGrantSchema, mediaObjectBindingSchema, participantViewSchema } = await import("./call.ts");
+  const { recordingSchema, transcriptSchema, summarySchema } = await import("./call-artifacts.ts");
+  const ajv = new Ajv();
+  const grant = { v: 1, aud: "rtc.signaling", org: "ws", call: "c", participant: "p", endpoint: "e", sub: "u",
+    actions: ["media.subscribe"], iat: 100, exp: 160, jti: "g", policy: 2, epoch: 3 };
+  assert.equal(ajv.validate(joinGrantSchema, grant), true);
+  assert.equal(ajv.validate(joinGrantSchema, { ...grant, aud: "recorder" }), false);
+  assert.equal(ajv.validate(joinGrantSchema, { ...grant, actions: ["recording.start"] }), false);
+  assert.equal(ajv.validate(mediaObjectBindingSchema, { workspace: "ws", call: "c", endpoint: "e", epoch: 1, kind: "producer", active: true }), true);
+  assert.equal(ajv.validate(participantViewSchema, { id: "p", user: {}, role: "host", admission: "admitted", endpoints: [], stopped: {} }), false);
+  const recording = { id: "r", callId: "c", mode: "composed", state: "finalizing", timeline: { startedAt: 0, gaps: [] }, revision: 1 };
+  assert.equal(ajv.validate(recordingSchema, recording), true);
+  assert.equal(ajv.validate(recordingSchema, { ...recording, state: "cancelled" }), false);
+  const recordingRef = { workspace: "ws", type: "recording.recording", id: "r" };
+  const transcript = { id: "t", recordingRef, sourceRevision: 1, state: "partial", language: "en", revision: 1, segments: [] };
+  assert.equal(ajv.validate(transcriptSchema, transcript), true);
+  assert.equal(ajv.validate(transcriptSchema, { ...transcript, recordingRef: { id: "r" } }), false);
+  const summary = { id: "s", transcriptRef: { ...recordingRef, type: "transcription.transcript", id: "t" }, sourceRevision: 1, revision: 1, state: "ready",
+    structuredResult: [{ kind: "action", text: "Report the result", evidence: [{ transcriptRevision: 1, segmentId: "seg", startMs: 0, endMs: 15 }] }] };
+  assert.equal(ajv.validate(summarySchema, summary), true);
+  assert.equal(ajv.validate(summarySchema, { ...summary, structuredResult: [{ kind: "action", text: "Report the result", evidence: [] }] }), false);
+});

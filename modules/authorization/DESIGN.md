@@ -25,7 +25,7 @@ interface Authorization {
 interface ResourceResolver { type: string; resolve(workspace, ids, context): Promise<Map<string, Placement>> }
 ```
 
-Drive passes the catalog placements in a batch. For files under a Team Drive it resolves membership and policy for the caller and provides an access boundary with role, restrictions, and setting ceilings. The Authorization service does not import Drive.
+Drive passes the catalog placements in a batch. For files under a Team Drive it resolves membership and policy for the caller and provides an access boundary with role, restrictions, and setting ceilings. The Authorization service does not import Drive. A file move evaluates access with these same rules inside the file transaction. The group lookup must succeed for this decision to use complete inputs.
 
 ## Data
 

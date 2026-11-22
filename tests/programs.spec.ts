@@ -163,8 +163,8 @@ test("lets a program organize the files the way a person does in Drive", async (
   expect((await catalog()).filter((file) => file.parentId === plans.id).map((file) => file.name).sort()).toEqual(["Copy of Launch brief", "Launch brief"]);
 
   // The catalog's rules hold for a program as for the page, and it is told which one.
-  expect(await refusal("drive_folder_create", { name: "Nested", project: true, folder: plans.id })).toContain("A project stays at the top level.");
-  expect(await refusal("drive_file_update", { id: team.id, folder: plans.id })).toContain("A project stays at the top level.");
+  expect(await refusal("drive_folder_create", { name: "Nested", project: true, folder: plans.id })).toContain("A shared drive stays at the top level.");
+  expect(await refusal("drive_file_update", { id: team.id, folder: plans.id })).toContain("A shared drive stays at the top level.");
   const inner = await made("drive_folder_create", { name: "Inner", folder: plans.id });
   expect(await refusal("drive_file_update", { id: plans.id, folder: inner.id })).toContain("A folder cannot be moved into itself.");
   expect(await refusal("drive_file_update", { id: brief.id, name: "   " })).toContain("A name is needed.");

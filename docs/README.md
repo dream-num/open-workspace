@@ -72,6 +72,8 @@ Decisions so far:
 | [0044](decisions/0044-protected-files-in-approved-browsers.md) | Protected files open only in approved browsers, bound by DBSC or a page key verified again with WebAuthn; nothing else reaches them at first |
 | [0045](decisions/0045-restore-keeps-revocations.md) | A restore starts held, invalidates every session, and applies again the revocations a journal outside the machine kept |
 | [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
+| [0047](decisions/0047-authorization-reads-in-file-transactions.md) | A file move checks current permissions in the same transaction as its placement, with authorization reads limited to the participating repositories |
+| [0048](decisions/0048-shared-drive-naming.md) | Drive and Admin call the organization-owned storage Shared drives, keeping existing catalog and route identifiers |
 
 ## Rules
 

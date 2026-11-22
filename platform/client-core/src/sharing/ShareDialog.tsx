@@ -159,7 +159,9 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     <select className="sh-role" value={value} aria-label={label} disabled={busy} onChange={(event) => onChange(event.target.value)}>
       {offered(mine).map((choice) => <option key={choice} value={choice}>{roleName(choice)}</option>)}
       {!offered(mine).includes(value) && <option value={value}>{roleName(value)}</option>}
-      {extra && <><option disabled>──────────</option><option value="remove">{t("workspace.share.removeAccess")}</option></>}
+      {extra && <><option disabled>──────────</option><option value="remove">
+        {t(file.driveId ? "workspace.share.removeDirectAccess" : "workspace.share.removeAccess")}
+      </option></>}
     </select>;
 
   const heading = <div className="sh-head">
@@ -255,6 +257,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       })()}
     </div> : <>
       <h3>{t("workspace.share.peopleWithAccess")}</h3>
+      {!hidden && access && file.driveId && <p className="sh-note">{t("workspace.share.projectAccessRemains")}</p>}
       {hidden ? <p className="sh-note">{hidden}</p> : <ul className="sh-people">
         {access && (() => {
           const owner = file.driveId ? { name: file.owner?.name || t("workspace.share.teamDrive"), email: undefined } : person({ kind: "user", id: access.owner });

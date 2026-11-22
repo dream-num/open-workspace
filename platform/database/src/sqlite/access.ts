@@ -1,6 +1,6 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import { administeredColumns, grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAccess(database: SqliteDatabase): AccessRepository {
   const sql = (text: string) => database.prepare(text);
@@ -13,7 +13,7 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     ON CONFLICT (workspace_id, resource_type, resource_id, key) DO UPDATE SET value = excluded.value, changed_by = excluded.changed_by, changed_at = excluded.changed_at,
       version = resource_settings.version + 1, by_administrator = excluded.by_administrator, lock_json = excluded.lock_json`);
-  return repositoryOf<AccessRepository>(database, {
+  const store = repositoryOf<AccessRepository>(database, {
     grants: (workspace, type, resources) => resources.length ? (sql(`SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
       ORDER BY granted_at, subject_kind, subject_id`).all(workspace, type, ...resources) as GrantDbRow[]).map(grantRow) : [],
     granted: (workspace, type, subjects) => {
@@ -38,5 +38,6 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
         sql(`DELETE FROM ${table} WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})`).run(workspace, type, ...resources);
       }
     },
-  });
+  }, { readJoins: ["grants", "settings"] });
+  return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

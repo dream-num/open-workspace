@@ -16,6 +16,8 @@ export interface MembershipOf { workspace: string; name: string; role: Workspace
 export interface InvitationFor extends Invitation { workspaceName: string; invitedByName: string }
 
 export interface OrganizationRepository {
+  /** Lets designated reads join the active database transaction. */
+  withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   organization(id: string): Promise<Organization | undefined>;
   /** Every organization of the deployment, with how many active members each has. */
   organizations(): Promise<(Organization & { members: number })[]>;

@@ -1,9 +1,9 @@
 import type { AccessRepository } from "@open-workspace/authorization-server/repository";
 import { administeredColumns, grantRow, settingRow, subjectColumns, type GrantDbRow, type SettingDbRow } from "../schema/access.ts";
-import { repositoryOf, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 export function postgresAccess(database: PostgresDatabase): AccessRepository {
-  return repositoryOf<AccessRepository>(database, {
+  const store = repositoryOf<AccessRepository>(database, {
     grants: async (on, workspace, type, resources) => (await on.query<GrantDbRow>(
       "SELECT * FROM grants WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3) ORDER BY granted_at, subject_kind, subject_id", [workspace, type, resources])).rows.map(grantRow),
     async granted(on, workspace, type, subjects) {
@@ -36,5 +36,6 @@ export function postgresAccess(database: PostgresDatabase): AccessRepository {
     async forget(on, workspace, type, resources) {
       for (const table of ["grants", "resource_settings"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND resource_type = $2 AND resource_id = ANY($3)`, [workspace, type, resources]);
     },
-  });
+  }, { readJoins: ["grants", "settings"] });
+  return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

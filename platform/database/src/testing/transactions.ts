@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { FilesRepository } from "@open-workspace/drive-server/repository";
-import type { AccountsRepository } from "@open-workspace/identity-server/repository";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
+import type { WorkspaceDatabase } from "../open.ts";
 
 /*
  * What both databases promise about transactions, whatever a caller waits for in between, so that a module
@@ -12,7 +11,7 @@ import type { OutboxRepository } from "@open-workspace/server-core/events/reposi
  * by its module's contract; these are about `atomically`.
  */
 
-export type Open = (context: TestContext) => Promise<{ files: FilesRepository; accounts: AccountsRepository; outbox: OutboxRepository }>;
+export type Open = (context: TestContext) => Promise<Pick<WorkspaceDatabase, "files" | "accounts" | "access" | "organization" | "config"> & { outbox: OutboxRepository }>;
 
 const folder = (id: string, more: Partial<WorkspaceFile> = {}): WorkspaceFile => ({ id, name: id, kind: "folder", parentId: null, createdAt: 1, modifiedAt: 1, ...more });
 const ids = (all: WorkspaceFile[]) => all.map((file) => file.id).sort();
@@ -52,6 +51,36 @@ export function transactionRules(name: string, open: Open) {
     await assert.rejects(files.atomically(() => files.atomically((store) => store.list("default", "me"))), refusal);
     // The refusal ended the transaction, and the database goes on answering.
     assert.deepEqual(await files.list("default", "me"), []);
+  });
+
+  test(`${name}: designated authorization reads join only during an explicit transaction scope`, async (context) => {
+    const { files, accounts, access, organization, config } = await open(context);
+    const read = access.withTransactionReads;
+    assert.ok(read);
+    const refusal = /use the repository it hands over/;
+    await assert.rejects(read(() => files.catalog("default")), /require an active transaction/);
+    await files.atomically(async (store) => {
+      await store.put("default", "me", folder("kept"));
+      await assert.rejects(files.catalog("default"), refusal);
+      let finish!: () => void;
+      const afterScope = new Promise<void>((resolve) => { finish = resolve; });
+      const escaped = await read(async () => {
+        assert.deepEqual(ids(await files.catalog("default")), ["kept"]);
+        assert.deepEqual(await files.teamDrives("default", "me"), []);
+        assert.deepEqual(await access.grants("default", "drive.file", ["kept"]), []);
+        assert.deepEqual(await access.settings("default", "drive.file", ["kept"]), []);
+        assert.deepEqual(await organization.membershipsOf("me"), []);
+        assert.deepEqual(await organization.groupsOf("default", "me"), []);
+        assert.equal(await config.get("organization", "default", "test"), undefined);
+        await assert.rejects(accounts.countSignedIn(), refusal);
+        await assert.rejects(files.put("default", "me", folder("aborted")), refusal);
+        await assert.rejects(access.atomically(async () => {}), refusal);
+        return { later: afterScope.then(() => assert.rejects(files.catalog("default"), refusal)) };
+      });
+      finish();
+      await escaped.later;
+    });
+    assert.deepEqual(ids(await files.catalog("default")), ["kept"]);
   });
 
   test(`${name}: a transaction asked for inside a transaction is part of it`, async (context) => {

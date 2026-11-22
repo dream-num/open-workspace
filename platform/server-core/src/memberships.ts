@@ -9,6 +9,8 @@ import { token } from "./module.ts";
  * the other: both name this port.
  */
 export interface Memberships {
+  /** Reads membership inside the database transaction that is already active. */
+  withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   /** The organizations a person is an active member of, in the order they joined. */
   of(userId: string): Promise<WorkspaceSummary[]>;
   /** The active organization roles of these people, read together for a membership roster. */

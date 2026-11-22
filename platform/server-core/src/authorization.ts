@@ -46,6 +46,8 @@ export interface AccessList {
 
 export interface Authorization {
   register(resolver: ResourceResolver): void;
+  /** Checks may join an existing workspace transaction through this scope when the provider supports it. */
+  withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   /** Refuses unless the context may do the action: `not_found` without any role, `forbidden` below the line, with what drew it. */
   check(context: ExecutionContext, resource: ResourceRef, action: Action): Promise<Reach>;
   /**

@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | Done | Catalog on the server, uploads, covers on cards, safe saving | done |
 | W4 | Personal files in the organization catalog | done |
-| W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | done |
+| W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | implemented; reference measurements pending |
 | W5b | Sharing with members and groups, the settings panel, the creator as manager (AT-06) | done; guests' own limits come with P1 |
 | W8 | Version history | planned |
 | W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |

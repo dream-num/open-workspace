@@ -581,3 +581,38 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   const broadcast = (await find("Attention @all "))!;
   await expect.poll(() => notifications(hedy, broadcast.id)).toHaveLength(1);
 });
+
+test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in the sent and edited message", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Undo ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  const name = "@Grace Hopper ";
+  await box.fill("@Gra");
+  await ada.getByRole("option", { name: /Grace Hopper/ }).click();
+  await expect(box).toHaveValue(name);
+  await box.press("End");
+  await box.pressSequentially("notes");
+  await expect(box).toHaveValue(name + "notes");
+  await box.press("Control+z");
+  await expect(box).toHaveValue(name);
+  await ada.getByRole("button", { name: "Send message", exact: true }).click();
+  const expected = [{ user: ids.grace, start: 0, length: 13 }];
+  type Stored = Message & { mentions: typeof expected };
+  const stored = async () => (await call<{ messages: Stored[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text.startsWith(name));
+  await expect.poll(stored).toMatchObject({ text: name, mentions: expected });
+  const mineId = (await stored())!.id;
+  const mine = timeline(ada).locator(`article[data-message="${mineId}"]`);
+  await mine.hover();
+  await mine.getByRole("button", { name: "Edit", exact: true }).click();
+  await box.press("End");
+  await box.pressSequentially("again");
+  await box.press("Control+z");
+  await expect(box).toHaveValue(name);
+  await box.press("Control+Shift+z");
+  await expect(box).toHaveValue(name + "again");
+  await ada.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(stored).toMatchObject({ text: name + "again", mentions: expected });
+  const notifications = await call<{ message: string }[]>(grace, "chat.notification.list");
+  expect(notifications.filter((entry) => entry.message === mineId)).toHaveLength(1);
+});

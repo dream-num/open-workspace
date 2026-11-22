@@ -13,7 +13,7 @@ import { chatApi, type Draft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
 import type { ChatStorage } from "./local";
-import { applyInput, editMessage, readDraft, replaceText, type ComposerDraft, type TextSelection } from "./mentions";
+import { createInputHistory, editMessage, readDraft, replaceText, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
 
 /*
@@ -52,6 +52,7 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
   const upload = useRef<HTMLInputElement>(null);
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
 
+  const [trackInput] = useState(createInputHistory);
   const beforeInput = useRef<TextSelection | undefined>(undefined);
   useEffect(() => {
     const element = field.current!;
@@ -263,7 +264,7 @@ export function Composer({ drafts, conversation, thread, me, people, catalog, ed
       <textarea ref={field} rows={1} aria-label={label} placeholder={placeholder} value={text} maxLength={MESSAGE_LIMIT}
         onInput={(event) => {
           const { value, selectionStart } = event.currentTarget;
-          write(applyInput(writing, value, selectionStart, beforeInput.current));
+          write(trackInput(writing, value, selectionStart, (event.nativeEvent as InputEvent).inputType, beforeInput.current));
           beforeInput.current = undefined;
           suggest(value, selectionStart);
         }} onKeyDown={keyDown} onPaste={pasted}

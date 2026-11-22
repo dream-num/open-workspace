@@ -4,7 +4,7 @@
 // threads, messages, drafts and sending; Graph's folders, messages, MIME, sending and the shared mailboxes a person
 // is given, with or without the right to send as them. Mail between its own people is delivered to them.
 //
-// As a program it prints `{"port": n}`. /stub/* is the tests': /stub/reset, /stub/client {id, secret},
+// As a program it listens on PORT, or a free port, and prints `{"port": n}`. /stub/* is the tests': /stub/reset, /stub/client {id, secret},
 // /stub/user {provider, email, name}, /stub/consent {provider, email} (who signs in next), /stub/revoke {provider,
 // email}, /stub/shared {address, members: {email: {sendAs}}}, /stub/messages?provider=&email=.
 import { createHash, randomBytes } from "node:crypto";
@@ -293,15 +293,15 @@ export function createApisStandin() {
   return { handle };
 }
 
-export async function startApisStandin() {
+export async function startApisStandin(port = 0) {
   const standin = createApisStandin();
   const server = createServer((request, reply) => { standin.handle(request, reply).catch((error) => { reply.writeHead(500); reply.end(String(error?.stack ?? error)); }); });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise((done) => server.listen(port, "127.0.0.1", done));
   return { port: server.address().port, close: () => new Promise((done) => { server.closeAllConnections?.(); server.close(done); }) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const started = await startApisStandin();
+  const started = await startApisStandin(Number(process.env.PORT ?? 0));
   process.stdout.write(`${JSON.stringify({ port: started.port })}\n`);
   process.on("SIGTERM", () => started.close().then(() => process.exit(0)));
 }

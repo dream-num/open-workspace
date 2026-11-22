@@ -11,8 +11,14 @@ const accountsDatabase = ((): Record<string, string> => {
   return { WORKSPACE_DATABASE_URL: address.toString() };
 })();
 // tests/mail.spec.ts: the local test runs the stand-in for Stalwart (tests/support/stalwart-standin.mjs) in place of the
-// release, and a send waits 5 seconds for its submission to be confirmed instead of 30.
-const mailStandin = { WORKSPACE_MAIL_STALWART_COMMAND: "node tests/support/stalwart-standin.mjs", WORKSPACE_MAIL_SEND_TIMEOUT_SECONDS: "5" };
+// release, a send waits 5 seconds for its submission to be confirmed instead of 30, and Google's and Microsoft's sign-in
+// and APIs are the stand-in of tests/support/mail-apis-standin.mjs.
+const mailApis = "http://127.0.0.1:3031";
+const mailStandin = {
+  WORKSPACE_MAIL_STALWART_COMMAND: "node tests/support/stalwart-standin.mjs", WORKSPACE_MAIL_SEND_TIMEOUT_SECONDS: "5",
+  WORKSPACE_MAIL_GOOGLE_AUTHORIZE_URL: `${mailApis}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_URL: `${mailApis}/google/token`,
+  WORKSPACE_MAIL_GMAIL_API_URL: mailApis, WORKSPACE_MAIL_MICROSOFT_LOGIN_URL: `${mailApis}/microsoft`, WORKSPACE_MAIL_GRAPH_API_URL: `${mailApis}/graph/v1.0`,
+};
 export default defineConfig({
   testDir: "./tests",
   // Tests within one shard share its servers and database, so their workspace changes run in sequence.
@@ -34,6 +40,12 @@ export default defineConfig({
       command: "pnpm serve",
       env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", ...mailStandin },
       url: "http://127.0.0.1:3010/workspace-api/server",
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: "node tests/support/mail-apis-standin.mjs",
+      env: { PORT: "3031" },
+      url: `${mailApis}/stub/messages?provider=gmail&email=nobody`,
       reuseExistingServer: !process.env.CI,
     },
     // tests/accounts.spec.ts: a stand-in for a company directory, a second workspace server that signs people

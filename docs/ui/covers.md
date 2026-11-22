@@ -127,4 +127,4 @@ Measured on 2026-11-19 on Linux with 8 GB of memory:
 - **The crop for Smart Tables was measured on the render page of SDK 1.5.2** (table list 251px, toolbar 82px) and has to be measured again when the SDK changes that layout.
 - **A long Smart Doc turned into a paged copy shows page corner marks**, a small difference from its pageless look in the editor.
 - **PDF has no cover.** The PDF renderer the page already loads could draw the first page; this is not done.
-- **There is no manual refresh.** A cover that failed while the server was busy or restarting its browser is tried once more automatically, and again when the page loads next.
+- **There is no manual refresh.** A visible file card retries a temporary failure after 5 seconds. The interval doubles up to one minute. Removing the card cancels its scheduled retry. An undrawable revision waits for a content change.

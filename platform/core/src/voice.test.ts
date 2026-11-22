@@ -48,7 +48,7 @@ test("mixed speech keeps word boundaries, supplementary Han characters and punct
 test("a server session carries everything the client needs to connect", async () => {
   const { Ajv } = await import("ajv");
   const { voiceSessionStartSchema, voiceClientMessageSchema } = await import("./voice.ts");
-  const ajv = new Ajv({ strictRequired: false });
+  const ajv = new Ajv();
   const session = { session: "s", language: "en", maxSeconds: 90, silenceSeconds: 0, ending: "review" };
   assert.ok(ajv.validate(voiceSessionStartSchema, { ...session, engine: "device" }));
   assert.ok(!ajv.validate(voiceSessionStartSchema, { ...session, engine: "server" }));

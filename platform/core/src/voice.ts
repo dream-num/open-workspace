@@ -253,8 +253,10 @@ export const voiceSessionStartSchema: JsonSchema = {
     partials: { type: "boolean", description: "Whether words arrive while the person speaks; without it the text comes after stop." },
     ...common,
   },
-  if: { properties: { engine: { const: "server" } } },
-  then: { required: ["ticket", "expiresAt", "partials"] },
+  oneOf: [
+    { type: "object", properties: { engine: { enum: ["server"] }, ticket: ticketSchema, expiresAt: { type: "number" }, partials: { type: "boolean" } }, required: ["engine", "ticket", "expiresAt", "partials"] },
+    { type: "object", properties: { engine: { enum: ["device", "vendor"] } }, required: ["engine"] },
+  ],
 };
 
 /** The body of `POST voiceSessionEndRoute(session)`, as JSON Schema. */

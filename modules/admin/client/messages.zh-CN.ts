@@ -184,6 +184,8 @@ export default {
   "admin.setting.exchange.unitRuntime.label": "文档的处理位置",
   "admin.setting.exchange.unitWorkers.description": "在 worker 模式下处理文档的线程数。0 表示由协作服务根据处理器和内存决定。",
   "admin.setting.exchange.unitWorkers.label": "文档线程数",
+  "admin.setting.features.worktree.enabled.description": "此版本已关闭文档分支。仍可使用版本记录、评论和保存。",
+  "admin.setting.features.worktree.enabled.label": "文档分支",
   "admin.setting.files.maxUploadMegabytes.description": "用户可上传的最大文件，以 MB 为单位。组织可以设得比部署更低，但不能更高。",
   "admin.setting.files.maxUploadMegabytes.label": "最大上传文件",
   "admin.setting.workspace.androidApps.description": "打开工作区链接的 Android 应用，每个写作包名加签名证书的 SHA-256 指纹：com.example.workspace@AB:CD:…。",

@@ -59,6 +59,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
     "sites_release_list", "sites_release_publish", "sites_release_restore",
+    "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
+    "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
+    "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+    "notificationsfixture_call_ring", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "recording_permission_check", "models_voice_get", "models_voice_set",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
@@ -73,7 +77,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
     .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "organization running", "authorization running",
-      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
+      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "transcription", "minutes"]));

@@ -1,0 +1,23 @@
+import { lazy } from "react";
+import type { AppManifest } from "@open-workspace/client-core/apps";
+import { registerMessages } from "@open-workspace/client-core/i18n";
+import { Bell } from "@open-workspace/client-core/ui/icons";
+
+registerMessages("notifications", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+/**
+ * Notifications: what each person is told, in their language and time zone. The bell stands in every product's
+ * header, before the launcher, with the list under it; the page, opened from the bell or the account menu, has the
+ * whole list and the settings: what each app may tell, desktop notifications in this browser, and the phones push
+ * reaches. Everything loads when the header is drawn or the page opened, never with the first script.
+ */
+export const notifications: AppManifest = {
+  id: "notifications",
+  name: "Notifications",
+  color: "#1a73e8",
+  icon: Bell,
+  account: () => true,
+  header: lazy(() => import("./Bell")),
+  Page: lazy(() => import("./Notifications")),
+  title: (route, _files, t) => route.split("/")[2] === "settings" ? t("notifications.settings") : undefined,
+};

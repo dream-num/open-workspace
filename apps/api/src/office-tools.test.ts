@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { readConfig } from "@open-workspace/server-core/config";
+import { compose } from "./server.ts";
+
+/*
+ * The document tools for presentations, smart tables and whiteboards, and the export into Drive (T1), as the server
+ * puts them together: each is called over HTTP and over MCP, as a person's program would, and changes the file as a
+ * participant of collaboration.
+ */
+
+async function workspace(context: TestContext, variables: Record<string, string> = {}) {
+  const data = mkdtempSync(join(tmpdir(), "workspace-office-tools-"));
+  const server = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER_INTERVAL: "50", ...variables }));
+  context.after(async () => {
+    await server.close();
+    rmSync(data, { recursive: true, force: true });
+  });
+  const call = async (method: "GET" | "POST", url: string, payload?: object) => {
+    const response = await server.app.inject({ method, url, payload });
+    return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") || response.body.startsWith("\"") ? JSON.parse(response.body) : response.body };
+  };
+  /** A capability over HTTP, answering its output; a refusal fails the test with its reason. */
+  const http = async (id: string, input: object) => {
+    const answer = await call("POST", `/workspace-api/capabilities/${id}`, input);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  };
+  /** The same capability as an MCP tool, as an assistant calls it on this machine. */
+  const mcp = async (id: string, input: object) => {
+    const response = await server.app.inject({
+      method: "POST", url: "/workspace-api/mcp", headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
+      payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: id.replaceAll(".", "_"), arguments: input } },
+    });
+    const { result } = JSON.parse(response.body) as { result: { isError?: boolean; content: { text: string }[] } };
+    return { refused: Boolean(result.isError), output: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) };
+  };
+  const made = async (kind: string, name: string) => (await http("office.document.create", { kind, name })).id as string;
+  return { server, call, http, mcp, made };
+}
+
+test("a program makes the slides of a presentation and changes them, over HTTP and MCP (T1)", async (context) => {
+  const { http, mcp, made } = await workspace(context);
+  const deck = await made("slide", "Quarterly review");
+
+  // A new presentation's empty first slide is taken by the first one added.
+  const added = await http("office.slide.add", { id: deck, slides: [
+    { title: "Quarterly review", body: "Second quarter" , layout: "title" },
+    { title: "Results", body: "Revenue up 12%\nCosts flat", notes: "Start with revenue." },
+  ] });
+  assert.equal(added.slides.length, 2);
+  assert.deepEqual(added.slides.map((slide: { layout: string }) => slide.layout), ["title", "title_and_body"]);
+  const results = added.slides[1];
+  assert.deepEqual(results.elements.map((element: { role: string; text: string }) => [element.role, element.text]), [["title", "Results"], ["body", "Revenue up 12%\nCosts flat"]]);
+  assert.equal(results.notes, "Start with revenue.");
+
+  // The same presentation, read and changed by an assistant over MCP.
+  const read = await mcp("office.slide.read", { id: deck });
+  assert.equal(read.refused, false);
+  assert.deepEqual(read.output.slides.map((slide: { elements: { text: string }[] }) => slide.elements[0].text), ["Quarterly review", "Results"]);
+  const retitled = await mcp("office.slide.change", { id: deck, change: "set_title", slide: 2, text: "Results by region" });
+  assert.equal(retitled.output.slides[1].elements.find((element: { role: string }) => element.role === "title").text, "Results by region");
+  // The element keeps its place: the title is still the first thing on the slide.
+  assert.equal(retitled.output.slides[1].elements[0].id, results.elements[0].id);
+  const copied = await mcp("office.slide.change", { id: deck, change: "duplicate", slide: 2 });
+  assert.equal(copied.output.slides.length, 3);
+  assert.equal(copied.output.slides[2].elements[0].text, "Results by region");
+  assert.notEqual(copied.output.slides[2].id, copied.output.slides[1].id);
+  const moved = await http("office.slide.change", { id: deck, change: "move", slide: 3, to: 1 });
+  assert.equal(moved.slides[0].elements[0].text, "Results by region");
+  const removed = await http("office.slide.change", { id: deck, change: "delete", slide: 1 });
+  assert.deepEqual(removed.slides.map((slide: { number: number }) => slide.number), [1, 2]);
+
+  // What the tools refuse is said in words the caller can act on, on both ways in.
+  const wrong = await mcp("office.slide.change", { id: deck, change: "set_body", slide: 9, text: "x" });
+  assert.equal(wrong.refused, true);
+  assert.match(wrong.output, /There is no slide 9\. The presentation has 2 slides/);
+  assert.match((await mcp("office.slide.add", { id: deck, slides: [{ layout: "title_only", body: "x" }] })).output, /has no place for body text/);
+});

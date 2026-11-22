@@ -2,6 +2,9 @@
   "name": "Meet",
   "description": "Video meetings with screen sharing, captions and recordings.",
   "order": 33,
+  "requires": [
+    "rtc"
+  ],
   "translations": {
     "zh-CN": {
       "name": "会议",

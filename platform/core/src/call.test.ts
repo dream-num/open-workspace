@@ -80,3 +80,22 @@ test("permission decisions refuse unknown roles and actions from a different wir
   assert.equal(callAllows(unknown, "call.join"), false);
   assert.equal(artifactAllows({ owner: "owner", grants: [{ user: "reader", role: unknown, grantedBy: "owner", grantedAt: 1 }] }, "reader", "recording.read"), false);
 });
+
+test("control-plane sessions and leased media bindings retain distinct identities and revisions", async () => {
+  const { Ajv } = await import("ajv");
+  const { rtcRoomBindingSchema, endpointSessionSchema, participantSchema, callInvitationSchema, trackRefSchema } = await import("./call.ts");
+  const ajv = new Ajv();
+  const binding = { callId: "c", providerId: "media", nodeId: "n", roomHandle: "internal-room", mediaEpoch: 1, leaseExpiresAt: 1500 };
+  const endpoint = { id: "e", clientKind: "page", mode: "publish", state: "connected", participantId: "p", deviceRef: "d", protocolVersion: 1, connectionEpoch: 2, publishSeat: true };
+  const track = { id: "t", endpointId: "e", source: "camera", kind: "video", providerHandle: "internal-track", mediaEpoch: 2, state: "live" };
+  assert.ok(ajv.validate(rtcRoomBindingSchema, binding));
+  assert.equal(ajv.validate(rtcRoomBindingSchema, { ...binding, leaseExpiresAt: -1 }), false);
+  assert.ok(ajv.validate(endpointSessionSchema, endpoint));
+  assert.equal(ajv.validate(endpointSessionSchema, { ...endpoint, participantId: "" }), false);
+  assert.ok(ajv.validate(trackRefSchema, track));
+  assert.equal(ajv.validate(trackRefSchema, { ...track, source: "microphone" }), false);
+  const member = { id: "p", user: { id: "u", name: "User" }, role: "participant", admission: "admitted", endpoints: [], stopped: { audio: false, video: false, screen: false }, callId: "c", permissionRevision: 2 };
+  assert.ok(ajv.validate(participantSchema, member));
+  assert.equal(ajv.validate(participantSchema, { ...member, permissionRevision: -1 }), false);
+  assert.ok(ajv.validate(callInvitationSchema, { call: "c", invitee: member.user, invitedBy: "h", state: "offered", offeredAt: 1, expiresAt: 5, revision: 1 }));
+});

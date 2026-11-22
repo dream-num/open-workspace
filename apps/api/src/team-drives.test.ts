@@ -4,6 +4,9 @@ import { UnitAction } from "@univerjs/protocol";
 import { routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
 import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
+import { FILES_REPOSITORY, type FilesRepository } from "@open-workspace/drive-server/repository";
+import type { ServerModule, Token } from "@open-workspace/server-core/module";
+import { installed } from "./server.ts";
 import { accountsServer } from "./testing.ts";
 
 test("a team's members can only move, change, and take files according to their roles and settings (W15)", async (context) => {
@@ -167,4 +170,107 @@ test("removal keeps team files in place and Admin can appoint a new manager with
     const events = await database.work.outbox.list({ workspace: "default", type, limit: 100 });
     assert.ok(events.some((event) => event.subject === id && event.actorid === actor));
   }
+});
+
+test("a move uses the permissions held when its file transaction starts (W15)", async (context) => {
+  let beforeFileTransaction: (() => Promise<void>) | undefined;
+  const available = installed.map<ServerModule>((module) => module.manifest.id !== "files" ? module : {
+    ...module,
+    start(server, services) {
+      const repository = services.get(FILES_REPOSITORY);
+      const files: FilesRepository = {
+        ...repository,
+        async atomically(change) {
+          // Arrange changes before the real transaction without changing the repository's locking.
+          const before = beforeFileTransaction;
+          beforeFileTransaction = undefined;
+          await before?.();
+          return repository.atomically(change);
+        },
+      };
+      return module.start(server, {
+        ...services,
+        get<T>(token: Token<T>): T {
+          return token.key === FILES_REPOSITORY.key ? files as T : services.get(token);
+        },
+      });
+    },
+  });
+  const { call, capability, database, mcp, person, app } = await accountsServer(context, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,organization,authorization,admin",
+  }, available);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const hedy = await person("hedy", "admin");
+  const workspace = "default";
+  const made = await capability(teamDriveOperations.create.id, { name: "Research" }, ada);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const { id: drive } = made.body as TeamDrive;
+  async function create(kind: string, name: string, parentId: string | null, actor: typeof ada) {
+    const result = await call("POST", routes.files, { kind, name, parentId }, actor);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    return result.body as FileView;
+  }
+  const source = await create("folder", "Notes", drive, ada);
+  const report = await create("sheet", "Budget", source.id, ada);
+  const parent = await create("folder", "Projects", null, grace);
+  const target = await create("folder", "Archive", parent.id, grace);
+  const content = { kind: "snapshot", body: "{}" } as const;
+  await database.files.putContent(workspace, report.id, content);
+
+  const events = async () => (await database.work.outbox.list({ workspace, type: "files.file.changed", limit: 100 }))
+    .filter(({ subject }) => subject === source.id);
+  const state = async () => ({
+    entries: (await database.files.catalog(workspace)).filter(({ id }) => id === source.id || id === report.id),
+    content: await database.files.content(workspace, report.id),
+    events: await events(),
+  });
+  const direct = { id: target.id, subject: { kind: "user", id: "ada" } };
+  assert.equal((await capability("drive.access.grant", { ...direct, role: "editor" }, grace)).status, 200);
+  assert.equal((await call("PATCH", routes.file(source.id), { trashedAt: Date.now() }, ada)).status, 200);
+  const inTrash = await state();
+  beforeFileTransaction = async () => {
+    assert.equal((await capability("drive.access.revoke", direct, grace)).status, 200);
+  };
+  const restore = await call("PATCH", routes.file(source.id), { trashedAt: null, parentId: target.id, name: "Restored notes" }, ada);
+  assert.equal(restore.status, 404, JSON.stringify(restore.body));
+  assert.deepEqual(await state(), inTrash);
+  assert.equal((await call("PATCH", routes.file(source.id), { trashedAt: null }, ada)).status, 200);
+
+  const group = await capability("organization.group.save", { name: "Archives" }, hedy);
+  assert.equal(group.status, 200, JSON.stringify(group.body));
+  const edge = { id: group.body.id, kind: "user", member: "ada" };
+  assert.equal((await capability("organization.group.add", edge, hedy)).status, 200);
+  const inherited = { id: parent.id, subject: { kind: "group", id: edge.id }, role: "editor" };
+  assert.equal((await capability("drive.access.grant", inherited, grace)).status, 200);
+  const program = await app("Move notes", ada);
+  const move = { name: "drive_file_update", arguments: { id: source.id, folder: target.id } };
+  const beforeMove = await state();
+  beforeFileTransaction = async () => {
+    assert.equal((await capability("organization.group.remove", edge, hedy)).status, 200);
+  };
+  const denied = await mcp("tools/call", move, program.headers);
+  assert.equal(denied.status, 200, JSON.stringify(denied.body));
+  assert.equal(denied.body.result.isError, true);
+  assert.deepEqual(await state(), beforeMove);
+
+  assert.equal((await capability("organization.group.add", edge, hedy)).status, 200);
+  beforeFileTransaction = async () => {
+    assert.equal((await capability("organization.member.update", { userId: "ada", state: "suspended" }, hedy)).status, 200);
+  };
+  const suspended = await call("PATCH", routes.file(source.id), { parentId: target.id }, ada);
+  assert.equal(suspended.status, 404, JSON.stringify(suspended.body));
+  assert.deepEqual(await state(), beforeMove);
+  assert.equal((await capability("organization.member.update", { userId: "ada", state: "active" }, hedy)).status, 200);
+
+  const accepted = await mcp("tools/call", move, program.headers);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.ok(!accepted.body.result.isError, JSON.stringify(accepted.body));
+  assert.equal(JSON.parse(accepted.body.result.content[0].text).parentId, target.id);
+  assert.equal((await capability("organization.group.remove", edge, hedy)).status, 200);
+  const after = await state();
+  assert.equal(after.entries.find(({ id }) => id === source.id)?.parentId, target.id);
+  assert.deepEqual(after.entries.map(({ owner }) => owner), ["grace", "grace"]);
+  assert.deepEqual(after.content, beforeMove.content);
+  assert.equal(after.events.length, beforeMove.events.length + 1);
 });

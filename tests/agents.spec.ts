@@ -155,6 +155,12 @@ test.describe("a workspace with accounts", () => {
     await openConnect(grace);
     const list = grace.getByRole("list", { name: "Apps with access to your account" });
     await expect(list.getByText(registered.client_name, { exact: true })).toBeVisible();
+    for (const width of [1440, 390]) {
+      await grace.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      const revoke = list.getByRole("button", { name: `Remove the access of ${registered.client_name}` });
+      await revoke.focus();
+      await test.info().attach(`connected-app-${width}.png`, { body: await list.screenshot(), contentType: "image/png" });
+    }
     await list.getByRole("button", { name: `Remove the access of ${registered.client_name}` }).click();
     await expect(list.getByText(registered.client_name, { exact: true })).toHaveCount(0);
     expect((await grace.request.post(address!, { headers: { Accept: "application/json, text/event-stream", ...as }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } })).status()).toBe(401);

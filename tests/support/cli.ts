@@ -11,17 +11,19 @@ export function installCli(home: string) {
   cpSync("apps/cli/package.json", join(source, "package.json"));
   cpSync("apps/cli/src", join(source, "src"), { recursive: true });
   symlinkSync(resolve("apps/cli/node_modules"), join(source, "node_modules"), "junction");
-  execSync("npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock ./source", { cwd: home, stdio: "pipe" });
-  accessSync(join(home, "node_modules/.bin", process.platform === "win32" ? "open-workspace.cmd" : "open-workspace"), constants.F_OK);
+  const installation = join(home, "installation");
+  mkdirSync(installation);
+  execSync("npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock ../source", { cwd: installation, stdio: "pipe" });
+  accessSync(join(installation, "node_modules/.bin", process.platform === "win32" ? "open-workspace.cmd" : "open-workspace"), constants.F_OK);
 }
 
 export function cli(home: string, ...args: string[]) {
-  const installed = join(home, "node_modules", "@open-workspace", "cli", "src", "main.ts");
+  const installed = join(home, "installation/node_modules", "@open-workspace", "cli", "src", "main.ts");
   const fromPackage = existsSync(installed);
   const env = { ...process.env, XDG_CONFIG_HOME: home, WORKSPACE_SERVER: PAGE };
   // Windows installs a .cmd shim. Invoke its installed Node entry directly without interpreting arguments in a shell.
   const child = fromPackage && process.platform !== "win32"
-    ? spawn(join(home, "node_modules/.bin/open-workspace"), args, { env })
+    ? spawn(join(home, "installation/node_modules/.bin/open-workspace"), args, { env })
     : spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning",
       fromPackage ? installed : "apps/cli/src/main.ts", ...args], { env });
   let out = "";

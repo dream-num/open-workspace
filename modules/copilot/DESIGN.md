@@ -22,6 +22,12 @@ interface AgentProvider {
 }
 ```
 
+### Profiles (COP-06, COP-07)
+
+`@open-workspace/copilot-contracts` supplies the versioned `AgentProfile` record and its JSON Schema. The record carries the workspace, scope, owner and configuration version with the Markdown body. A profile update supplies the scope, Markdown and expected configuration version. The future handler derives the workspace and owner from the authenticated caller and checks permissions before changing the setting.
+
+`agentProfileSetting` declares the Markdown value for the organization and the person. The configuration service supplies versions, the effective source and locks. The next run reads the current profile. Permissions and policy remain configuration and authorization concerns outside the Markdown.
+
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.
@@ -44,4 +50,4 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
-- The first agent runtime; whether AG-UI is used
+- Whether AG-UI is used. [Decision 0041](../../docs/decisions/0041-agent-runtime-pi.md) selects the first runtime.

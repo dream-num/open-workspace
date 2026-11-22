@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -20,6 +21,28 @@ import { localBlobStores, openBlobStores } from "./index.ts";
 blobStorageContract("data directory", async () => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-blobs-"));
   return { stores: localBlobStores(directory), done: async () => rmSync(directory, { recursive: true, force: true }) };
+});
+
+test("copying an old local object starts fresh sweep grace before its catalog entry is recorded", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "workspace-copy-"));
+  const area = localBlobStores(directory).area("blobs");
+  try {
+    const upload = await area.begin("original");
+    await upload.write([Buffer.from("data")], { final: true });
+    await upload.commit();
+    await utimes(join(directory, "blobs/original"), new Date(0), new Date(0));
+    const copy = await area.copy("original", "copy");
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    assert.ok(copy && copy.modifiedAt > cutoff);
+    // A sweep may already know the source is referenced while the copy's catalog transaction is pending.
+    for await (const object of area.list()) {
+      if (object.key !== "original" && object.modifiedAt < cutoff) await area.remove(object.key);
+    }
+    assert.equal((await area.stat("copy"))?.size, 4);
+    assert.equal((await area.stat("original"))?.modifiedAt, 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 const standInPath = fileURLToPath(new URL("../../tests/support/s3-server.mjs", import.meta.url));

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, link, lstat, mkdir, open, readdir, rm, stat } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, open, readdir, rm, stat, utimes } from "node:fs/promises";
 import { resolve } from "node:path";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { BlobFacts, BlobStorage, BlobStores, PendingBlob, PendingState, StoredBlob } from "@open-workspace/server-core/storage";
@@ -45,8 +45,11 @@ function localArea(folder: string): BlobStorage {
   const at = (key: string) => resolve(folder, checkedKey(key));
   const pendingAt = (key: string, id: string) => resolve(pendingFolder, `${checkedKey(id)}-${checkedKey(key)}`);
 
-  async function publish(source: string, key: string) {
-    try { await link(source, at(key)); } catch (error) {
+  async function publish(snapshot: string, key: string) {
+    // The sweep grace interval starts at publication, even if the original bytes are old.
+    const now = new Date();
+    await utimes(snapshot, now, now);
+    try { await link(snapshot, at(key)); } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new WorkspaceError("conflict", "This object key has already been committed.");
       throw error;
     }
@@ -141,12 +144,17 @@ function localArea(folder: string): BlobStorage {
     async copy(from, to) {
       const source = at(from);
       const target = at(to);
+      const snapshot = resolve(pendingFolder, randomUUID());
       try {
         if (!(await lstat(source)).isFile()) return undefined;
-        await publish(source, to);
+        await mkdir(pendingFolder, { recursive: true });
+        await copyFile(source, snapshot, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        await publish(snapshot, to);
       } catch (error) {
         if (isMissing(error)) return undefined;
         throw error;
+      } finally {
+        await rm(snapshot, { force: true });
       }
       const found = await stat(target);
       return { key: to, size: found.size, modifiedAt: found.mtimeMs };

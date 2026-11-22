@@ -1,3 +1,4 @@
+import type { ErrorBody } from "./errors.ts";
 import type { EventDefinition } from "./event.ts";
 
 /*
@@ -42,7 +43,8 @@ export interface TaskView {
   /** Who asked for it. */
   actor: { id: string; name: string; kind: string };
   output?: unknown;
-  error?: { code: string; message: string };
+  /** Why it failed: the refusal it ended with, with what is at fault and what to do when it says (AGF-019). */
+  error?: { code: string; message: string; detail?: ErrorBody["detail"]; hint?: string };
   /**
    * When the task was asked for with a `callback` address (AGF-005): the callback, a subscription of its own that
    * receives the task's end once, and in the answer to that call the secret its delivery is signed with.

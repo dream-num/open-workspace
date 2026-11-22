@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W16, PE1, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, W16, PE1, EN1 (a leaver handed over in one step), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ID-01, ID-02, ID-05, ID-06, ADM-03; [PEO-001, PEO-002, PEO-008](../../docs/requirements-people-and-mentions.md) |
 | Read first | [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization), [Who manages](../../docs/design/permissions.md#5-who-manages) |
 | Depends on | `platform/server-core`, `platform/client-core`, `modules/identity` |

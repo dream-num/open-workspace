@@ -28,19 +28,19 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | Part | Is | Work packages |
 | --- | --- | --- |
 | [`platform/core`](platform/core/README.md) | What every part shares and nothing more: the models two parts need to talk to each other, each with a runtime schema | W1, W2, G1 |
-| [`platform/server-core`](platform/server-core/README.md) | What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record | W2, W3, W6, W7, W14, N2, N3, G2 |
+| [`platform/server-core`](platform/server-core/README.md) | What runs modules on the server: dependency injection, the module lifecycle, the registries, the execution pipeline, configuration, the outbox and the audit record | W2, W3, W6, W7, W14, N2, N3, G2, EN3 |
 | [`platform/client-core`](platform/client-core/README.md) | What every client is built from: the API client, the contribution points, the shell, the editor shell, the interface components and the texts | W1, U2, W10, G3, G5, PE1 |
 | [`platform/intl`](platform/intl/README.md) | Messages, language negotiation, formats, time with an injectable clock, graphemes and collation, for both sides | G1, G3, G4, G5 |
-| [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1, N6 |
-| [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9 |
+| [`platform/database`](platform/database/README.md) | The two supported databases and everything that is SQL: connections, the migration runner, each module's repository implementations, and the tests that hold the two together | D1, N6, EN3 |
+| [`modules/identity`](modules/identity/README.md) | Who is calling: accounts, signing in, sessions, and later the tokens programs present | W4, W9, EN1, EN2 |
 | [`modules/organization`](modules/organization/README.md) | Workspaces and who belongs to them: organizations, members, groups, invitations, guests and the organization's roles; the directory every app finds people in | W4, W16, PE1 |
-| [`modules/authorization`](modules/authorization/README.md) | The one place that answers whether someone may do something to a resource, for every module | W5, W8 |
+| [`modules/authorization`](modules/authorization/README.md) | The one place that answers whether someone may do something to a resource, for every module | W5, W8, EN1, EN2 |
 | [`modules/localization`](modules/localization/README.md) | Which language, format region and time zone apply and why; language packs, their overrides and publishing | G2, G3 |
 | [`modules/region`](modules/region/README.md) | Where an organization's data lives and may go: regions, residency, the checks, moving an organization | G9 |
-| [`modules/admin`](modules/admin/README.md) | Administration as an API, with an interface on top that can be replaced | W6, W13, G2, G9 |
+| [`modules/admin`](modules/admin/README.md) | Administration as an API, with an interface on top that can be replaced | W6, W13, G2, G9, EN1 to EN3 |
 | [`modules/automation`](modules/automation/README.md) | Flows across modules and the Flows app, and later Workspace Script | W7, F1 to F4, G4, WA4 |
-| [`modules/drive`](modules/drive/README.md) | The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found | W4, W5, W8, W11, W13, G5 |
-| [`modules/office`](modules/office/README.md) | The editors built on Univer, the headless Univer on the server, collaboration, and import and export | T1, W5, W8, W12, G6 |
+| [`modules/drive`](modules/drive/README.md) | The catalog of files: names, folders, Drives, lifecycle, versions and sharing, and the place every resource type is found | W4, W5, W8, W11, W13, G5, EN1, EN2 |
+| [`modules/office`](modules/office/README.md) | The editors built on Univer, the headless Univer on the server, collaboration, and import and export | T1, W5, W8, W12, G6, EN1, EN2 |
 | [`modules/copilot`](modules/copilot/README.md) | The workspace's own assistant in the client and each person's Workspace Agent: context from applications, an agent runtime behind a provider, tasks done as the person's agent, proactive work | C1, G8, WA1 to WA5 |
 | [`modules/models`](modules/models/README.md) | The only place that calls a model: connections, models, the uses modules declare, policies, budgets and usage, Admin › Apps › AI models | A1, A2, A4 |
 | [`modules/sites`](modules/sites/README.md) | Pages an agent writes as HTML, with drafts, previews and releases, optionally bound to sheets | S1, S2, S3, G8 |
@@ -59,7 +59,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3, N2, N5 |
 | [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8, N4 |
 | [`apps/worker`](apps/worker/README.md) | Long work off the API: delivery of events, import and export, covers, model calls | W7, W14, N5 |
-| [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9, X2, X7 |
+| [`apps/cli`](apps/cli/README.md) | The workspace from a terminal, over the HTTP API | W9, X2, X7, EN3 |
 | [`engines`](engines/README.md) | What costs performance, in Rust | The first Rust engine's package |
 | [`interfaces`](interfaces/README.md) | Tokens, skin, arrangement and frames as packs that can be exchanged; `google` is the default | U1 to U4 |
 

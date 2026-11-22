@@ -6,17 +6,6 @@ permissions:
   contents: read
 jobs:
   verify:
-    name: Verify ${{ matrix.package }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - package: W12-154
-            sha: e1e0a15e18f72d8402872a409de67f2f0b301fbf
-          - package: R1-155
-            sha: f3f13c69b25b0fdf6e38d1a28812e794d63fd685
-          - package: R1-156
-            sha: 18c61035bf333104c0429306b2d4585f089ad248
     runs-on: ubuntu-latest
     timeout-minutes: 90
     services:
@@ -32,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.sha }}
+          ref: ca50ef8fe9c671be01a27b42cdc94e46b9f1587b
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = ${{ matrix.sha }}
+      - run: test "$(git rev-parse HEAD)" = ca50ef8fe9c671be01a27b42cdc94e46b9f1587b
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
@@ -47,7 +36,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.package }}-playwright
+          name: W12-154-playwright
           path: |
             test-results/
             playwright-report/

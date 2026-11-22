@@ -46,6 +46,31 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    */
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
   run(input: Input, context: ExecutionContext): Output | Promise<Output>;
+  /**
+   * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
+   * posts in. Verifying a flow asks it of every step before the flow may be turned on (FLW-020), through `check`.
+   * Absent: nothing beyond the schema and the resources' authorization is checked.
+   */
+  check?(input: Input, context: ExecutionContext): CallFinding[] | Promise<CallFinding[]>;
+}
+
+/** Something a check found that would make a call fail, in words a person can act on. */
+export interface CallFinding {
+  code: string;
+  message: string;
+  /** What puts it right. */
+  fix: string;
+  /** Where in the input, as a JSON Pointer, when it is about one field. */
+  path?: string;
+}
+
+/**
+ * What `check` answers: the refusal the pipeline would answer with now, if any, with its code; otherwise what the
+ * capability's own check found.
+ */
+export interface CheckResult {
+  refusal?: { code: ErrorCode; message: string };
+  findings: CallFinding[];
 }
 
 /** A resource a call works on, and what it does to it. */
@@ -73,6 +98,12 @@ export interface CapabilityRegistry {
   catalog(context: ExecutionContext): Promise<CatalogEntry[]>;
   /** Runs one capability through the pipeline. A refusal is a `WorkspaceError`. */
   execute(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
+  /**
+   * Takes a call through the pipeline up to the implementation, without running it and without recording it: the
+   * channel, the scopes, availability, the input's schema, the resources' authorization and the capability's own
+   * `check`. What verifying a flow asks of each of its steps (FLW-020).
+   */
+  check(id: string, input: unknown, context: ExecutionContext): Promise<CheckResult>;
 }
 
 /** The catalog and its pipeline, for a module that runs other modules' capabilities, as automation does. */
@@ -236,6 +267,16 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }));
     },
 
+    async check(id, input, context) {
+      try {
+        const { capability, given, context: checked } = await admitted(id, input, context);
+        return { findings: await capability.check?.(given as Record<string, unknown>, checked) ?? [] };
+      } catch (error) {
+        if (error instanceof WorkspaceError) return { refusal: { code: error.code, message: error.message }, findings: [] };
+        throw error;
+      }
+    },
+
     async execute(id, input, context) {
       const record = async (outcome: ExecutionRecord["outcome"]) => {
         options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
@@ -260,11 +301,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     },
   };
 
-  async function run(id: string, input: unknown, caller: ExecutionContext): Promise<unknown> {
+  /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
+  async function admitted(id: string, input: unknown, caller: ExecutionContext) {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
-    const { capability, definition, input: validInput, output: validOutput } = entry;
+    const { capability, definition, input: validInput } = entry;
     const context = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
+    // A preview is asked only of a capability that promises to change nothing when asked for one.
+    if (context.preview && !definition.preview) throw new WorkspaceError("unsupported", `${id} cannot show what it would do without doing it.`);
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
@@ -278,12 +322,19 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let callback: string | undefined;
     if (definition.execution === "task" && typeof (given as { callback?: unknown }).callback === "string") {
       ({ callback, ...given } = given as { callback: string });
-      if (context.taskId || !options.defer) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
+      if (!context.preview && (context.taskId || !options.defer)) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
     }
     await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
+    return { entry, capability, definition, given, callback, context };
+  }
+
+  async function run(id: string, input: unknown, caller: ExecutionContext): Promise<unknown> {
+    const { entry, capability, definition, given, callback, context } = await admitted(id, input, caller);
+    const { output: validOutput } = entry;
     // Long work answers with its task; the task's own call, which carries its id, does the work.
-    if (definition.execution === "task" && !context.taskId && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
-    const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" ? options.idempotency : undefined;
+    if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
+    // A preview changes nothing, so there is nothing for a key to keep from being done twice.
+    const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
     if (keyed) {
       const at = now();
       const fingerprint = fingerprintOf(id, given);

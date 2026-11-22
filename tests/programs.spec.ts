@@ -24,7 +24,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization"]);
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "sites"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -55,6 +55,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
+    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_preview_create",
+    "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
+    "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
+    "sites_release_list", "sites_release_publish", "sites_release_restore",
     "recording_permission_check",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // Outside subscriptions are the host's, as tasks are (X1).
@@ -66,10 +70,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
     .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "organization running", "authorization running",
-      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "automation running", "flowsfixture running"]);
+      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "sites running", "automation running", "flowsfixture running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "transcription", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

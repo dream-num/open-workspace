@@ -2,13 +2,13 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
-## T1: More tools
+## T1: More tools (done)
 
 The presentation, smart table and whiteboard capabilities read and change the current collaborative document. The export capability creates a downloadable file through Drive’s document port. Drive rechecks source and destination permissions before publishing it.
 
 Outbox failure and recovery are exercised in `apps/api/src/office-tool-recovery.test.ts` against SQLite and PostgreSQL.
 
-Verification uses the [T1 acceptance scenarios](DESIGN.md#t1-acceptance-scenarios), the two database backends, and the same editors used by people.
+The [acceptance and handoff](T1-acceptance.md) maps each design scenario to its service or editor test and describes the integration points for translation and minutes.
 
 Can run beside: Anything.
 

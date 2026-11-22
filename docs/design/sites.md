@@ -12,7 +12,7 @@ This places the Sites module of the [supplement](../requirements-copilot-sites.m
 | `SiteRelease` | A published version: the exact source, assets and binding configuration, its address and how it is published |
 | `DataBinding` | A declared connection between elements of a page and data in a sheet |
 
-A site is made and changed through public capabilities (`sites.project.create`, `sites.project.updateFiles`, `sites.preview.create`, `sites.release.publish`), by a person, by Copilot or by an outside agent; nothing has to go through Copilot's interface (SUP-02). A project appears in Drive as a resource type of its own with the Sites editor as its opener, while its files stay in the module's own storage (DRV-05). This last point is a proposal.
+A site is made and changed through public capabilities (`sites.project.create`, `sites.draft.update`, `sites.preview.create`, `sites.release.publish`), by a person, by Copilot or by an outside agent; nothing has to go through Copilot's interface (SUP-02). A project appears in Drive as a resource type of its own with the Sites editor as its opener, while its files stay in the module's own storage (DRV-05). This last point is a proposal.
 
 Draft, preview and release are three states with three permissions (SITE-02). An agent writes to the draft. A preview is access-controlled like the site. Publishing, changing who can see the site and changing permissions are separate, authorized actions. None of it needs Worktree.
 
@@ -26,7 +26,7 @@ A draft changes through one capability, whoever calls it: the Sites editor, Copi
 
 | Capability | Takes | Answers |
 | --- | --- | --- |
-| `sites.project.updateFiles` | The Site, the version the change is based on, and either the whole set of files or the files to add, change and remove; the files inline up to the organization's setting `sites.draftLimit` (10 MB and 500 files by default), or an upload's id for more; pictures, video and audio as references to Drive files | The new draft version and a preview link; or `conflict` with the current version |
+| `sites.draft.update` | The Site, the version the change is based on, and either the whole set of files or the files to add, change and remove; the files inline up to the organization's setting `sites.draftLimit` (10 MB and 500 files by default), or an upload's id for more; pictures, video and audio as references to Drive files | The new draft version and a preview link; or `conflict` with the current version |
 | `sites.preview.create` | The Site and a draft version | A preview link, signed in and for people who may edit the draft or publish |
 | `sites.proposal.create`, `accept`, `reject` | Branding, navigation or a binding an agent suggests | A proposal kept with the draft; accepting it applies it as the person accepting, checked as if they made it |
 | `sites.release.publish`, `restore` | A draft version, or an earlier release | The release now served at the Site's address |

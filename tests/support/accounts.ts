@@ -8,7 +8,7 @@ import { expect, type Browser, type Page } from "@playwright/test";
 export const PAGE = "http://127.0.0.1:4383";
 export const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 
-async function signInAs(page: Page, person: string) {
+export async function signInAs(page: Page, person: string) {
   await page.request.post(api("sign-out"));
   await visit(page, `#/files`);
   await page.getByRole("link", { name: "Continue with Test directory" }).click();

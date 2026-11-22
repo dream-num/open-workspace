@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W2 | Tools come from capability definitions; names follow the namespace rule (AT-37) | done |
 | W9 | Paging in the order of names, the list by the organization's services and the token, old calls refused with the reason, administration only where opened (AT-28, AT-29, AT-38, AT-50). List-change notifications need sessions, which the endpoint does not keep | done |
 | X4 | Every tool annotated from its capability; a tool left out of MCP answers with its reason (AGF-002, AGT-01). The check that every capability says what the annotations need is `scripts/capabilities.mjs` | done |
-| T1 | Expose Office content and export capabilities through the registry and enforce the caller’s file permissions | in progress |
+| T1 | Expose Office content and export capabilities through the registry and enforce the caller’s file permissions | done ([acceptance](../../modules/office/T1-acceptance.md)) |
 | P1 | Resources and prompts (MCP-07) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

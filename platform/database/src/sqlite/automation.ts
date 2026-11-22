@@ -1,3 +1,4 @@
+import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
@@ -7,9 +8,9 @@ import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAutomation(database: SqliteDatabase): AutomationRepository {
   const sql = (text: string) => database.prepare(text);
-  const flows = sql("SELECT * FROM automation_flows WHERE workspace_id = ? ORDER BY created_at, id");
-  const flow = sql("SELECT * FROM automation_flows WHERE workspace_id = ? AND id = ?");
-  const starting = sql("SELECT * FROM automation_flows WHERE workspace_id = ? AND starter_event = ? AND enabled = 1 ORDER BY created_at, id");
+  const flows = sql("SELECT * FROM automation_w7_api WHERE workspace_id = ? ORDER BY created_at, id");
+  const flow = sql("SELECT * FROM automation_w7_api WHERE workspace_id = ? AND id = ?");
+  const starting = sql("SELECT * FROM automation_flows WHERE workspace_id = ? AND starter_event = ? AND enabled = 1 AND file_backed = 0 ORDER BY created_at, id");
   const putFlow = sql(`INSERT INTO automation_flows (id, workspace_id, name, owner, starter_event, starter, steps, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, owner = excluded.owner, starter_event = excluded.starter_event, starter = excluded.starter,
       steps = excluded.steps, enabled = excluded.enabled`);
@@ -70,6 +71,12 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     putStep: (step) => void putStep.run(...stepValues(step)),
     steps: (run) => (steps.all(run) as StepRow[]).map(stepRow),
 
+    isFileBacked: (workspace, id) => Boolean(sql("SELECT 1 FROM automation_flows WHERE workspace_id = ? AND id = ? AND file_backed = 1").get(workspace, id)),
+    trashFlowFile: (workspace, id, at) => void sql("UPDATE files SET trashed_at = ?, modified_at = ? WHERE workspace_id = ? AND id = ? AND kind = 'flow'").run(at, at, workspace, id),
+    adoptFlow(workspace, id) {
+      for (const statement of w7DocumentInserts("WHERE workspace_id = ? AND id = ?")) sql(statement).run(workspace, id);
+      sql("UPDATE automation_flows SET file_backed = 1 WHERE workspace_id = ? AND id = ?").run(workspace, id);
+    },
     flows: (workspace) => (flows.all(workspace) as FlowRow[]).map(flowRow),
     flow: (workspace, id) => { const row = flow.get(workspace, id) as FlowRow | undefined; return row && flowRow(row); },
     starting: (workspace, event) => (starting.all(workspace, event) as FlowRow[]).map(flowRow),

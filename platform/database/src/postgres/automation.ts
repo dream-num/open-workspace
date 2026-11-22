@@ -1,3 +1,4 @@
+import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues,
@@ -69,10 +70,18 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     },
     steps: async (on, run) => (await on.query<StepRow>("SELECT * FROM automation_steps WHERE run_id = $1 ORDER BY position, step_key", [run])).rows.map(stepRow),
 
-    flows: async (on, workspace) => (await on.query<FlowRow>("SELECT * FROM automation_flows WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(flowRow),
-    flow: async (on, workspace, id) => { const row = (await on.query<FlowRow>("SELECT * FROM automation_flows WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && flowRow(row); },
+    isFileBacked: async (on, workspace, id) => Boolean((await on.query("SELECT 1 FROM automation_flows WHERE workspace_id = $1 AND id = $2 AND file_backed = 1", [workspace, id])).rowCount),
+    async trashFlowFile(on, workspace, id, at) {
+      await on.query("UPDATE files SET trashed_at = $3, modified_at = $3 WHERE workspace_id = $1 AND id = $2 AND kind = 'flow'", [workspace, id, at]);
+    },
+    async adoptFlow(on, workspace, id) {
+      for (const statement of w7DocumentInserts("WHERE workspace_id = $1 AND id = $2")) await on.query(statement, [workspace, id]);
+      await on.query("UPDATE automation_flows SET file_backed = 1 WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    flows: async (on, workspace) => (await on.query<FlowRow>("SELECT * FROM automation_w7_api WHERE workspace_id = $1 ORDER BY created_at, id", [workspace])).rows.map(flowRow),
+    flow: async (on, workspace, id) => { const row = (await on.query<FlowRow>("SELECT * FROM automation_w7_api WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && flowRow(row); },
     starting: async (on, workspace, event) => (await on.query<FlowRow>(
-      "SELECT * FROM automation_flows WHERE workspace_id = $1 AND starter_event = $2 AND enabled = 1 ORDER BY created_at, id", [workspace, event])).rows.map(flowRow),
+      "SELECT * FROM automation_flows WHERE workspace_id = $1 AND starter_event = $2 AND enabled = 1 AND file_backed = 0 ORDER BY created_at, id", [workspace, event])).rows.map(flowRow),
     async putFlow(on, entry) {
       await on.query(`INSERT INTO automation_flows (id, workspace_id, name, owner, starter_event, starter, steps, enabled, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, owner = excluded.owner, starter_event = excluded.starter_event, starter = excluded.starter,

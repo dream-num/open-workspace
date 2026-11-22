@@ -1,6 +1,6 @@
 # Chat
 
-People writing to people: direct conversations, group conversations and spaces. The interface and the module are built here. The messages are carried by Matrix: `matrix-js-sdk` in the client and Tuwunel, a Rust homeserver, behind a provider.
+People writing to people: direct conversations, group conversations and spaces. The interface and the module are built here. [M1.0](VERIFICATION.md) recommends the workspace-database provider for M1.1.
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
@@ -10,26 +10,26 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | [Chat](../../docs/requirements-chat.md): CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66; COM-01, COM-03, COM-08, SUP-01, GLB-049; for voice input VOI-030 to VOI-034; for its calls RTC-001, RTC-005, RTC-007, RTC-008, RTC-013, RTC-014, RTC-022 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
 | Read first | [The Chat requirements](../../docs/requirements-chat.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive`; `modules/rtc` for calls, when it is installed |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started; `client/`, greyed in the launcher with a page that says what is coming. |
+| Today | The provider verification is recorded. The server lists Chat as planned and the launcher opens its placeholder. |
 
 ## Owns
 
-- Conversations as resources of the workspace, and their mapping to Matrix rooms
+- Conversations as resources of the workspace, with messages, members and rooms behind a provider
 - The Chat client, with Google Chat as a layout reference and Slack as a reference for threads and unread activity
-- The Matrix provider: accounts, sessions, members and roles carried over to the homeserver
+- The Chat provider and its access checks for members and roles
 - The file card and the meeting card in a message; notifications and unread counts from chat
 - Calls from a conversation: starting one, ringing, missed calls, the call card, on the shared calls of `modules/rtc`
 
 ## Offers to others
 
-- The chat contract, with the Matrix provider as the default
+- The Chat contract and the provider behind it
 - `chat.room.*`, `chat.message.send` for the API, MCP and flows; versioned conversation events and scoped app grants in the [integration plan](PLAN.md#optional-integration-pilots-after-the-first-release)
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M1.0 | The verification of `matrix-js-sdk` with Tuwunel against the criteria in the plan, written down, with a yes or a no | planned |
+| M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the workspace-database fallback recommendation | done |
 | M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
 | M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | planned |
 | M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | planned |

@@ -23,6 +23,8 @@ The scenarios are CAT-01 to CAT-06 of [the requirements](../../docs/requirements
 
 If it is a no, the provider is written on the workspace database behind the same contract, and steps M1.1 to M1.4 stay as they are.
 
+The [M1.0 verification](VERIFICATION.md) recommends the workspace-database provider. The M1.1 contract review settles which provider-specific steps below apply to that design.
+
 Can run beside: anything. It needs nothing of the platform.
 
 ## M1.1: The provider

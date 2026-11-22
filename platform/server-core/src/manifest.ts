@@ -1,15 +1,17 @@
 import { EVENT_TYPE } from "@open-workspace/core/event";
+import { MODEL_USE_ID, modelKinds, modelNeeds } from "./models.ts";
 import type { ServerModule } from "./module.ts";
 
 /**
- * What is wrong in the manifests of the modules a server has, loaded or not: a setting or an event outside the
- * module's own name, an event type of the wrong form or declared twice, data that is not described as an object,
- * a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
+ * What is wrong in the manifests of the modules a server has, loaded or not: a setting, an event or a use of a model
+ * outside the module's own name, an event type of the wrong form or declared twice, data that is not described as an
+ * object, a use of a kind or with a need nobody knows, a planned module that offers services. The server does not start while there is any (EXT-03). What depends on
  * which modules are loaded (missing services, circles) is the host's to check (host.ts).
  */
 export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): string[] {
   const problems: string[] = [];
   const types = new Set<string>();
+  const uses = new Set<string>();
   for (const { manifest } of modules) {
     const own = (name: string) => name.startsWith(`${manifest.id}.`);
     if (!/^[a-z][a-z0-9]*$/.test(manifest.id)) problems.push(`${manifest.id}: a module's id is lower-case letters and digits.`);
@@ -26,6 +28,18 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (!own(event.type)) continue;
       if (types.has(event.type)) problems.push(`${manifest.id} declares the event ${event.type} twice.`);
       types.add(event.type);
+    }
+    for (const use of manifest.models ?? []) {
+      if (!MODEL_USE_ID.test(use.id)) problems.push(`${manifest.id} declares the use of a model ${use.id}, which is not <module>.<name>.`);
+      else if (!own(use.id)) problems.push(`${manifest.id} declares the use of a model ${use.id}, which does not start with its id.`);
+      if (!modelKinds.includes(use.kind)) problems.push(`${manifest.id}: the use ${use.id} is of the kind ${use.kind}, which is not one of ${modelKinds.join(", ")}.`);
+      for (const need of use.needs ?? []) {
+        if (!modelNeeds.includes(need)) problems.push(`${manifest.id}: the use ${use.id} needs ${need}, which is not one of ${modelNeeds.join(", ")}.`);
+      }
+      if (!use.label?.trim() || !use.description?.trim()) problems.push(`${manifest.id}: the use ${use.id} says what it is for in its label and its description.`);
+      if (!own(use.id)) continue;
+      if (uses.has(use.id)) problems.push(`${manifest.id} declares the use ${use.id} twice.`);
+      uses.add(use.id);
     }
     if (manifest.state === "planned" && manifest.provides?.length) problems.push(`${manifest.id} is planned and provides services, which nothing would start.`);
   }

@@ -1,0 +1,182 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { SERVER } from "./support/workspace";
+
+/*
+ * Admin › Apps › AI models (A1), on the server that runs for the tests and so has the fixture module that declares two
+ * uses of models. A stand-in provider (support/model-stub.mjs) answers for every model: no real provider is called and
+ * no real key is typed. The person of a workspace of one's own administers the deployment, and adds the connection.
+ */
+
+let stub: Awaited<ReturnType<typeof startModelStub>>;
+test.beforeAll(async () => { stub = await startModelStub(); });
+test.afterAll(async ({ request }) => { await clean(request); await stub.close(); });
+test.beforeEach(async ({ request }) => {
+  await clean(request);
+  await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
+});
+
+async function capability(request: APIRequestContext, id: string, input: object = {}) {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  return { status: response.status(), body: await response.json() };
+}
+/** Leaves the models as a deployment starts: no connection, every use on and unassigned. */
+async function clean(request: APIRequestContext) {
+  for (const connection of (await capability(request, "models.connection.list")).body as { id: string }[]) await capability(request, "models.connection.remove", { id: connection.id });
+  for (const use of ((await capability(request, "models.use.list")).body.uses ?? []) as { id: string; enabled: boolean; model?: object; fallbacks: object[]; version: number }[]) {
+    if (!use.enabled || use.model || use.fallbacks.length) await capability(request, "models.use.update", { use: use.id, expectedVersion: use.version, enabled: true, model: null, fallbacks: [] });
+  }
+}
+const script = (model: string, responses: object[]) =>
+  fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, responses }) });
+/** Every tool an MCP client is offered, page by page. */
+async function toolNames(request: APIRequestContext) {
+  const names: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const answer = await (await request.post(`${SERVER}/workspace-api/mcp`, {
+      headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} },
+    })).json() as { result: { tools: { name: string }[]; nextCursor?: string } };
+    names.push(...answer.result.tools.map((tool) => tool.name));
+    cursor = answer.result.nextCursor;
+  } while (cursor);
+  return names;
+}
+const summarize = (request: APIRequestContext, text = "The team agreed to ship on Friday.") => capability(request, "modelsfixture.text.summarize", { text });
+
+async function openAiModels(page: Page) {
+  await page.goto("/#/admin");
+  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "AI models", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI models", level: 1 })).toBeVisible();
+}
+const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
+
+/** Adds the stand-in as a connection and tests it, from the Connections tab. */
+async function connect(page: Page) {
+  await page.getByRole("button", { name: "Add connection" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Provider").selectOption({ label: "OpenAI-compatible server" });
+  await dialog.getByLabel("Name").fill("Stand-in");
+  await dialog.getByLabel("Address").fill(stub.url);
+  await dialog.getByLabel("API key").fill(STUB_KEY);
+  await dialog.getByLabel("Region").fill("eu-west");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const row = page.getByRole("table", { name: "Connections" }).getByRole("row").filter({ hasText: "Stand-in" });
+  await expect(row).toContainText("Not tested");
+  await expect(row).toContainText("Set");
+  await page.getByRole("button", { name: "Test Stand-in" }).click();
+  await expect(row).toContainText("Working · 5 models");
+  return row;
+}
+
+test("one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)", async ({ page, request }) => {
+  await openAiModels(page);
+  await expect(page.getByText("No model provider is connected yet.")).toBeVisible();
+  // Policies come with A2: the tab is there, greyed, and says so.
+  await expect(tab(page, "Policies")).toHaveAttribute("aria-disabled", "true");
+  await expect(tab(page, "Policies")).toHaveAttribute("title", "Policies and budgets come with work package A2.");
+  const row = await connect(page);
+  await expect(row).toContainText("Leaves the company");
+  await expect(row).toContainText("eu-west");
+
+  // The models were fetched with what the catalog says each can do.
+  await tab(page, "Models").click();
+  const models = page.getByRole("table", { name: "Models" });
+  await expect(models.getByRole("row").filter({ hasText: "text-embedding-3-small" })).toContainText("Embeddings");
+  await expect(models.getByRole("row").filter({ hasText: "whisper-1" })).toContainText("Transcription");
+  await expect(models.getByRole("row").filter({ hasText: /^gpt-4\.1Stand-in/ })).toContainText("ChatToolsStructured outputReads images");
+
+  // Before any default, the fixture's feature is not offered, and says why.
+  await tab(page, "Uses").click();
+  const uses = page.getByRole("table", { name: "Uses of modelsfixture" });
+  const summaries = uses.getByRole("row").filter({ hasText: "Test summaries" });
+  await expect(summaries).toContainText("No model is chosen for Test summaries, and no chat model is the default.");
+  // Five defaults: one connection is then enough for every use.
+  for (const [kind, model] of [["Chat", "gpt-4.1"], ["Fast", "gpt-4.1-mini"], ["Vision", "gpt-4.1"], ["Embeddings", "text-embedding-3-small"], ["Transcription", "whisper-1"]]) {
+    const select = page.getByRole("combobox", { name: `Default ${kind} model` });
+    await select.selectOption({ label: `${model} · Stand-in` });
+    await expect(select).toHaveValue(new RegExp(`/${model.replaceAll(".", "\\.")}$`));
+  }
+  await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
+  await expect(uses.getByRole("row").filter({ hasText: "Test index" })).toContainText("Ready · text-embedding-3-small · Stand-in");
+  await expect(page.getByRole("combobox", { name: "Model for Test summaries" })).toHaveValue("");
+
+  // The use works without being assigned, and its call is in Usage.
+  expect(await summarize(request)).toEqual({ status: 200, body: { summary: "Answer from gpt-4.1: The team agreed to ship on Friday." } });
+  await tab(page, "Usage").click();
+  // Newest first: the call just made.
+  const newest = page.getByRole("table", { name: "Usage" }).locator("tbody tr").first();
+  await expect(newest).toContainText("modelsfixture.summary");
+  await expect(newest).toContainText("Answered");
+  await expect(newest).toContainText("gpt-4.1");
+
+  // The key is never shown again: not on the page, not in the dialog that changes the connection.
+  await tab(page, "Connections").click();
+  await page.getByRole("button", { name: "Edit Stand-in" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("New API key")).toHaveValue("");
+  await expect(dialog.getByText("A key is set. Leave this empty to keep it.")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(STUB_KEY);
+  expect(JSON.stringify((await capability(request, "models.connection.list")).body)).not.toContain(STUB_KEY);
+});
+
+test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, usage records both (AI-02)", async ({ page, request }) => {
+  await openAiModels(page);
+  await connect(page);
+  await tab(page, "Uses").click();
+  // Test summaries gets gpt-4.1, with gpt-4.1-mini to fall back on.
+  await page.getByRole("combobox", { name: "Model for Test summaries" }).selectOption({ label: "gpt-4.1 · Stand-in" });
+  await expect(page.getByRole("combobox", { name: "Model for Test summaries" })).toHaveValue(/\/gpt-4\.1$/);
+  await page.getByRole("combobox", { name: "Add a fallback for Test summaries" }).selectOption({ label: "gpt-4.1-mini · Stand-in" });
+  const summaries = page.getByRole("table", { name: "Uses of modelsfixture" }).getByRole("row").filter({ hasText: "Test summaries" });
+  await expect(summaries.getByRole("listitem")).toHaveText(["gpt-4.1-mini · Stand-in"]);
+
+  await script("gpt-4.1", [{ status: 500 }]);
+  expect((await summarize(request, "Minutes")).body.summary).toBe("Answer from gpt-4.1-mini: Minutes");
+  await script("gpt-4.1", [{ status: 429, retryAfter: 1 }]);
+  const started = Date.now();
+  expect((await summarize(request, "Minutes")).body.summary).toBe("Answer from gpt-4.1: Minutes");
+  expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+
+  // Usage, newest first: the second call's two attempts, then the first's; earlier calls follow.
+  await tab(page, "Usage").click();
+  const usage = page.getByRole("table", { name: "Usage" });
+  const rows = usage.locator("tbody tr");
+  await expect(rows.nth(0)).toContainText("Answered");
+  await expect(rows.nth(1)).toContainText("Rate-limited");
+  await expect(rows.nth(1)).toContainText("It asked to wait 1 s.");
+  await expect(rows.nth(2)).toContainText("Fallback 1");
+  await expect(rows.nth(2)).toContainText("gpt-4.1-mini");
+  await expect(rows.nth(3)).toContainText("Failed");
+  await expect(rows.nth(3)).toContainText("The provider failed (500).");
+  await page.getByRole("combobox", { name: "Outcome" }).selectOption({ label: "Rate-limited" });
+  await expect(rows.first()).toContainText("It asked to wait 1 s.");
+  await expect(rows.filter({ hasNotText: "Rate-limited" })).toHaveCount(0);
+});
+
+test("a use turned off: its feature is shown off with the reason, and its capability is not offered (AI-03)", async ({ page, request }) => {
+  await openAiModels(page);
+  await connect(page);
+  await tab(page, "Uses").click();
+  await page.getByRole("combobox", { name: "Default Chat model" }).selectOption({ label: "gpt-4.1 · Stand-in" });
+  const summaries = page.getByRole("table", { name: "Uses of modelsfixture" }).getByRole("row").filter({ hasText: "Test summaries" });
+  await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
+  expect(await toolNames(request)).toContain("modelsfixture_text_summarize");
+
+  await page.getByRole("switch", { name: "Use AI for Test summaries" }).uncheck();
+  await expect(page.getByRole("switch", { name: "Use AI for Test summaries" })).not.toBeChecked();
+  const reason = "Test summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models.";
+  await expect(summaries).toContainText(reason);
+
+  // Programs see the same: the capability is not ready, says why, is refused, and MCP does not list it.
+  const catalog = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json() as { id: string; availability: object }[];
+  expect(catalog.find((entry) => entry.id === "modelsfixture.text.summarize")?.availability).toEqual({ state: "not_enabled", reason });
+  expect(await summarize(request)).toEqual({ status: 403, body: expect.objectContaining({ code: "not_enabled", message: reason }) });
+  expect(await toolNames(request)).not.toContain("modelsfixture_text_summarize");
+
+  // On again, it is offered again.
+  await page.getByRole("switch", { name: "Use AI for Test summaries" }).check();
+  await expect(summaries).toContainText("Ready · gpt-4.1 · Stand-in");
+  expect((await summarize(request)).status).toBe(200);
+});

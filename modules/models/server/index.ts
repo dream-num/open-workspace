@@ -1,0 +1,33 @@
+import { SECRETS } from "@open-workspace/server-core/config/secrets";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { MODELS } from "@open-workspace/server-core/models";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
+import { createCalls, type DeclaredUse } from "./calls.ts";
+import { MODELS_REPOSITORY } from "./repository.ts";
+
+/*
+ * The only place in the workspace that calls a model (decision 0018; docs/design/models.md). It provides the
+ * `ModelService` every other module asks by use, keeps the deployment's connections to providers with their sealed
+ * keys and the models they offer, and each organization's choice of model for every use the loaded modules declare.
+ * Admin › Apps › AI models is its client side (modules/models/client).
+ */
+export const models: ServerModule = {
+  manifest: {
+    id: "models", version: "0.1.0", platform: PLATFORM_API,
+    requires: [MODELS_REPOSITORY, SECRETS, TASKS], optional: [EVENTS], provides: [MODELS], events: modelEvents,
+  },
+  start({ config, modules = [] }, services) {
+    const repository = services.get(MODELS_REPOSITORY);
+    const secrets = services.get(SECRETS);
+    const tasks = services.get(TASKS);
+    // Every use the loaded modules declare, read once: the manifests do not change while the server runs.
+    const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
+    const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off" });
+    services.provide(MODELS, calls.service);
+    // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
+    const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
+    return ready.then(() => ({ capabilities: modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }) }));
+  },
+};

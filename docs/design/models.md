@@ -1,6 +1,6 @@
 # Models: connections, uses, policies and private models
 
-Status: design, accepted as the target on 2026-11-21 ([decision 0018](../decisions/0018-models.md)). Nothing of it is built. Answers AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05 and NFR-02 of the [requirements](../requirements.md), GLB-054 to GLB-057 of the [globalization requirements](../requirements-globalization.md), and RTC-043 and RTC-046 of the [requirements on calls](../requirements-rtc-meet.md).
+Status: design, accepted as the target on 2026-11-21 ([decision 0018](../decisions/0018-models.md)). A1 is built: sections 1 to 6 without policies and budgets, which are A2's ([modules/models](../../modules/models/README.md)). Answers AG-05, COP-07, COP-08, CFG-04, CFG-05, ADM-02, ADM-05 and NFR-02 of the [requirements](../requirements.md), GLB-054 to GLB-057 of the [globalization requirements](../requirements-globalization.md), and RTC-043 and RTC-046 of the [requirements on calls](../requirements-rtc-meet.md).
 
 Every part of the workspace that asks a model for something, Copilot, translation, transcription, minutes, writing help in the editors, search, flows, Sites, asks one module, `models`. An administrator connects the services the company uses, a cloud provider, a relay such as OpenRouter, or its own model servers, and chooses in Admin which model serves which use, with fallbacks, limits and budgets. Nothing that uses a model holds a key or knows which provider answers.
 
@@ -143,4 +143,4 @@ Copilot (C1), transcription and minutes (R6, R7), voice input (V1 to V5, [design
 ## Open
 
 - How a deployment file declares connections, and where it takes their keys from, for deployments configured without Admin. Proposal: connections in the file, each key from a variable it names, declared so the loader does not report it as unknown.
-- Which providers' presets come in A1 and which later. Proposal: OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Qwen, and the OpenAI-compatible model server; the others as presets of the same kind soon after.
+- Settled with A1: its presets are OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen and any server with an OpenAI-compatible API; the others follow as presets of the same kind.

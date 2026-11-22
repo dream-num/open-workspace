@@ -42,6 +42,20 @@ test("modules start in the order their needs give, get what they declared, and c
   assert.deepEqual(log, ["start notes", "notes uses sqlite", "start office", "office counts 3, search absent", "close office", "close notes"]);
 });
 
+test("every module is told which modules the server loaded, so one can serve what the others declare", async () => {
+  const seen: string[][] = [];
+  const minutes: ServerModule = { manifest: { id: "minutes", version: "1.0.0", platform: PLATFORM_API, models: [{ id: "minutes.summary", kind: "chat", label: "Summary", description: "Summarizes a meeting." }] }, start: () => ({}) };
+  const models: ServerModule = {
+    manifest: { id: "models", version: "1.0.0", platform: PLATFORM_API },
+    start(started) {
+      seen.push((started.modules ?? []).flatMap((manifest) => (manifest.models ?? []).map((use) => use.id)));
+      return {};
+    },
+  };
+  await startModules([models, minutes], new Bindings(), context);
+  assert.deepEqual(seen, [["minutes.summary"]]);
+});
+
 test("what cannot start is refused before anything starts, with every reason", async () => {
   const log: string[] = [];
   const message = await failure(startModules([

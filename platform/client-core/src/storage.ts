@@ -50,16 +50,18 @@ function store() {
   })().catch((error: unknown) => { chosen = undefined; throw error; });
 }
 
+// Without a server, the tabs of this browser tell each other of their changes. With one, every change reaches every
+// page over the live channel instead (live.ts, used by workspace.tsx).
 const changes = new BroadcastChannel("open-workspace");
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((listener) => listener());
-changes.onmessage = tell;
+changes.onmessage = () => { if (!onServer) tell(); };
 // Another browser may have changed the server's files while this tab was in the background.
 document.addEventListener("visibilitychange", () => { if (onServer && document.visibilityState === "visible") tell(); });
 
 function notify() {
   tell();
-  changes.postMessage(null);
+  if (!onServer) changes.postMessage(null);
 }
 
 /**
@@ -97,7 +99,7 @@ export const filesPlace = () => onServer
   ? { saved: "workspace.place.server.saved", name: "workspace.place.server.name", kept: "workspace.place.server.kept", note: "workspace.place.server.note" }
   : { saved: "workspace.place.local.saved", name: "workspace.place.local.name", kept: "workspace.place.local.kept", note: "workspace.place.local.note" };
 
-/** Calls `listener` whenever the catalog may have changed, in this tab or another. */
+/** Calls `listener` whenever the catalog may have changed: in this tab, and without a server in another tab of this browser. */
 export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

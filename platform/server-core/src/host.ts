@@ -79,6 +79,7 @@ export function plan(modules: ServerModule[], bindings: Bindings, needs: Token<u
 /** Checks the manifests, then starts the modules in order. A module that fails to start closes the ones before it. */
 export async function startModules(modules: ServerModule[], bindings: Bindings, context: ServerContext, needs: Token<unknown>[] = []): Promise<Host> {
   const order = plan(modules, bindings, needs);
+  const manifests = order.map((module) => module.manifest);
   const provided = new Map<string, unknown>();
   const started: StartedModule[] = [];
   const find = <T>(wanted: Token<T>): T | undefined => (bindings.has(wanted) ? bindings.get(wanted) : provided.get(wanted.key)) as T | undefined;
@@ -105,7 +106,8 @@ export async function startModules(modules: ServerModule[], bindings: Bindings, 
         },
       };
       // Each module is handed a context of its own, whose guards refuse its routes where an organization turned it off.
-      const running = await module.start("of" in context ? (context as HostContext).of(id) : context, services);
+      const own = "of" in context ? (context as HostContext).of(id) : context;
+      const running = await module.start({ ...own, modules: manifests }, services);
       started.push({ module, running });
       const owed = provides.filter((entry) => !provided.has(entry.key));
       if (owed.length) throw new ModuleError(`${id} started without providing ${owed.map((entry) => `${entry.description} (${entry.key})`).join(", ")}`);

@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Principal } from "@open-workspace/core/api";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { readLiveClientMessage, typeMatches, type LiveServerMessage } from "@open-workspace/core/live";
+import type { WorkspaceRole } from "@open-workspace/core/organization";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { Authorization } from "../authorization.ts";
+import { memoryTasks } from "../tasks/memory.ts";
+import { createTasks } from "../tasks/queue.ts";
+import { createEvents, type Events } from "./bus.ts";
+import { createLiveHub, type LiveHub } from "./live.ts";
+import { memoryOutbox } from "./repository.ts";
+
+/*
+ * The live channel's connections (live.ts): who is sent which event, what a connection that reconnects is sent, and
+ * when one is closed. Events go through the real bus and an outbox in memory; the authorization service is a list of
+ * who may read what.
+ */
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+const person = (id: string, role: WorkspaceRole = "member", workspace = "acme"): Principal =>
+  ({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: workspace, name: workspace, role } });
+const as = (id: string, workspace = "acme"): ExecutionContext =>
+  ({ workspace, role: "member", actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: `r-${id}` });
+
+/** A connection's other end: what it was sent, and how it was closed. */
+function peer() {
+  const messages: LiveServerMessage[] = [];
+  const state = { closed: undefined as { code: number; reason: string } | undefined, buffered: 0 };
+  return {
+    messages, state,
+    events: () => messages.filter((message) => message.type === "event").map((message) => (message as { event: { data: { name: string } } }).event.data.name),
+    send: (text: string) => { messages.push(JSON.parse(text)); },
+    buffered: () => state.buffered,
+    close: (code: number, reason: string) => { state.closed = { code, reason }; },
+  };
+}
+
+function workspace(options: { maxReplay?: number } = {}) {
+  const outbox = memoryOutbox();
+  const events: Events = createEvents({ outbox, tasks: createTasks({ repository: memoryTasks() }) });
+  const note = { type: "object" as const, properties: { name: { type: "string" } } };
+  events.declare("notes", [
+    { type: "notes.note.added", version: 1, description: "A note was added.", resource: "notes.note", data: note },
+    { type: "notes.note.changed", version: 1, description: "A note was changed.", resource: "notes.note", data: note },
+    { type: "notes.board.cleared", version: 1, description: "The board was cleared.", data: note },
+  ]);
+  // Who may read which note: `<person>:<note>`.
+  const readable = new Set<string>();
+  let questions = 0;
+  const authorization = {
+    async check(context: ExecutionContext, resource: ResourceRef) {
+      questions++;
+      if (!readable.has(`${context.actor.id}:${resource.id}`)) throw new WorkspaceError("not_found", "There is no such note, or it has not been shared with you.");
+      return { role: "viewer", owner: false, capabilities: {} };
+    },
+  } as unknown as Authorization;
+  const off = new Set<string>();
+  let listening = 0;
+  const source = { listen: (listener: Parameters<Events["listen"]>[0]) => { listening++; const stop = events.listen(listener); return () => { listening--; stop(); }; } };
+  const hub: LiveHub = createLiveHub({
+    source, history: events, definitions: () => events.definitions(), authorization: () => authorization,
+    modulesOff: async () => off, record: true, maxBuffered: 1000, ...options,
+  });
+  const publish = (who: string, type: string, name: string, subject?: string) => events.publish(as(who), type, { name }, subject ? { subject } : {});
+  /** A connection, opened as someone, that `again` answers for from here on. */
+  function connect(principal: Principal | undefined, credentials = principal?.user.id ?? "nobody") {
+    const end = peer();
+    const now = { principal };
+    const connection = hub.open(principal, end, { channel: "page", credentials, again: async () => now.principal });
+    const say = (message: object) => connection!.receive(JSON.stringify(message));
+    return { end, connection, say, now };
+  }
+  return { hub, events, publish, readable, off, connect, questions: () => questions, listening: () => listening };
+}
+
+test("the messages a client sends are read by their schema", () => {
+  assert.deepEqual(readLiveClientMessage(JSON.stringify({ type: "subscribe", types: ["files.file.*", "files.file.*", "*"], after: "e1" })),
+    { message: { type: "subscribe", types: ["files.file.*", "*"], after: "e1" } });
+  for (const wrong of ["[]", "{", JSON.stringify({ type: "subscribe", types: [] }), JSON.stringify({ type: "subscribe", types: ["files"] }),
+    JSON.stringify({ type: "unsubscribe", types: ["*"], after: "e1" }), JSON.stringify({ type: "subscribe", types: ["*"], more: 1 }), JSON.stringify({ type: "publish", types: ["*"] })]) {
+    assert.ok("problem" in readLiveClientMessage(wrong), wrong);
+  }
+  assert.ok(typeMatches(["files.file.*"], "files.file.changed"));
+  assert.ok(!typeMatches(["files.file.*"], "files.folder.changed"));
+  assert.ok(!typeMatches(["files.*"], "filesystem.file.changed"));
+});
+
+test("an event goes only to connections that subscribed to its type and may read what it is about", async () => {
+  const { publish, readable, connect } = workspace();
+  readable.add("ada:n1").add("grace:n2");
+  const ada = connect(person("ada"));
+  const grace = connect(person("grace"));
+  const other = connect(person("alan", "member", "globex"));
+  ada.say({ type: "subscribe", types: ["notes.note.*"] });
+  grace.say({ type: "subscribe", types: ["notes.*"] });
+  other.say({ type: "subscribe", types: ["*"] });
+  await publish("ada", "notes.note.added", "Ada's note", "n1");
+  await publish("ada", "notes.note.added", "Grace's note", "n2");
+  await settle();
+  assert.deepEqual(ada.end.events(), ["Ada's note"]);
+  assert.deepEqual(grace.end.events(), ["Grace's note"], "Grace receives nothing about a note she may not read");
+  assert.deepEqual(other.end.events(), [], "another organization's events go to nobody there");
+
+  // Unsubscribed, nothing more arrives.
+  ada.say({ type: "unsubscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "Ada's note again", "n1");
+  await settle();
+  assert.deepEqual(ada.end.events(), ["Ada's note"]);
+});
+
+test("access is asked for every event, once for each principal, so access taken away stops what is sent at once", async () => {
+  const { publish, readable, connect, questions } = workspace();
+  readable.add("grace:n1");
+  // Grace has two tabs open: one question answers both.
+  const tabs = [connect(person("grace")), connect(person("grace"))];
+  for (const tab of tabs) tab.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.changed", "Shared", "n1");
+  await settle();
+  assert.equal(questions(), 1);
+  assert.deepEqual(tabs.map((tab) => tab.end.events()), [["Shared"], ["Shared"]]);
+  readable.delete("grace:n1");
+  await publish("ada", "notes.note.changed", "No longer shared", "n1");
+  await settle();
+  assert.deepEqual(tabs.map((tab) => tab.end.events()), [["Shared"], ["Shared"]]);
+});
+
+test("an event about no resource goes to the owners and administrators only, and a module turned off sends nothing", async () => {
+  const { publish, off, connect } = workspace();
+  const owner = connect(person("ada", "owner"));
+  const admin = connect(person("hedy", "admin"));
+  const member = connect(person("grace"));
+  for (const each of [owner, admin, member]) each.say({ type: "subscribe", types: ["*"] });
+  await publish("ada", "notes.board.cleared", "Cleared");
+  await settle();
+  assert.deepEqual([owner, admin, member].map((each) => each.end.events()), [["Cleared"], ["Cleared"], []]);
+  off.add("notes");
+  await publish("ada", "notes.board.cleared", "Cleared again");
+  await settle();
+  assert.deepEqual(owner.end.events(), ["Cleared"]);
+});
+
+test("a connection that resubscribes after the last event it saw is sent what it missed, oldest first and once", async () => {
+  const { publish, readable, connect } = workspace();
+  readable.add("grace:n1").add("grace:n2");
+  const first = connect(person("grace"));
+  first.say({ type: "subscribe", types: ["notes.note.*"] });
+  await publish("ada", "notes.note.added", "one", "n1");
+  await settle();
+  const last = (first.end.messages.at(-1) as { event: { id: string } }).event.id;
+  first.connection!.end();
+
+  // While it was away: what it may read, what it may not, and a type it did not ask for.
+  await publish("ada", "notes.note.changed", "two", "n1");
+  await publish("ada", "notes.note.added", "hidden", "n3");
+  await publish("ada", "notes.board.cleared", "not asked for");
+  await publish("ada", "notes.note.added", "three", "n2");
+  const again = connect(person("grace"));
+  again.say({ type: "subscribe", types: ["notes.note.*"], after: last });
+  // Something new while it is being resumed comes after what it missed.
+  await publish("ada", "notes.note.changed", "four", "n2");
+  await settle();
+  assert.deepEqual(again.end.events(), ["two", "three", "four"]);
+  // Asking again for the same does not send anything twice.
+  again.say({ type: "subscribe", types: ["notes.note.*"], after: last });
+  await settle();
+  assert.deepEqual(again.end.events(), ["two", "three", "four"]);
+});
+
+test("what the outbox no longer keeps, or too much to send, is a reset", async () => {
+  const { publish, readable, connect } = workspace({ maxReplay: 2 });
+  readable.add("grace:n1");
+  const unknown = connect(person("grace"));
+  unknown.say({ type: "subscribe", types: ["notes.note.*"], after: "an-event-long-gone" });
+  await settle();
+  assert.equal(unknown.end.messages.at(-1)?.type, "reset");
+  assert.equal(unknown.end.state.closed, undefined, "a reset leaves the connection open, for what comes next");
+
+  const first = await publish("ada", "notes.note.added", "one", "n1");
+  for (const name of ["two", "three", "four"]) await publish("ada", "notes.note.changed", name, "n1");
+  await settle();
+  const behind = connect(person("grace"));
+  behind.say({ type: "subscribe", types: ["notes.note.*"], after: first.id });
+  await settle();
+  assert.deepEqual(behind.end.messages.map((message) => message.type), ["reset"]);
+});
+
+test("a message that is not one is answered with an error, and the connection stays", async () => {
+  const { connect } = workspace();
+  const ada = connect(person("ada"));
+  ada.connection!.receive("not json");
+  ada.say({ type: "subscribe", types: ["Files"] });
+  await settle();
+  assert.deepEqual(ada.end.messages.map((message) => message.type === "error" && message.code), ["invalid_input", "invalid_input"]);
+  assert.equal(ada.end.state.closed, undefined);
+});
+
+test("who may not have a connection is told why, and it is closed", () => {
+  const { connect, hub } = workspace();
+  const cases: [Principal | undefined, string][] = [
+    [undefined, "unauthenticated"],
+    [{ user: { id: "katherine", name: "Katherine" }, kind: "person", scopes: ["read"] }, "forbidden"],
+    [{ ...person("app"), scopes: ["write"] }, "forbidden"],
+  ];
+  for (const [principal, code] of cases) {
+    const { end, connection } = connect(principal);
+    assert.equal(connection, undefined);
+    assert.deepEqual(end.messages.map((message) => message.type === "error" && message.code), [code]);
+    assert.equal(end.state.closed?.code, 1008);
+  }
+  assert.equal(hub.size(), 0);
+});
+
+test("who each connection is gets asked again: someone signed out or removed is closed, a switch of organization is a reset", async () => {
+  const { hub, publish, connect } = workspace();
+  const ada = connect(person("ada", "owner"));
+  const grace = connect(person("grace"));
+  const hedy = connect(person("hedy", "admin"));
+  for (const each of [ada, grace, hedy]) each.say({ type: "subscribe", types: ["*"] });
+  await hub.recheck();
+  assert.equal(hub.size(), 3);
+
+  // Grace's session ended; Hedy was removed from the organization; Ada now works in another one.
+  grace.now.principal = undefined;
+  hedy.now.principal = { ...person("hedy"), workspace: undefined };
+  ada.now.principal = person("ada", "owner", "globex");
+  await hub.recheck();
+  assert.equal(hub.size(), 0);
+  assert.deepEqual([grace, hedy].map((each) => [each.end.messages.at(-1), each.end.state.closed?.code]), [
+    [{ type: "error", code: "unauthenticated", message: "Sign in to use the workspace." }, 1008],
+    [{ type: "error", code: "forbidden", message: hedy.end.state.closed?.reason }, 1008],
+  ]);
+  assert.equal(ada.end.messages.at(-1)?.type, "reset");
+  await publish("ada", "notes.board.cleared", "After");
+  await settle();
+  assert.deepEqual([ada, grace, hedy].map((each) => each.end.events()), [[], [], []]);
+});
+
+test("a role that changes changes what is sent", async () => {
+  const { hub, publish, connect } = workspace();
+  const hedy = connect(person("hedy", "admin"));
+  hedy.say({ type: "subscribe", types: ["notes.board.*"] });
+  hedy.now.principal = person("hedy", "member");
+  await hub.recheck();
+  await publish("ada", "notes.board.cleared", "Cleared");
+  await settle();
+  assert.deepEqual(hedy.end.events(), []);
+});
+
+test("a connection that falls behind is told to reload and closed", async () => {
+  const { publish, readable, connect } = workspace();
+  readable.add("grace:n1");
+  const grace = connect(person("grace"));
+  grace.say({ type: "subscribe", types: ["notes.note.*"] });
+  grace.end.state.buffered = 5000;
+  await publish("ada", "notes.note.added", "one", "n1");
+  await settle();
+  assert.deepEqual(grace.end.messages.map((message) => message.type), ["reset"]);
+  assert.equal(grace.end.state.closed?.code, 1013);
+});
+
+test("the bus is listened to while a connection is open, and the record shows what each was sent", async () => {
+  const { hub, publish, readable, connect, listening } = workspace();
+  assert.equal(listening(), 0);
+  readable.add("grace:n1");
+  const grace = connect(person("grace"));
+  assert.equal(listening(), 1);
+  grace.say({ type: "subscribe", types: ["notes.note.*"] });
+  const event = await publish("ada", "notes.note.added", "one", "n1");
+  await settle();
+  assert.deepEqual(hub.records("grace", "acme"), [{ id: grace.connection!.id, types: ["notes.note.*"], sent: [{ type: "event", event: { id: event.id, type: "notes.note.added", subject: "n1" } }] }]);
+  grace.connection!.end();
+  assert.equal(listening(), 0);
+  assert.deepEqual(hub.records("grace", "acme"), []);
+  hub.close();
+});

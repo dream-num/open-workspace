@@ -25,9 +25,10 @@ Proves: GAT-09.
 
 Needs: G1.
 
-1. The Temporal adapter, native or polyfilled, with one set of tests for both
-2. `IClock`, conversions between the time types, the policies for local times that do not exist or happen twice
-3. The time zone database version, reported and checked
+1. The Temporal adapter, native or polyfilled, with one set of tests for both. Done: `time.ts`, [decision 0047](../../docs/decisions/0047-temporal-native-first.md)
+2. `IClock`, conversions between the time types, the policies for local times that do not exist or happen twice. Done
+3. The time zone database version, reported and checked. Done: `environment()`, and `recalculate` in `schedule.ts` for future local times on new rules
+4. Recurrence by local intent, zoned schedules with planned occurrences and their keys, working days on business calendars. Done: `recurrence.ts`, `schedule.ts`, `business.ts`
 
 Proves: GAT-13 to GAT-16 together with the calendar and automation modules; GAT-18.
 

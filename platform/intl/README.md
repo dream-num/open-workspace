@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-007, GLB-010, GLB-019 to GLB-021, GLB-027, GLB-034, GLB-045, GLB-047 |
 | Read first | [Globalization](../../docs/design/globalization.md), [decision 0009](../../docs/decisions/0009-globalization-baseline.md) |
 | Depends on | `platform/core` |
-| Today | `platform/intl/src`: negotiation and fallback chains that keep the script (`negotiate.ts`), the context worked out from the settings that won (`context.ts`), formatters by an explicit context (`format.ts`), and ICU messages (`messages.ts`): formatting, the arguments of a message, and the comparison of a translation with its source. The page negotiates its language and formats its messages with them; the server uses none yet. Time and text come with G4 and G5. |
+| Today | `platform/intl/src`: negotiation and fallback chains that keep the script (`negotiate.ts`), the context worked out from the settings that won (`context.ts`), formatters by an explicit context (`format.ts`), and ICU messages (`messages.ts`): formatting, the arguments of a message, and the comparison of a translation with its source. Time (G4): the Temporal adapter, native or `temporal-polyfill` by [decision 0047](../../docs/decisions/0047-temporal-native-first.md), with `IClock`, strict reading of the wire forms, local times resolved in a zone by a policy for daylight saving time and the runtime's time zone database version (`time.ts`); days of the ISO calendar as numbers (`days.ts`); RRULE expansion by local intent (`recurrence.ts`); zoned schedules with planned occurrences, their keys, missed runs and recalculation on new zone rules (`schedule.ts`); working days on a business calendar by version (`business.ts`). The page negotiates its language and formats its messages with them; the calendar uses time on both sides. Text comes with G5. |
 
 ## Owns
 
@@ -30,7 +30,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | G1 | The package, its kind in the dependency check, negotiation and fallback, the support matrix of the runtimes it runs in | done for Node; the browsers' matrix comes with G10 |
 | G3 | Messages: compiling, formatting, the extraction script, the check that fails a build on a text without an id | done: `messages.ts` and `scripts/messages.mjs` in `pnpm check` |
-| G4 | Time: the adapter, `IClock`, the time types' conversions, the check of the time zone database version | planned |
+| G4 | Time: the adapter, `IClock`, the time types' conversions, the check of the time zone database version; recurrence, zoned schedules and business calendars | done: `time.ts`, `days.ts`, `recurrence.ts`, `schedule.ts`, `business.ts`, tested in `time.test.ts` (GAT-13 to GAT-18) |
 | G5 | Text: graphemes, segmentation, collation | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

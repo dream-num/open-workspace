@@ -284,7 +284,7 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
       const published = await version(context.workspace, id, versionNumber, store);
       if (!published) throw new WorkspaceError("not_found", "The selected draft version is unavailable.");
       const media = restoredFrom ? restoredFrom.media ?? published.files.filter((file) => file.driveFile) : updatedMedia.map((item) => item.file);
-      await assets?.share(context, media);
+      await assets?.share(context, id, media);
       for (const { pin } of updatedMedia) {
         if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Publish again.");
       }

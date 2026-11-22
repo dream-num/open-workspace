@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { siteFileType, sitePathProblem, type SiteFile, type SiteFileInput } from "@open-workspace/sites-contracts";
+import { PUBLISHED_SITE, siteFileType, sitePathProblem, type SiteFile, type SiteFileInput } from "@open-workspace/sites-contracts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
@@ -36,14 +36,16 @@ export function siteAssets(documents: Documents, authorization: Authorization, b
       }
       return { file: { path, type, size: stat.size, hash, driveFile: id }, pin: { source: id, hash, key: file.key } };
     },
-    async share(context: ExecutionContext, files: SiteFile[]) {
+    async share(context: ExecutionContext, site: string, files: SiteFile[]) {
       const check = async () => {
         for (const id of new Set(files.flatMap((file) => file.driveFile ? [file.driveFile] : []))) {
           const ref = { workspace: context.workspace, type: "drive.file", id };
-          for (const action of ["read", "export", "share"] as const) {
-            try { await authorization.check(context, ref, action); }
-            catch { throw new WorkspaceError("forbidden", "Publishing these media requires permission to share and export each referenced Drive file."); }
-          }
+          if (!authorization.checkPublication) throw new WorkspaceError("not_configured", "Drive publication authorization is unavailable.");
+          try {
+            await authorization.checkPublication(context, ref, [
+              { workspace: context.workspace, type: PUBLISHED_SITE, id: site }, { workspace: context.workspace, type: "drive.file", id: site },
+            ]);
+          } catch { throw new WorkspaceError("forbidden", "Publishing these media requires permission to share and export each referenced Drive file to this Site’s viewers."); }
         }
       };
       if (authorization.withTransactionReads) await authorization.withTransactionReads(check);

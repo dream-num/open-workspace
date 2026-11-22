@@ -2,6 +2,7 @@ import { attribute } from "./html";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
 import { addressProblem, siteFileType, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import { listFiles } from "@open-workspace/client-core/storage";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -240,8 +241,8 @@ export function DriveImageDialog({ onClose, onSelect }: { onClose: () => void; o
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let open = true;
-    callCapability<WorkspaceFile[]>("drive.file.list", {}).then((files) => {
-      if (open) setImages(files.filter((file) => file.kind === "upload" && file.mediaType?.startsWith("image/") && siteFileType(file.name) === file.mediaType));
+    listFiles().then((files) => {
+      if (open) setImages(files.filter((file) => !file.trashedAt && file.kind === "upload" && file.mediaType?.startsWith("image/") && siteFileType(file.name) === file.mediaType));
     }, (error) => { if (open) setFailure(errorText(error)); }).finally(() => { if (open) setLoading(false); });
     return () => { open = false; };
   }, []);

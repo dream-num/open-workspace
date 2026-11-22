@@ -266,8 +266,8 @@ export default function SiteEditor({ file }: FileViewProps) {
     {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }}/>}
     {dialog === "image" && <DriveImageDialog onClose={() => setDialog(undefined)} onSelect={(id, extension, alt) => {
       setDialog(undefined);
-      const path = `assets/${encodeURIComponent(id)}${extension}`;
-      const relative = "../".repeat(page.split("/").length - 1) + path;
+      const path = project?.files.find((file) => file.driveFile === id)?.path ?? `assets/${crypto.randomUUID()}${extension}`;
+      const relative = "../".repeat(page.split("/").length - 1) + path.split("/").map(encodeURIComponent).join("/");
       void insert(`<p><img ${attribute("src", relative)} ${attribute("alt", alt)} style="max-width:100%"></p>`, { path, driveFile: id });
     }}/>}
     {dialog === "embed" && <EmbedDialog onClose={() => setDialog(undefined)} onInsert={(piece) => { setDialog(undefined); void insert(piece); }}/>}

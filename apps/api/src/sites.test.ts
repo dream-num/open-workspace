@@ -242,6 +242,11 @@ test(`${database}: larger uploads and Drive media retain the released revision u
   assert.equal((await fetchOnOrigin(new URL("logo.svg", nextFrame.body.url).href)).body, "<svg>second revision</svg>");
   const restored = await capability("sites.release.restore", { site, release: released.body.release.id }, ada);
   assert.equal(restored.status, 200, JSON.stringify(restored.body));
+  // A previously granted organization audience is subject to today's sharing policy when republishing media.
+  assert.equal((await capability("sites.access.grant", { site, subject: { kind: "members" }, role: "viewer" }, ada)).status, 200);
+  assert.equal((await capability("admin.setting.change", { key: "authorization.shareWithMembers", value: false, expectedVersion: 0 }, admin)).status, 200);
+  assert.equal((await capability("sites.release.publish", { site }, ada)).status, 403);
+  assert.equal((await capability("sites.access.revoke", { site, subject: { kind: "members" } }, ada)).status, 200);
   const restoredFrame = await frame({ site }, eve);
   assert.equal((await fetchOnOrigin(new URL("logo.svg", restoredFrame.body.url).href)).body, "<svg>first revision</svg>");
   assert.equal((await capability("drive.file.trash", { id: image }, ada)).status, 200);

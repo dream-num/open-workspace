@@ -8,6 +8,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 The build uses `openapi-typescript` 7.13.0 (MIT) to derive the public client's types from the running server's OpenAPI document. The client uses the platform fetch API at runtime.
 
+The Flows service bundles the [Open Workflow v1.0.0 schema](../modules/automation/server/schema/workflow.yaml) under its [Apache 2.0 license](../modules/automation/server/schema/LICENSE). It uses Ajv 8.20.0 and ajv-formats 3.0.1 (MIT) to validate documents, and yaml 2.9.1 (ISC) to parse the bundled schema.
+
 Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for one platform: 712 packages, 226 of them Univer's. The lockfile's packages for other platforms are the same packages' native builds under the same licenses.
 
 | License | Packages besides Univer's | Notes |

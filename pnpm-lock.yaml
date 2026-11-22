@@ -675,6 +675,9 @@ importers:
       '@open-workspace/admin-client':
         specifier: workspace:*
         version: link:../../modules/admin/client
+      '@open-workspace/automation-client':
+        specifier: workspace:*
+        version: link:../../modules/automation/client
       '@open-workspace/calendar-client':
         specifier: workspace:*
         version: link:../../modules/calendar/client
@@ -750,6 +753,21 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/automation/client:
+    dependencies:
+      '@open-workspace/automation-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
   modules/automation/contracts:
     dependencies:
       '@open-workspace/core':
@@ -767,6 +785,15 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+      ajv-formats:
+        specifier: 3.0.1
+        version: 3.0.1(ajv@8.20.0)
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   modules/calendar/client:
     dependencies:

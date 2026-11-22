@@ -105,9 +105,22 @@ export function AppsLauncher({ current }: { current: string }) {
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}
         className={app.state === "planned" ? "planned" : undefined} title={app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
         <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
+        {app.count && app.state !== "planned" && <LauncherCount count={app.count}/>}
       </a>)}
     </div>
   </Popover>;
+}
+
+/** The number on an app's tile in the launcher, read as the launcher opens: nothing when there is nothing waiting. */
+function LauncherCount({ count }: { count: () => Promise<number> }) {
+  const t = useT();
+  const [value, setValue] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void count().then((found) => { if (live) setValue(found); }, () => {});
+    return () => { live = false; };
+  }, [count]);
+  return value > 0 ? <span className="apps-count" aria-label={t("workspace.unreadCount", { count: value })}>{value > 99 ? "99+" : value}</span> : null;
 }
 
 export type Action = { type: "name"; file: WorkspaceFile } | { type: "move"; files: WorkspaceFile[] } | { type: "purge"; files: WorkspaceFile[] }

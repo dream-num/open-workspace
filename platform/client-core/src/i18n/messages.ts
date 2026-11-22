@@ -279,6 +279,7 @@ export default {
   "workspace.unavailable.plugin": "Needs a Univer plugin that is not installed yet",
   "workspace.unavailable.server": "Available once the server is connected",
   "workspace.unavailable.unsupported": "Not supported by the Univer SDK yet",
+  "workspace.unreadCount": "{count} unread",
   "workspace.untitledFolder": "Untitled folder",
   "workspace.untitledProject": "Untitled project",
   "workspace.upload.audio": "{type} audio",

@@ -281,6 +281,7 @@ export default {
   "workspace.unavailable.plugin": "需要尚未安装的 Univer 插件",
   "workspace.unavailable.server": "接入服务端后可用",
   "workspace.unavailable.unsupported": "Univer SDK 暂不支持",
+  "workspace.unreadCount": "{count} 条未读",
   "workspace.untitledFolder": "未命名文件夹",
   "workspace.untitledProject": "无标题项目",
   "workspace.upload.audio": "{type} 音频",

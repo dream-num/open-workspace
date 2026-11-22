@@ -26,6 +26,8 @@ The models module (A1) brought the Vercel AI SDK on 2026-11-22, twelve packages:
 
 U1 bundles `@fontsource-variable/google-sans@5.3.2` and `@fontsource-variable/roboto@5.3.0` so the shell and product home pages have the same fonts on machines with different system fonts. Their packages unpack to 13.9 MB and 2.1 MB. The production page builds the normal weight-axis WOFF2 faces (962,836 and 231,060 bytes across its emitted subsets). Browsers fetch matching subsets by Unicode range, with 35,968 bytes for the Latin Google Sans face and 43,136 bytes for Latin Roboto. DM Sans and system fonts handle fallback. The render page reads the same color tokens without loading these UI font faces.
 
+The optional covers service, `services/covers` (T5, [decision 0047](decisions/0047-document-tools-wait-their-turn.md)), has its own package.json and lockfile: Univer's `@univer-cli/univer-render-runtime` and `@univer-cli/unit-screenshot` 1.5.2 with what they bring, among them `puppeteer-core` (Apache-2.0), and `typescript` and `@types/node` to check it, packages the workspace's install has as well. `@univer-cli/unit-screenshot` left the workspace's install with it on 2026-11-22. Its image adds Debian's `chromium` (BSD-3-Clause, with the licenses of its parts in the package), `fonts-liberation` and `fonts-noto-cjk` (OFL-1.1), a program and fonts the service runs, never in the workspace's packages or image.
+
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
 ## Planned

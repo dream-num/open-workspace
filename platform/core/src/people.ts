@@ -78,7 +78,7 @@ export interface MentionCreated {
 export const mentionEventType = (module: string) => `${module}.mention.created`;
 
 /** The schema of `MentionCreated`, for a module to declare its mention event with (EVT-05). */
-export const mentionCreatedSchema: JsonSchema = {
+export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
   type: "object", required: ["mention", "author", "readable"],
   properties: {
     mention: {

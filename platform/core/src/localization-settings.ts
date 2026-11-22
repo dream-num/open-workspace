@@ -91,7 +91,7 @@ const viewSchema: JsonSchema = {
 };
 const requestOptions = { deviceTimeZone: timeZoneSchema, expectedWorkspace: { type: "string", minLength: 1, maxLength: 128 } };
 const readInput = { type: "object", additionalProperties: false, properties: requestOptions } as const;
-const common = { version: 1, module: "localization", channels: ["http", "mcp", "cli", "automation"], execution: "inline" } as const;
+const common = { version: 1, module: "localization", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 const query = { ...common, kind: "query", effect: "none", requires: { scopes: ["read"] }, idempotent: true } as const;
 const command = { ...common, kind: "command", effect: "write", requires: { scopes: ["write"] }, idempotent: false } as const;
 

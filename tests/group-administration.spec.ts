@@ -4,6 +4,13 @@ import { api, call, closeAccounts, prepareAccounts, visit } from "./support/acco
 
 const key = "copilot.agentExternalActions";
 const directory = "#/admin/p/organization.groups";
+async function fitsNarrowScreen(page: Page) {
+  const widths = await page.evaluate(() => [document.documentElement, document.querySelector("main")!].map((element) => ({
+    viewport: element.clientWidth, content: element.scrollWidth,
+  })));
+  for (const { viewport, content } of widths) expect(content).toBeLessThanOrEqual(viewport + 1);
+}
+
 interface Policy {
   key: string;
   effective: { value: string; sourceGroups?: string[] };
@@ -50,14 +57,18 @@ test("a delegated group administrator sets member policy within the organization
     await expect(grace.getByRole("table", { name: "Group administrators" })).toContainText("Grace Hopper");
     await expect(grace.getByRole("button", { name: /grant administration|revoke administration/i })).toHaveCount(0);
     const rule = grace.getByRole("region", { name: "Agent actions outside the workspace", exact: true });
+    await grace.setViewportSize({ width: 390, height: 844 });
+    await fitsNarrowScreen(grace);
     await rule.getByRole("button", { name: "Change" }).click();
     await rule.getByRole("combobox").selectOption("forbidden");
     await rule.getByRole("button", { name: "Preview" }).click();
     await expect(rule.getByRole("status")).toHaveText("Effective value after saving: Forbidden");
+    await fitsNarrowScreen(grace);
     await rule.getByRole("button", { name: "Save" }).click();
     await expect(rule.locator(".ad-value")).toHaveText("Forbidden");
     await rule.getByRole("button", { name: "Policy history" }).click();
     await expect(rule.getByRole("listitem")).toContainText("Version 1");
+    await fitsNarrowScreen(grace);
     await rule.getByRole("button", { name: /inherit/i }).click();
     await expect(rule.locator(".ad-value")).toHaveText("Ask first");
     expect((await policy(member, "user")).effective).toMatchObject({ value: "forbidden", sourceGroups: [support.id] });
@@ -91,6 +102,8 @@ test("a delegated group administrator sets member policy within the organization
     await call(owner, "admin.setting.change", { key, value: "ask", lock: "Organization policy", expectedVersion: current.own!.version });
     await visit(grace, directory + "/" + sales.id);
     await expect(rule).toContainText("Organization policy");
+    await fitsNarrowScreen(grace);
+    await grace.setViewportSize({ width: 1440, height: 900 });
     await expect(rule.getByRole("button", { name: "Change" })).toHaveCount(0);
     await owner.getByRole("button", { name: "Revoke administration for Grace Hopper" }).click();
     await expect(owner.getByRole("table", { name: "Group administrators" })).toHaveCount(0);

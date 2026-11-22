@@ -346,7 +346,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const group = grants?.groups.find(({ id }) => id === groupFromRoute(normalized));
   const index = normalized === "/admin" || normalized === groupPath;
   const title = t("organization.groups.title");
-  return <div className="ph ad-shell"><ProductBar app={app}/>
+  return <div className="ph ad-shell ad-group-console"><ProductBar app={app}/>
     <div className="ad-body">
       {directory && Boolean(grants?.groups.length) && <nav className="ad-nav" aria-label={t("admin.navigation")}>
         <div className="ad-nav-section"><h2>{sectionName("directory")}</h2>

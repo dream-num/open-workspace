@@ -1,0 +1,189 @@
+import { useSyncExternalStore } from "react";
+import { session as whoIsHere } from "@open-workspace/client-core/account";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { describeSurface } from "@open-workspace/client-core/surface";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
+import { runEventsRoute, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+
+/*
+ * The conversation the panel and the page show, kept outside any component so that it lives on while the person moves
+ * between pages and closes and opens the panel (COP-01: one service behind every entry). A run is started and answered
+ * through Copilot's capabilities, as a program would, and followed through the run's event stream from the last event
+ * it had: a page that loses the stream picks it up again, and a page that goes away has not stopped the run (COP-12).
+ */
+
+/** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
+export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
+export interface Turn { run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
+export interface Conversation { session?: string; turns: Turn[]; error?: string }
+
+let state: Conversation = { turns: [] };
+const listeners = new Set<() => void>();
+const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+export const useConversation = () => useSyncExternalStore(subscribe, () => state);
+
+const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** What the person has open now, as the envelope the server checks. */
+export async function captureContext(): Promise<ContextEnvelope> {
+  const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.randomUUID(), workspaceId, capturedAt: Date.now(), ...describeSurface() };
+}
+
+/** A turn as it was kept, for a conversation opened from the history: its calls, then its answer. */
+function keptTurn(run: RunView): Turn {
+  const parts: Part[] = run.steps.map((step) => ({ kind: "step", step }));
+  if (run.answer) parts.push({ kind: "text", message: `${run.id}-answer`, text: run.answer });
+  return { run, parts, ...(run.ask ? { ask: run.ask } : {}), seq: 0 };
+}
+
+function update(runId: string, change: (turn: Turn) => Turn) {
+  set({ ...state, turns: state.turns.map((turn) => turn.run.id === runId ? change(turn) : turn) });
+}
+
+/** Applies one of the run's events to its turn. */
+function apply(turn: Turn, event: RunEvent): Turn {
+  if (event.seq <= turn.seq) return turn;
+  const next: Turn = { ...turn, seq: event.seq, run: { ...turn.run }, parts: [...turn.parts] };
+  switch (event.type) {
+    case "text.delta": {
+      const at = next.parts.findIndex((part) => part.kind === "text" && part.message === event.message);
+      if (at < 0) next.parts.push({ kind: "text", message: event.message, text: event.delta });
+      else next.parts[at] = { kind: "text", message: event.message, text: (next.parts[at] as { text: string }).text + event.delta };
+      next.run.answer = next.parts.filter((part) => part.kind === "text").map((part) => (part as { text: string }).text).join("\n\n");
+      break;
+    }
+    case "text.done": {
+      const at = next.parts.findIndex((part) => part.kind === "text" && part.message === event.message);
+      if (at < 0) next.parts.push({ kind: "text", message: event.message, text: event.text });
+      else next.parts[at] = { kind: "text", message: event.message, text: event.text };
+      break;
+    }
+    case "tool.started":
+      next.parts.push({ kind: "step", step: { call: event.call, capability: event.capability, effect: event.effect, title: event.title, target: event.target, outcome: "running", at: event.at } });
+      break;
+    case "tool.ended":
+      next.parts = next.parts.map((part) => part.kind === "step" && part.step.call === event.call
+        ? { kind: "step", step: { ...part.step, outcome: event.outcome, endedAt: event.at, ...(event.reason ? { reason: event.reason } : {}) } } : part);
+      break;
+    case "ask":
+      next.ask = event.ask;
+      next.parts = next.parts.map((part) => part.kind === "step" && part.step.call === event.ask.call ? { kind: "step", step: { ...part.step, outcome: "waiting" } } : part);
+      break;
+    case "answered":
+      delete next.ask;
+      break;
+    case "state":
+      next.run.state = event.state;
+      break;
+    case "run.finished":
+      next.run.state = event.state;
+      if (event.error) next.run.error = event.error;
+      delete next.ask;
+      break;
+    default:
+      break;
+  }
+  return next;
+}
+
+const following = new Map<string, EventSource>();
+
+/** Follows a run's events from the last one the turn has, until it ends. */
+function follow(runId: string) {
+  if (following.has(runId)) return;
+  const turn = state.turns.find((each) => each.run.id === runId);
+  const source = new EventSource(`${runEventsRoute(runId)}?after=${turn?.seq ?? 0}`);
+  following.set(runId, source);
+  const stop = () => { source.close(); following.delete(runId); };
+  source.onmessage = (message) => {
+    const event = JSON.parse(message.data) as RunEvent;
+    update(runId, (current) => apply(current, event));
+    if (event.type === "run.finished") stop();
+  };
+  source.onerror = () => {
+    // The stream ended or broke: read the run as it is, and follow it again while it goes on.
+    stop();
+    void callCapability<{ run: RunView }>("copilot.run.read", { id: runId }).then(({ run }) => {
+      if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
+      update(runId, (current) => {
+        const { ask: _ask, ...rest } = current;
+        return { ...rest, run: { ...current.run, state: run.state, ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
+      });
+    }, () => undefined);
+  };
+}
+
+/** The run still going in this conversation, if one is. */
+export const running = (conversation: Conversation) => conversation.turns.find((turn) => !ended(turn.run));
+
+/**
+ * Says something to Copilot: a new turn with what is open now, or, while a turn is going, something it takes in at
+ * its next step.
+ */
+export async function say(prompt: string) {
+  const text = prompt.trim();
+  if (!text) return;
+  const current = running(state);
+  try {
+    if (current) {
+      await callCapability("copilot.run.steer", { id: current.run.id, text });
+      return;
+    }
+    const context = await captureContext();
+    const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...(state.session ? { session: state.session } : {}), context });
+    set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0 }] });
+    follow(run.id);
+  } catch (error) {
+    set({ ...state, error: messageOf(error) });
+  }
+}
+
+export async function answer(turn: Turn, allow: boolean) {
+  if (!turn.ask) return;
+  try {
+    await callCapability("copilot.run.answer", { id: turn.run.id, ask: turn.ask.id, allow });
+  } catch (error) {
+    if (!(error instanceof CapabilityRefusal && error.code === "conflict")) set({ ...state, error: messageOf(error) });
+  }
+}
+
+export async function stop() {
+  const current = running(state);
+  if (!current) return;
+  try {
+    const run = await callCapability<RunView>("copilot.run.cancel", { id: current.run.id });
+    update(run.id, (turn) => {
+      const { ask: _ask, ...rest } = turn;
+      return { ...rest, run: { ...turn.run, state: run.state } };
+    });
+  } catch (error) {
+    set({ ...state, error: messageOf(error) });
+  }
+}
+
+/** A new conversation. A run still going goes on, and stays in the history. */
+export function startOver() {
+  set({ turns: [] });
+}
+
+/** Opens a conversation from the history, and follows its turn still going. */
+export async function open(session: string) {
+  try {
+    const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
+    set({ session: kept.id, turns: kept.turns.map(keptTurn) });
+    for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
+  } catch (error) {
+    set({ ...state, error: messageOf(error) });
+  }
+}
+
+export async function remove(session: string) {
+  await callCapability("copilot.session.remove", { id: session });
+  if (state.session === session) set({ turns: [] });
+}
+
+export const dismissError = () => set({ ...state, error: undefined });

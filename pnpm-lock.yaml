@@ -843,6 +843,21 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/copilot/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/copilot-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
   modules/copilot/contracts:
     dependencies:
       '@open-workspace/core':

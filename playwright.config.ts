@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4382";
+const covers = "http://127.0.0.1:3013";
 // With WORKSPACE_DATABASE=postgres and WORKSPACE_DATABASE_URL set, the servers keep their data in PostgreSQL: the
 // first in the database the address names, the second, with accounts, in the one beside it named `<name>_accounts`.
 // `pnpm postgres` starts one with both.
@@ -25,11 +26,19 @@ export default defineConfig({
       url: baseURL,
       reuseExistingServer: !process.env.CI,
     },
+    // The optional covers service (services/covers, decision 0016), installed from its own lockfile and started with
+    // the render page the build made; both workspace servers draw their covers with it.
+    {
+      command: "pnpm --dir services/covers install --frozen-lockfile --prefer-offline --silent && pnpm --dir services/covers start",
+      env: { PORT: "3013", COVERS_RENDER_PAGE: "../../dist-render" },
+      url: "http://127.0.0.1:3013/health",
+      reuseExistingServer: !process.env.CI,
+    },
     // The workspace server converts Office files; the preview proxies its routes.
     {
       // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
-      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200" },
+      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_COVERS_SERVICE_URL: covers },
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },
@@ -48,6 +57,7 @@ export default defineConfig({
         : "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
       env: {
         PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
+        WORKSPACE_COVERS_SERVICE_URL: covers,
         ...accountsDatabase,
         WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",

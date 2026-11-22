@@ -38,3 +38,11 @@ test("migrated styles must use known tokens", () => {
     'use a token for "height: 40px"',
   ]);
 });
+
+test("the editor shell reads known interface tokens directly", () => {
+  const path = new URL("../platform/client-core/src/ui/ui.css", import.meta.url);
+  const css = readFileSync(path, "utf8");
+  assert.doesNotMatch(css, /var\(\s*--g-/);
+  const unknown = styleProblems(css).filter((problem) => problem.startsWith("unknown token "));
+  assert.deepEqual(unknown, []);
+});

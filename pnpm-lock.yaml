@@ -798,8 +798,17 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/intl
 
+  modules/chat/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/chat/server:
     dependencies:
+      '@open-workspace/chat-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
@@ -1066,6 +1075,12 @@ importers:
       '@open-workspace/automation-server':
         specifier: workspace:*
         version: link:../../modules/automation/server
+      '@open-workspace/chat-contracts':
+        specifier: workspace:*
+        version: link:../../modules/chat/contracts
+      '@open-workspace/chat-server':
+        specifier: workspace:*
+        version: link:../../modules/chat/server
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../core

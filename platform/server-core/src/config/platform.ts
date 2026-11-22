@@ -8,10 +8,20 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 const deployment = (key: string, env: string, type: ConfigDefinition["type"], label: string, description: string, more: Partial<ConfigDefinition> = {}): ConfigDefinition =>
   ({ key: `workspace.${key}`, env, type, label, description, version: 1, scopes: [], effect: "restart", ...more });
 
+export const s3PathStyle = deployment("s3.pathStyle", "WORKSPACE_S3_FORCE_PATH_STYLE", "boolean", "Bucket in the path", "Addresses the bucket in the path rather than the host name. On by default when an address is given.");
+
 export const platformSettings: ConfigDefinition[] = [
   deployment("data", "WORKSPACE_DATA", "string", "Data directory", "Where the server keeps uploaded bytes, converted files and, with SQLite, its databases.", { default: ".data" }),
   deployment("database", "WORKSPACE_DATABASE", "enum", "Database", "Which database holds the workspace's data.", { options: ["sqlite", "postgres"], default: "sqlite" }),
   deployment("databaseUrl", "WORKSPACE_DATABASE_URL", "secret", "PostgreSQL address", "The address of the PostgreSQL database. It holds a password."),
+  deployment("storage", "WORKSPACE_STORAGE", "enum", "Storage", "Where the bytes of files are kept: local in the data directory, s3 in an S3-compatible object store, which several machines share.", { options: ["local", "s3"], default: "local" }),
+  deployment("s3.endpoint", "WORKSPACE_S3_ENDPOINT", "url", "Object store address", "The address of the S3-compatible store, such as http://seaweedfs:8333. None for Amazon S3."),
+  deployment("s3.region", "WORKSPACE_S3_REGION", "string", "Object store region", "The region the bucket is in.", { default: "us-east-1" }),
+  deployment("s3.bucket", "WORKSPACE_S3_BUCKET", "string", "Bucket", "The bucket the bytes of files go in. It must exist."),
+  deployment("s3.prefix", "WORKSPACE_S3_PREFIX", "string", "Key prefix", "Put in front of every key the workspace writes, so that it can share a bucket."),
+  s3PathStyle,
+  deployment("s3.accessKeyId", "WORKSPACE_S3_ACCESS_KEY_ID", "string", "Access key id", "The id of the key pair the workspace uses with the store. Without it, the one AWS's tools would find."),
+  deployment("s3.secretAccessKey", "WORKSPACE_S3_SECRET_ACCESS_KEY", "secret", "Secret access key", "The secret of that key pair."),
   deployment("secretKey", "WORKSPACE_SECRET_KEY", "secret", "Secret key", "The key secrets are sealed with, 32 bytes in base64. Without it the server keeps one in the data directory."),
   deployment("configFile", "WORKSPACE_CONFIG_FILE", "string", "Deployment file", "A JSON file of settings by key, read before the environment, which overrides it."),
   deployment("modules", "WORKSPACE_MODULES", "list", "Modules", "The modules this server loads; without it all of them, and `none` loads none."),
@@ -47,4 +57,4 @@ export const organizationSettings: ConfigDefinition[] = [{
 }];
 
 /** Variables the workspace's tools read, which are not settings of the server. */
-export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];
+export const toolVariables = ["WORKSPACE_TEST_DATABASE_URL", "WORKSPACE_TEST_S3_ENDPOINT", "WORKSPACE_TEST_S3_BUCKET", "WORKSPACE_TEST_S3_ACCESS_KEY_ID", "WORKSPACE_TEST_S3_SECRET_ACCESS_KEY", "WORKSPACE_POSTGRES_PORT", "WORKSPACE_SERVER", "WORKSPACE_FEATURES"];

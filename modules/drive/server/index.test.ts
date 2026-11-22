@@ -13,6 +13,8 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
+import { BLOB_STORAGE, type BlobStores } from "@open-workspace/server-core/storage";
+import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import { localIdentity } from "@open-workspace/server-core/identity";
 import { createContext } from "@open-workspace/server-core/module";
 import { files } from "./index.ts";
@@ -24,11 +26,11 @@ import { FILES_REPOSITORY } from "./repository.ts";
  * store cannot do is not offered (AT-32). Calls for different people at once keep apart (AT-31).
  */
 
-async function drive(context: TestContext, options: MemoryOptions = {}, records: ExecutionRecord[] = [], settings?: ConfigurationService) {
+async function drive(context: TestContext, options: MemoryOptions = {}, records: ExecutionRecord[] = [], settings?: ConfigurationService, storage: BlobStores = memoryBlobStores()) {
   const data = mkdtempSync(join(tmpdir(), "workspace-drive-"));
   const app = fastify();
   const configuration = settings ?? await memoryConfiguration(files.manifest.configuration);
-  const host = await startModules([files], new Bindings().bind(FILES_REPOSITORY, memoryFiles(options)).bind(CONFIGURATION, configuration),
+  const host = await startModules([files], new Bindings().bind(FILES_REPOSITORY, memoryFiles(options)).bind(CONFIGURATION, configuration).bind(BLOB_STORAGE, storage),
     createContext(readConfig({ WORKSPACE_DATA: data }), app, () => localIdentity(async () => ({ id: "default", name: "Test", role: "owner" }))));
   context.after(async () => {
     await host.close();
@@ -130,4 +132,34 @@ test("an upload larger than the workspace takes is refused, whether its size is 
   const small = await app.inject({ method: "PUT", url: `/workspace-api/files/${id}/bytes`, headers: { "content-type": "application/octet-stream" }, payload: Buffer.alloc(1000, 1) });
   assert.equal(small.statusCode, 200, small.body);
   assert.equal((small.json() as { size: number }).size, 1000);
+});
+
+test("copying a file replaced during byte transfer keeps the new source and discards the stale copy", async (context) => {
+  const storage = memoryBlobStores();
+  const area = storage.area("blobs");
+  let signalCopy!: () => void;
+  let resume!: () => void;
+  const copied = new Promise<void>((resolve) => { signalCopy = resolve; });
+  const proceed = new Promise<void>((resolve) => { resume = resolve; });
+  const hooked = { ...area, async copy(source: string, destination: string) {
+    const object = await area.copy(source, destination);
+    signalCopy();
+    await proceed;
+    return object;
+  } };
+  const { app, execute, repository } = await drive(context, {}, [], undefined, { ...storage, area: () => hooked });
+  const made = await app.inject({ method: "POST", url: routes.files, payload: { kind: "upload", name: "Notes", parentId: null } });
+  const { id } = made.json() as { id: string };
+  const send = (text: string) => app.inject({ method: "PUT", url: routes.fileBytes(id), headers: { "content-type": "application/octet-stream" }, payload: text });
+  assert.equal((await send("first")).statusCode, 200);
+  const copy = refusal(execute("drive.file.copy", { id }, as("local-user")));
+  await copied;
+  try { assert.equal((await send("second version")).statusCode, 200); } finally { resume(); }
+  assert.equal((await copy).code, "conflict");
+  const current = await repository.content("default", id);
+  assert.ok(current?.blob);
+  const keys: string[] = [];
+  for await (const object of area.list()) keys.push(object.key);
+  assert.deepEqual(keys, [current.blob]);
+  assert.equal((await app.inject({ url: routes.fileContent(id) })).body, "second version");
 });

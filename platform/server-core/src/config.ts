@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
+import { readDeploymentFile } from "./config/loader.ts";
+import { check, fromText } from "./config/values.ts";
+import { platformSettings, s3PathStyle } from "./config/platform.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /** Everything the server takes from its environment, read in one place. */
@@ -53,10 +56,18 @@ export interface Config {
   database: string;
   /** The address of the PostgreSQL database, from WORKSPACE_DATABASE_URL. It may hold a password: never printed. */
   databaseUrl: string | undefined;
+  /**
+   * Where the bytes of files are kept (N1, connectors/storage): `local`, the default, in the data directory, or `s3`,
+   * an S3-compatible object store, which several machines share. The Univer Server SDK keeps the files it converts
+   * and, on PostgreSQL, the blocks of sheets in the same store.
+   */
+  storage: StorageSettings;
   /** The key secrets are sealed with, from WORKSPACE_SECRET_KEY; without it the server keeps one in `data` (config/secrets.ts). */
   secretKey: string | undefined;
   /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
   configFile: string | undefined;
+  /** The deployment file read at startup, shared with the configuration service. */
+  deploymentFile: Record<string, unknown> | undefined;
   /**
    * The deployment's WORKSPACE_ variables as they were, for the configuration loader, which reads the modules'
    * settings from them and reports those nothing reads (config/loader.ts). Modules read their settings through
@@ -73,6 +84,57 @@ export interface Config {
   worker: "embedded" | "off" | "only";
   /** How often the worker looks for work when nothing told it of any, in milliseconds. */
   workerInterval: number;
+}
+
+/** An S3-compatible object store. The secret key is never printed. */
+export interface S3Settings {
+  /** The store's address, such as http://seaweedfs:8333; none for Amazon S3 itself. */
+  endpoint: string | undefined;
+  region: string;
+  bucket: string;
+  /** Put in front of every key, without a slash at either end; none keeps the keys at the top of the bucket. */
+  prefix: string | undefined;
+  /** Addresses the bucket in the path, as most stores of one's own need, rather than in the host name. */
+  pathStyle: boolean;
+  /** The key pair; without it the client finds one where AWS's tools look: the environment, a profile, the machine's role. */
+  accessKeyId: string | undefined;
+  secretAccessKey: string | undefined;
+}
+export type StorageSettings = { kind: "local" } | { kind: "s3"; s3: S3Settings };
+
+function storageOf(variables: NodeJS.ProcessEnv, file: Config["deploymentFile"]): StorageSettings {
+  const env = { ...variables };
+  for (const setting of platformSettings) {
+    if (!setting.env || !(setting.key === "workspace.storage" || setting.key.startsWith("workspace.s3."))) continue;
+    const fromFile = file?.[setting.key];
+    if (fromFile !== undefined && !env[setting.env]?.trim()) env[setting.env] = String(check(setting, fromFile));
+  }
+  const kind = env.WORKSPACE_STORAGE?.trim() || "local";
+  if (kind === "local") return { kind };
+  if (kind !== "s3") throw new Error(`WORKSPACE_STORAGE=${kind} is not one of local and s3.`);
+  const bucket = env.WORKSPACE_S3_BUCKET?.trim();
+  if (!bucket) throw new Error("WORKSPACE_STORAGE=s3 needs WORKSPACE_S3_BUCKET, the bucket the bytes go in.");
+  const endpoint = env.WORKSPACE_S3_ENDPOINT?.trim() || undefined;
+  if (endpoint) {
+    const url = URL.parse(endpoint);
+    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error("WORKSPACE_S3_ENDPOINT must be an HTTP or HTTPS address without credentials, a query or a fragment.");
+    }
+  }
+  const accessKeyId = env.WORKSPACE_S3_ACCESS_KEY_ID?.trim() || undefined;
+  const secretAccessKey = env.WORKSPACE_S3_SECRET_ACCESS_KEY?.trim() || undefined;
+  if (Boolean(accessKeyId) !== Boolean(secretAccessKey)) throw new Error("WORKSPACE_S3_ACCESS_KEY_ID and WORKSPACE_S3_SECRET_ACCESS_KEY are a pair: set both, or neither.");
+  const pathStyle = fromText(s3PathStyle, env.WORKSPACE_S3_FORCE_PATH_STYLE ?? "");
+  return {
+    kind,
+    s3: {
+      endpoint, region: env.WORKSPACE_S3_REGION?.trim() || "us-east-1", bucket,
+      prefix: env.WORKSPACE_S3_PREFIX?.trim().replace(/^\/+|\/+$/g, "") || undefined,
+      // A store of one's own at an address of its own is addressed by path unless told otherwise.
+      pathStyle: typeof pathStyle === "boolean" ? pathStyle : Boolean(endpoint),
+      accessKeyId, secretAccessKey,
+    },
+  };
 }
 
 function modulesOf(value: string | undefined) {
@@ -98,6 +160,8 @@ function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
+  const deploymentFile = readDeploymentFile(configFile);
   return {
     host: env.HOST ?? "127.0.0.1",
     port: Number(env.PORT ?? 3010),
@@ -117,8 +181,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     modules: modulesOf(env.WORKSPACE_MODULES),
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
     databaseUrl: env.WORKSPACE_DATABASE_URL?.trim() || undefined,
+    storage: storageOf(env, deploymentFile),
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
-    configFile: env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined,
+    configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),
     testing: env.WORKSPACE_TESTING === "1",
     worker: workerOf(env.WORKSPACE_WORKER),

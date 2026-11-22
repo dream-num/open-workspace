@@ -6,11 +6,17 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | T1, W5, W8, W12, G6, EN1 (drafts on a conflict), EN2 (protected sheets without offline editing, proofs on the collaboration connection), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | N1 (shared storage for Office files and sheet blocks), T1, W5, W8, W12, G6, EN1 (drafts on a conflict), EN2 (protected sheets without offline editing, proofs on the collaboration connection), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DOC-01 to DOC-06, DRV-06, WT-01 to WT-04, GLB-035 to GLB-042 |
 | Read first | [Architecture, section 10](../../docs/architecture.md#10-documents-and-collaboration), [Editors in the default client](../../docs/ui/editor.md), [Decision 0002](../../docs/decisions/0002-document-tools.md) |
 | Depends on | `platform/*`, `modules/drive`, `modules/authorization` |
 | Today | `modules/office/client/` (seven editors), `modules/office/server/exchange.ts`, `modules/office/server/collaboration.ts`, `modules/office/server/conversions.ts`, `modules/office/server/tools/`, `modules/office/server/covers/`. On a workspace server every editor works on the file's unit in the Univer Server SDK's collaboration service (`client/collaboration.ts`), with version history, comments and the person's role through the SDK's permission points; tools change sheets and documents as participants through a headless Univer; conversions are queued tasks. A page without a server saves whole snapshots. On a phone every editor but PDF registers Univer's mobile interface (`client/phone.ts`, one list per product). The Office server registers the disabled document-branch setting and refuses branch writes. |
+
+## Office storage
+
+With shared storage configured, the SDK writes uploaded files and conversion results below `univer/files/` in the deployment's S3 prefix. The SDK verifies the user's access before downloads and streams the bytes through its file endpoint. A local file record still contains its original bare file ID. Shared storage checks for the migrated object first and can read the original `<data>/files/<fileID>` on its original machine until copied. Keep the same bucket and prefix across restarts and finish copying the earlier files before retiring the original data directory.
+
+On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below `univer/blocks/` and persists their ledger and the rest of the document in SQL. Existing PostgreSQL document schemas keep their blocks in SQL and report this in startup notes. SQLite keeps worksheet blocks in its collaboration database. Preserve that database when moving the installation.
 
 ## Owns
 

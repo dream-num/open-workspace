@@ -196,7 +196,7 @@ test("what the modules declare is checked when the server starts", () => {
 
 test("every variable the server reads is a platform setting, so none is reported as unknown", () => {
   const source = readFileSync(new URL("../config.ts", import.meta.url), "utf8");
-  const read = [...source.matchAll(/env\.(WORKSPACE_[A-Z_]+)/g)].map((match) => match[1]);
+  const read = [...source.matchAll(/env\.(WORKSPACE_[A-Z0-9_]+)/g)].map((match) => match[1]);
   const declared = new Set(platformSettings.map(envName));
   assert.ok(read.length > 5);
   assert.deepEqual(read.filter((name) => !declared.has(name)), []);

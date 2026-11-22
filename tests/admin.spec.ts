@@ -96,7 +96,7 @@ test("Developer tools shows the live capability schemas and why a service is una
   const catalog = page.getByRole("table", { name: "Capabilities" });
   const search = page.getByRole("searchbox", { name: "Search capabilities" });
   await search.fill("drive.folder.create");
-  const folder = catalog.getByRole("row").filter({ hasText: "drive.folder.create" });
+  const folder = catalog.getByRole("row").filter({ has: page.getByText("drive.folder.create", { exact: true }) });
   await folder.getByText("drive.folder.create", { exact: true }).click();
   await expect(folder.getByRole("heading", { name: "Input schema" })).toBeVisible();
   const listed: CatalogEntry[] = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json();
@@ -133,8 +133,9 @@ test("Developer tools shows the live capability schemas and why a service is una
     await expect(flows).toContainText("Off for everyone");
     await admin.getByRole("link", { name: "Developer tools" }).click();
     await search.fill("automation.flow.list");
-    await expect(catalog.getByRole("row").filter({ hasText: "automation.flow.list" })).toContainText("Turned off");
-    await expect(catalog.getByRole("row").filter({ hasText: "automation.flow.list" })).toContainText("turned automation off");
+    const unavailable = catalog.getByRole("row").filter({ has: page.getByText("automation.flow.list", { exact: true }) });
+    await expect(unavailable).toContainText("Turned off");
+    await expect(unavailable).toContainText("turned automation off");
     expect((await tools()).some(({ name }) => name === "automation_flow_list")).toBe(false);
     const stale = await mcp("tools/call", { name: "automation_flow_list", arguments: {} });
     expect(stale.result.isError).toBe(true);

@@ -1,0 +1,331 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { Role, Subject } from "@open-workspace/core/access";
+import { addressProblem, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import { useSession } from "@open-workspace/client-core/account";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { ArrowLeft, Building, Globe, Image, Lock, Plus, Settings, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { listVersions, publish, type Project } from "./api";
+
+/* The editor's dialogs, after Google Sites': Share with others, Publish to the web, Embed, a new page and the settings. */
+
+interface Member { userId: string; name: string; email?: string; state: string }
+interface Group { id: string; name: string; email?: string }
+interface AccessList { owner: string; grants: { subject: Subject; role: Role; inherited?: string }[] }
+type Person = { kind: "user" | "group"; id: string; name: string; email?: string };
+
+const keyOf = (subject: Subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
+const initial = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
+
+function useDirectory() {
+  const [members, setMembers] = useState<Member[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  useEffect(() => {
+    void callCapability<Member[]>("organization.member.list").then(setMembers, () => undefined);
+    void callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
+  }, []);
+  const name = (subject: Subject) => subject.kind === "group" ? groups.find((group) => group.id === subject.id)?.name ?? subject.id
+    : subject.kind === "user" ? members.find((member) => member.userId === subject.id)?.name ?? subject.id : "";
+  const email = (subject: Subject) => subject.kind === "user" ? members.find((member) => member.userId === subject.id)?.email : undefined;
+  const find = (query: string, except: Set<string>): Person[] => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    return [
+      ...members.filter((member) => member.state === "active").map((member): Person => ({ kind: "user", id: member.userId, name: member.name, email: member.email })),
+      ...groups.map((group): Person => ({ kind: "group", id: group.id, name: group.name, email: group.email })),
+    ].filter((entry) => !except.has(keyOf(entry)) && (entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle))).slice(0, 8);
+  };
+  return { name, email, find };
+}
+
+/** A field that finds people and groups of the organization to add. */
+function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
+  placeholder: string; except: Set<string>; disabled: boolean; roles: { value: Role; label: string }[]; onAdd: (people: Person[], role: Role) => Promise<boolean>;
+}) {
+  const t = useT();
+  const directory = useDirectory();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<Person[]>([]);
+  const [role, setRole] = useState<Role>(roles[0].value);
+  const suggestions = directory.find(query, new Set([...except, ...picked.map(keyOf)]));
+  return <div className="ss-add-people">
+    <div className="ss-field">
+      {picked.map((entry) => <span key={keyOf(entry)} className="ss-chip-person">{entry.name}
+        <button type="button" aria-label={t("sites.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button></span>)}
+      <input value={query} disabled={disabled} placeholder={placeholder} aria-label={placeholder} role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter" && suggestions[0]) { event.preventDefault(); setPicked([...picked, suggestions[0]]); setQuery(""); } }}/>
+    </div>
+    {suggestions.length > 0 && <ul className="ss-suggestions" role="listbox">
+      {suggestions.map((entry) => <li key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); setPicked([...picked, entry]); setQuery(""); }}>
+        <span className="ss-avatar" aria-hidden>{entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
+        <span className="ss-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
+      </li>)}
+    </ul>}
+    {picked.length > 0 && <div className="ss-add-row">
+      {roles.length > 1 ? <select value={role} aria-label={t("sites.share.roleForNew")} onChange={(event) => setRole(event.target.value as Role)}>
+        {roles.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+      </select> : <span>{roles[0].label}</span>}
+      <button type="button" className="text-button" onClick={() => setPicked([])}>{t("sites.cancel")}</button>
+      <button type="button" className="primary" onClick={() => void onAdd(picked, role).then((done) => { if (done) setPicked([]); })}>{t("sites.share.send")}</button>
+    </div>}
+  </div>;
+}
+
+/**
+ * Share with others, as Google Sites has it: the draft's editors, who are the Site's Drive file's, apart from the
+ * published site's viewers and publishers; general access for each; and behind the gear whether editors publish.
+ */
+export function ShareSiteDialog({ file, project, onClose, onChanged }: { file: WorkspaceFile; project: Project; onClose: () => void; onChanged: () => void }) {
+  const t = useT();
+  const title = useId();
+  const who = useSession();
+  const me = who?.principal?.user.id;
+  const organization = who?.principal?.workspace?.name ?? t("sites.share.yourOrganization");
+  const directory = useDirectory();
+  const [draft, setDraft] = useState<AccessList>();
+  const [published, setPublished] = useState<AccessList>();
+  const [view, setView] = useState<"people" | "published" | "settings">("people");
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  const canManage = project.access.canManage;
+
+  const load = async () => {
+    setDraft(await callCapability<AccessList>("drive.access.get", { id: file.id }).catch(() => undefined));
+    setPublished(await callCapability<AccessList>("sites.access.get", { site: project.id }).catch(() => undefined));
+  };
+  useEffect(() => { void load(); }, [file.id, project.id]);
+  async function act(change: () => Promise<unknown>) {
+    setBusy(true);
+    setFailure("");
+    try { await change(); await load(); onChanged(); return true; } catch (error) { setFailure(errorText(error)); return false; } finally { setBusy(false); }
+  }
+  const grantDraft = (subject: Subject, role: Role) => callCapability("drive.access.grant", { id: file.id, subject, role });
+  const revokeDraft = (subject: Subject) => callCapability("drive.access.revoke", { id: file.id, subject });
+  const grantSite = (subject: Subject, role: Role) => callCapability("sites.access.grant", { site: project.id, subject, role });
+  const revokeSite = (subject: Subject) => callCapability("sites.access.revoke", { site: project.id, subject });
+
+  const draftPeople = (draft?.grants ?? []).filter((grant) => grant.subject.kind !== "members" && !grant.inherited);
+  const draftGeneral = draft?.grants.find((grant) => grant.subject.kind === "members");
+  const sitePeople = (published?.grants ?? []).filter((grant) => grant.subject.kind !== "members");
+  const siteGeneral = published?.grants.find((grant) => grant.subject.kind === "members");
+  const roleName = (role: Role) => t(`sites.share.role.${role}`);
+
+  const person = (subject: Subject, fixed: string | undefined, roleSelect?: { role: Role; choices: Role[]; onChange: (role: Role | "remove") => void }) => {
+    const name = directory.name(subject);
+    return <li key={keyOf(subject)}><span className="ss-avatar" aria-hidden>{subject.kind === "group" ? <Users size={18}/> : initial(name)}</span>
+      <span className="ss-who"><strong>{name}{subject.kind === "user" && subject.id === me ? ` ${t("sites.share.you")}` : ""}</strong>{directory.email(subject) && <small>{directory.email(subject)}</small>}</span>
+      {roleSelect ? <select className="ss-role" value={roleSelect.role} disabled={busy} aria-label={t("sites.share.roleOf", { name })} onChange={(event) => roleSelect.onChange(event.target.value as Role | "remove")}>
+        {roleSelect.choices.map((choice) => <option key={choice} value={choice}>{roleName(choice)}</option>)}
+        <option value="remove">{t("sites.share.removeAccess")}</option>
+      </select> : <span className="ss-fixed">{fixed}</span>}
+    </li>;
+  };
+
+  return <Modal className="ss-share" labelledBy={title} onClose={onClose}>
+    <div className="ss-dialog-head">
+      {view !== "people" && <button type="button" className="ss-icon" aria-label={t("sites.share.back")} title={t("sites.share.back")} onClick={() => setView("people")}><ArrowLeft size={24}/></button>}
+      <h2 id={title}>{view === "settings" ? t("sites.share.settingsTitle") : view === "published" ? t("sites.share.publishedTitle") : t("sites.share.title", { name: file.name })}</h2>
+      {view === "people" && <button type="button" className="ss-icon" aria-label={t("sites.share.settings")} title={t("sites.share.settings")} onClick={() => setView("settings")}><Settings size={24}/></button>}
+    </div>
+    {failure && <p className="ss-error" role="alert">{failure}</p>}
+    {view === "settings" ? <div className="ss-share-settings">
+      <label className="ss-check"><input type="checkbox" checked={project.editorsPublish} disabled={!canManage || busy}
+        onChange={(event) => void act(() => callCapability("sites.project.update", { site: project.id, editorsPublish: event.target.checked }))}/>{t("sites.share.editorsCanPublish")}</label>
+      {!canManage && <p className="ss-note">{t("sites.share.onlyOwners")}</p>}
+    </div> : view === "published" ? <>
+      <AddPeople placeholder={t("sites.share.addViewers")} except={new Set(sitePeople.map((grant) => keyOf(grant.subject)))} disabled={!project.access.canShare || busy}
+        roles={[{ value: "viewer", label: roleName("viewer") }, { value: "editor", label: roleName("editor") }]}
+        onAdd={(people, role) => act(async () => { for (const entry of people) await grantSite({ kind: entry.kind, id: entry.id }, role); })}/>
+      <h3>{t("sites.share.publishedPeople")}</h3>
+      <ul className="ss-people">
+        {sitePeople.length === 0 && <li className="ss-note">{t("sites.share.noPublishedPeople")}</li>}
+        {sitePeople.map((grant) => person(grant.subject, roleName(grant.role), canManage ? {
+          role: grant.role, choices: ["viewer", "editor"],
+          onChange: (next) => void act(() => next === "remove" ? revokeSite(grant.subject) : grantSite(grant.subject, next)),
+        } : undefined))}
+      </ul>
+      <div className="dialog-actions"><button type="button" className="primary" onClick={() => setView("people")}>{t("sites.share.done")}</button></div>
+    </> : <>
+      <AddPeople placeholder={t("sites.share.addEditors")} except={new Set(draftPeople.map((grant) => keyOf(grant.subject)))} disabled={!project.access.canManage || busy}
+        roles={[{ value: "editor", label: roleName("editor") }]}
+        onAdd={(people, role) => act(async () => { for (const entry of people) await grantDraft({ kind: entry.kind, id: entry.id }, role); })}/>
+      <h3>{t("sites.share.peopleWithAccess")}</h3>
+      <ul className="ss-people">
+        {draft && person({ kind: "user", id: draft.owner }, t("sites.share.owner"))}
+        {draftPeople.map((grant) => person(grant.subject, roleName(grant.role), canManage ? {
+          role: grant.role, choices: ["editor", "manager"],
+          onChange: (next) => void act(() => next === "remove" ? revokeDraft(grant.subject) : grantDraft(grant.subject, next)),
+        } : undefined))}
+      </ul>
+      <h3>{t("sites.share.generalAccess")}</h3>
+      <div className="ss-general">
+        <span className={`ss-avatar ${draftGeneral ? "open" : ""}`} aria-hidden>{draftGeneral ? <Building size={20}/> : <Lock size={20}/>}</span>
+        <span className="ss-who"><strong>{t("sites.share.draft")}</strong>
+          <select className="ss-plain" value={draftGeneral ? "members" : "restricted"} disabled={!canManage || busy} aria-label={t("sites.share.draftAccess")}
+            onChange={(event) => void act(() => event.target.value === "members" ? grantDraft({ kind: "members" }, "editor") : revokeDraft({ kind: "members" }))}>
+            <option value="restricted">{t("sites.share.restricted")}</option><option value="members">{organization}</option>
+          </select>
+          <small>{draftGeneral ? t("sites.share.organizationEdits") : t("sites.share.onlyAdded")}</small></span>
+      </div>
+      <div className="ss-general">
+        <span className={`ss-avatar ${siteGeneral ? "open" : ""}`} aria-hidden>{siteGeneral ? <Building size={20}/> : <Globe size={20}/>}</span>
+        <span className="ss-who"><strong>{t("sites.share.publishedSite")}</strong>
+          <select className="ss-plain" value={siteGeneral ? "members" : "restricted"} disabled={!project.access.canShare || busy} aria-label={t("sites.share.publishedAccess")}
+            onChange={(event) => void act(() => event.target.value === "members" ? grantSite({ kind: "members" }, "viewer") : revokeSite({ kind: "members" }))}>
+            <option value="restricted">{t("sites.share.restricted")}</option><option value="members">{organization}</option>
+          </select>
+          <small>{siteGeneral ? t("sites.share.organizationViews") : t("sites.share.onlyNamed", { count: sitePeople.length })}</small></span>
+        <button type="button" className="text-button" onClick={() => setView("published")}>{t("sites.share.manage")}</button>
+      </div>
+      <div className="dialog-actions"><button type="button" className="primary" onClick={onClose}>{t("sites.share.done")}</button></div>
+    </>}
+  </Modal>;
+}
+
+/** Publish to the web: the address, the version, who can see it; Google Sites' search setting is shown off, with why. */
+export function PublishDialog({ project, onClose, onPublished }: { project: Project; onClose: () => void; onPublished: (url: string) => void }) {
+  const t = useT();
+  const title = useId();
+  const suggested = useMemo(() => project.address ?? (project.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "site"), [project]);
+  const [address, setAddress] = useState(suggested);
+  const [versions, setVersions] = useState<SiteVersion[]>([]);
+  const [version, setVersion] = useState(project.version);
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void listVersions(project.id).then(setVersions, () => undefined); }, [project.id]);
+  const problem = addressProblem(address);
+  async function go() {
+    setBusy(true);
+    setFailure("");
+    try {
+      const done = await publish({ site: project.id, version, address });
+      onPublished(new URL(done.url, location.href).toString());
+    } catch (error) { setFailure(errorText(error)); } finally { setBusy(false); }
+  }
+  return <Modal className="ss-publish-dialog" labelledBy={title} onClose={onClose}>
+    <h2 id={title}>{t("sites.publishToWeb")}</h2>
+    {failure && <p className="ss-error" role="alert">{failure}</p>}
+    <label className="ss-label" htmlFor={`${title}-address`}>{t("sites.webAddress")}</label>
+    <div className="ss-address"><span>{`${location.host}/s/`}</span>
+      <input id={`${title}-address`} value={address} onChange={(event) => setAddress(event.target.value.toLowerCase())} aria-invalid={Boolean(problem)}/></div>
+    {problem ? <small className="ss-error">{problem}</small> : <small className="ss-note">{t("sites.addressStays")}</small>}
+    <label className="ss-label" htmlFor={`${title}-version`}>{t("sites.versionToPublish")}</label>
+    <select id={`${title}-version`} value={version} onChange={(event) => setVersion(Number(event.target.value))}>
+      {(versions.length ? versions : [{ version: project.version } as SiteVersion]).map((entry) => <option key={entry.version} value={entry.version}>
+        {entry.createdBy ? t("sites.versionBy", { version: entry.version, name: entry.createdBy.name, via: entry.via ?? "" }) : String(entry.version)}</option>)}
+    </select>
+    <h3>{t("sites.whoCanView")}</h3>
+    <p className="ss-note">{t("sites.whoCanViewHint")}</p>
+    <h3>{t("sites.searchSettings")}</h3>
+    <label className="ss-check disabled" title={t("sites.searchUnavailable")}><input type="checkbox" checked disabled/>{t("sites.notInSearch")}</label>
+    <div className="dialog-actions">
+      <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
+      <button type="button" className="primary" disabled={busy || Boolean(problem)} onClick={() => void go()}>{t("sites.publish")}</button>
+    </div>
+  </Modal>;
+}
+
+/** Embed from the web, by address or as code, or a picture by its address. */
+export function EmbedDialog({ mode, onClose, onInsert }: { mode: "embed" | "image"; onClose: () => void; onInsert: (piece: string) => void }) {
+  const t = useT();
+  const title = useId();
+  const [tab, setTab] = useState<"url" | "code">("url");
+  const [value, setValue] = useState("");
+  const [alt, setAlt] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const address = /^https:\/\/[^\s"'<>]+$/i.test(value.trim());
+  const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  // The piece is the Site's content, not the workspace's interface: its attributes are what the person typed.
+  const quoted = (name: string, text: string) => `${name}="${attribute(text)}"`;
+  const piece = mode === "image" ? `<p><img ${quoted("src", value.trim())} ${quoted("alt", alt)} style="max-width:100%"></p>`
+    : tab === "url" ? `<p><iframe ${quoted("src", value.trim())} ${quoted("title", value.trim())} style="width:100%;height:480px;border:0"></iframe></p>` : value;
+  const ready = mode === "embed" && tab === "code" ? value.trim().length > 0 : address;
+  return <Modal className="ss-embed" labelledBy={title} onClose={onClose} focus={field}>
+    <h2 id={title}>{mode === "image" ? t("sites.insertImage") : t("sites.embedFromWeb")}</h2>
+    {mode === "embed" && <div className="ss-tabs small" role="tablist">
+      <button type="button" role="tab" aria-selected={tab === "url"} onClick={() => setTab("url")}>{t("sites.byUrl")}</button>
+      <button type="button" role="tab" aria-selected={tab === "code"} onClick={() => setTab("code")}>{t("sites.embedCode")}</button>
+    </div>}
+    {mode === "embed" && tab === "code"
+      ? <textarea className="ss-code" value={value} aria-label={t("sites.embedCode")} placeholder={t("sites.embedCodeHint")} onChange={(event) => setValue(event.target.value)}/>
+      : <input ref={field} className="ss-input" value={value} aria-label={mode === "image" ? t("sites.imageAddress") : t("sites.urlField")}
+        placeholder={mode === "image" ? t("sites.imageAddress") : t("sites.urlField")} onChange={(event) => setValue(event.target.value)}/>}
+    {mode === "image" && <input className="ss-input" value={alt} aria-label={t("sites.imageAlt")} placeholder={t("sites.imageAlt")} onChange={(event) => setAlt(event.target.value)}/>}
+    {mode === "image" && <p className="ss-note"><Image size={16}/> {t("sites.imagesFromDriveLater")}</p>}
+    <div className="dialog-actions">
+      <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
+      <button type="button" className="primary" disabled={!ready} onClick={() => onInsert(piece)}>{t("sites.insert")}</button>
+    </div>
+  </Modal>;
+}
+
+/** A new page: its name, and the file it becomes. */
+export function NewPageDialog({ taken, onClose, onCreate }: { taken: string[]; onClose: () => void; onCreate: (path: string, title: string) => void }) {
+  const t = useT();
+  const title = useId();
+  const [name, setName] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const stem = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "page";
+  let path = `${stem}.html`;
+  for (let count = 2; taken.includes(path); count++) path = `${stem}-${count}.html`;
+  return <Modal className="ss-small-dialog" labelledBy={title} onClose={onClose} focus={field}>
+    <h2 id={title}>{t("sites.newPage")}</h2>
+    <input ref={field} className="ss-input" value={name} aria-label={t("sites.pageName")} placeholder={t("sites.pageName")} onChange={(event) => setName(event.target.value)}
+      onKeyDown={(event) => { if (event.key === "Enter" && name.trim()) onCreate(path, name.trim()); }}/>
+    <small className="ss-note">{t("sites.pagePath", { path })}</small>
+    <div className="dialog-actions">
+      <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
+      <button type="button" className="primary" disabled={!name.trim()} onClick={() => onCreate(path, name.trim())}>{t("sites.done")}</button>
+    </div>
+  </Modal>;
+}
+
+/** Settings, as Google Sites lays them out: Navigation and Brand images here; the others are not part of a workspace Site. */
+export function SettingsDialog({ project, onClose, onSave }: { project: Project; onClose: () => void; onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null }) => Promise<void> }) {
+  const t = useT();
+  const title = useId();
+  const [section, setSection] = useState<"navigation" | "brand">("navigation");
+  const [items, setItems] = useState(project.navigation);
+  const [logo, setLogo] = useState(project.logo ?? "");
+  const images = project.files.filter((file) => file.type.startsWith("image/")).map((file) => file.path);
+  const pages = project.files.filter((file) => /\.html?$/.test(file.path)).map((file) => file.path);
+  return <Modal className="ss-settings" labelledBy={title} onClose={onClose}>
+    <div className="ss-dialog-head"><h2 id={title}>{t("sites.settings")}</h2></div>
+    <div className="ss-settings-body">
+      <nav aria-label={t("sites.settings")}>
+        <button type="button" aria-current={section === "navigation"} onClick={() => setSection("navigation")}>{t("sites.settingsNavigation")}</button>
+        <button type="button" aria-current={section === "brand"} onClick={() => setSection("brand")}>{t("sites.settingsBrand")}</button>
+        <button type="button" disabled title={t("sites.customDomainsUnavailable")}>{t("sites.settingsDomains")}</button>
+        <button type="button" disabled title={t("sites.analyticsUnavailable")}>{t("sites.settingsAnalytics")}</button>
+      </nav>
+      {section === "navigation" ? <div>
+        <ul className="ss-navigation">
+          {items.map((item, index) => <li key={index}>
+            <input value={item.label} aria-label={t("sites.navigationLabel")} onChange={(event) => setItems(items.map((other, at) => at === index ? { ...other, label: event.target.value } : other))}/>
+            <select value={"page" in item.target ? item.target.page : "url" in item.target ? "" : ""} aria-label={t("sites.navigationTarget")}
+              onChange={(event) => setItems(items.map((other, at) => at === index ? { ...other, target: { page: event.target.value } } : other))}>
+              {"url" in item.target && <option value="">{item.target.url}</option>}
+              {pages.map((path) => <option key={path} value={path}>{path}</option>)}
+            </select>
+            <button type="button" className="ss-icon" aria-label={t("sites.removeItem")} title={t("sites.removeItem")} onClick={() => setItems(items.filter((_item, at) => at !== index))}><Trash2 size={18}/></button>
+          </li>)}
+        </ul>
+        <button type="button" className="ss-add" disabled={!pages.length} onClick={() => setItems([...items, { label: t("sites.newItem"), target: { page: pages[0] } }])}><Plus size={18}/>{t("sites.addItem")}</button>
+      </div> : <div>
+        <label className="ss-label" htmlFor={`${title}-logo`}>{t("sites.logo")}</label>
+        <select id={`${title}-logo`} value={logo} onChange={(event) => setLogo(event.target.value)}>
+          <option value="">{t("sites.noLogo")}</option>
+          {images.map((path) => <option key={path} value={path}>{path}</option>)}
+        </select>
+        <p className="ss-note">{t("sites.logoHint")}</p>
+      </div>}
+    </div>
+    <div className="dialog-actions">
+      <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
+      <button type="button" className="primary" onClick={() => void onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null })}>{t("sites.save")}</button>
+    </div>
+  </Modal>;
+}

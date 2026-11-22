@@ -224,6 +224,16 @@ export const BRIDGE = "open-workspace.sites/1";
 export const bridgeActions = ["site.info", "binding.query", "binding.mutate", "binding.export"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
 
+/** The capability each of the bridge's actions on bound data is, asked as the visitor. */
+export const bridgeCapabilities: Partial<Record<BridgeAction, string>> = {
+  "binding.query": "sites.binding.query", "binding.mutate": "sites.binding.mutate", "binding.export": "sites.binding.export",
+};
+
+/** The events a Site's page in the workspace follows, to read the Site again when someone else changed it. */
+export const siteEventTypes = [
+  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided",
+] as const;
+
 export interface BridgeRequest {
   bridge: typeof BRIDGE;
   /** The page's own id for the request, which the answer repeats. */

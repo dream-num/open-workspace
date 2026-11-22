@@ -3,9 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Calendar in the page",
+  "description": "Calendar in the page: Open Calendar after Google Calendar, and the business calendars in Admin",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/calendar-contracts": "workspace:*",
@@ -18,6 +19,14 @@
       {
         "export": "calendar",
         "order": 15
+      }
+    ],
+    "admin": [
+      {
+        "export": "calendarPages",
+        "from": "./admin",
+        "many": true,
+        "order": 40
       }
     ]
   }

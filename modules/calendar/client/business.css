@@ -1,0 +1,9 @@
+/* Admin › Apps › Business calendars: forms on the console's cards (modules/admin/client/admin.css). Not measured. */
+.cal-business-form { display: grid; gap: 12px; max-width: 720px; margin-top: 16px; padding: 20px 24px; border: 1px solid #dadce0; border-radius: 8px; background: #fff; }
+.cal-business-form h2 { margin: 0; font-size: 16px; font-weight: 500; }
+.cal-business-form label { display: grid; gap: 4px; color: #444746; }
+.cal-business-form :is(input:not([type=checkbox]), select) { height: 36px; padding: 0 8px; border: 1px solid #747775; border-radius: 4px; font: inherit; }
+.cal-business-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 12px; border: 1px solid #dadce0; border-radius: 8px; }
+.cal-business-form .cal-check { display: inline-flex; grid-auto-flow: column; align-items: center; gap: 6px; }
+.cal-business-days { flex-direction: column; }
+.cal-business-day { display: flex; gap: 8px; align-items: center; }

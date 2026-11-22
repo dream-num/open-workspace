@@ -1,7 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, type ContentRow, type FileRow, type MarkRow,
+  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, uploadOf, uploadValues,
+  type ContentRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -88,6 +89,28 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
           blob_key = excluded.blob_key, size = excluded.size, sha256 = excluded.sha256
         WHERE file_contents.workspace_id = excluded.workspace_id
       `, [workspace, id, ...contentValues(stored)]);
+    },
+    // An upload belongs to a file of the same organization; there is nothing to keep it for otherwise.
+    async putUpload(on, workspace, upload) {
+      await on.query(`
+        INSERT INTO file_uploads (workspace_id, id, file_id, user_id, size, kept, sha256, state, created_at, expires_at)
+          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $3)
+      `, uploadValues(workspace, upload));
+    },
+    async upload(on, workspace, id) {
+      const [row] = (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows;
+      return row && uploadOf(row);
+    },
+    async advanceUpload(on, workspace, id, from, offset, state) {
+      return ((await on.query("UPDATE file_uploads SET kept = $1, state = $2 WHERE workspace_id = $3 AND id = $4 AND kept = $5",
+        [offset, JSON.stringify(state), workspace, id, from])).rowCount ?? 0) > 0;
+    },
+    async removeUpload(on, workspace, id) {
+      await on.query("DELETE FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    async expiredUploads(on, before) {
+      return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at", [before])).rows
+        .map((row) => ({ ...uploadOf(row), workspace: row.workspace_id }));
     },
     async referencedBlobs(on, keys) {
       if (!keys.length) return [];

@@ -1,6 +1,6 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent } from "./repository.ts";
+import type { FileMark, FilesRepository, StoredContent, StoredUpload } from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -16,6 +16,7 @@ export interface MemoryOptions {
 export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
+  let uploads = new Map<string, StoredUpload & { workspace: string }>();
   let marks = new Map<string, FileMark>();
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion">>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
@@ -98,6 +99,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         if (files.get(id)?.workspace !== workspace) continue;
         files.delete(id);
         contents.delete(id);
+        for (const [key, upload] of uploads) if (upload.fileId === id) uploads.delete(key);
         drives.delete(id);
         members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
@@ -131,6 +133,36 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       if (files.get(id)?.workspace !== workspace) return;
       contents.set(id, structuredClone(content));
     },
+    async putUpload(workspace, upload) {
+      writing();
+      await pause();
+      if (files.get(upload.fileId)?.workspace !== workspace) return;
+      uploads.set(upload.id, { ...structuredClone(upload), workspace });
+    },
+    async upload(workspace, id) {
+      await pause();
+      const found = uploads.get(id);
+      if (!found || found.workspace !== workspace || !files.has(found.fileId)) return undefined;
+      const { workspace: _workspace, ...upload } = structuredClone(found);
+      return upload;
+    },
+    async advanceUpload(workspace, id, from, offset, state) {
+      writing();
+      await pause();
+      const found = uploads.get(id);
+      if (!found || found.workspace !== workspace || found.offset !== from) return false;
+      uploads.set(id, { ...found, offset, state: structuredClone(state) });
+      return true;
+    },
+    async removeUpload(workspace, id) {
+      writing();
+      await pause();
+      if (uploads.get(id)?.workspace === workspace) uploads.delete(id);
+    },
+    async expiredUploads(before) {
+      await pause();
+      return [...uploads.values()].filter((upload) => upload.expiresAt < before || !files.has(upload.fileId)).map((upload) => structuredClone(upload));
+    },
     async referencedBlobs(keys) {
       await pause();
       const named = new Set([...contents.entries()].filter(([, stored]) => stored.kind === "bytes").map(([id, stored]) => stored.blob ?? id));
@@ -138,7 +170,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members) };
+      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads) };
       try {
         return await change(store);
       } catch (error) {
@@ -147,6 +179,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         marks = before.marks;
         drives = before.drives;
         members = before.members;
+        uploads = before.uploads;
         throw error;
       }
     },

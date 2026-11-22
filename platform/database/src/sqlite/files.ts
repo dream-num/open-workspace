@@ -1,7 +1,8 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, type ContentRow, type FileRow, type MarkRow,
+  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, uploadOf, uploadValues,
+  type ContentRow, type FileRow, type MarkRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -90,6 +91,27 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       // Content belongs to a file of the same organization; there is nothing to keep it for otherwise.
       if (!owned.get(workspace, id)) return;
       putContent.run(workspace, id, ...contentValues(stored));
+    },
+    putUpload(workspace, upload) {
+      // An upload belongs to a file of the same organization; there is nothing to keep it for otherwise.
+      if (!owned.get(workspace, upload.fileId)) return;
+      database.prepare(`INSERT INTO file_uploads (workspace_id, id, file_id, user_id, size, kept, sha256, state, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...uploadValues(workspace, upload));
+    },
+    upload(workspace, id) {
+      const row = database.prepare("SELECT * FROM file_uploads WHERE workspace_id = ? AND id = ?").get(workspace, id) as UploadRow | undefined;
+      return row && uploadOf(row);
+    },
+    advanceUpload(workspace, id, from, offset, state) {
+      return database.prepare("UPDATE file_uploads SET kept = ?, state = ? WHERE workspace_id = ? AND id = ? AND kept = ?")
+        .run(offset, JSON.stringify(state), workspace, id, from).changes > 0;
+    },
+    removeUpload(workspace, id) {
+      database.prepare("DELETE FROM file_uploads WHERE workspace_id = ? AND id = ?").run(workspace, id);
+    },
+    expiredUploads(before) {
+      return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at").all(before) as UploadRow[])
+        .map((row) => ({ ...uploadOf(row), workspace: row.workspace_id }));
     },
     referencedBlobs(keys) {
       if (!keys.length) return [];

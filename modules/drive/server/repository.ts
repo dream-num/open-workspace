@@ -2,6 +2,7 @@ import type { ContentKind } from "@open-workspace/core/api";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
+import type { PendingState } from "@open-workspace/server-core/storage";
 
 /*
  * What the files module asks of a database. The module's rules and routes use only this; the SQL that answers
@@ -22,6 +23,18 @@ export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
 
 /** One person's own marks on a file, which nobody else sees (W5). */
 export interface FileMark { starred?: boolean; openedAt?: number }
+
+/**
+ * A resumable upload under way (K4): whose and for which file, how large, how much the store kept as last recorded,
+ * and what the store needs to go on from there.
+ */
+export interface StoredUpload {
+  id: string; fileId: string; user: string; size: number; offset: number;
+  /** The SHA-256 the uploader announced, which the bytes must have. */
+  sha256?: string;
+  state: PendingState;
+  createdAt: number; expiresAt: number;
+}
 
 /** The Drive's policy and the queried user's membership, including an explicit removal. */
 export type StoredTeamDrive = Omit<TeamDrive, "members"> & { trashedAt?: number; removed: boolean };
@@ -63,6 +76,14 @@ export interface FilesRepository {
    * others (DRV-09). A key without a dot is a file's id, which content stored before N1 names by having no key.
    */
   referencedBlobs(keys: string[]): Promise<string[]>;
+  /** Records an upload begun on a file of the organization; one on another organization's file is not kept. */
+  putUpload(workspace: string, upload: StoredUpload): Promise<void>;
+  upload(workspace: string, id: string): Promise<StoredUpload | undefined>;
+  /** Records how far an upload got, only if it was where the caller found it: answers whether it was. */
+  advanceUpload(workspace: string, id: string, from: number, offset: number, state: PendingState): Promise<boolean>;
+  removeUpload(workspace: string, id: string): Promise<void>;
+  /** Uploads that can no longer go on, in every organization, with the organization each is in. */
+  expiredUploads(before: number): Promise<(StoredUpload & { workspace: string })[]>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

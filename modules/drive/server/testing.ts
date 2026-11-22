@@ -155,6 +155,31 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.referencedBlobs([]), []);
   });
 
+  test(`${name}: an upload under way is kept in its organization, advanced only from where it was, and goes with its file`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("u1", { kind: "upload" }));
+    await store.put(two, "grace", entry("g1", { kind: "upload" }));
+    const upload = { id: "up1", fileId: "u1", user: "ada", size: 100, offset: 0, sha256: "ab", state: { key: "u1.k", offset: 0, store: { id: "p1" } }, createdAt: 1, expiresAt: 1000 };
+    await store.putUpload(one, upload);
+    await store.putUpload(one, { ...upload, id: "forged", fileId: "g1" });
+    assert.deepEqual(plain(await store.upload(one, "up1")), upload);
+    assert.equal(await store.upload(two, "up1"), undefined, "another organization does not find it");
+    assert.equal(await store.upload(one, "forged"), undefined, "nor is one kept on another organization's file");
+    assert.equal(await store.advanceUpload(one, "up1", 10, 50, upload.state), false, "it was not at 10");
+    assert.equal(await store.advanceUpload(two, "up1", 0, 50, upload.state), false);
+    const state = { key: "u1.k", offset: 50, store: { id: "p1", parts: [1] } };
+    assert.equal(await store.advanceUpload(one, "up1", 0, 50, state), true);
+    assert.deepEqual(plain(await store.upload(one, "up1")), { ...upload, offset: 50, state });
+    assert.deepEqual((await store.expiredUploads(500)).map(({ id }) => id), []);
+    assert.deepEqual((await store.expiredUploads(2000)).map(({ id, workspace }) => ({ id, workspace })), [{ id: "up1", workspace: one }]);
+    await store.removeUpload(two, "up1");
+    assert.ok(await store.upload(one, "up1"), "another organization does not remove it");
+    await store.remove(one, ["u1"]);
+    assert.equal(await store.upload(one, "up1"), undefined, "it goes with its file");
+    await store.putUpload(one, { ...upload, id: "up2", fileId: "u1" });
+    assert.equal(await store.upload(one, "up2"), undefined);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

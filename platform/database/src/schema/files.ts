@@ -1,5 +1,5 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -142,7 +142,44 @@ export const filesMigrations: Migration[] = [{
     ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
     CREATE INDEX file_contents_blob ON file_contents (blob_key);
   `,
+}, {
+  // K4: an upload sent in parts, which the next request, or another process, goes on with from where it was.
+  id: 21,
+  name: "uploads under way",
+  sqlite: uploadsTable("INTEGER"),
+  postgres: uploadsTable("BIGINT"),
 }];
+
+/** A row of `file_uploads`, as both databases hand it back. */
+export interface UploadRow {
+  workspace_id: string; id: string; file_id: string; user_id: string; size: number; kept: number; sha256: string | null; state: string; created_at: number; expires_at: number;
+}
+export const uploadOf = (row: UploadRow): StoredUpload => ({
+  id: row.id, fileId: row.file_id, user: row.user_id, size: row.size, offset: row.kept, ...(row.sha256 ? { sha256: row.sha256 } : {}),
+  state: JSON.parse(row.state), createdAt: row.created_at, expiresAt: row.expires_at,
+});
+export const uploadValues = (workspace: string, upload: StoredUpload) => [
+  workspace, upload.id, upload.fileId, upload.user, upload.size, upload.offset, upload.sha256 ?? null, JSON.stringify(upload.state), upload.createdAt, upload.expiresAt,
+];
+
+function uploadsTable(integer: string) {
+  return `
+    CREATE TABLE file_uploads (
+      workspace_id TEXT NOT NULL,
+      id TEXT PRIMARY KEY,
+      file_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      size ${integer} NOT NULL,
+      kept ${integer} NOT NULL,
+      sha256 TEXT,
+      state TEXT NOT NULL,
+      created_at ${integer} NOT NULL,
+      expires_at ${integer} NOT NULL,
+      FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX file_uploads_expiry ON file_uploads (expires_at);
+  `;
+}
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }

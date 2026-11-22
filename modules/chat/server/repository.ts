@@ -105,6 +105,8 @@ export interface ChatRepository {
   workspaces(): Promise<string[]>;
 
   member(workspace: string, conversation: string, user: string): Promise<StoredMember | undefined>;
+  /** The conversation and its member from the same read, including their current status. */
+  conversationMembership(workspace: string, conversation: string, user: string): Promise<{ conversation: StoredConversation; member: StoredMember } | undefined>;
   /** Everyone who was ever in the conversation, whatever their state now. */
   members(workspace: string, conversation: string): Promise<StoredMember[]>;
   /** Active member IDs. Conversation previews request join order, with ties broken by user ID. */

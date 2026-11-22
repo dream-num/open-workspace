@@ -71,6 +71,11 @@ export function memoryChat(): ChatRepository {
         .sort((left, right) => left.id < right.id ? -1 : 1).slice(0, limit)),
       workspaces: async () => [...new Set([...t().conversations.values()].map((entry) => entry.workspace))].sort(),
       member: async (workspace, conversation, user) => copy(t().members.get(key(workspace, conversation, user))),
+      async conversationMembership(workspace, id, user) {
+        const conversation = t().conversations.get(key(workspace, id));
+        const member = t().members.get(key(workspace, id, user));
+        return conversation && member && copy({ conversation, member });
+      },
       members: async (workspace, conversation) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation)
         .sort((left, right) => left.addedAt - right.addedAt || (left.user < right.user ? -1 : 1))),
       activeMemberIds: async (workspace, conversation, inJoinOrder) => {

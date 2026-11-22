@@ -62,7 +62,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "admin running", "organization running", "authorization running",
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "organization running", "authorization running",
       "localization running", "models running", "modelsfixture running", "automation running", "flowsfixture running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))

@@ -12,6 +12,8 @@ body.panel-open .ph-fab { right: calc(var(--side-panel-width) + 24px); }
   border-left: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .side-panel-loading { flex: 1; }
+/* An editor on a phone keeps one row above its own controls: the panels wait for the desktop frame there. */
+.editor-mobile .editor-header-actions .panel-button { display: none; }
 @media (max-width: 599px) {
   /* On a phone the panel takes the screen, as Gemini's does in the Workspace apps. */
   :root { --side-panel-width: 100vw; }

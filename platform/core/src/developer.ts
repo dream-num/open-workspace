@@ -46,7 +46,7 @@ export const developerCapabilities = {
   revoke: {
     ...admin, id: "identity.grant.revoke", kind: "command", effect: "write", requires: { scopes: ["write"] },
     description: "Revokes one person's OAuth grant in the administrator's current organization. Tokens issued under the grant stop working immediately; other people and organizations keep their own grants.",
-    input: { type: "object", additionalProperties: false, required: ["grant", "expectedWorkspace"], properties: { grant: id, expectedWorkspace: id } },
+    input: { type: "object", additionalProperties: false, required: ["grant", "expectedWorkspace"], properties: { grant: id, expectedWorkspace: id, expectedGrantedAt: { type: "number", description: "When supplied, refuses if the person has since granted the app access again." } } },
     output: { type: "object", required: ["revoked"], additionalProperties: false, properties: { revoked: { type: "boolean" } } },
   },
 } satisfies Record<string, CapabilityDefinition>;

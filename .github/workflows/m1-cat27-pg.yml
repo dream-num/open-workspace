@@ -1,12 +1,12 @@
-name: M1 CAT-27 PostgreSQL release qualification
+name: M1 PostgreSQL send-path and receipt diagnostic
 on:
   push:
-    branches: [verify/m1-cat27-postgres]
+    branches: [verify/m1-cat27-pg-stages]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-postgres
+  group: m1-cat27-pg-stages
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,13 +30,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: fff713a89c6770d5453f18bbcbf37217f45031ea
+          ref: 51728d1f1cd8f7e26ca800a4473fa0a467651c7f
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: 5c2774c1413c71e72027a9f73c0733d98c2160fc
           path: probe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: diagnostics
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -49,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 7943847a86379594475f67fa717a41f88c885f8f
+          test "$(git rev-parse HEAD^{tree})" = 76e4a2882c6eb5446ca4be1e7525bf4019554774
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -66,6 +70,7 @@ jobs:
           history = Path('tests/perf/chat-deep-history.mts')
           replace(history, 'const setup = await accountsServer(context, {', 'const setup = await accountsServer(context, {\n    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: process.env.CHAT_LOAD_POSTGRES_URL!,')
           PY
+          python3 ../diagnostics/tests/perf/diagnostics/pg-send-stages.py
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -152,5 +157,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-evidence
+          name: cat27-postgres-send-stages
           path: ${{ runner.temp }}/evidence

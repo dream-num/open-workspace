@@ -1,4 +1,4 @@
-name: T1 content tools verification
+name: S1 contract verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,30 +21,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 828c95dec344fff222ea2ddbdf61c3020fccc70c
+          ref: 978d738000cc6ec3614f9115a14b1850cb1d52e9
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 828c95dec344fff222ea2ddbdf61c3020fccc70c
+      - run: test "$(git rev-parse HEAD)" = 978d738000cc6ec3614f9115a14b1850cb1d52e9
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-      - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
-        env:
-          PGPASSWORD: workspace
-      - name: Check content tools and exports on PostgreSQL in Chrome
-        run: pnpm test:e2e tests/office-tools.spec.ts tests/programs.spec.ts
-        env:
-          WORKSPACE_DATABASE: postgres
-          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: T1-157-playwright
+          name: S1-contract-playwright
           path: |
             test-results/
             playwright-report/

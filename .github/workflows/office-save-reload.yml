@@ -1,0 +1,85 @@
+name: Office save and reload
+on:
+  push:
+    branches: [verify/office-save-reload]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e853e27f1e9abf96a742525d5e07aaa43d9ddc0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 9e853e27f1e9abf96a742525d5e07aaa43d9ddc0
+      - run: pnpm install --frozen-lockfile
+      - name: Verify and extract the exact product build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/dream-num/open-workspace/actions/artifacts/14772442141/zip > "$RUNNER_TEMP/n1-office-build.zip"
+          echo '403a6a8dbadbd871717b55ec5e0cf55b6b195b3590b39f9ef70c32a27e9a622b  n1-office-build.zip' | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          unzip -q "$RUNNER_TEMP/n1-office-build.zip" -d .
+          test -f dist/index.html
+      - run: .github/scripts/start-seaweedfs.sh
+      - name: Create fresh databases for the SeaweedFS browser suite
+        run: |
+          createdb -h 127.0.0.1 -U workspace n1_e2e
+          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Repeat the original presentation save and reload case ten times
+        run: |
+          set -o pipefail
+          DEBUG=pw:protocol pnpm exec playwright test tests/editors.spec.ts:61 --repeat-each=10 --workers=1 --retries=0 2>&1 | python -u -c '
+          import re, sys
+          from collections import Counter
+          counts = Counter()
+          for line in sys.stdin:
+              if "pw:protocol" in line:
+                  if "Network.webSocketFrameReceived" in line:
+                      for name in ("changeset_ack", "changeset_rej"):
+                          if name in line:
+                              counts[name] += 1
+                  continue
+              sys.stdout.write(line)
+          print("Browser WebSocket frame counts", dict(counts))
+          if counts["changeset_rej"] or not counts["changeset_ack"]:
+              sys.exit(1)
+          '
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
+          WORKSPACE_STORAGE: s3
+          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_S3_REGION: us-east-1
+          WORKSPACE_S3_BUCKET: workspace-e2e
+          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
+          WORKSPACE_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: office-save-reload-playwright
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

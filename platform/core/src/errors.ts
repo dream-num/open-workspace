@@ -1,4 +1,4 @@
-import type { JsonSchema } from "./capability.ts";
+import { toolName, type JsonSchema } from "./capability.ts";
 
 /*
  * The refusals every part of the workspace answers with. A code says what kind of refusal it is, so that a
@@ -63,3 +63,26 @@ export class WorkspaceError extends Error {
 }
 
 export const isWorkspaceError = (error: unknown): error is WorkspaceError => error instanceof WorkspaceError;
+
+/** A capability's id between backticks, as hints name them, and how each way in names a capability. */
+const NAMED = /`([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})`/g;
+export type HintChannel = "http" | "mcp" | "cli";
+
+/**
+ * A hint in the terms of one way in: the capabilities it names become MCP tools (`drive_file_list`) or commands
+ * (`open-workspace drive file list`); over HTTP they stay ids, as the routes have them.
+ */
+export function hintFor(hint: string, channel: HintChannel) {
+  if (channel === "http") return hint;
+  return hint.replace(NAMED, (_, id: string) => channel === "mcp" ? `\`${toolName(id)}\`` : `\`open-workspace ${id.split(".").join(" ")}\``);
+}
+
+/** Protocols include retry guidance even when the original producer supplied only an error code. */
+export function errorForChannel(error: WorkspaceError, channel: HintChannel): ErrorBody {
+  const body = error.toBody();
+  return {
+    ...body,
+    retryable: body.retryable ?? (body.code === "unavailable" || body.code === "rate_limited"),
+    ...(body.hint && { hint: hintFor(body.hint, channel) }),
+  };
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ajv } from "ajv";
-import { errorBodySchema, errorCodes, isWorkspaceError, WorkspaceError } from "./errors.ts";
+import { errorForChannel, errorBodySchema, errorCodes, isWorkspaceError, WorkspaceError } from "./errors.ts";
 
 const valid = new Ajv().compile(errorBodySchema);
 
@@ -45,4 +45,14 @@ test("the wire schema checks standard fields and accepts additive extensions", (
     assert.equal(valid({ ...base, ...fields }), false);
   }
   assert.equal(valid({ code: "conflict" }), false);
+});
+
+test("each protocol presents named capabilities in its own language and preserves explicit retry advice", () => {
+  const hint = "Look up the sheets with `office.sheet.read`.";
+  const error = new WorkspaceError("invalid_input", "Unknown sheet.", { hint, detail: { field: "sheet" } });
+  assert.deepEqual(errorForChannel(error, "http"), { ...error.toBody(), retryable: false });
+  assert.equal(errorForChannel(error, "mcp").hint, "Look up the sheets with `office_sheet_read`.");
+  assert.equal(errorForChannel(error, "cli").hint, "Look up the sheets with `open-workspace office sheet read`.");
+  assert.equal(errorForChannel(new WorkspaceError("unavailable", "Temporary failure."), "cli").retryable, true);
+  assert.equal(errorForChannel(new WorkspaceError("unavailable", "Permanent failure.", { retryable: false }), "cli").retryable, false);
 });

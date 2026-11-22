@@ -49,7 +49,7 @@ try {
   assert.equal((await call("models.connection.test",{id})).ok,true);
   await call("models.default.set",{kind:"transcription",model:{connection:id,model:"whisper-1"}});
   await call("models.voice.set",{use:"modelsfixture.voice",language:"en-US",ending:"review",silenceSeconds:0});
-  await fetch(speech+"/stub/say",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:"Synthetic example."})});
+  assert.equal((await fetch(new URL("/stub/say",speech),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({language:"en",text:"Synthetic example."})})).status,200);
   browser=await chromium.launch({channel:"chrome",headless:false,args:["--force-renderer-accessibility=complete","--use-fake-device-for-media-stream","--disable-dev-shm-usage","--no-sandbox"]});
   const context=await browser.newContext({viewport:{width:1440,height:900},permissions:["microphone"]});
   const page=await context.newPage();

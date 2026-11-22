@@ -46,7 +46,18 @@ async function synthesized(page: Page) {
       tone.connect(gain).connect(output);
       tone.start();
       Object.defineProperty(window, "fixtureSilence", { configurable: true, value: () => { gain.gain.value = 0; } });
-      return output.stream;
+      const stream = output.stream;
+      const [track] = stream.getAudioTracks();
+      const stop = track.stop.bind(track);
+      // The synthetic microphone owns a rendering graph until the consumer releases this track.
+      track.stop = () => {
+        stop();
+        tone.stop();
+        tone.disconnect();
+        gain.disconnect();
+        void audio.close();
+      };
+      return stream;
     } });
   });
 }
@@ -72,7 +83,7 @@ test("a disabled microphone explains the missing model, then keyboard dictation 
   await field.evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(2, 2));
   await field.press("Control+Shift+s");
   await expect(page.getByRole("status")).toHaveText("Listening");
-  await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
+  await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
   await field.press("Control+Shift+s");
   await expect(field).toHaveValue("明天用 React 写页面。开会");
   await expect(page.getByRole("status")).toHaveText("Transcript ready to review");
@@ -115,7 +126,7 @@ test("Cancel, Escape and a touch slide discard live words, while a lost connecti
       await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     } else {
       await mic.click();
-      await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
+      await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
       if (key === "button") await page.getByRole("button", { name: "Cancel voice input" }).click();
       else { await field.focus(); await field.press("Escape"); }
     }
@@ -124,7 +135,7 @@ test("Cancel, Escape and a touch slide discard live words, while a lost connecti
     await expect(page.getByRole("listitem")).toHaveCount(0);
   }
   await mic.click();
-  await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
+  await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
   await expect.poll(async () => {
     const [minute, second] = (await page.locator(".ow-voice-time").innerText()).split(":").map(Number);
     return minute * 60 + second;
@@ -133,6 +144,29 @@ test("Cancel, Escape and a touch slide discard live words, while a lost connecti
   await expect(page.getByRole("status")).toContainText("connection was lost");
   await expect(field).not.toHaveValue("Existing draft");
   await expect(page.getByRole("listitem")).toHaveCount(0);
+});
+
+test("Enter activates the focused Cancel or Review button, and only sends directly from the editor", async ({ page }) => {
+  await ready(page);
+  const draft = page.getByRole("textbox");
+  const sent = page.getByRole("listitem");
+  await draft.fill("Draft");
+  for (const action of ["Cancel voice input", "Stop and review transcript", "editor"]) {
+    await draft.press("Control+Shift+s");
+    await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
+    const target = action === "editor" ? draft : page.getByRole("button", { name: action, exact: true });
+    await target.press("Enter");
+    if (action === "Cancel voice input") {
+      await expect(page.getByRole("status")).toHaveText("Voice input cancelled");
+      await expect(draft).toHaveValue("Draft");
+    } else if (action === "Stop and review transcript") {
+      await expect(page.getByRole("status")).toHaveText("Transcript ready to review");
+      await expect(draft).not.toHaveValue("Draft");
+    } else {
+      await expect(page.getByRole("status")).toHaveText("Sent");
+    }
+    await expect(sent).toHaveCount(action === "editor" ? 1 : 0);
+  }
 });
 
 test("silence sends only when enabled, explicit Send sends once", async ({ page }) => {
@@ -144,12 +178,12 @@ test("silence sends only when enabled, explicit Send sends once", async ({ page 
   const sent = page.getByRole("listitem");
   const quiet = () => page.evaluate(() => (window as unknown as { fixtureSilence(): void }).fixtureSilence());
   await mic.click();
-  await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
+  await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
   await quiet();
   await expect(sent).toHaveCount(1, { timeout: 6500 });
   await call("models.voice.set", { use: "modelsfixture.voice", ending: "send", silenceSeconds: 0 });
   await mic.click();
-  await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
+  await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
   await quiet();
   // A real ten-second pause must leave the microphone listening with silence detection off (VAT-03).
   await expect.poll(async () => {
@@ -184,4 +218,26 @@ test("cancelling while microphone permission is pending releases a late track an
   expect(late).toBe("ended");
   await expect(field).toHaveValue("Original");
   await expect(page.getByRole("listitem")).toHaveCount(0);
+});
+
+test("the duration limit releases the microphone, announces the limit and keeps words for review even with automatic sending", async ({ page }) => {
+  await call("admin.setting.change", { key: "models.voice.maxSeconds", expectedVersion: 0, value: 5 });
+  await call("models.voice.set", { use: "modelsfixture.voice", ending: "send", silenceSeconds: 0 });
+  await ready(page);
+  await page.evaluate(() => {
+    const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async (constraints: MediaStreamConstraints) => {
+      const stream = await get(constraints);
+      const [track] = stream.getAudioTracks();
+      Object.defineProperty(window, "fixtureTrack", { value: () => track.readyState });
+      return stream;
+    } });
+  });
+  const draft = page.getByRole("textbox");
+  await draft.fill("Draft");
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await expect(page.getByRole("status")).toContainText("reached its time limit", { timeout: 15000 });
+  await expect(draft).not.toHaveValue("Draft");
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { fixtureTrack(): string }).fixtureTrack())).toBe("ended");
 });

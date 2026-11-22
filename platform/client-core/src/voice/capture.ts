@@ -14,6 +14,7 @@ export async function openMicrophone(signal: AbortSignal, frame: (part: AudioFra
   if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioContext) throw new DOMException("Microphone unavailable", "NotSupportedError");
   const context = new AudioContext({ sampleRate: VOICE_AUDIO.sampleRate });
   let stream: MediaStream | undefined;
+  let source: MediaStreamAudioSourceNode | undefined;
   let worklet: AudioWorkletNode | undefined;
   let stopped = false;
   let permission: PermissionStatus | undefined;
@@ -24,6 +25,7 @@ export async function openMicrophone(signal: AbortSignal, frame: (part: AudioFra
     signal.removeEventListener("abort", cancel);
     context.onstatechange = null;
     if (permission) permission.onchange = null;
+    source?.disconnect();
     worklet?.disconnect();
     worklet?.port.close();
     stream?.getTracks().forEach(track => track.stop());
@@ -59,7 +61,8 @@ export async function openMicrophone(signal: AbortSignal, frame: (part: AudioFra
       }).catch(() => undefined);
     }
     context.onstatechange = () => { if (!stopped && context.state !== "running") interrupted(); };
-    context.createMediaStreamSource(stream).connect(worklet);
+    source = context.createMediaStreamSource(stream);
+    source.connect(worklet);
     // The processor leaves the output silent. Connecting it keeps it in the rendering graph.
     worklet.connect(context.destination);
     return { cancel, finish: () => {

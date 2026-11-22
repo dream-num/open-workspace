@@ -17,6 +17,7 @@ export default {
   "workspace.voice.empty": "No speech recognized",
   "workspace.voice.sent": "Sent",
   "workspace.voice.reviewed": "Transcript ready to review",
+  "workspace.voice.limit": "Voice input reached its time limit. Review the transcript before sending.",
   "workspace.voice.cancelled": "Voice input cancelled",
   "workspace.voice.permission": "Microphone access was denied. Allow the microphone in this site's browser settings, then try again.",
   "workspace.voice.microphone": "No microphone is available. Connect one and try again.",

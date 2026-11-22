@@ -9,7 +9,7 @@ export interface ListeningEvents {
   phase(value: VoicePhase): void;
   meter(seconds: number, level: number): void;
   words(text: string): void;
-  result(text: string, ending: VoiceEnding, language?: string): void;
+  result(text: string, ending: VoiceEnding, language?: string, reachedLimit?: boolean): void;
   failed(problem: "permission" | "microphone" | "interrupted" | "connection" | "unavailable", text: string, detail?: string): void;
 }
 export interface ListeningSession { stop(ending?: VoiceEnding): void; cancel(): void }
@@ -80,6 +80,7 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
       queue.push(frame.pcm);
     }
     events.meter(seconds(), frame.level);
+    if (grant && seconds() >= grant.maxSeconds) { stop("review"); return; }
     if (frame.level > 0.018) { voiced = true; lastVoice = seconds(); }
     if (voiced && grant?.silenceSeconds && seconds() - lastVoice >= grant.silenceSeconds) stop(grant.ending);
   }
@@ -99,7 +100,7 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
       events.words(words());
     } else if (message.type === "done") {
       close();
-      events.result(message.text, message.limit ? "review" : ending ?? grant?.ending ?? "review", grant?.language);
+      events.result(message.text, message.limit ? "review" : ending ?? grant?.ending ?? "review", grant?.language, message.limit);
     }
   }
   async function start() {

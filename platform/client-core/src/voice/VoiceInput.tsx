@@ -97,10 +97,10 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
       },
       meter(time, loudness) { setSeconds(Math.floor(time)); setLevel(loudness); },
       words: setText,
-      result(spoken, ending, lang) {
+      result(spoken, ending, lang, reachedLimit) {
         reset();
         apply(spoken, ending, lang);
-        setStatus(!spoken.trim() ? t("workspace.voice.empty") : ending === "send" ? t("workspace.voice.sent") : t("workspace.voice.reviewed"));
+        setStatus(reachedLimit ? t("workspace.voice.limit") : !spoken.trim() ? t("workspace.voice.empty") : ending === "send" ? t("workspace.voice.sent") : t("workspace.voice.reviewed"));
       },
       failed(problem, draft, detail) {
         reset();
@@ -119,7 +119,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
     if (focused !== editor.current && !root.current?.contains(focused)) return;
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyS") { event.preventDefault(); begin(); }
     else if (active.current && event.key === "Escape") { event.preventDefault(); cancel(); }
-    else if (active.current && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); active.current.stop("send"); }
+    else if (active.current && focused === editor.current && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); active.current.stop("send"); }
   };
   useEffect(() => {
     const key = (event: KeyboardEvent) => handleKey.current(event);

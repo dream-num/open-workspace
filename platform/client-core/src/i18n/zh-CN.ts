@@ -17,6 +17,7 @@ export default {
   "workspace.voice.empty": "未识别到语音",
   "workspace.voice.sent": "已发送",
   "workspace.voice.reviewed": "转写文字可供检查",
+  "workspace.voice.limit": "语音输入已达时长上限。请检查转写文字后再发送。",
   "workspace.voice.cancelled": "已取消语音输入",
   "workspace.voice.permission": "麦克风权限被拒绝。请在浏览器的网站设置中允许使用麦克风，然后重试。",
   "workspace.voice.microphone": "没有可用的麦克风。请连接麦克风后重试。",

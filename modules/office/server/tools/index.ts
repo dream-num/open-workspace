@@ -8,6 +8,7 @@ import type { ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION } from "../collaboration.ts";
 import { baseTools } from "./base.tools.ts";
 import { boardTools } from "./board.tools.ts";
+import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
@@ -207,6 +208,6 @@ export const office: ServerModule = {
       }),
     ];
 
-    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit)] };
+    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({ documents, collaboration, fileOf })] };
   },
 };

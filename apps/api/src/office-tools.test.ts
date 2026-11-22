@@ -36,7 +36,10 @@ async function workspace(context: TestContext, variables: Record<string, string>
       payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: id.replaceAll(".", "_"), arguments: input } },
     });
     const { result } = JSON.parse(response.body) as { result: { isError?: boolean; content: { text: string }[] } };
-    return { refused: Boolean(result.isError), output: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) };
+    const text = result.content[0].text;
+    // A text output comes as it is, anything else as JSON.
+    const parsed = (() => { try { return JSON.parse(text); } catch { return text; } })();
+    return { refused: Boolean(result.isError), output: result.isError ? text : parsed };
   };
   const made = async (kind: string, name: string) => (await http("office.document.create", { kind, name })).id as string;
   return { server, call, http, mcp, made };
@@ -164,4 +167,38 @@ test("a program puts notes, shapes and connectors on a whiteboard and changes th
   assert.equal(refused.refused, true);
   assert.match(refused.output, /Item 2: from names no element on the board/);
   assert.equal((await http("office.board.read", { id: board })).elements.length, 4);
+});
+
+test("a program exports a document to an Office file kept in Drive, over HTTP and MCP (T1)", async (context) => {
+  const { call, http, mcp, made } = await workspace(context);
+  const folder = (await http("drive.folder.create", { name: "Reports" })).id as string;
+  const book = (await http("office.document.create", { kind: "sheet", name: "Budget", folder, rows: [["Item", "Cost"], ["Paper", 12]] })).id as string;
+
+  // The export lands beside the document, named after it, as an upload of the right type.
+  const xlsx = await http("office.document.export", { id: book });
+  assert.deepEqual([xlsx.kind, xlsx.name, xlsx.parentId, xlsx.mediaType], ["upload", "Budget.xlsx", folder, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]);
+  assert.ok(xlsx.size > 1000);
+  const bytes = await call("GET", `/workspace-api/files/${xlsx.id}/content`);
+  assert.equal(bytes.status, 200);
+  assert.equal(bytes.headers["content-type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+  // A CSV of the sheet, asked for by an assistant, holds the cells as text.
+  const csv = await mcp("office.document.export", { id: book, format: "csv", name: "Budget export", folder: null });
+  assert.equal(csv.refused, false, JSON.stringify(csv.output));
+  assert.deepEqual([csv.output.name, csv.output.parentId], ["Budget export.csv", null]);
+  assert.match((await mcp("drive.file.read", { id: csv.output.id })).output, /^Item,Cost\r?\nPaper,12/);
+
+  // A presentation and a whiteboard become PowerPoint files, a smart table an Excel file.
+  const deck = await made("slide", "Plan");
+  await http("office.slide.add", { id: deck, slides: [{ title: "Plan", body: "One\nTwo" }] });
+  assert.equal((await mcp("office.document.export", { id: deck })).output.name, "Plan.pptx");
+  const board = await made("board", "Map");
+  await http("office.board.add", { id: board, items: [{ type: "sticky", text: "Start" }] });
+  assert.equal((await http("office.document.export", { id: board })).name, "Map.pptx");
+  const base = await made("base", "Stock");
+  await http("office.base.write", { id: base, records: [{ values: { Name: "Paper" } }] });
+  assert.equal((await http("office.document.export", { id: base })).name, "Stock.xlsx");
+
+  // A format the kind has not is refused with the ones it has.
+  assert.match((await mcp("office.document.export", { id: deck, format: "docx" })).output, /A slide file is exported as pptx/);
 });

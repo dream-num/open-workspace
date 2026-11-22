@@ -1,6 +1,6 @@
 import type { JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
-import type { Instant, TimeZoneId } from "./localization.ts";
+import { instantSchema, timeZoneSchema, type Instant, type TimeZoneId } from "./localization.ts";
 
 /*
  * Notifications (K3; design/clients.md, section 2; GLB-025; PEO-006; RTC-056). A module does not write a sentence for
@@ -210,6 +210,19 @@ export const notificationTextSchema: JsonSchema = {
   type: "object", required: ["id"], additionalProperties: false,
   properties: {
     id: { type: "string", description: "A message id of the sending module's catalog." },
-    params: { type: "object", description: "The message's parameters: text, numbers, { person } and { instant, timeZone }." },
+    params: {
+      type: "object",
+      description: "Named arguments for the recipient's localized message.",
+      additionalProperties: {
+        oneOf: [
+          { type: "string" }, { type: "number" },
+          { type: "object", required: ["person"], additionalProperties: false, properties: { person: { type: "string" } } },
+          {
+            type: "object", required: ["instant"], additionalProperties: false,
+            properties: { instant: instantSchema, timeZone: timeZoneSchema, style: { enum: ["time", "date", "dateTime"] } },
+          },
+        ],
+      },
+    },
   },
 };

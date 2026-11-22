@@ -43,3 +43,13 @@ test("a recording with an invalid rate, channel count, incomplete sample or over
     assert.equal(recordingPcm(wav, "audio/wav"), undefined);
   }
 });
+
+test("raw PCM declares one channel while stereo WAV is downmixed using its own channel count", () => {
+  const values = pcm([100, 300, -100, -300]);
+  assert.equal(recordingPcm(values, "audio/L16;rate=16000;channels=2"), undefined);
+  assert.equal(recordingPcm(values, "audio/L16; channels = 0"), undefined);
+  assert.deepEqual(recordingPcm(values, "audio/L16;rate=16000;channels=1")?.pcm, values);
+  const stereo = wavOf(values, 16000);
+  new DataView(stereo.buffer).setUint16(22, 2, true);
+  assert.deepEqual(samples(recordingPcm(stereo, "audio/wav")!.pcm), [200, -200]);
+});

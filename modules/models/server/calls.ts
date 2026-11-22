@@ -420,7 +420,14 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   /** A recording as an engine takes it: PCM at the engines' rate where it is PCM or WAV, the file itself otherwise. */
+  function requireTranscription(id: string) {
+    const use = uses.get(id);
+    if (!use) throw new WorkspaceError("not_found", `No module declares the use ${id}.`);
+    if (use.declaration.kind !== "transcription") throw new WorkspaceError("invalid_input", `${id} is not a transcription use.`);
+  }
+
   async function recording(input: TranscribeInput, context: ExecutionContext, maxSeconds = Infinity, selected?: (candidate: Candidate) => void) {
+    requireTranscription(input.use);
     if (!("bytes" in input.audio)) throw new WorkspaceError("unsupported", "Pass the audio bytes of the recording.");
     const found = recordingPcm(input.audio.bytes, input.audio.mediaType);
     if (!found?.pcm.byteLength) throw new WorkspaceError("invalid_input", "A recording needs complete 16-bit PCM samples or a PCM WAV file.");
@@ -485,6 +492,7 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   async function speech(useId: string, context: ExecutionContext, input: { language?: string; hints?: string[]; signal: AbortSignal }): Promise<SpeechSession> {
+    requireTranscription(useId);
     const { use, list } = await admitted(useId, context);
     const started = now();
     const asCall = { context, use, operation: "transcribe" as const };

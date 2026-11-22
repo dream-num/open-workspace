@@ -208,3 +208,15 @@ test("a buffered speech session holds the connection slot, settles without a tex
   assert.equal((await next.done).seconds, 1);
   assert.equal(requests, 2);
 });
+
+test("a speech request requires a transcription use, and unsupported raw channel counts never reach a provider or usage", async () => {
+  let calls = 0;
+  const { service, repository } = await setUp(undefined, undefined, { speechFor: () => { calls++; throw new Error("Unexpected speech provider"); } });
+  const audio = Buffer.alloc(64000);
+  const signal = new AbortController().signal;
+  await assert.rejects(service.transcribe({ use: "minutes.summary", audio: { bytes: audio, mediaType: "audio/L16;rate=16000" } }, context), /not a transcription use/);
+  await assert.rejects(service.streamTranscribe({ use: "minutes.summary", format: { mediaType: "audio/L16" }, audio: (async function* () { yield audio; })(), signal }, context), /not a transcription use/);
+  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: audio, mediaType: "audio/L16;rate=16000;channels=2" } }, context), /complete 16-bit PCM/);
+  assert.equal(calls, 0);
+  assert.deepEqual(await repository.usage("default", { limit: 10 }), []);
+});

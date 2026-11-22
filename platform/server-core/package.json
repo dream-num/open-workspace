@@ -28,6 +28,7 @@
     "./identity": "./src/identity.ts",
     "./manifest": "./src/manifest.ts",
     "./memberships": "./src/memberships.ts",
+    "./models": "./src/models.ts",
     "./module": "./src/module.ts",
     "./tasks": "./src/tasks/queue.ts",
     "./tasks/capabilities": "./src/tasks/capabilities.ts",

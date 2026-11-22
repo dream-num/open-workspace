@@ -1,0 +1,46 @@
+/*
+ * Admin › Apps › AI models, on the console's own parts (modules/admin/client/admin.css): tabs under the heading,
+ * tables of connections, models, uses and usage, and the dialogs that add to them. Not measured against the Google
+ * Admin console yet (docs/ui/admin.md, "AI models").
+ */
+.md-tabs { display: flex; gap: 0; max-width: 1040px; margin: 0 0 16px; border-bottom: 1px solid #dadce0; }
+.ph a.md-tab, .md-tab { display: inline-flex; align-items: center; height: 48px; padding: 0 16px; color: #444746; text-decoration: none;
+  font: 500 14px/20px var(--ph-heading); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.ph a.md-tab:hover { background: #f1f3f4; }
+.ph a.md-tab[aria-selected="true"] { color: #0b57d0; border-bottom-color: #0b57d0; }
+.md-tab.planned { color: #80868b; cursor: default; }
+.md-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; max-width: 1040px; }
+.md-heading .ad-message { margin: 0; max-width: 720px; }
+.md-icon-button { display: inline-flex; align-items: center; gap: 8px; }
+.md-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
+.md-table td { vertical-align: top; }
+.md-table td strong { font-weight: 500; }
+.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.md-sub { display: block; margin-top: 2px; color: #5f6368; font-size: 12px; line-height: 16px; word-break: break-word; }
+.md-warn { color: #b06000; }
+.md-off td { color: #5f6368; }
+.md-problem { display: flex; flex-direction: column; gap: 4px; max-width: 280px; color: #444746; font-size: 12px; line-height: 16px; }
+.md-problem .ad-status { align-self: flex-start; }
+.md-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.md-chip { padding: 2px 8px; border-radius: 8px; background: #f1f3f4; color: #444746; font-size: 12px; line-height: 16px; }
+.md-kind { width: 40%; text-align: left; font: 500 14px/20px var(--ph-heading); color: #1f1f1f; padding: 12px 24px; }
+.md-select { height: 36px; width: 100%; max-width: 320px; padding: 0 8px; }
+.md-fallbacks { display: flex; flex-direction: column; gap: 6px; }
+.md-fallbacks ol { margin: 0; padding-left: 18px; font-size: 13px; line-height: 20px; }
+.md-fallbacks li { display: flex; align-items: center; gap: 4px; }
+.md-unlink { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 12px;
+  background: transparent; color: #444746; cursor: pointer; }
+.md-unlink:hover { background: #f1f3f4; }
+.md-hint { margin: 4px 0 12px; color: #5f6368; font-size: 12px; line-height: 16px; max-width: 720px; }
+/* The dialogs: the fields under each other, as the console's dialogs set them. */
+.md-dialog form { min-width: min(480px, calc(100vw - 48px)); max-width: 560px; }
+.md-dialog p { margin: 0 0 16px; color: #444746; font-size: 14px; line-height: 20px; }
+.md-dialog .md-hint { margin-top: -8px; }
+.md-field { display: grid; gap: 4px; margin-bottom: 16px; color: #444746; font-size: 12px; line-height: 16px; }
+.md-field input, .md-field select { height: 40px; padding: 0 12px; border: 1px solid #747775; border-radius: 4px; font: 400 14px/20px var(--ph-heading, inherit);
+  color: #1f1f1f; background: #fff; }
+.md-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 12px; }
+.md-check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: #1f1f1f; font-size: 14px; line-height: 20px; }
+.md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 0 0 12px; padding: 0; border: 0; }
+.md-choices legend { margin-bottom: 8px; color: #444746; font-size: 12px; }
+:root[data-form-factor="mobile"] .md-table { display: block; overflow-x: auto; }

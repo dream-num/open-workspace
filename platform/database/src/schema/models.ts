@@ -1,0 +1,146 @@
+import type { Actor } from "@open-workspace/core/context";
+import type { ModelKind } from "@open-workspace/server-core/models";
+import type {
+  ConnectionHealth, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelRef, UsageOutcome, UsageRecord, UseSetting,
+} from "@open-workspace/models-server/repository";
+import type { Migration } from "./migration.ts";
+
+/*
+ * The models module's tables (modules/models, A1): connections, the models they offer and the defaults by kind are
+ * the deployment's; each organization's uses and usage carry its workspace. A connection keeps the reference of its
+ * sealed key, never the key. Lists and small records are JSON text in both databases.
+ */
+
+const tables = (big: string) => `
+  CREATE TABLE models_connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    preset TEXT NOT NULL,
+    address TEXT,
+    key_ref TEXT,
+    region TEXT,
+    private INTEGER NOT NULL,
+    limits TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    health TEXT,
+    version INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    changed_at ${big} NOT NULL,
+    changed_by TEXT NOT NULL
+  );
+  CREATE TABLE models_models (
+    connection_id TEXT NOT NULL REFERENCES models_connections (id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    name TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    corrected INTEGER NOT NULL,
+    context_length INTEGER,
+    price TEXT,
+    enabled INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, model)
+  );
+  CREATE TABLE models_defaults (
+    kind TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    changed_at ${big} NOT NULL,
+    changed_by TEXT NOT NULL,
+    FOREIGN KEY (connection_id, model) REFERENCES models_models (connection_id, model) ON DELETE CASCADE
+  );
+  CREATE TABLE models_uses (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    use_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    model TEXT,
+    fallbacks TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    changed_at ${big} NOT NULL,
+    changed_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, use_id)
+  );
+  CREATE TABLE models_usage (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    at ${big} NOT NULL,
+    actor TEXT NOT NULL,
+    module TEXT NOT NULL,
+    use_id TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_micros ${big},
+    duration_ms INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    detail TEXT,
+    request_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL
+  );
+  CREATE INDEX models_usage_workspace ON models_usage (workspace_id, at);
+`;
+
+export const modelsMigrations: Migration[] = [{ id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+
+const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
+const parsed = <T>(value: string | null): T | undefined => value === null ? undefined : JSON.parse(value) as T;
+const number = (value: number | string | null) => value === null ? undefined : Number(value);
+
+export interface ConnectionRow {
+  id: string; name: string; preset: string; address: string | null; key_ref: string | null; region: string | null; private: number | boolean;
+  limits: string; enabled: number | boolean; health: string | null; version: number; created_at: number; changed_at: number; changed_by: string;
+}
+export const connectionValues = (entry: ModelConnection) => [
+  entry.id, entry.name, entry.preset, entry.address ?? null, entry.keyRef ?? null, entry.region ?? null, entry.private ? 1 : 0, JSON.stringify(entry.limits),
+  entry.enabled ? 1 : 0, json(entry.health), entry.version, entry.createdAt, entry.changedAt, entry.changedBy,
+];
+export const connectionRow = (row: ConnectionRow): ModelConnection => ({
+  id: row.id, name: row.name, preset: row.preset, ...(row.address !== null ? { address: row.address } : {}), ...(row.key_ref !== null ? { keyRef: row.key_ref } : {}),
+  ...(row.region !== null ? { region: row.region } : {}), private: Boolean(row.private), limits: JSON.parse(row.limits), enabled: Boolean(row.enabled),
+  ...(row.health !== null ? { health: parsed<ConnectionHealth>(row.health)! } : {}), version: Number(row.version),
+  createdAt: Number(row.created_at), changedAt: Number(row.changed_at), changedBy: row.changed_by,
+});
+
+export interface ModelRow {
+  connection_id: string; model: string; name: string; capabilities: string; corrected: number | boolean; context_length: number | null; price: string | null; enabled: number | boolean;
+}
+export const modelValues = (entry: ModelEntry) => [
+  entry.connection, entry.model, entry.name, JSON.stringify(entry.capabilities), entry.corrected ? 1 : 0, entry.contextLength ?? null, json(entry.price), entry.enabled ? 1 : 0,
+];
+export const modelRow = (row: ModelRow): ModelEntry => ({
+  connection: row.connection_id, model: row.model, name: row.name, capabilities: JSON.parse(row.capabilities) as ModelCapability[], corrected: Boolean(row.corrected),
+  ...(row.context_length !== null ? { contextLength: Number(row.context_length) } : {}), ...(row.price !== null ? { price: JSON.parse(row.price) } : {}),
+  enabled: Boolean(row.enabled),
+});
+
+export interface DefaultRow { kind: string; connection_id: string; model: string; changed_at: number; changed_by: string }
+export const defaultValues = (entry: KindDefault) => [entry.kind, entry.model.connection, entry.model.model, entry.changedAt, entry.changedBy];
+export const defaultRow = (row: DefaultRow): KindDefault => ({
+  kind: row.kind as ModelKind, model: { connection: row.connection_id, model: row.model }, changedAt: Number(row.changed_at), changedBy: row.changed_by,
+});
+
+export interface UseRow { workspace_id: string; use_id: string; enabled: number | boolean; model: string | null; fallbacks: string; version: number; changed_at: number; changed_by: string }
+export const useValues = (entry: UseSetting) => [
+  entry.workspace, entry.use, entry.enabled ? 1 : 0, json(entry.model), JSON.stringify(entry.fallbacks), entry.version, entry.changedAt, entry.changedBy,
+];
+export const useRow = (row: UseRow): UseSetting => ({
+  workspace: row.workspace_id, use: row.use_id, enabled: Boolean(row.enabled), ...(row.model !== null ? { model: parsed<ModelRef>(row.model)! } : {}),
+  fallbacks: JSON.parse(row.fallbacks) as ModelRef[], version: Number(row.version), changedAt: Number(row.changed_at), changedBy: row.changed_by,
+});
+
+export interface UsageRow {
+  id: string; workspace_id: string; at: number; actor: string; module: string; use_id: string; connection_id: string; model: string; operation: string;
+  input_tokens: number | null; output_tokens: number | null; cost_micros: number | string | null; duration_ms: number; outcome: string; detail: string | null;
+  request_id: string; attempt: number;
+}
+export const usageValues = (entry: UsageRecord) => [
+  entry.id, entry.workspace, entry.at, JSON.stringify(entry.actor), entry.module, entry.use, entry.connection, entry.model, entry.operation,
+  entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt,
+];
+export const usageRow = (row: UsageRow): UsageRecord => ({
+  id: row.id, workspace: row.workspace_id, at: Number(row.at), actor: JSON.parse(row.actor) as Actor, module: row.module, use: row.use_id,
+  connection: row.connection_id, model: row.model, operation: row.operation as UsageRecord["operation"],
+  ...(row.input_tokens !== null ? { inputTokens: Number(row.input_tokens) } : {}), ...(row.output_tokens !== null ? { outputTokens: Number(row.output_tokens) } : {}),
+  ...(row.cost_micros !== null ? { costMicros: number(row.cost_micros) } : {}), durationMs: Number(row.duration_ms), outcome: row.outcome as UsageOutcome,
+  ...(row.detail !== null ? { detail: row.detail } : {}), requestId: row.request_id, attempt: Number(row.attempt),
+});

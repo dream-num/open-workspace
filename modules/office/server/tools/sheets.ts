@@ -1,5 +1,6 @@
 import { CellValueType, type CellValue } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
+import { ToolInputError } from "./define.ts";
 
 /*
  * What a program does with a spreadsheet, through the Facade: read a block of cells, write one, and change
@@ -7,7 +8,7 @@ import type { FUniver } from "@univerjs/core/facade";
  * arrays of arrays, top to bottom.
  */
 
-type Workbook = ReturnType<FUniver["createWorkbook"]>;
+export type Workbook = ReturnType<FUniver["createWorkbook"]>;
 type Worksheet = ReturnType<Workbook["getActiveSheet"]>;
 /** What a cell holds for a program. A string that starts with "=" is a formula. `null` is an empty cell. */
 export type Cell = string | number | boolean | null;
@@ -18,14 +19,8 @@ const MOST_CELLS = 20_000;
 const MOST_ROWS = 1_048_576;
 const MOST_COLUMNS = 16_384;
 
-export class SheetError extends Error {
-  /** What is at fault and what to do, for an agent (AGF-019): the field, the values it may take, the call to make first. */
-  readonly advice?: { detail: { fields: string[]; allowed?: Record<string, unknown[]> }; hint?: string };
-  constructor(message: string, advice?: SheetError["advice"]) {
-    super(message);
-    if (advice) this.advice = advice;
-  }
-}
+/** What a sheet refuses, with the field at fault and the values it may take when it can say (define.ts). */
+export class SheetError extends ToolInputError {}
 
 export const columnName = (index: number): string => index < 26
   ? String.fromCharCode(65 + index) : columnName(Math.floor(index / 26) - 1) + String.fromCharCode(65 + index % 26);

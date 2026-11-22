@@ -4,8 +4,10 @@ import {
 } from "@univerjs-pro/collaboration-exchange-service";
 import type { CollabContext } from "@univerjs-pro/collaboration-service";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { finished } from "@open-workspace/core/task";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import { newKey, seal, unseal } from "./sealed.ts";
 
 /*
  * Import and export as the workspace's tasks (W8 with W14; decision 0016). The editors ask the Exchange Service's
@@ -17,7 +19,7 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
  */
 
 export const CONVERSIONS_QUEUE = "exchange";
-const KINDS = { import: "exchange.file.import", export: "exchange.file.export" } as const;
+const KINDS = { import: "exchange.file.import", export: "exchange.file.export", board: "exchange.board.export" } as const;
 
 export interface ConversionOptions {
   /** How many conversions this process runs at once. */
@@ -101,5 +103,40 @@ export function queuedConversions(service: IUniverExchangeService, tasks: Tasks,
       return { taskID, kind, status: "pending" };
     },
     dispose: () => service.dispose(),
+  };
+}
+
+/**
+ * A whiteboard made into PowerPoint, a conversion the Exchange Service does not take yet, as a task of the same
+ * `exchange` queue: the request that asked waits for it, and gives its place up when it waited `waitMs` for its turn.
+ * The file comes back sealed for that request (sealed.ts).
+ */
+export function queuedBoardExports(tasks: Tasks, convert: (board: unknown) => Promise<Uint8Array>, options: { waitMs: number; pollMs?: number }) {
+  tasks.define({
+    kind: KINDS.board, queue: CONVERSIONS_QUEUE, maxAttempts: 1,
+    description: "Converts a whiteboard's page into a PowerPoint file to download.",
+    async run(input: { board: unknown; key: string }) {
+      try {
+        return seal(Buffer.from(await convert(input.board)).toString("base64"), Buffer.from(input.key, "base64"));
+      } catch (error) {
+        // What the converter refuses is the content's, and trying again would not change it.
+        throw error instanceof WorkspaceError ? error : new WorkspaceError("invalid_input", error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
+  return async (board: unknown, context: ExecutionContext): Promise<Uint8Array> => {
+    const key = newKey();
+    let task = await tasks.enqueue(KINDS.board, { board, key: key.toString("base64") }, context, { priority: "interactive" });
+    const until = Date.now() + options.waitMs;
+    for (let pause = 20; !finished(task.state); pause = Math.min(options.pollMs ?? 250, pause * 2)) {
+      if (task.state !== "running" && Date.now() > until && (await tasks.cancel(task.id))?.state === "cancelled") {
+        throw new WorkspaceError("unavailable", `The conversion waited ${Math.round(options.waitMs / 1000)} s for its turn and was not run. Try again in a little while.`);
+      }
+      await wait(pause);
+      task = await tasks.get(task.id) ?? task;
+    }
+    if (task.state === "done") return Buffer.from(unseal(task.output, key) as string, "base64");
+    const error = task.error ?? { code: "unavailable", message: "The conversion was stopped." };
+    throw new WorkspaceError(error.code as ErrorCode, error.message);
   };
 }

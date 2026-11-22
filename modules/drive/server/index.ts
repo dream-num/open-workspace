@@ -105,7 +105,10 @@ export const files: ServerModule = {
     const memberships = services.find(MEMBERSHIPS);
     const access = filesAccess(repository, authorization, memberships);
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
-    services.provide(DOCUMENTS, documentsOf(repository, announce, access));
+    services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
+      blobs,
+      largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
+    }));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.

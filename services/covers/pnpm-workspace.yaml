@@ -1,0 +1,6 @@
+# The covers service is installed on its own, with its own lockfile, outside the workspace's install (decision 0016).
+# This file makes its folder the root pnpm works in, so `pnpm install` here does not reach the repository's packages.
+packages: []
+
+onlyBuiltDependencies:
+  - protobufjs

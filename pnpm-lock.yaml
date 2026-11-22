@@ -53,9 +53,6 @@ importers:
       '@univer-cli/headless-univer':
         specifier: 1.5.2
         version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
-      '@univer-cli/unit-screenshot':
-        specifier: 1.5.2
-        version: 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univer-cli/univer-render-page':
         specifier: 1.5.2
         version: 1.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(@univer-cli/univer-render-runtime@1.5.2(react@19.2.4)(rxjs@7.8.2))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(rxjs@7.8.2)
@@ -2492,9 +2489,6 @@ packages:
 
   '@univer-cli/headless-univer@1.5.2':
     resolution: {integrity: sha512-LlmVtE0IwwWwYsZ/dGSEVMpFiY/8KP5ctJUHlICVjN4yQLEpKrfALzjb9Kr2rW//JU/7MCCXHhs2Wv5V0kB6UA==}
-
-  '@univer-cli/unit-screenshot@1.5.2':
-    resolution: {integrity: sha512-3ll41lAFRoRPnOOB4uGFNnRKt9xBBzaWBhriVH9wyWLt96CjN+jpUpsMdgt1tu2gzA68C+2QMGlOTBIW2rTHVw==}
 
   '@univer-cli/univer-render-page@1.5.2':
     resolution: {integrity: sha512-2U8TewJst9uiVudVTo1SgJzNOHckPZc10Q7SJ3nwIXO++MR3EwJOl/UfjVvi48dx5pxXw2wnN+m/+BjbQ+UqKg==}
@@ -6694,17 +6688,6 @@ snapshots:
       '@univerjs/sheets-table': 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/sheets-thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
       '@univerjs/thread-comment': 1.5.2(react@19.2.4)(rxjs@7.8.2)
-    transitivePeerDependencies:
-      - bufferutil
-      - proxy-agent
-      - react
-      - rxjs
-      - utf-8-validate
-      - yauzl
-
-  '@univer-cli/unit-screenshot@1.5.2(react@19.2.4)(rxjs@7.8.2)':
-    dependencies:
-      '@univer-cli/univer-render-runtime': 1.5.2(react@19.2.4)(rxjs@7.8.2)
     transitivePeerDependencies:
       - bufferutil
       - proxy-agent

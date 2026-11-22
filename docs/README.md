@@ -74,6 +74,7 @@ Decisions so far:
 | [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
 | [0047](decisions/0047-description-and-client-published-per-release.md) | The OpenAPI description and the TypeScript client generated from it are made per release and attached to it, not committed; the generator is the workspace's own |
 | [0048](decisions/0048-bytes-behind-blob-storage.md) | The bytes of files are kept behind one `BlobStorage` port, the data directory or an S3-compatible store, each written once under a key its row names; the AWS client is shared with the SDK's S3 adapters |
+| [0047](decisions/0047-document-tools-wait-their-turn.md) | A document tool's call waits for its task in the documents queue, its answer sealed for the caller; covers are drawn by the optional service `services/covers` |
 
 ## Rules
 

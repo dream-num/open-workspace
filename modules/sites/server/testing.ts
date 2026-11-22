@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SitesRepository, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "./repository.ts";
+import type { SitesRepository, StoredBinding, StoredProject, StoredProposal, StoredRelease, StoredSubmission, StoredVersion } from "./repository.ts";
 
 /* What every store of the sites module does, run against each (memory here, both databases in platform/database). */
 
@@ -77,6 +77,38 @@ export function sitesRepositoryContract(name: string, make: () => SitesRepositor
     assert.deepEqual(await store.versions("default", "s1", 10), []);
     assert.deepEqual(await store.releases("default", "s1"), []);
     assert.deepEqual(await store.proposals("default", "s1"), []);
+  });
+
+  test(`${name}: a Site's bindings keep their fields, their names are their own, and a submission is claimed once`, async () => {
+    const store = await make();
+    await store.addProject(project("s1"));
+    const binding: StoredBinding = {
+      workspace: "default", id: "b1", site: "s1", name: "Equipment", source: "book", sheet: "sheet-1", target: { name: { id: "n1" } },
+      direction: "read", operations: ["list"], allowDownload: false,
+      fields: [{ header: "Device Name", type: "text", visible: true, writable: false, required: false }, { header: "Borrower", type: "text", visible: false, writable: false, required: false, filledBy: "submitter" }],
+      createdAt: 100, createdBy: ada, updatedAt: 100,
+    };
+    await store.putBinding(binding);
+    await store.putBinding({ ...binding, id: "b2", name: "Requests", target: { table: { id: "t1" } }, direction: "readwrite", operations: ["append"], allowDownload: true, createdAt: 200 });
+    assert.deepEqual(await store.binding("default", "b1"), binding);
+    assert.equal(await store.binding("other", "b1"), undefined);
+    assert.deepEqual((await store.bindings("default", "s1")).map((entry) => entry.name), ["Equipment", "Requests"]);
+    await assert.rejects(store.putBinding({ ...binding, id: "b3" }), "two bindings of a Site never share a name");
+    await store.putBinding({ ...binding, fields: [], updatedAt: 300 });
+    assert.deepEqual((await store.binding("default", "b1"))?.fields, []);
+
+    const claim: StoredSubmission = { workspace: "default", binding: "b2", id: "sub-1", result: null, submittedBy: "ada", submittedAt: 400 };
+    assert.equal(await store.claimSubmission(claim), true);
+    assert.equal(await store.claimSubmission(claim), false);
+    await store.completeSubmission("default", "b2", "sub-1", { row: 7 });
+    assert.deepEqual(await store.submission("default", "b2", "sub-1"), { ...claim, result: { row: 7 } });
+    await store.claimSubmission({ ...claim, id: "sub-2" });
+    await store.releaseSubmission("default", "b2", "sub-2");
+    assert.equal(await store.submission("default", "b2", "sub-2"), undefined);
+    await store.removeBinding("default", "b2");
+    assert.equal(await store.submission("default", "b2", "sub-1"), undefined);
+    await store.removeProject("default", "s1");
+    assert.deepEqual(await store.bindings("default", "s1"), []);
   });
 
   test(`${name}: what is stored together stays together or not at all`, async () => {

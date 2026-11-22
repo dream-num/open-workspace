@@ -1,10 +1,11 @@
-import type { SitesRepository, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "./repository.ts";
+import type { SitesRepository, StoredBinding, StoredProject, StoredProposal, StoredRelease, StoredSubmission, StoredVersion } from "./repository.ts";
 
 /* The Sites in memory: the repository's second implementation, for tests. */
 export function memorySites(): SitesRepository {
   let state = {
     projects: new Map<string, StoredProject>(), versions: new Map<string, StoredVersion>(), blobs: new Map<string, string>(),
     releases: new Map<string, StoredRelease>(), proposals: new Map<string, StoredProposal>(),
+    bindings: new Map<string, StoredBinding>(), submissions: new Map<string, StoredSubmission>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (...parts: (string | number)[]) => parts.join("\u0000");
@@ -39,6 +40,7 @@ export function memorySites(): SitesRepository {
       for (const [at, entry] of state.versions) if (entry.workspace === workspace && entry.site === id) state.versions.delete(at);
       for (const [at, entry] of state.releases) if (entry.workspace === workspace && entry.site === id) state.releases.delete(at);
       for (const [at, entry] of state.proposals) if (entry.workspace === workspace && entry.site === id) state.proposals.delete(at);
+      for (const [at, entry] of state.bindings) if (entry.workspace === workspace && entry.site === id) state.bindings.delete(at);
     },
     async version(workspace, site, version) { const found = state.versions.get(key(workspace, site, version)); return found && copy(found); },
     async versions(workspace, site, limit) {
@@ -71,6 +73,33 @@ export function memorySites(): SitesRepository {
         .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).map(copy);
     },
     async putProposal(proposal) { state.proposals.set(key(proposal.workspace, proposal.id), copy(proposal)); },
+    async bindings(workspace, site) {
+      return [...state.bindings.values()].filter((entry) => entry.workspace === workspace && entry.site === site)
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)).map(copy);
+    },
+    async binding(workspace, id) { const found = state.bindings.get(key(workspace, id)); return found && copy(found); },
+    async putBinding(binding) {
+      if ([...state.bindings.values()].some((other) => other.workspace === binding.workspace && other.site === binding.site && other.id !== binding.id && other.name === binding.name)) {
+        throw new Error("That name is taken.");
+      }
+      state.bindings.set(key(binding.workspace, binding.id), copy(binding));
+    },
+    async removeBinding(workspace, id) {
+      state.bindings.delete(key(workspace, id));
+      for (const [at, entry] of state.submissions) if (entry.workspace === workspace && entry.binding === id) state.submissions.delete(at);
+    },
+    async submission(workspace, binding, id) { const found = state.submissions.get(key(workspace, binding, id)); return found && copy(found); },
+    async claimSubmission(submission) {
+      const at = key(submission.workspace, submission.binding, submission.id);
+      if (state.submissions.has(at)) return false;
+      state.submissions.set(at, copy(submission));
+      return true;
+    },
+    async completeSubmission(workspace, binding, id, result) {
+      const found = state.submissions.get(key(workspace, binding, id));
+      if (found) found.result = copy(result);
+    },
+    async releaseSubmission(workspace, binding, id) { state.submissions.delete(key(workspace, binding, id)); },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

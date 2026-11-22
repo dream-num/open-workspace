@@ -1,4 +1,4 @@
-import type { SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
+import type { BindingField, SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
 
 /** A version's theme, navigation and logo: `null` theme is the default one. */
 export interface SiteSettings { theme: SiteTheme | null; navigation: SiteNavigationItem[]; logo: string | null }
@@ -67,6 +67,34 @@ export interface StoredProposal {
   decidedBy: SitePerson | null;
 }
 
+export interface StoredBinding {
+  workspace: string;
+  id: string;
+  site: string;
+  name: string;
+  source: string;
+  sheet: string;
+  target: { name: { id: string } } | { table: { id: string } };
+  direction: "read" | "readwrite";
+  operations: string[];
+  allowDownload: boolean;
+  fields: BindingField[];
+  createdAt: number;
+  createdBy: SitePerson;
+  updatedAt: number;
+}
+
+/** A form's submission, kept by the id the page made, so that a retry answers with the same record (SAT-16). */
+export interface StoredSubmission {
+  workspace: string;
+  binding: string;
+  id: string;
+  /** `null` while the record is being added. */
+  result: Record<string, unknown> | null;
+  submittedBy: string;
+  submittedAt: number;
+}
+
 export interface SitesRepository {
   project(workspace: string, id: string): Promise<StoredProject | undefined>;
   /** The Sites of an organization, or those among `ids`. */
@@ -97,7 +125,18 @@ export interface SitesRepository {
   /** Newest first. */
   proposals(workspace: string, site: string): Promise<StoredProposal[]>;
   putProposal(proposal: StoredProposal): Promise<void>;
+  bindings(workspace: string, site: string): Promise<StoredBinding[]>;
+  binding(workspace: string, id: string): Promise<StoredBinding | undefined>;
+  /** Adds or replaces a binding. Two bindings of one Site never share a name. */
+  putBinding(binding: StoredBinding): Promise<void>;
+  removeBinding(workspace: string, id: string): Promise<void>;
+  submission(workspace: string, binding: string, id: string): Promise<StoredSubmission | undefined>;
+  /** Claims a submission's id before its record is added: false when it was claimed already. */
+  claimSubmission(submission: StoredSubmission): Promise<boolean>;
+  completeSubmission(workspace: string, binding: string, id: string, result: Record<string, unknown>): Promise<void>;
+  /** Lets a submission's id go again after adding its record failed. */
+  releaseSubmission(workspace: string, binding: string, id: string): Promise<void>;
   atomically<T>(change: (store: SitesRepository) => Promise<T>): Promise<T>;
 }
 
-export const SITES_REPOSITORY = token<SitesRepository>("sites.repository", "the Sites' drafts, versions, releases and proposals");
+export const SITES_REPOSITORY = token<SitesRepository>("sites.repository", "the Sites' drafts, versions, releases, proposals and bindings");

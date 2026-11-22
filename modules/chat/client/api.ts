@@ -1,0 +1,58 @@
+import type {
+  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
+} from "@open-workspace/chat-contracts";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+
+/*
+ * Chat's capabilities as the page calls them: the same ones programs call over HTTP and MCP (AGENTS.md). Each answers
+ * with its output or throws a `CapabilityRefusal` with its code and reason.
+ */
+
+export interface Page { messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage; firstPosition: number }
+export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
+export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
+export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
+export interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
+
+export const chatApi = {
+  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string }>("chat.status.get"),
+  conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
+  conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
+  create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; discoverable?: boolean }) =>
+    callCapability<ConversationView>("chat.conversation.create", input),
+  update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>
+    callCapability<ConversationView>("chat.conversation.update", input),
+  remove: (conversation: string) => callCapability("chat.conversation.delete", { conversation }),
+  browse: () => callCapability<{ id: string; name: string; description?: string; joined: boolean; memberCount: number }[]>("chat.conversation.browse"),
+  join: (conversation: string) => callCapability<ConversationView>("chat.conversation.join", { conversation }),
+  leave: (conversation: string) => callCapability("chat.conversation.leave", { conversation }),
+  members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
+  addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
+  removeMember: (conversation: string, user: string) => callCapability("chat.member.remove", { conversation, user }),
+  setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
+  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) =>
+    callCapability<{ pausedUntil: number | null }>("chat.preference.update", input),
+  messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
+  message: (conversation: string, message: string) => callCapability<ChatMessage>("chat.message.get", { conversation, message }),
+  locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
+  search: (input: { query: string; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
+    callCapability<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", input),
+  send: (conversation: string, draft: Draft) => callCapability<ChatMessage>("chat.message.send", { conversation, ...draft }),
+  edit: (conversation: string, message: string, text: string, mentions: Mention[], everyone: boolean) =>
+    callCapability<ChatMessage>("chat.message.edit", { conversation, message, text, mentions, everyone }),
+  removeMessage: (conversation: string, message: string) => callCapability("chat.message.remove", { conversation, message }),
+  react: (conversation: string, message: string, emoji: string, on: boolean) =>
+    on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
+  read: (conversation: string, thread?: string, message?: string) =>
+    callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
+  unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),
+  follow: (conversation: string, thread: string, following: boolean) => callCapability("chat.thread.follow", { conversation, thread, following }),
+  threads: (input: { conversation?: string; filter?: "all" | "following" | "mentions" }) => callCapability<ChatMessage[]>("chat.thread.list", input),
+  mentions: () => callCapability<ChatMessage[]>("chat.mention.list", {}),
+  notifications: () => callCapability<ChatNotification[]>("chat.notification.list", {}),
+  files: (conversation: string) => callCapability<{ file: FileCard; message: string; thread?: string; sender: ChatPerson; sentAt: number }[]>("chat.file.list", { conversation }),
+  checkFiles: (conversation: string, files: string[]) => callCapability<FileCheck>("chat.file.check", { conversation, files }),
+  grantFiles: (conversation: string, files: string[], to: "conversation" | "members", role: "viewer" | "commenter" | "editor") =>
+    callCapability("chat.file.grant", { conversation, files, to, role }),
+  uploadFolder: (conversation: string) => callCapability<{ folder: string }>("chat.upload.prepare", { conversation }),
+};

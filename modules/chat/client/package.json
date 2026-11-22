@@ -3,11 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Chat in the page",
+  "description": "Chat in the page: the conversations, threads and composer, following Google Chat, and its Admin page",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
+    "@open-workspace/chat-contracts": "workspace:*",
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/intl": "workspace:*"
@@ -17,6 +19,14 @@
       {
         "export": "chat",
         "order": 7
+      }
+    ],
+    "admin": [
+      {
+        "export": "chatPages",
+        "from": "./admin",
+        "many": true,
+        "order": 40
       }
     ]
   }

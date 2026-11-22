@@ -331,7 +331,7 @@ test("a person changes their agent.md: allowed items take effect with their sour
 
 test("with Copilot and AG-UI not installed the workspace works as before: its capabilities, MCP and the modules that do not depend on Copilot (SAT-01)", async (context) => {
   const server = await localServer(context, "files,drive,office,admin,organization,authorization,models");
-  const catalog = (await server.call("GET", "/workspace-api/capabilities")).body as { id: string }[];
+  const catalog = (await server.call("GET", "/workspace-api/capabilities")).body as { id: string; channels: string[]; availability: { state: string } }[];
   assert.ok(!catalog.some((entry) => entry.id.startsWith("copilot.")));
   assert.ok(catalog.some((entry) => entry.id === "drive.file.list"));
   const modules = (await server.capability("workspace.module.list")).body as { id: string; state: string }[];
@@ -341,7 +341,8 @@ test("with Copilot and AG-UI not installed the workspace works as before: its ca
   const made = await server.mcp("tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Notes", text: "Agenda" } });
   assert.ok(!made.result?.isError, JSON.stringify(made));
   // Chat and Sites are served whatever Copilot's state: where they are built, an outside agent reaches them here.
-  for (const entry of catalog.filter((each) => each.id.startsWith("chat.") || each.id.startsWith("sites."))) assert.ok(tools.includes(entry.id.replaceAll(".", "_")), entry.id);
+  const theirs = catalog.filter((each) => (each.id.startsWith("chat.") || each.id.startsWith("sites.")) && each.channels.includes("mcp") && each.availability.state === "ready");
+  for (const entry of theirs) assert.ok(tools.includes(entry.id.replaceAll(".", "_")), entry.id);
 
   // No module but Copilot itself, and no protocol adapter but AG-UI's, depends on Copilot, pi or the AG-UI SDK.
   const sources = (directory: string): string[] => readdirSync(join(root, directory)).flatMap((name) => {

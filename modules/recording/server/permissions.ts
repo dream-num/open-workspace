@@ -46,13 +46,9 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     if (!Object.hasOwn(rules, action)) throw denied();
     const [type, check, role] = rules[action as ResourceAction];
     if (item.resource.type !== type) throw denied();
-    const decide = async () => {
-      const reach = await auth.check(ctx, item.resource, check);
-      if (!atLeast(reach.role, role)) throw denied();
-      if (check === "share") await auth.check(ctx, item.source, "share");
-    };
-    if (auth.withTransactionReads) await auth.withTransactionReads(decide);
-    else await decide();
+    const reach = await auth.check(ctx, item.resource, check);
+    if (!atLeast(reach.role, role)) throw denied();
+    if (check === "share") await auth.check(ctx, item.source, "share");
   }
   const callRef = (workspace: string, id: string) => ({ workspace, type: "rtc.call", id });
   return {

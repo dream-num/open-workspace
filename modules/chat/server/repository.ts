@@ -107,8 +107,8 @@ export interface ChatRepository {
   member(workspace: string, conversation: string, user: string): Promise<StoredMember | undefined>;
   /** Everyone who was ever in the conversation, whatever their state now. */
   members(workspace: string, conversation: string): Promise<StoredMember[]>;
-  /** Active members whose organization roles need checking before the Chat transaction. */
-  activeMemberIds(workspace: string, conversation: string): Promise<string[]>;
+  /** Active member IDs. Conversation previews request join order, with ties broken by user ID. */
+  activeMemberIds(workspace: string, conversation: string, inJoinOrder?: boolean): Promise<string[]>;
   /** Notification preferences for active members. With a selection, include those users and unmuted All subscribers. */
   projectionMembers(workspace: string, conversation: string, selected?: string[]): Promise<Pick<StoredMember, "user" | "notify" | "muted">[]>;
   /** A person's memberships, whatever their state. */

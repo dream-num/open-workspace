@@ -69,8 +69,9 @@ export function createChat(deps: ChatDeps) {
     if (!ids.length) return new Map();
     const [people, roles] = await Promise.all([memberships?.people(workspace, ids) ?? [], memberships?.roles?.(workspace, ids) ?? new Map<string, WorkspaceRole>()]);
     const found = new Map<string, ChatPerson>();
+    const profiles = new Map(people.map(person => [person.id, person]));
     for (const id of ids) {
-      const person = people.find((entry) => entry.id === id);
+      const person = profiles.get(id);
       found.set(id, {
         id, name: person?.name ?? (memberships ? "Former member" : id), ...(person?.email ? { email: person.email } : {}),
         ...(person?.picture ? { picture: person.picture } : {}), ...(roles.get(id) === "guest" ? { external: true } : {}),
@@ -137,18 +138,24 @@ export function createChat(deps: ChatDeps) {
     if (!rows.length) return [];
     const { workspace } = context;
     const [unread, guests, history] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace)]);
-    const membersOf = new Map<string, StoredMember[]>();
-    await Promise.all(rows.map(async ({ conversation }) => membersOf.set(conversation.id, (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active"))));
-    const everyone = [...new Set([...membersOf.values()].flat().map((member) => member.user))];
-    const people = await peopleOf(workspace, everyone);
-    const roles = await rolesOf(workspace, everyone);
-    const views: ConversationView[] = [];
-    for (const { conversation, member } of rows) {
-      const members = (membersOf.get(conversation.id) ?? []).filter((entry) => roles.has(entry.user) || entry.user === context.actor.id);
-      const ordered = [member.user, ...members.map((entry) => entry.user).filter((user) => user !== member.user)];
-      const counts = unread.find((entry) => entry.conversation === conversation.id);
+    const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
+    const everyone = new Set(memberLists.flat());
+    const roles = await rolesOf(workspace, [...everyone]);
+    const previews = [];
+    const profileIds = new Set<string>();
+    for (const [index, { conversation, member }] of rows.entries()) {
+      const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id);
+      const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
+      for (const user of shown) profileIds.add(user);
       const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 3, order: "desc" }))
         .find((entry) => !entry.notice) : undefined;
+      if (last && everyone.has(last.sender)) profileIds.add(last.sender);
+      previews.push({ conversation, member, members, shown, last });
+    }
+    const people = await peopleOf(workspace, [...profileIds]);
+    const views: ConversationView[] = [];
+    for (const { conversation, member, members, shown, last } of previews) {
+      const counts = unread.find((entry) => entry.conversation === conversation.id);
       let lastView: ConversationView["last"];
       if (last) {
         const text = last.removedAt ? "" : await textOf(conversation, last).catch(() => "");
@@ -157,8 +164,8 @@ export function createChat(deps: ChatDeps) {
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
-        people: ordered.slice(0, MAX_PEOPLE).map((user) => personOf(people, user)), memberCount: members.length, role: member.role,
-        external: members.some((entry) => roles.get(entry.user) === "guest"), allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
+        people: shown.map((user) => personOf(people, user)), memberCount: members.length, role: member.role,
+        external: members.some(user => roles.get(user) === "guest"), allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,

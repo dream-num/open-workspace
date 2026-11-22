@@ -289,8 +289,9 @@ export const chatStatements: ChatStatements = {
   *members(workspace, conversation) {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? ORDER BY added_at, user_id", workspace, conversation)).map(memberRow);
   },
-  *activeMemberIds(workspace, conversation) {
-    const rows = yield q("SELECT user_id FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'", workspace, conversation);
+  *activeMemberIds(workspace, conversation, inJoinOrder) {
+    const order = inJoinOrder ? " ORDER BY added_at, user_id" : "";
+    const rows = yield q(`SELECT user_id FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND state = 'active'${order}`, workspace, conversation);
     return rows.map(row => String(row.user_id));
   },
   *projectionMembers(workspace, conversation, selected) {

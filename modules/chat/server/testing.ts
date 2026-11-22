@@ -53,6 +53,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual((await store.members("default", "c1")).map((entry) => `${entry.user} ${entry.state}`), ["ada left", "grace active"]);
     assert.deepEqual((await store.memberships("default", "grace")).map((entry) => entry.conversation), ["c1"]);
     assert.deepEqual(await store.memberships("other", "grace"), []);
+    await store.putMember(member("c1", "zoe", { addedAt: 1 }));
+    await store.putMember(member("c1", "bea", { addedAt: 1 }));
+    assert.deepEqual(await store.activeMemberIds("default", "c1", true), ["bea", "zoe", "grace"]);
+    assert.deepEqual(await store.activeMemberIds("other", "c1", true), []);
   });
 
   test(`${name}: notification candidates include selected active members and unmuted All subscribers`, async () => {

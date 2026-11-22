@@ -26,6 +26,31 @@ async function space(setup: ReturnType<typeof chatFor>, people: string[], extra:
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
 
+test("conversation previews fetch the first 50 profiles and the active last sender while checking every role", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  await setup.call("chat.message.send", { conversation: room.id, text: "last from Grace" }, as("grace"));
+  const grace = await setup.repository.member("acme", room.id, "grace");
+  assert.ok(grace);
+  const ids = Array.from({ length: 60 }, (_, i) => `user-${String(i).padStart(2, "0")}`);
+  for (const user of ids.toReversed()) {
+    setup.roles.set(user, "member");
+    await setup.repository.putMember({ ...grace, user, addedAt: 1 });
+  }
+  setup.roles.delete(ids[0]!);
+  const fetched: string[][] = [];
+  const profiles = setup.memberships.people.bind(setup.memberships);
+  setup.memberships.people = (workspace, users) => {
+    fetched.push([...users]);
+    return profiles(workspace, users);
+  };
+  const view = await setup.call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("ada"));
+  assert.equal(view.memberCount, 61);
+  assert.deepEqual(view.people.map(person => person.id), ["ada", ...ids.slice(1, 50)]);
+  assert.equal(view.last?.sender.name, "Grace Hopper");
+  assert.deepEqual(fetched, [["ada", ...ids.slice(1, 50), "grace"]]);
+});
+
 test("CHAT-005: session revocation can be retried after membership removal without repeating its event", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);

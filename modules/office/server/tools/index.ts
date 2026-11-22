@@ -115,7 +115,7 @@ export const office: ServerModule = {
         const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
         const owner = callerOf(context);
         // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
-        if (rows === undefined && present(text) === undefined) return documents.create(owner, file);
+        if (rows === undefined && present(text) === undefined) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
         return withUniver(license, { id: file.id, type: kinds[kind] }, async (api) => {
           if (kind === "sheet") {
             const workbook = openWorkbook(api, file.id, title, undefined);

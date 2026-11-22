@@ -120,9 +120,10 @@ for (const database of ["sqlite", "postgres"] as const) {
       await stop();
       await launch("off");
       const recovered = await post<TaskView>("/workspace-api/capabilities/workspace.task.get", { id: edit.id });
-      assert.deepEqual([recovered.queue, recovered.attempts, recovered.output], ["office-headless", 2, "Recorded once"]);
+      assert.deepEqual([recovered.queue, recovered.attempts, recovered.output], ["office-headless", 2, undefined]);
       assert.equal("checkpoint" in recovered, false);
-      assert.equal(await post("/workspace-api/capabilities/office.doc.write", append, "original-append"), recovered.output);
+      assert.equal(await post("/workspace-api/capabilities/office.doc.write", append, "original-append"), "Recorded once");
+      assert.deepEqual(await post("/workspace-api/capabilities/office.tool.result", { id: edit.id }), { value: "Recorded once" });
       const unit = await post<{ revision: number }>(`/workspace-api/files/${doc.id}/unit`, {});
       assert.equal(unit.revision, 2);
     } finally {

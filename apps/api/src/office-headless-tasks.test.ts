@@ -10,6 +10,7 @@ import type { TaskView } from "@open-workspace/core/task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
+import { accountsServer, type Headers } from "./testing.ts";
 
 for (const database of ["sqlite", "postgres"] as const) {
   test(`queued document work recovers the original append when its SDK acknowledgement is lost (${database})`, async () => {
@@ -53,7 +54,8 @@ for (const database of ["sqlite", "postgres"] as const) {
       const result = await writing;
       assert.equal(result, "Begin\nOnly once");
       const done = await call<TaskView>("workspace.task.get", { id: job.id });
-      assert.deepEqual([done.state, done.attempts, done.output], ["done", 2, result]);
+      assert.deepEqual([done.state, done.attempts, done.output], ["done", 2, undefined]);
+      assert.deepEqual(await call("office.tool.result", { id: job.id }), { value: result });
       assert.equal("checkpoint" in done, false);
       assert.equal(await call("office.doc.read", { id }), result);
       const revision = await server.app.inject({ method: "POST", url: `/workspace-api/files/${id}/unit`, payload: {} });
@@ -67,5 +69,73 @@ for (const database of ["sqlite", "postgres"] as const) {
       await postgres?.stop();
       await rm(data, { recursive: true, force: true });
     }
+  });
+}
+
+for (const database of ["sqlite", "postgres"] as const) {
+  test(`an Office job can be submitted and cancelled with the worker offline (${database})`, async (context) => {
+    const pgServer = database === "postgres" ? await startTestPostgres() : undefined;
+    if (pgServer) context.after(() => pgServer.stop());
+    const { capability, person } = await accountsServer(context, { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: await pgServer?.database() ?? "", WORKSPACE_WORKER: "off" });
+    const ada = await person("ada", "member");
+    const accepted = await capability("office.tool.submit", { capability: "office.document.create", input: { kind: "doc", name: "Draft", text: "Waiting for a worker" } }, ada);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    const id = accepted.body.id;
+    assert.deepEqual(Object.keys(accepted.body), ["id"]);
+    const task = (await capability("workspace.task.get", { id }, ada)).body;
+    assert.deepEqual([task.state, task.attempts, task.position, task.queue], ["queued", 0, 0, "office-headless"]);
+    assert.equal((await capability("workspace.task.cancel", { id }, ada)).status, 200);
+    assert.equal((await capability("workspace.task.get", { id }, ada)).body.state, "cancelled");
+    assert.equal((await capability("office.tool.result", { id }, ada)).status, 404);
+  });
+
+  test(`Office job content requires its original user and app grant plus current file access (${database})`, async (context) => {
+    const pgServer = database === "postgres" ? await startTestPostgres() : undefined;
+    if (pgServer) context.after(() => pgServer.stop());
+    const { capability, app, person } = await accountsServer(context, { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: await pgServer?.database() ?? "", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+    const ada = await person("ada", "member"), grace = await person("grace", "member"), admin = await person("admin", "admin");
+    const first = await app("Assistant One", grace, "read");
+    const second = await app("Assistant Two", grace, "read");
+    const secret = "Quarterly figures are 41719";
+    const doc = await capability("office.document.create", { kind: "doc", name: "Private", text: secret }, ada);
+    assert.equal(doc.status, 200, JSON.stringify(doc.body));
+    const id = doc.body.id;
+    const subject = { kind: "user", id: "grace" };
+    assert.equal((await capability("drive.access.grant", { id, subject, role: "viewer" }, ada)).status, 200);
+    const enable = async (headers: Headers) => {
+      const accepted = await capability("office.tool.submit", { capability: "office.doc.read", input: { id } }, headers);
+      assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+      const task = { id: accepted.body.id };
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        const entry = (await capability("workspace.task.get", task, headers)).body;
+        if (entry.state === "done") return task;
+        assert.notEqual(entry.state, "failed", JSON.stringify(entry));
+        await wait(50);
+      }
+      throw new Error("The queued document read did not finish");
+    };
+    const task = await enable(first.headers);
+    assert.deepEqual((await capability("office.tool.result", task, first.headers)).body, { value: secret });
+    for (const headers of [second.headers, grace, ada, admin]) {
+      assert.equal((await capability("office.tool.result", task, headers)).status, 404);
+    }
+    for (const [name, input, headers] of [
+      ["workspace.task.get", task, first.headers], ["workspace.task.list", {}, grace], ["admin.task.list", {}, admin],
+    ] as const) {
+      const result = await capability(name, input, headers);
+      assert.equal(result.status, 200);
+      assert.ok(JSON.stringify(result.body).includes(task.id));
+      assert.ok(!JSON.stringify(result.body).includes(secret));
+      assert.ok(!JSON.stringify(result.body).includes("checkpoint"));
+    }
+    assert.equal((await capability("drive.access.revoke", { id, subject }, ada)).status, 200);
+    assert.equal((await capability("office.tool.result", task, first.headers)).status, 403);
+    assert.equal((await capability("drive.access.grant", { id, subject, role: "viewer" }, ada)).status, 200);
+    const grants = (await capability("identity.app.list", {}, grace)).body as { name: string; grant: string }[];
+    const grant = grants.find((entry) => entry.name === "Assistant One")!.grant;
+    assert.equal((await capability("identity.app.revoke", { grant }, grace)).status, 200);
+    assert.equal((await capability("office.tool.result", task, first.headers)).status, 401);
+    assert.equal((await capability("office.tool.result", task, second.headers)).status, 404);
   });
 }

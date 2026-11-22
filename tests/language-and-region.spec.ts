@@ -16,7 +16,13 @@ test("saves independent language, format and zone preferences, and follows the d
   await expect(page.getByRole("heading", { name: "Language and region" })).toBeVisible();
   const suggestions = [initial.uiLocale, initial.timeZone].some((field) => field.version === 0 && !field.locked);
   await expect(page.getByRole("button", { name: "Use device suggestions" })).toHaveCount(suggestions ? 1 : 0);
-  await page.getByLabel("Interface language").selectOption("zh-CN");
+  const language = page.getByLabel("Interface language");
+  await expect(language).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await expect(language).toHaveCSS("background-color", "rgb(32, 33, 36)");
+  await expect(language).toHaveCSS("border-top-color", "rgb(103, 106, 110)");
+  await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  await language.selectOption("zh-CN");
   await page.getByLabel("Format region").fill("de-DE");
   await page.getByLabel("Time zone", { exact: true }).fill("Asia/Tokyo");
   await page.getByRole("button", { name: "Save", exact: true }).click();

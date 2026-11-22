@@ -6,6 +6,7 @@
     "surface": {"$value": "{palette.neutral.0}"},
     "on-surface": {"$value": "{palette.neutral.800}"},
     "on-surface-variant": {"$value": "{palette.neutral.600}"},
+    "settings-detail": {"$value": {"colorSpace": "srgb", "components": [0.2784314, 0.3294118, 0.4039216], "hex": "#475467"}},
     "on-surface-muted": {"$value": "{palette.neutral.500}"},
     "on-surface-disabled": {"$value": {"colorSpace": "srgb", "components": [0.1215686, 0.1215686, 0.1215686], "hex": "#1f1f1f", "alpha": 0.38}},
     "outline": {"$value": "{palette.neutral.400}"},

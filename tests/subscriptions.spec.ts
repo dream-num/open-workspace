@@ -1,5 +1,5 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
-import { api, call, make, openTheOrganization, PAGE, remove, signInAs, visit, workIn } from "./support/accounts";
+import { expect, test, type APIRequestContext, type BrowserContext } from "@playwright/test";
+import { api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 import { startReceiver, verifies } from "./support/receiver";
 import { SERVER, startEmpty, tool } from "./support/workspace";
 
@@ -25,14 +25,12 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
   test.setTimeout(180_000);
   const stamp = Date.now();
   const receiver = await startReceiver();
-  const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [hedy, ada, grace] = accounts;
   let subscription: Subscription | undefined;
+  let programs: BrowserContext | undefined;
   const made: string[] = [];
   try {
-    await openTheOrganization(hedy);
-    await signInAs(ada, "Ada Lovelace");
-    await signInAs(grace, "Grace Hopper");
-    await Promise.all([ada, grace].map(workIn));
     const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
     const folder = await make(ada, "folder", `Plans ${stamp}`);
     made.push(folder);
@@ -52,7 +50,8 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
     const { access_token: token } = await (await grace.request.post(api("oauth/token"), form({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: client, device_code: device.device_code,
     }))).json() as { access_token: string };
-    const program = (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } })).request;
+    programs = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+    const program = programs.request;
 
     // Over MCP, it subscribes to the files made in the folder; the secret is shown this once.
     const answer = await (await program.post(`${PAGE}/workspace-api/mcp`, {
@@ -103,6 +102,8 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
     if (subscription) await call(hedy, "workspace.subscription.delete", { id: subscription.id });
     await remove(ada, ...made.reverse());
     await receiver.stop();
+    await programs?.close();
+    await closeAccounts(accounts);
   }
 });
 

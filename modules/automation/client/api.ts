@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  AdminFlow, FlowDocument, FlowFinding, FlowFunction, FlowRevisionEntry, FlowRunSummary, FlowRunView, FlowStarter, FlowTemplate, FlowView, TemplateGoal,
+} from "@open-workspace/automation-contracts";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+
+/*
+ * The page's calls of the automation module's capabilities: the same ones programs reach over HTTP and MCP, so the
+ * page does nothing a program cannot (decision 0028). Each answers or is refused with a code and a reason in words.
+ */
+
+export type RunHandle = { run: string; task: string; state: string };
+export interface EventPage { events: { id: string; time: string; subject?: string; data: Record<string, unknown> }[]; more: boolean; cursor?: string }
+
+export const api = {
+  flows: (starter?: "manual" | "event") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
+  flow: (id: string) => callCapability<FlowView>("automation.flow.get", { id }),
+  flowAt: (id: string, revision: number) => callCapability<FlowView>("automation.flow.get", { id, revision }),
+  create: (definition: FlowDocument, name?: string) => callCapability<FlowView>("automation.flow.create", { definition, ...(name ? { name } : {}) }),
+  save: (id: string, expectedRevision: number, definition: FlowDocument) => callCapability<FlowView>("automation.flow.update", { id, expectedRevision, definition }),
+  verify: (id: string, revision: number) => callCapability<{ findings: FlowFinding[] }>("automation.flow.verify", { id, revision }),
+  turnOn: (id: string, revision: number) => callCapability<FlowView>("automation.flow.turnon", { id, revision }),
+  turnOff: (id: string) => callCapability<FlowView>("automation.flow.turnoff", { id }),
+  remove: (id: string) => callCapability<{ deleted: string }>("automation.flow.delete", { id }),
+  rename: (id: string, name: string) => callCapability<unknown>("drive.file.update", { id, name }),
+  revisions: (id: string) => callCapability<FlowRevisionEntry[]>("automation.flow.revision.list", { id }),
+  run: (input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[] }) => callCapability<RunHandle>("automation.flow.run", input),
+  runs: (filter: { flow?: string; state?: string; after?: number; limit?: number } = {}) => callCapability<FlowRunSummary[]>("automation.run.list", { format: "document", ...filter }),
+  getRun: (id: string) => callCapability<FlowRunView>("automation.run.get", { id }),
+  resume: (id: string, confirmedTasks?: string[]) => callCapability<RunHandle>("automation.run.resume", { id, ...(confirmedTasks ? { confirmedTasks } : {}) }),
+  cancel: (id: string) => callCapability<RunHandle>("automation.run.cancel", { id }),
+  functions: () => callCapability<FlowFunction[]>("automation.function.list", {}),
+  starters: () => callCapability<FlowStarter[]>("automation.starter.list", {}),
+  templates: (goal?: TemplateGoal) => callCapability<FlowTemplate[]>("automation.template.list", goal ? { goal } : {}),
+  draft: (description: string) => callCapability<{ flow: FlowView; findings: FlowFinding[] }>("automation.flow.draft", { description }),
+  events: (type: string) => callCapability<EventPage>("workspace.event.list", { types: [type], limit: 100 }),
+  adminFlows: () => callCapability<AdminFlow[]>("automation.admin.flow.list", {}),
+  pause: (id: string, reason?: string) => callCapability<AdminFlow>("automation.admin.flow.pause", { id, ...(reason ? { reason } : {}) }),
+};
+
+/** An answer read when a page opens and again on `reload`; a newer reading wins over an older one. */
+export function useLoaded<T>(load: () => Promise<T>, keys: unknown[]) {
+  const [value, setValue] = useState<T>();
+  const [error, setError] = useState<unknown>();
+  const pass = useRef(0);
+  const reload = useCallback(() => {
+    const version = ++pass.current;
+    return load().then((answer) => { if (pass.current === version) { setValue(answer); setError(undefined); } return answer; })
+      .catch((problem: unknown) => { if (pass.current === version) setError(problem); return undefined; });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, keys);
+  useEffect(() => { void reload(); }, [reload]);
+  return { value, error, reload, setValue };
+}
+
+/** Reads again every `ms` while `active`, for a run that is still going. */
+export function usePolling(active: boolean, reload: () => unknown, ms = 700) {
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => { void reload(); }, ms);
+    return () => clearInterval(timer);
+  }, [active, reload, ms]);
+}
+
+export const finished = (state: string) => ["done", "failed", "cancelled", "suppressed"].includes(state);

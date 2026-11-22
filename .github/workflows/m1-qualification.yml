@@ -30,7 +30,12 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 54a5cdd52ad2392722f37f2b0cef3f6c16502757
+      - name: Record and verify candidate and toolchain
+        run: |
+          git rev-parse HEAD
+          node --version
+          pnpm --version
+          test "$(git rev-parse HEAD)" = 54a5cdd52ad2392722f37f2b0cef3f6c16502757
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify

@@ -219,6 +219,37 @@ test("a call that leaves the workspace waits for the person: declined it is not 
   assert.equal((await server.capability("copilot.run.read", { id: "not-a-run" })).status, 404);
 });
 
+test("an outside assistant answers a run's question, speaks up while it works, stops it and deletes the conversation over MCP", async (context) => {
+  const server = await localServer(context);
+  await connect(server);
+  const call = async (name: string, args: object) => {
+    const answer = await server.mcp("tools/call", { name, arguments: args });
+    assert.ok(!answer.error && !answer.result?.isError, `${name}: ${JSON.stringify(answer)}`);
+    return (answer.result!.structuredContent ?? JSON.parse(answer.result!.content![0].text)) as { id: string; session: string; state: string; ask?: { id: string } };
+  };
+  await script([
+    { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Ship on Friday." } }] },
+    { text: "Shipping Friday." },
+    { text: "- Shipping on Friday" },
+  ]);
+  const run = await call("copilot_run_start", { prompt: "Summarize: ship on Friday." });
+  const waiting = await until(server, run.id, (view) => view.state === "waiting") as unknown as { ask: { id: string } };
+  assert.equal((await call("copilot_run_steer", { id: run.id, text: "Use bullet points." })).state, "waiting");
+  await call("copilot_run_answer", { id: run.id, ask: waiting.ask.id, allow: true });
+  assert.equal((await until(server, run.id, ended) as unknown as { state: string }).state, "done");
+  // What the person said while the run waited reached the model at its next call.
+  const last = (await asked()).at(-1)!;
+  assert.deepEqual(last.messages.at(-1), { role: "user", content: "Use bullet points." });
+
+  await script([{ text: "A slow answer, written piece by piece.", delayMs: 200 }]);
+  const slow = await call("copilot_run_start", { prompt: "Write slowly.", session: run.session });
+  assert.equal((await call("copilot_run_cancel", { id: slow.id })).state, "cancelled");
+  assert.deepEqual(await (async () => { const removed = await server.mcp("tools/call", { name: "copilot_session_remove", arguments: { id: run.session } }); return JSON.parse(removed.result!.content![0].text); })(), { removed: true });
+  assert.deepEqual((await server.capability("copilot.session.list")).body, []);
+  const events = ((await server.capability("admin.event.list", { limit: 50 })).body as { type: string; subject?: string }[]).filter((event) => event.type === "copilot.session.removed");
+  assert.deepEqual(events.map((event) => event.subject), [run.session]);
+});
+
 test("switching from Sheets to Sites gives Copilot the new context, and a running task keeps its target; a change made meanwhile is a conflict, not overwritten (SAT-02)", async (context) => {
   const server = await localServer(context);
   await connect(server);

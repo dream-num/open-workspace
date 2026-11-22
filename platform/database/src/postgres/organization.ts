@@ -44,8 +44,12 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       const [row] = (await on.query<MemberRow>(`SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = $2`, [workspace, userId])).rows;
       return row && memberRow(row);
     },
-    members: async (on, workspace) => (await on.query<MemberRow>(
-      `SELECT ${memberColumns} WHERE memberships.workspace_id = $1 ORDER BY lower(users.name), users.id`, [workspace])).rows.map(memberRow),
+    members: async (on, workspace, userIds) => {
+      const selected = userIds ? " AND memberships.user_id = ANY($2::text[])" : "";
+      const result = await on.query<MemberRow>(`SELECT ${memberColumns} WHERE memberships.workspace_id = $1${selected} ORDER BY lower(users.name), users.id`,
+        userIds ? [workspace, userIds] : [workspace]);
+      return result.rows.map(memberRow);
+    },
     async putMember(on, workspace, userId, role, state, source, now) {
       await on.query(`
         INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ($1, $2, $3, $4, $5, $6)

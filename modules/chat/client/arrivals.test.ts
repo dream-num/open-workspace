@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { timelineArrivals } from "./arrivals.ts";
+import { lastReached, threadSummaries, timelineArrivals } from "./arrivals.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -85,4 +85,48 @@ test("closing a timeline while its read is in flight drops the late page and que
   pending.resolve(page([2], true));
   await new Promise<void>((resolve) => setImmediate(resolve));
   t.mock.timers.tick(1000);
+});
+
+test("a scrolled timeline marks only the last intersecting row, including a partially visible one", () => {
+  const rows = [1, 2, 3, 4].map(message);
+  const bounds = (row: { position: number }) => ({ top: (row.position - 1) * 50, bottom: row.position * 50 });
+  assert.equal(lastReached(rows, { top: 20, bottom: 100 }, bounds)?.id, "2");
+  assert.equal(lastReached(rows, { top: 20, bottom: 101 }, bounds)?.id, "3");
+  assert.equal(lastReached(rows, { top: 200, bottom: 220 }, bounds), undefined);
+  assert.equal(lastReached(rows, { top: 100, bottom: 100 }, bounds), undefined);
+});
+
+test("a burst of replies to one root makes one summary request and one trailing request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const inFlight = deferred<void>();
+  const calls: string[] = [];
+  const summaries = threadSummaries(async (root) => { calls.push(root); await inFlight.promise; });
+  for (let i = 0; i < 500; i++) summaries.changed("one");
+  t.mock.timers.tick(80);
+  summaries.changed("two");
+  for (let i = 0; i < 500; i++) summaries.changed("one");
+  t.mock.timers.tick(500);
+  assert.deepEqual(calls, ["one"]);
+  inFlight.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(80);
+  assert.deepEqual(calls, ["one", "two", "one"]);
+  summaries.stop();
+});
+
+test("a failed read marker retries without requiring another message", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const marks: string[] = [];
+  const stream = timelineArrivals({
+    list: async () => page([]), append: () => {},
+    mark: async (id) => { marks.push(id); if (marks.length === 1) throw new Error("offline"); },
+    canRead: () => true, retry: () => true, failed: assert.fail,
+  });
+  stream.start([message(1)]);
+  stream.rendered(message(1));
+  t.mock.timers.tick(200);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(1000);
+  assert.deepEqual(marks, ["1", "1"]);
+  stream.stop();
 });

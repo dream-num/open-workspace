@@ -31,7 +31,7 @@ export interface OrganizationRepository {
   membershipsOf(userId: string): Promise<MembershipOf[]>;
   member(workspace: string, userId: string): Promise<Member | undefined>;
   /** The organization's members with their names and addresses, by name. */
-  members(workspace: string): Promise<Member[]>;
+  members(workspace: string, userIds?: string[]): Promise<Member[]>;
   /** Makes a person a member, or changes their role and state; the date they joined stays. */
   putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number): Promise<void>;
   removeMember(workspace: string, userId: string): Promise<void>;

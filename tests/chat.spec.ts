@@ -102,6 +102,43 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   await grace.setViewportSize({ width: 1440, height: 900 });
 });
 
+test("CAT-03: two signed-in devices are cut off within five seconds when their room membership ends", async ({ browser }) => {
+  const [, ada, grace] = accounts;
+  const other = await prepareAccounts(browser, "Grace Hopper");
+  const second = other[1];
+  try {
+    const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: "Cutoff " + Date.now(), people: [ids.grace] });
+    const previous = "Before removal " + room.id;
+    await call(ada, "chat.message.send", { conversation: room.id, text: previous });
+    const devices = [grace, second];
+    await Promise.all(devices.map(async page => {
+      await openConversation(page, room.id);
+      await expect(message(timeline(page), previous)).toBeVisible();
+    }));
+    const started = performance.now();
+    await call(ada, "chat.member.remove", { conversation: room.id, user: ids.grace });
+    const after = "After removal " + room.id;
+    await call(ada, "chat.message.send", { conversation: room.id, text: after });
+    await Promise.all(devices.map(async page => {
+      await expect(page.getByRole("alert").filter({ hasText: /no longer in this conversation/i })).toBeVisible({ timeout: Math.max(1, 5000 - (performance.now() - started)) });
+      expect(performance.now() - started).toBeLessThan(5000);
+      const denied = await page.request.post(api("capabilities/chat.message.list"), { data: { conversation: room.id } });
+      expect(denied.status()).toBe(404);
+      await expect(page.getByText(after, { exact: true })).toHaveCount(0);
+    }));
+    // Sign in from a new device after removal. Its freshly issued session has the same room boundary.
+    const fresh = await prepareAccounts(browser, "Grace Hopper");
+    try {
+      const denied = await fresh[1].request.post(api("capabilities/chat.message.list"), { data: { conversation: room.id } });
+      expect(denied.status()).toBe(404);
+    } finally {
+      await closeAccounts(fresh);
+    }
+  } finally {
+    await closeAccounts(other);
+  }
+});
+
 test("CAT-10, CAT-11 and CAT-12: a mention on a reply with a workbook leads to the reply, the workbook, and back to the thread", async () => {
   test.setTimeout(240_000);
   const [, ada, grace] = accounts;

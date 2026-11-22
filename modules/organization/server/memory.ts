@@ -58,7 +58,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const found = state.members.get(key(workspace, userId));
       return found && member(found);
     },
-    members: async (workspace) => [...state.members.values()].filter((entry) => entry.workspace === workspace).map(member).sort(byName),
+    members: async (workspace, userIds) => {
+      const wanted = userIds && new Set(userIds);
+      return [...state.members.values()].filter((entry) => entry.workspace === workspace && (!wanted || wanted.has(entry.userId))).map(member).sort(byName);
+    },
     putMember: async (workspace, userId, role, memberState, source, joinedAt) => {
       const there = state.members.get(key(workspace, userId));
       state.members.set(key(workspace, userId), there ? { ...there, role, state: memberState } : { workspace, userId, role, state: memberState, source, joinedAt });

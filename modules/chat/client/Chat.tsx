@@ -43,6 +43,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" ? place.conversation : undefined;
+  const [membershipVersion, setMembershipVersion] = useState(0);
   const currentRef = useRef(current);
   currentRef.current = current;
 
@@ -63,8 +64,16 @@ export default function Chat({ app, route, files }: AppPageProps) {
   useEffect(() => () => window.clearTimeout(soon.current), []);
   useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope) => {
     reloadSoon();
+    if (event.type === "chat.membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
+      // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
+      setMembershipVersion((version) => version + 1);
+    }
     if (event.type.slice(event.module.length + 1) === "notification.created") void notify(event);
-  }, reloadSoon);
+  }, () => {
+    // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
+    setMembershipVersion((version) => version + 1);
+    reloadSoon();
+  });
 
   /** The browser's notification, where the person allowed them and is not reading that conversation now (CHAT-033). */
   async function notify(event: EventEnvelope) {
@@ -167,7 +176,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </nav>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       <div className="ch-content">
-        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files}
+        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>

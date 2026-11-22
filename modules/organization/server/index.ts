@@ -126,9 +126,8 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         const member = (await repository.membershipsOf(user)).find((entry) => entry.workspace === workspace && entry.state === "active");
         return new Map(member ? [[user, member.role]] : []);
       }
-      const wanted = new Set(userIds);
-      return new Map((await repository.members(workspace))
-        .filter(({ userId, state }) => state === "active" && wanted.has(userId))
+      return new Map((await repository.members(workspace, userIds))
+        .filter(({ state }) => state === "active")
         .map(({ userId, role }) => [userId, role]));
     },
     admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
@@ -173,8 +172,8 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
     }),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
     async people(workspace, userIds) {
-      const wanted = new Set(userIds);
-      return (await repository.members(workspace)).filter((member) => wanted.has(member.userId))
+      if (!userIds.length) return [];
+      return (await repository.members(workspace, userIds))
         .map((member) => ({ id: member.userId, name: member.name, ...(member.email ? { email: member.email } : {}), ...(member.picture ? { picture: member.picture } : {}) }));
     },
     async local(): Promise<WorkspaceSummary> {

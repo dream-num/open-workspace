@@ -11,7 +11,7 @@ import {
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatApi, type Draft } from "./api";
-import { timelineArrivals } from "./arrivals";
+import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { messageId, type ChatStorage, type Pending } from "./local";
@@ -128,19 +128,37 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
   type Arrivals = ReturnType<typeof timelineArrivals<ChatMessage>>;
   const mainArrivals = useRef<Arrivals>(undefined);
   const threadArrivals = useRef<Arrivals>(undefined);
+  const summaries = useRef<ReturnType<typeof threadSummaries>>(undefined);
+  const loadedRoots = useRef(new Set<string>());
+  const pageInvalidations = useRef(new Set<Set<string>>());
   const activeThread = useRef(openThread);
   activeThread.current = openThread;
 
+  async function mainPage(input: Parameters<typeof chatApi.messages>[0]) {
+    // A reply can arrive after the server read a page but before React has displayed its root.
+    const changed = new Set<string>();
+    pageInvalidations.current.add(changed);
+    try {
+      const page = await chatApi.messages(input);
+      for (const entry of page.messages) {
+        loadedRoots.current.add(entry.id);
+        if (changed.has(entry.id)) summaries.current?.changed(entry.id);
+      }
+      return page;
+    } finally {
+      pageInvalidations.current.delete(changed);
+    }
+  }
+
   function arrivals(which?: string) {
     return timelineArrivals<ChatMessage>({
-      list: (after) => chatApi.messages({ conversation: id, thread: which, after, limit: 100 }),
+      list: (after) => which ? chatApi.messages({ conversation: id, thread: which, after, limit: 100 })
+        : mainPage({ conversation: id, after, limit: 100 }),
       append: (newMessages) => {
-        if (which) setReplies((current) => merge(current, newMessages));
-        else {
-          const stay = nearBottom();
-          setMessages((current) => merge(current, newMessages));
-          if (stay) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
-        }
+        const element = (which ? threadScroller : scroller).current;
+        const stay = element && element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+        (which ? setReplies : setMessages)((current) => merge(current, newMessages));
+        if (stay) requestAnimationFrame(() => { if (element.isConnected) element.scrollTop = element.scrollHeight; });
       },
       mark: (last) => chatApi.read(id, which, last),
       canRead: () => document.visibilityState === "visible" && document.hasFocus() && activeThread.current === which,
@@ -154,6 +172,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     let live = true;
     const stream = arrivals();
     mainArrivals.current = stream;
+    const roots = threadSummaries((root) => refreshMessage(root, null));
+    summaries.current = roots;
     setLoading(true);
     setUnavailable("");
     setBanner("");
@@ -178,7 +198,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
           if (where.reason) setBanner(where.reason);
         }
         setOpenThread(threadToOpen);
-        const page = await chatApi.messages({ conversation: id, ...(target && !threadToOpen ? { around: target } : {}), limit: 50 });
+        const page = await mainPage({ conversation: id, ...(target && !threadToOpen ? { around: target } : {}), limit: 50 });
         if (!live) return;
         setMessages(page.messages);
         setOlder(page.older);
@@ -189,22 +209,24 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
         if (live) setLoading(false);
       }
     })();
-    return () => { live = false; stream.stop(); };
+    return () => { live = false; stream.stop(); roots.stop(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   // A link to another thread or message of the same conversation.
   useEffect(() => {
     if (loading) return;
+    let live = true;
     void (async () => {
       if (!thread && !message) { setOpenThread(undefined); return; }
       const where = await chatApi.locate({ conversation: id, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }).catch(() => undefined);
-      if (!where) return;
+      if (!where || !live) return;
       if (where.conversation !== "ok") { setUnavailable(where.reason ?? t("chat.unavailable")); return; }
       setBanner(where.reason ?? "");
       setOpenThread(where.thread === "ok" || (where.thread === "removed" && where.message === "ok") ? thread : undefined);
     })();
+    return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, message]);
+  }, [loading, thread, message]);
 
   // The thread beside the timeline.
   useEffect(() => {
@@ -237,15 +259,17 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     if (target) target.scrollIntoView({ block: "center" });
     else element.scrollTop = element.scrollHeight;
   }, [messages, message, openThread]);
+  const firstThreadScroll = useRef(true);
+  useEffect(() => { firstThreadScroll.current = true; }, [id, openThread, message]);
   useEffect(() => {
     const element = threadScroller.current;
-    if (!element || !openThread) return;
+    if (!element || !openThread || !replies.length || replies[0].thread !== openThread || !firstThreadScroll.current) return;
+    firstThreadScroll.current = false;
     const target = message ? document.getElementById(`reply-${message}`) : undefined;
     if (target) target.scrollIntoView({ block: "center" });
     else element.scrollTop = element.scrollHeight;
   }, [replies.length, openThread, message]);
 
-  const nearBottom = () => { const element = scroller.current; return !element || element.scrollHeight - element.scrollTop - element.clientHeight < 120; };
   const merge = (list: ChatMessage[], updated: ChatMessage[]) => {
     const byId = new Map(list.map((entry) => [entry.id, entry]));
     for (const entry of updated) byId.set(entry.id, entry);
@@ -256,17 +280,27 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     const first = messages[0]?.position;
     if (first === undefined) return;
     const before = element?.scrollHeight ?? 0;
-    const page = await chatApi.messages({ conversation: id, before: first, limit: 50 });
+    const page = await mainPage({ conversation: id, before: first, limit: 50 });
     setMessages((current) => merge(current, page.messages));
     setOlder(page.older);
     requestAnimationFrame(() => { if (element) element.scrollTop += element.scrollHeight - before; });
   }
+  function applyMessage(fresh: ChatMessage, insert = false) {
+    if (fresh.conversation !== id) return;
+    if (fresh.thread) {
+      if (fresh.thread === activeThread.current) setReplies((current) => merge(current, [fresh]));
+    } else {
+      setMessages((current) => insert || current.some((entry) => entry.id === fresh.id) ? merge(current, [fresh]) : current);
+      if (fresh.id === activeThread.current) setRoot(fresh);
+    }
+  }
   async function refreshMessage(messageId: string, inThread: string | null) {
     const fresh = await chatApi.message(id, messageId).catch(() => undefined);
-    if (!fresh) return;
-    if (!inThread) setMessages((current) => current.some((entry) => entry.id === fresh.id) ? merge(current, [fresh]) : current);
-    if (inThread && inThread === activeThread.current) setReplies((current) => merge(current, [fresh]));
-    if (fresh.id === activeThread.current) setRoot(fresh);
+    if (fresh && (fresh.thread ?? null) === inThread) applyMessage(fresh);
+  }
+  function updateSummary(rootId: string) {
+    for (const changed of pageInvalidations.current) changed.add(rootId);
+    if (rootId === activeThread.current || loadedRoots.current.has(rootId)) summaries.current?.changed(rootId);
   }
 
   // What others do arrives over the live channel (K2), for this conversation and the reader's own inbox.
@@ -278,16 +312,16 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
       case "message.created":
         if (!data.thread) mainArrivals.current?.changed();
         else {
-          void refreshMessage(data.thread, null);
+          updateSummary(data.thread);
           if (data.thread === openThread) threadArrivals.current?.changed();
         }
         break;
       case "message.edited": case "message.removed": case "reaction.changed":
         if (data.message) void refreshMessage(data.message, data.thread ?? null);
-        if (data.thread) void refreshMessage(data.thread, null);
+        if (data.thread) updateSummary(data.thread);
         break;
       case "read.changed": case "preference.changed":
-        if (data.thread) void refreshMessage(data.thread, null);
+        if (data.thread) updateSummary(data.thread);
         void refreshView();
         break;
       case "notification.created":
@@ -297,6 +331,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
         if (data.member === false) {
           mainArrivals.current?.stop();
           threadArrivals.current?.stop();
+          summaries.current?.stop();
           setUnavailable(t("chat.noLongerMember"));
         }
         break;
@@ -307,18 +342,29 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
 
   useEffect(() => {
     if (loading || unavailable) return;
+    const element = openThread ? threadScroller.current : scroller.current;
+    if (!element) return;
     const markVisible = () => {
-      if (openThread) threadArrivals.current?.rendered(replies.at(-1));
-      else mainArrivals.current?.rendered(messages.at(-1));
+      const prefix = openThread ? "reply-" : "message-";
+      const entries = openThread ? replies : messages;
+      const reached = lastReached(entries, element.getBoundingClientRect(), (entry) => {
+        const row = document.getElementById(prefix + entry.id);
+        return row && element.contains(row) ? row.getBoundingClientRect() : undefined;
+      });
+      if (reached && reached.conversation === id && reached.thread === openThread) {
+        (openThread ? threadArrivals : mainArrivals).current?.rendered(reached);
+      }
     };
     markVisible();
+    element.addEventListener("scroll", markVisible, { passive: true });
     window.addEventListener("focus", markVisible);
     document.addEventListener("visibilitychange", markVisible);
     return () => {
+      element.removeEventListener("scroll", markVisible);
       window.removeEventListener("focus", markVisible);
       document.removeEventListener("visibilitychange", markVisible);
     };
-  }, [loading, unavailable, openThread, messages, replies]);
+  }, [id, loading, unavailable, openThread, messages, replies]);
 
   /** Sends now, or keeps it on this device for when the connection returns (CHAT-010, CAT-04). */
   async function send(draft: Draft, which?: string, entry?: Pending) {
@@ -330,8 +376,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
       const { id: _id, conversation: _conversation, at: _at, failed: _failed, ...rest } = pending;
       const sent = await chatApi.send(id, { ...rest, id: pending.id }, storage.workspace, storage.user);
       outbox.remove(pending.id);
-      if (which) setReplies((current) => merge(current, [sent]));
-      else setMessages((current) => merge(current, [sent]));
+      applyMessage(sent, true);
     } catch (failure) {
       if (retryable(failure) || (failure instanceof CapabilityRefusal && failure.code === "precondition_failed")) outbox.put({ ...pending, failed: true });
       else { outbox.remove(pending.id); throw failure; }
@@ -352,9 +397,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
   const threadLink = (root: ChatMessage) => `#${chatRoute({ conversation: id, thread: root.id })}`;
   const actions = (inThread: boolean): MessageActions => ({
     react: (entry, emoji, on) => void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
-      if (inThread) setReplies((current) => merge(current, [fresh]));
-      else setMessages((current) => merge(current, [fresh]));
-      if (fresh.id === root?.id) setRoot(fresh);
+      applyMessage(fresh);
     }, (failure) => setError(errorText(failure))),
     ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
@@ -363,8 +406,9 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
   });
   async function edit(entry: ChatMessage, draft: Draft) {
     const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone));
-    if (entry.thread) { setReplies((current) => merge(current, [fresh])); setThreadEditing(undefined); }
-    else { setMessages((current) => merge(current, [fresh])); setEditing(undefined); }
+    applyMessage(fresh);
+    if (!entry.thread) setEditing(undefined);
+    else if (entry.thread === activeThread.current) setThreadEditing(undefined);
   }
 
   if (unavailable) {
@@ -374,7 +418,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
   }
   if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")} role="status">{loading ? t("chat.loading") : error}</section>;
   const name = nameOf(view, me, t);
-  const memberList = [...people.values()].filter((person) => view.people.some((entry) => entry.id === person.id));
+  const memberList = view.people;
   const notify = (level: NotifyLevel) => void chatApi.preference({ conversation: id, notify: level }).then(refreshView);
   const refused = (permission: { allowed: boolean; why?: string }) => permission.allowed ? undefined : t(`chat.why.${(permission as { why: string }).why}`);
 

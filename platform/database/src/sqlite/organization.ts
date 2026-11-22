@@ -1,4 +1,4 @@
-import type { Group, GroupMember, Invitation, JoinPolicy, Member, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
@@ -23,7 +23,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.role, memberships.state, memberships.source, memberships.joined_at
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
-  const members = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? ORDER BY users.name COLLATE NOCASE, users.id`);
+  const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
+  const byName = "ORDER BY users.name COLLATE NOCASE, users.id";
+  const members = sql(`${workspaceMembers} ${byName}`);
+  const selectedMembers = sql(`${workspaceMembers} AND memberships.user_id IN (SELECT value FROM json_each(?)) ${byName}`);
   const putMember = sql(`
     INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
@@ -108,7 +111,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const row = member.get(workspace, userId) as MemberRow | undefined;
       return row && memberRow(row);
     },
-    members: (workspace) => (members.all(workspace) as MemberRow[]).map(memberRow) as Member[],
+    members: (workspace, userIds) => {
+      const rows = userIds ? selectedMembers.all(workspace, JSON.stringify(userIds)) : members.all(workspace);
+      return (rows as MemberRow[]).map(memberRow);
+    },
     putMember: (workspace, userId, role: WorkspaceRole, state, source, now) => void putMember.run(workspace, userId, role, state, source, now),
     removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,

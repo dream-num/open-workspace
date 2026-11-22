@@ -4,6 +4,12 @@ What gets built, in which order, and what counts as done. The order comes from t
 
 A package is `planned`, `in progress` or `done`. Each has a GitHub issue that carries its brief and is assigned to whoever takes it; its status here changes in its pull requests ([AGENTS.md](../AGENTS.md#several-agents-at-once)).
 
+## 2026-11-23 handoff scope
+
+The handoff tracks six packages already under way (W15, U1, G2, G3, M1 and F1) and the 80 packages marked `planned` on the main branch immediately before #137. The frozen roadmap lists each package, its dependencies and its acceptance scenarios. [Baseline at 65f015dc](https://github.com/dream-num/open-workspace/blob/65f015dc4f7762ccb620e1fa031ecdede8c4babd/docs/roadmap.md)
+
+The integration in #137 moved C1, X3, X5 and X7 from planned into implementation. Those four stay in the baseline set of 80, alongside the 76 rows still marked planned immediately after that merge. Use the current rows and linked issues below to see which packages have since passed acceptance. [Roadmap after #137](https://github.com/dream-num/open-workspace/blob/c84f92162aceb8e9c107e25bea8ede3ca13e860f/docs/roadmap.md)
+
 ## Done so far
 
 | Package | What it delivered |
@@ -91,7 +97,7 @@ From [design/interface.md](design/interface.md): the interface becomes something
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
-| U1 | Tokens: one semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check; the fonts it names shipped with the page, Google Sans and Roboto from `@fontsource` under the Open Font License ([decision 0019](decisions/0019-licenses.md)), so it looks the same on every machine | | The screens of [ui/](ui/README.md) look as before; the contrast check for light and dark | in progress (`wp/u1-design-tokens`) |
+| U1 | Tokens: one semantic token set; the stylesheets and the Univer theme take every color, font, radius and control height from it; a dark set; the contrast check; the fonts it names shipped with the page, Google Sans and Roboto from `@fontsource` under the Open Font License ([decision 0019](decisions/0019-licenses.md)), so it looks the same on every machine | | The screens of [ui/](ui/README.md) look as before; the contrast check for light and dark | in progress. Shell, Drive, editor and settings tokens are on main. The signed-in Drive and Docs comparison at 1440×900 and 390×844, in light and dark, remains open in [#15](https://github.com/dream-num/open-workspace/issues/15). |
 | U2 | The Google pack: commands apart from their arrangement, the three frames with their places, today's interface as the first pack | U1, W1 | The end-to-end tests, unchanged | planned |
 | U3 | A second pack, which follows Microsoft 365. An organization decides which packs its people are offered, and a person may change among them. It waits until the default suite is complete | U2 | The same end-to-end tests with it chosen | planned |
 | U4 | Brand: a company's name, marks, color, font, shape and navigation as organization configuration, with its page in Admin | U1, W6 | The brand example of EXT-10 | planned |
@@ -103,7 +109,7 @@ From the [globalization requirements](requirements-globalization.md) and [decisi
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | G1 | Common contracts: `LocaleTag`, `TimeZoneId`, the preferences, the context and the time types with their schemas; the context in `ExecutionContext`; the `platform/intl` package with negotiation, fallback and the support matrix | core, intl | W2 | GAT-04; GAT-13 for the types | done. The context is optional in `ExecutionContext` until G2 resolves it |
-| G2 | Settings and Admin: the definitions on the configuration service, resolution field by field with its trace, Settings › Language and region, the Admin pages of the organization and the deployment, the `WORKSPACE_I18N_…` variables, events when they change | localization, admin | G1, W4, W6, W7 | GAT-01, GAT-05 to GAT-08 | implementation and acceptance tests in review on `wp/g2-language-and-region` |
+| G2 | Settings and Admin: the definitions on the configuration service, resolution field by field with its trace, Settings › Language and region, the Admin pages of the organization and the deployment, the `WORKSPACE_I18N_…` variables, events when they change | localization, admin | G1, W4, W6, W7 | GAT-01, GAT-05 to GAT-08 | in progress. Settings, field resolution and the SQLite/PostgreSQL acceptance tests are on main. The signed-in Google Account language chooser and Google Calendar language, region and time zone measurements remain open in [#7](https://github.com/dream-num/open-workspace/issues/7). The existing Workspace Admin pages are the agreed reference. |
 | G3 | Messages and language packs, in two steps. G3.1: ICU messages with ids, extraction, the page's texts moved to catalogs per module; English and Chinese complete, the other 17 of Univer's languages in place and falling back to English. G3.2: overrides and glossary, packs an administrator publishes, rollback; the other 17 finalized at once | intl, localization, every client | G1; G2 for G3.2 | GAT-09 and GAT-10 for G3.1; GAT-03, GAT-08, GAT-11 for G3.2 | G3.1 done on the page; G3.2 planned |
 | G4 | Time and calendars: the five time types, the clock, the policies for daylight saving time, business calendars, zoned schedules, meetings and events in their own time zone | intl, calendar, automation | G1, G2 | GAT-13 to GAT-18 | planned |
 | G5 | Text and fonts: fonts for Chinese, Japanese, Korean and Arabic shipped with the deployment, IME, direction, graphemes, collation, search per language | intl, client-core, drive | G1, G3 | GAT-23 to GAT-26 | planned |

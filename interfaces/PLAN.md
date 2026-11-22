@@ -13,7 +13,7 @@ Proves: The screens compared in [docs/ui/](../docs/ui/README.md) look as before,
 
 Can run beside: W1, D1. It changes stylesheets and one theme file.
 
-The token set, the shared shell and home styles, and the editor and renderer theme adapters are in the first pull request. The Drive and editor styles now use the pack for colors, fonts, control heights and radii. The check covers all four stylesheets. Signed-in Drive and Docs comparisons remain open, and localized settings still consume the shared compatibility aliases.
+The token set, the shared shell and home styles, and the editor and renderer theme adapters are in the first pull request. The Drive and editor styles now use the pack for colors, fonts, control heights and radii. The check covers all four stylesheets. Localization settings now use the same palette directly. The legacy aliases have been removed. Signed-in Drive and Docs comparisons remain open.
 
 ## U2: The Google pack
 

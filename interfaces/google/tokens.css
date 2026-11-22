@@ -142,6 +142,7 @@
   --ow-color-surface: var(--ow-palette-neutral-0);
   --ow-color-on-surface: var(--ow-palette-neutral-800);
   --ow-color-on-surface-variant: var(--ow-palette-neutral-600);
+  --ow-color-settings-detail: #475467;
   --ow-color-on-surface-muted: var(--ow-palette-neutral-500);
   --ow-color-on-surface-disabled: rgb(31 31 31 / 0.38);
   --ow-color-outline: var(--ow-palette-neutral-400);
@@ -188,6 +189,7 @@
   --ow-color-surface: #202124;
   --ow-color-on-surface: #e8eaed;
   --ow-color-on-surface-variant: var(--ow-palette-neutral-300);
+  --ow-color-settings-detail: var(--ow-color-on-surface-muted);
   --ow-color-on-surface-muted: #b6b9be;
   --ow-color-on-surface-disabled: rgb(232 234 237 / 0.38);
   --ow-color-outline: #a3a6aa;

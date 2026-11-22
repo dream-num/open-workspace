@@ -278,7 +278,7 @@ export function documentCapabilities(options: DocumentOptions) {
     }
     if (input.mode === "test") {
       const malformed = workflowSchemaError(definition);
-      if (malformed) throw new WorkspaceError("invalid_input", `This draft does not match Open Workflow ${flowDslVersion}: ${malformed.instancePath || "/"} ${malformed.message}.`);
+      if (malformed) throw new WorkspaceError("invalid_input", `This draft does not match Open Workflow ${flowDslVersion}: ${malformed.pointer} ${malformed.message}.`);
     }
     let workflowInput: unknown = input.input;
     if (!definition.schedule) {

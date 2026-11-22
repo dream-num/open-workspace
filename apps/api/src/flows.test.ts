@@ -105,7 +105,7 @@ test("an agent drafts and checks a flow over MCP, which is saved off; turning it
 });
 
 test("a draft outside the pinned Open Workflow schema can be repaired, but cannot run or become active", async (context) => {
-  const { ok, call } = await server(context);
+  const { ok, call, composed } = await server(context);
   const definition = { document: { ...head, version: "next release" }, do: [{ example: { set: { count: 1 } } }] };
   const draft = await ok<FlowView>("automation.flow.create", { definition });
   const target = { id: draft.id, revision: draft.draftRevision };
@@ -114,7 +114,17 @@ test("a draft outside the pinned Open Workflow schema can be repaired, but canno
   assert.notEqual((await call("automation.flow.turnon", target)).status, 200);
   assert.notEqual((await call("automation.flow.run", { ...target, mode: "test" })).status, 200);
   assert.equal((await ok<FlowView>("automation.flow.get", { id: draft.id })).enabled, false);
-  const repaired = await ok<FlowView>("automation.flow.update", { id: draft.id, expectedRevision: draft.draftRevision, definition: { ...definition, document: head } });
+  const imported = await composed.app.inject({ method: "PUT", url: `/workspace-api/files/${draft.id}/content`, payload: {
+    content: { ...definition, document: { ...head, dsl: "2.0.0" } }, preview: "Imported", base: draft.draftRevision,
+  } });
+  assert.equal(imported.statusCode, 200, imported.body);
+  const importedRevision = imported.json().savedAt;
+  const findings = await ok<{ findings: { pointer?: string }[] }>("automation.flow.verify", { id: draft.id, revision: importedRevision });
+  assert.ok(findings.findings.some((finding) => finding.pointer === "/document/dsl"));
+  const refusal = await call("automation.flow.run", { id: draft.id, revision: importedRevision, mode: "test" });
+  assert.equal(refusal.status, 400);
+  assert.match(JSON.stringify(refusal.body), /must be Open Workflow DSL 1.0.0/);
+  const repaired = await ok<FlowView>("automation.flow.update", { id: draft.id, expectedRevision: importedRevision, definition: { ...definition, document: head } });
   assert.equal((await ok<FlowView>("automation.flow.turnon", { id: draft.id, revision: repaired.draftRevision })).enabled, true);
 });
 

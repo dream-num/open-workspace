@@ -114,7 +114,6 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
 
   // 1. The document, as the DSL defines it.
   const head = definition?.document;
-  if (!head || head.dsl !== flowDslVersion) error("document_version", `A flow is an Open Workflow ${flowDslVersion} document.`, `Set document.dsl to "${flowDslVersion}".`, "/document");
   for (const field of ["namespace", "name", "version"] as const) {
     if (typeof head?.[field] !== "string" || !head[field]) error("document_field", `The document has no ${field}.`, `Give document.${field}.`, `/document/${field}`);
   }
@@ -125,8 +124,8 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
 
   const schemaError = workflowSchemaError(definition);
   if (schemaError) {
-    const pointer = schemaError.instancePath;
-    error("document_schema", `Open Workflow ${flowDslVersion}: ${pointer || "/"} ${schemaError.message}.`, "Correct this part of the draft to match the Open Workflow document format.", pointer);
+    const pointer = schemaError.pointer;
+    error(pointer === "/document/dsl" ? "document_version" : "document_schema", `Open Workflow ${flowDslVersion}: ${pointer} ${schemaError.message}.`, "Correct this part of the draft to match the Open Workflow document format.", pointer);
     return { findings, functions };
   }
 

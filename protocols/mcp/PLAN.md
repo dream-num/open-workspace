@@ -41,3 +41,7 @@ The Office module registers `office.slide.*`, `office.base.*`, `office.board.*` 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## X7 agent access
+
+MCP serves the core toolset by default, selected toolsets by path or query, versioned skills and instructions, error guidance, and principal-bound result continuations and downloads. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).

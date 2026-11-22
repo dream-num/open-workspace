@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -45,6 +45,8 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * own, as Drive's do through the routes' code, leaves it out.
    */
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
+  /** Rechecks access to the contents of an already-produced command result without executing that command. */
+  authorizeResult?(input: Input, context: ExecutionContext): void | Promise<void>;
   run(input: Input, context: ExecutionContext): Output | Promise<Output>;
   /**
    * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
@@ -104,6 +106,7 @@ export interface CapabilityRegistry {
    * `check`. What verifying a flow asks of each of its steps (FLW-020).
    */
   check(id: string, input: unknown, context: ExecutionContext): Promise<CheckResult>;
+  authorizeResult(id: string, input: unknown, context: ExecutionContext): Promise<void>;
 }
 
 /** The catalog and its pipeline, for a module that runs other modules' capabilities, as automation does. */
@@ -267,6 +270,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }));
     },
 
+    async authorizeResult(id, input, context) {
+      const { capability, definition, given, context: caller } = await admitted(id, input, context);
+      if (definition.oneTimeResult || !capability.authorizeResult) throw new WorkspaceError("unsupported", "This command cannot serve a saved result.", { hint: "Use its authorized read operation to retrieve the resource." });
+      await capability.authorizeResult(given as Record<string, unknown>, caller);
+    },
+
     async check(id, input, context) {
       try {
         const { capability, given, context: checked } = await admitted(id, input, context);
@@ -313,7 +322,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
+    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing }, hint: "Reconnect with the permissions required by this action." });
     const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     let given = input ?? {};
@@ -335,26 +344,30 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
     // A preview changes nothing, so there is nothing for a key to keep from being done twice.
     const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
+    // The separator is outside the public key alphabet. Older receipts have no grant provenance.
+    const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey])).digest("hex") : "";
     if (keyed) {
       const at = now();
+      if (await keyed.active(context.workspace, context.actor.id, context.idempotencyKey!, at)) throw new WorkspaceError("conflict", "This key has an older receipt whose app grant cannot be identified.", { hint: "Read back the outcome before starting another change.", retryable: false });
       const fingerprint = fingerprintOf(id, given);
-      const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: context.idempotencyKey!, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
+      const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKey, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
       if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
       if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+      if (kept && definition.oneTimeResult) throw new WorkspaceError("conflict", "This operation completed and its one-time result was not retained.", { hint: "Check the resource before explicitly requesting a replacement credential.", retryable: false });
       if (kept) return kept.output;
     }
     let output: unknown;
     try {
       output = await capability.run(given as Record<string, unknown>, context);
     } catch (error) {
-      await keyed?.release(context.workspace, context.actor.id, context.idempotencyKey!);
+      await keyed?.release(context.workspace, context.actor.id, receiptKey);
       if (error instanceof WorkspaceError) throw error;
       // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
     }
     // A picture is drawn again when asked; its bytes are not kept.
-    if (keyed && !(output instanceof Picture)) await keyed.complete(context.workspace, context.actor.id, context.idempotencyKey!, output === undefined ? null : JSON.parse(JSON.stringify(output)));
+    if (keyed && !(output instanceof Picture)) await keyed.complete(context.workspace, context.actor.id, receiptKey, definition.oneTimeResult || output === undefined ? null : JSON.parse(JSON.stringify(output)));
     // What a caller receives is the output as JSON, so that is what is checked: a field left undefined is absent.
     if (options.checkOutputs && !(output instanceof Picture) && !validOutput(output === undefined ? output : JSON.parse(JSON.stringify(output)))) {
       throw new WorkspaceError("internal", `${id} answered with something its output schema does not allow: ${described(validOutput.errors)}`);

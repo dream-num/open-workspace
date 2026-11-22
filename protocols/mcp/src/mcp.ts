@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { errorForChannel, isWorkspaceError } from "@open-workspace/core/errors";
@@ -80,6 +79,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   };
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
   app.get<{ Params: { ticket: string } }>(`${routes.mcp}/downloads/:ticket`, { schema: { hide: true } }, async (request, reply) => {
+    if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
     const principal = await identify(request.raw);
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
@@ -97,6 +97,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   });
   for (const url of [routes.mcp, `${routes.mcp}/:toolset`]) {
     app.post<{ Querystring: { toolsets?: string }; Params: { toolset?: string } }>(url, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
+      if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
       const principal = await identify(request.raw);
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
@@ -175,12 +176,14 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         if (command && !own && given !== undefined && (typeof given !== "string" || !KEY.test(given))) {
           return refusalOf({ code: "invalid_input", message: "An idempotencyKey is 1 to 200 letters, digits and the marks - _ . : /.", detail: { fields: [IDEMPOTENCY_ARGUMENT] } });
         }
-        const key = command ? (!own && typeof given === "string" ? given : `mcp:${randomUUID()}`) : undefined;
+        const key = command && !own && typeof given === "string" ? given : undefined;
+        let completed = false;
         try {
           const output = await registry.execute(tool.id, call, { ...context, ...(key ? { idempotencyKey: key } : {}) });
+          completed = true;
           if (output instanceof Picture) {
             if (output.bytes.byteLength <= PICTURE_LIMIT) return { content: contentOf(output) };
-            const file = options.results.offer(output, entry.kind, tool.id, call, context);
+            const file = await options.results.offer(output, entry.kind, tool.id, call, context, registry);
             if (!("download" in file) || !file.download) throw new Error("The server could not create a download.");
             const download = new URL(`${routes.mcp}/downloads/${file.download}`, address).href;
             return { content: [text(download)], structuredContent: { download, mimeType: output.mimeType, bytes: output.bytes.byteLength } };
@@ -191,11 +194,15 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
             return { content: [text(part.text), ...(part.cursor ? [text(continuation(part.cursor, part.length))] : [])], structuredContent: { truncated: part.truncated, ...(part.cursor ? { cursor: part.cursor } : {}), length: part.length } };
           }
           const answer = textOf(output);
-          const part = options.results.offer(answer, entry.kind, tool.id, call, context);
+          const part = await options.results.offer(answer, entry.kind, tool.id, call, context, registry);
           if (!("cursor" in part) || !part.cursor) return { content: [text(answer)] };
           return { content: [text(part.text), text(continuation(part.cursor, part.length!))], structuredContent: { truncated: true, cursor: part.cursor!, length: part.length! } };
         } catch (error) {
           // A tool that fails tells the caller why and what to do, as MCP asks, instead of failing the request.
+          if (completed && command) {
+            const message = "The command completed. Its result could not be retained. Read the resource through its authorized read operation.";
+            return { content: [text(message)], structuredContent: { completed: true, retained: false } };
+          }
           if (isWorkspaceError(error)) return refusalOf(error);
           return refusalOf({ code: "internal", message: error instanceof Error ? error.message : String(error) });
         }

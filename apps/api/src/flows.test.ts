@@ -40,14 +40,25 @@ async function server(context: TestContext) {
     assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
     return answer.body as T;
   };
-  const mcp = async (name: string, input: object) => {
+  const callTool = async (name: string, input: object) => {
     const response = await composed.app.inject({
       method: "POST", url: "/workspace-api/mcp", headers: { accept: "application/json, text/event-stream", host },
       payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
     });
-    const { result, error } = response.json() as { result?: { isError?: boolean; content: { text: string }[] }; error?: { message: string } };
+    return response.json() as { result?: { isError?: boolean; content: { text: string }[]; structuredContent?: { cursor?: string } }; error?: { message: string } };
+  };
+  const mcp = async (name: string, input: object) => {
+    const { result, error } = await callTool(name, input);
     if (!result) return { error: true, text: error?.message ?? "", body: undefined };
-    return { error: Boolean(result.isError), text: result.content[0].text, body: result.isError ? undefined : JSON.parse(result.content[0].text) };
+    let text = result.content[0].text;
+    let cursor = result.structuredContent?.cursor;
+    while (cursor && !result.isError) {
+      const page = (await callTool("workspace_result_continue", { cursor })).result;
+      assert.ok(page && !page.isError, page?.content[0].text);
+      text += page.content[0].text;
+      cursor = page.structuredContent?.cursor;
+    }
+    return { error: Boolean(result.isError), text, body: result.isError ? undefined : JSON.parse(text) };
   };
   const tools = async () => ((await composed.app.inject({
     method: "POST", url: "/workspace-api/mcp", headers: { accept: "application/json, text/event-stream", host }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },

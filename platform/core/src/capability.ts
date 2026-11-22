@@ -40,6 +40,8 @@ export interface CapabilityDefinition {
   execution: "inline" | "task";
   /** Whether running it twice with the same input does what running it once does. */
   idempotent: boolean;
+  /** This command returns a credential once. Its result may not be stored in a replay receipt. */
+  oneTimeResult?: true;
   /** The capability supports a preview that shows what it would do without applying its effects. */
   preview?: true;
   /**

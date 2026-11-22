@@ -326,7 +326,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
 
   // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
   const guidance = loadSkills(version);
-  const results = createResultStore();
+  const results = createResultStore(database.work.idempotency);
 
   // The host's own capabilities: what the server can do, and which modules it has.
   const hostQuery: CapabilityDefinition = {

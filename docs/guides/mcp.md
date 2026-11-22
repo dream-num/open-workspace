@@ -115,3 +115,15 @@ A capability that reads or changes a spreadsheet or a document works on the file
 - An idempotency key over MCP; it is HTTP's header today.
 - Notifications that the tool list changed: they need sessions, which the endpoint does not keep.
 - Approval policies for administration over MCP beyond the person's own rights (ADM-06's approvals).
+
+## Connect a client
+
+Open **Account → Connect an AI assistant**. Copy the MCP address, VS Code configuration, or Claude Code command. Sign in to the workspace when the client requests authorization. The default address lists the core tools. Select every tool on the page, append `?toolsets=drive,office`, or use a single path such as `/workspace-api/mcp/flows` for a different list. A toolset changes discovery. The workspace checks scopes, policy and resource access on each call.
+
+The server includes instructions and versioned Markdown skills. Read `workspace_skills_get` with `{"name":"core"}`, or run `pnpm cli skills get core` from the repository after signing in. The same skill is available through MCP resources and its skills extension.
+
+Send an `idempotencyKey` with a change you may retry. After an ambiguous timeout, send exactly the same change with that key. The CLI uses `--key`. Refusals carry a code, message, retry advice and any detail and next step the producer supplies. An expired MCP login gives HTTP 401 and a challenge. The CLI exits with code 3 when it needs you to log in again.
+
+An answer longer than 100,000 characters comes with a continuation cursor for `workspace_result_continue`. Tokens are scoped to the calling account, grant and organization and expire after five minutes. Queries are re-read and checked against the original answer. Continuing a command reads its saved result only when the command supplies a separate permission check for reading it. Otherwise the tool confirms that it completed and directs the caller to a read operation. Replicas share temporary results through the workspace database. Small requested pictures are returned inline. Larger binaries have short-lived signed download addresses that require the original identity.
+
+One-time credentials are delivered once. A receipt for an explicitly keyed credential operation records completion while omitting the credential itself. OAuth applications with different grants have separate receipts.

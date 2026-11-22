@@ -61,6 +61,7 @@ type Schema = { [keyword: string]: unknown };
 interface CatalogEntry {
   id: string;
   kind: string;
+  oneTimeResult?: true;
   description: string;
   input: Schema;
   channels: string[];
@@ -513,7 +514,7 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
   }
   // A change always goes with a key, so that one whose answer was lost can be sent again without doing it twice.
   const command = entry.kind === "command";
-  const key = argument(rest, "--key") ?? (command ? `cli-${randomUUID()}` : undefined);
+  const key = argument(rest, "--key") ?? (command && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
   const asTable = flag(rest, "--table");
   const wait = flag(rest, "--wait");
   const input = await inputOf(terminal, entry, rest);

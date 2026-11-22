@@ -77,7 +77,7 @@ test("a command's tool takes an idempotency key, and a refusal is structured wit
 
 test("an answer longer than the limit is cut with a cursor, and continued part by part to its end (AGF-020)", async () => {
   let time = 0;
-  const results = createResultStore(() => time);
+  const results = createResultStore(undefined, () => time);
   const as = { workspace: "w", actor: { id: "u", name: "Ada", kind: "person" as const }, scopes: ["read" as const], channel: "mcp" as const, requestId: "r" };
   let body = "a".repeat(RESULT_LIMIT + 5);
   const registry = createRegistry();
@@ -85,7 +85,7 @@ test("an answer longer than the limit is cut with a cursor, and continued part b
     { definition: definition("notes.note.read"), run: async () => body },
     ...resultCapabilities(() => registry, results),
   ]);
-  const opening = results.offer(body, "query", "notes.note.read", {}, as);
+  const opening = await results.offer(body, "query", "notes.note.read", {}, as, registry);
   assert.ok("cursor" in opening && opening.cursor);
   assert.equal(opening.text.length, RESULT_LIMIT);
   assert.deepEqual(await registry.execute("workspace.result.continue", { cursor: opening.cursor }, as), { text: "aaaaa", length: body.length, truncated: false });

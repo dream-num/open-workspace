@@ -155,3 +155,14 @@ Univer receives the primary and neutral ramps through its theme API in editors a
 | What was not measured | Drive's viewer; Google's list view (taken from its Storage page); the pixels of toolbar icons |
 
 [Flows](flows.md) covers the editor, its panel and the outstanding Workspace Studio reference measurements.
+
+## Connect an AI assistant
+
+The account menu's connection page reuses the personal Settings layout, with one column of outlined cards and the same account and product navigation. Chromium measured the light page on 2026-11-22. The [personal settings reference](settings.md) supplies the layout comparison. Client examples follow the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) and [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
+
+| Viewport | Card width | Horizontal content | Row padding | Border / radius | Heading |
+| --- | --- | --- | --- | --- | --- |
+| 1440 × 900 | 688 px | 1440 px | 16 × 24 px | 1 px #e0e3e7 / 8 px | Google Sans Variable, 28/36 px |
+| 390 × 844 | 358 px | 390 px | 16 × 24 px | 1 px #e0e3e7 / 8 px | Google Sans Variable, 28/36 px |
+
+The copy blocks contain the address, the selected toolset and the client's setup syntax. Local deployments show that they need no token. On a deployment with accounts, the page lists the person's authorized apps and permits revocation. The public CLI installation command is disabled pending the npm release decision.

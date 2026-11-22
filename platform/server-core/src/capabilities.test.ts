@@ -313,3 +313,29 @@ test("a flow previews a task without queuing work or sending a callback (FLW-021
   noQueue.register([task]);
   assert.deepEqual(await noQueue.execute("notes.note.add", input, { ...person(), preview: true }), { id: "would-be" });
 });
+
+test("receipt keys belong to the OAuth grant and a one-time response is never stored", async () => {
+  const store = memoryIdempotency();
+  const saved: unknown[] = [];
+  const registry = createRegistry({ idempotency: { ...store, async complete(workspace, actor, key, output) {
+    saved.push(output);
+    await store.complete(workspace, actor, key, output);
+  } } });
+  let calls = 0;
+  registry.register([note({ run: () => ({ id: String(++calls) }) }), note({ definition: { ...definition(), id: "notes.key.create", oneTimeResult: true }, run: () => ({ id: "example-credential" }) })]);
+  const ctx = (grant: string) => ({ ...person(), idempotencyKey: "the-same-key", delegation: { client: "portal", name: "Portal", grant } });
+  const one = await registry.execute("notes.note.add", { text: "one" }, ctx("first"));
+  const two = await registry.execute("notes.note.add", { text: "two" }, ctx("second"));
+  assert.notDeepEqual(one, two);
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "one" }, ctx("first")), one);
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "two" }, ctx("second")), two);
+  assert.equal(calls, 2);
+  const once = { ...ctx("first"), idempotencyKey: "one-time" };
+  assert.deepEqual(await registry.execute("notes.key.create", { text: "test" }, once), { id: "example-credential" });
+  await assert.rejects(registry.execute("notes.key.create", { text: "test" }, once), /one-time result/);
+  assert.deepEqual(saved, [one, two, null]);
+  const now = Date.now();
+  await store.claim({ workspace: "default", actor: "u1", key: "old", capability: "notes.note.add", fingerprint: "old", createdAt: now, expiresAt: now + 60_000 });
+  await assert.rejects(registry.execute("notes.note.add", { text: "new" }, { ...ctx("second"), idempotencyKey: "old" }), /older receipt/);
+  assert.equal(calls, 2);
+});

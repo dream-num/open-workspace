@@ -603,3 +603,7 @@ Modules offer their content through a port in the core and the index follows the
 Agents explore through ordinary capabilities on every channel, `knowledge.search`, `knowledge.entity.get`, `knowledge.entity.related`, `knowledge.ontology.describe` and `knowledge.passage.get`, which only read; acting is done through the other modules' capabilities, under the caller's delegation. Detail: [requirements-knowledge.md](requirements-knowledge.md); packages KG1 to KG3 in the [roadmap](roadmap.md#knowledge).
 
 **Today.** Nothing of it is built. Authorization's batch checks, the events, the outbox and the queues it builds on are.
+
+### Agent access (X7)
+
+Account settings provide connection instructions for the CLI and MCP. The MCP adapter presents the registered capabilities through toolsets, versioned skills and short-lived result addresses. The same registry checks the authenticated caller’s access. See [the connection guide](guides/mcp.md#connect-a-client) and [interface measurements](ui/README.md#connect-an-ai-assistant).

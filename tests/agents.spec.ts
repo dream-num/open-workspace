@@ -38,7 +38,6 @@ test.describe("a workspace of one's own", () => {
     await expect(page.getByText("This workspace has no accounts, so no app holds a token for it.")).toBeVisible();
 
     // The address as copied, reached on the server itself: the core tools, and a document made.
-    await page.getByText("Client configuration examples", { exact: true }).click();
     for (const dimensions of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(dimensions);
       const box = await page.locator(".ca-page").evaluate((panel) => {
@@ -53,8 +52,11 @@ test.describe("a workspace of one's own", () => {
       expect(box.content).toBeLessThanOrEqual(box.width + 1);
       await test.info().attach(`connection-${dimensions.width}.json`, { body: JSON.stringify(box), contentType: "application/json" });
     }
+    await page.getByText("Client configuration examples", { exact: true }).click();
+    const example = page.getByLabel("VS Code · .vscode/mcp.json", { exact: true });
+    await expect(example).toBeVisible();
     const selectedAddress = await address.textContent();
-    const vscode = JSON.parse(await page.getByLabel("VS Code · .vscode/mcp.json", { exact: true }).innerText());
+    const vscode = JSON.parse(await example.innerText());
     expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
     await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);
     const path = new URL(await address.textContent() ?? "").pathname;

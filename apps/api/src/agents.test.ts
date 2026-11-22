@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
@@ -5,7 +8,10 @@ import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import { coreCapabilities, toolsetsOf } from "@open-workspace/protocol-mcp";
 import { accountsServer, bearer, PAGE, type Headers } from "./testing.ts";
-import { version } from "./server.ts";
+import { installed, version } from "./server.ts";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { Picture } from "@open-workspace/server-core/capabilities";
+import type { ServerModule } from "@open-workspace/server-core/module";
 
 /*
  * Ways in for agents (X7, AGF-016 to AGF-020, decision 0035), against the server with accounts: the address a person
@@ -26,10 +32,12 @@ function scenario(name: string, run: (context: TestContext, variables: Record<st
   for (const kind of ["sqlite", "postgres"]) {
     test(`${name} (${kind})`, async (context) => {
       const pg = kind === "postgres" ? await startTestPostgres() : undefined;
+      const directory = mkdtempSync(join(tmpdir(), "workspace-agent-tests-"));
       try {
-        await run(context, { WORKSPACE_DATABASE: kind, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) });
+        await run(context, { WORKSPACE_DATA: directory, WORKSPACE_DATABASE: kind, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) });
       } finally {
         if (pg) context.after(() => pg.stop());
+        context.after(() => rmSync(directory, { recursive: true, force: true }));
       }
     });
   }
@@ -152,4 +160,53 @@ scenario("a create that timed out and is sent again with its key makes one docum
   assert.equal(other.isError, true);
   assert.equal(other.structuredContent?.code, "conflict");
   assert.match(String(other.structuredContent?.hint), /new idempotency key/);
+});
+
+scenario("a large picture downloads through an expiring address and a long command response continues without repeating the command", async (context, variables) => {
+  let writes = 0;
+  let canReadCreatedNote = true;
+  const bytes = Buffer.alloc(1024 * 1024 + 1, 23);
+  const module: ServerModule = {
+    manifest: { id: "previewfixture", version: "1.0.0", platform: 1 },
+    start: () => ({ capabilities: [
+      { definition: { id: "previewfixture.image.read", module: "previewfixture", version: 1, kind: "query", description: "Reads a preview.",
+        channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, input: { type: "object" }, output: {}, idempotent: true, openWorld: false, execution: "inline", effect: "none" },
+        run: () => new Picture(bytes, "image/png") },
+      { definition: { id: "previewfixture.note.create", module: "previewfixture", version: 1, kind: "command", description: "Creates a long note.",
+        channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] }, input: { type: "object" }, output: {}, idempotent: false, openWorld: false, execution: "inline", effect: "write" },
+        authorizeResult: () => { if (!canReadCreatedNote) throw new WorkspaceError("forbidden", "The note is no longer shared."); },
+        run: () => { writes++; return "x".repeat(100_004); } },
+    ] }),
+  };
+  const { server, data, person, app, mcp, capability } = await accountsServer(context, variables, [...installed, module]);
+  const replica = await accountsServer(context, { ...variables, WORKSPACE_DATA: data }, [...installed, module]);
+  const ada = await person("ada", "member");
+  const agent = await app("Notes", ada, "read write");
+  const other = await app("Other app", ada, "read write");
+  const tool = async (name: string, args: object) => (await mcp("tools/call", { name, arguments: args }, agent.headers, ADDRESS)).body.result;
+  const image = await tool("previewfixture_image_read", {});
+  const download = new URL(image.structuredContent.download);
+  assert.equal(download.origin, PAGE);
+  const read = (headers: Headers) => replica.server.app.inject({ method: "GET", url: download.pathname, headers: { host: new URL(PAGE).host, ...headers } });
+  const downloaded = await read(agent.headers);
+  assert.equal(downloaded.statusCode, 200);
+  assert.deepEqual(downloaded.rawPayload, bytes);
+  assert.equal(downloaded.headers["cache-control"], "private, no-store");
+  assert.equal((await read(other.headers)).statusCode, 404);
+  const changed = await tool("previewfixture_note_create", { idempotencyKey: "a-long-note" });
+  assert.equal(changed.structuredContent.truncated, true);
+  assert.equal(changed.content[0].text.length, 100_000);
+  const resume = async () => (await replica.mcp("tools/call", { name: "workspace_result_continue", arguments: { cursor: changed.structuredContent.cursor } }, agent.headers, ADDRESS)).body.result;
+  const rest = await resume();
+  assert.equal(rest.content[0].text, "xxxx");
+  assert.equal(writes, 1);
+  canReadCreatedNote = false;
+  assert.equal((await resume()).structuredContent.code, "forbidden");
+  assert.equal(writes, 1);
+  assert.equal((await replica.server.app.inject({ method: "GET", url: download.pathname, headers: { host: "unconfigured.invalid", ...agent.headers } })).statusCode, 403);
+  const badHost = await server.app.inject({ method: "POST", url: ADDRESS, headers: { host: "unconfigured.invalid", ...agent.headers }, payload: { jsonrpc: "2.0", id: 1, method: "skills/list", params: {} } });
+  assert.equal(badHost.statusCode, 403);
+  const grants = (await capability("identity.app.list", {}, ada)).body as { id?: string; grant: string; name: string }[];
+  await capability("identity.app.revoke", { grant: grants.find((item) => item.name === "Notes")!.grant }, ada);
+  assert.equal((await read(agent.headers)).statusCode, 401);
 });

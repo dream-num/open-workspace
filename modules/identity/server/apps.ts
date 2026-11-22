@@ -1,3 +1,5 @@
+import { developerCapabilities, organizationGrantRevoked } from "@open-workspace/core/developer";
+import type { Events } from "@open-workspace/server-core/events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -488,7 +490,7 @@ const clientSchema: JsonSchema = {
   properties: { id: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, policy: { enum: ["trusted", "blocked"] }, people: { type: "number" }, registeredAt: { type: "number" } },
 };
 
-export function appCapabilities(repository: AppsRepository): Capability[] {
+export function appCapabilities(repository: AppsRepository, events?: Events): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
     ({ definition, run: run as Capability["run"] });
   const administering = (context: ExecutionContext) => {
@@ -521,6 +523,27 @@ export function appCapabilities(repository: AppsRepository): Capability[] {
       if (!found || found.userId !== context.actor.id) throw new WorkspaceError("not_found", "There is no such app with access to your account.");
       await repository.revokeGrant(found.id, Date.now());
       return { revoked: true };
+    }),
+    capability<{ app: string; after?: string; limit?: number }>(developerCapabilities.grants, async ({ app, after, limit = 50 }, context) => {
+      administering(context);
+      const grants = await repository.grantsIn(context.workspace, app, after ?? "", limit + 1);
+      const page = grants.slice(0, limit);
+      return { grants: page, ...(grants.length > limit ? { nextCursor: page[page.length - 1].id } : {}) };
+    }),
+    capability<{ grant: string; expectedWorkspace: string; expectedGrantedAt?: number }>(developerCapabilities.revoke, async (input, context) => {
+      administering(context);
+      if (context.workspace !== input.expectedWorkspace) throw new WorkspaceError("conflict", "The active organization changed. Reload before revoking access.");
+      return repository.atomically(async store => {
+        const grant = await store.grant(input.grant);
+        if (!grant || grant.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such grant in this organization.");
+        if (grant.revokedAt !== undefined) return { revoked: false };
+        if (input.expectedGrantedAt !== undefined && input.expectedGrantedAt !== grant.createdAt) {
+          throw new WorkspaceError("conflict", "This grant was renewed. Read it before revoking access.");
+        }
+        await store.revokeGrant(grant.id, Date.now());
+        await events?.publish(context, organizationGrantRevoked.type, { grant: grant.id, app: grant.clientId, user: grant.userId }, { subject: grant.id });
+        return { revoked: true };
+      });
     }),
     capability<Record<string, never>>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,

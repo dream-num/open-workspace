@@ -1,5 +1,5 @@
 import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
-import { clientOf, clientsInQuery, codeOf, grantOf, holderOf, joinedClient, tokenQuery, type ClientsInRow, type TokenRow } from "../sqlite/apps.ts";
+import { clientOf, clientsInQuery, grantsInQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient, tokenQuery, type ClientsInRow, type TokenRow } from "../sqlite/apps.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 const grantColumns = "id, workspace_id, user_id, client_id, scopes, created_at, used_at, revoked_at";
@@ -45,6 +45,7 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
       WHERE oauth_grants.user_id = $1 AND oauth_grants.revoked_at IS NULL ORDER BY oauth_clients.name, oauth_grants.workspace_id`, [userId])).rows
       .map((row) => ({ grant: grantOf(row), client: joinedClient(row) })),
+    grantsIn: async (on, workspace, app, after, limit) => (await on.query<OrganizationGrantRow>(grantsInQuery("postgres"), [workspace, app, after, limit])).rows.map(organizationGrantOf),
     async revokeGrant(on, id, now) {
       await on.query("UPDATE oauth_grants SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [now, id]);
       await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL", [now, id]);

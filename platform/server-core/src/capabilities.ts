@@ -339,7 +339,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const at = now();
       const fingerprint = fingerprintOf(id, given);
       const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: context.idempotencyKey!, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
-      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
+      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
       if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
       if (kept) return kept.output;
     }

@@ -1,7 +1,7 @@
 import { UniverInstanceType } from "@univerjs/core";
 import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorGuidance } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 
 /*
@@ -17,7 +17,13 @@ export const kinds = {
 export type OfficeKind = keyof typeof kinds;
 
 /** What a tool refuses because of what it was given: the caller's to fix, and said so. */
-export class ToolInputError extends Error {}
+export class ToolInputError extends Error {
+  readonly guidance: ErrorGuidance;
+  constructor(message: string, guidance: ErrorGuidance = {}) {
+    super(message);
+    this.guidance = guidance;
+  }
+}
 
 export const present = (value: string | undefined) => value?.trim() ? value : undefined;
 export const id = { type: "string", description: "The file's id, as drive.file.list gives it." };
@@ -45,7 +51,7 @@ export function capability<Input>(definition: CapabilityDefinition, run: (input:
       try {
         return await run(input as Input, context);
       } catch (error) {
-        if (error instanceof ToolInputError) throw new WorkspaceError("invalid_input", error.message);
+        if (error instanceof ToolInputError) throw new WorkspaceError("invalid_input", error.message, error.guidance);
         throw error;
       }
     },

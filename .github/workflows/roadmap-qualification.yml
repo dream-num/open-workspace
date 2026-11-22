@@ -1,4 +1,4 @@
-name: X5 integrated developer event and authorization catalog
+name: Integrated voice keyboard and reader acceptance
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8c0631ff9d4b19ea98f0a37f948c0cb47331aab6
+          ref: 901747e049592d9b126d90c7158d7015de111b11
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 8c0631ff9d4b19ea98f0a37f948c0cb47331aab6
+      - run: test "$(git rev-parse HEAD)" = 901747e049592d9b126d90c7158d7015de111b11
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/admin.spec.ts tests/developer-access.spec.ts tests/programs.spec.ts
+        run: pnpm test:e2e tests/voice-composer.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

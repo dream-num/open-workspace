@@ -118,6 +118,17 @@ test("a Site is made, changed from a version over HTTP and MCP, previewed and pu
   // Agents read who sees it; changing it is for people.
   assert.equal((await tool("sites_access_get", { site }, agent.headers)).error, false);
   assert.equal((await tool("sites_access_grant", { site, subject: { kind: "members" }, role: "viewer" }, agent.headers)).error, true);
+  // The rest of a Site's tools, for the same agent: made, found, read, its address set, previewed, its versions and releases, one restored.
+  const notes = await tool("sites_project_create", { name: "Agent notes" }, agent.headers);
+  assert.equal(notes.error, false, String(notes.body));
+  assert.ok((await tool("sites_project_list", {}, agent.headers)).body.some((entry: { id: string }) => entry.id === notes.body.id));
+  assert.equal((await tool("sites_project_update", { site: notes.body.id, address: "agent-notes" }, agent.headers)).body.address, "agent-notes");
+  assert.equal((await tool("sites_project_get", { site }, agent.headers)).body.address, "equipment-borrowing");
+  assert.equal((await tool("sites_file_read", { site, path: "about.html" }, agent.headers)).body.content, "<p>About</p>");
+  assert.equal((await tool("sites_draft_versions", { site }, agent.headers)).body[0].version, 4);
+  assert.equal((await tool("sites_preview_create", { site }, agent.headers)).body.version, 4);
+  const listedReleases = (await tool("sites_release_list", { site }, agent.headers)).body as { id: string; number: number }[];
+  assert.deepEqual(listedReleases.map((release) => release.number), [2, 1]);
 
   // The published site, by its address, in a frame from the Site's origin (SAT-12).
   const opened = await frame({ site: "equipment-borrowing" }, eve);
@@ -166,6 +177,10 @@ test("a Site is made, changed from a version over HTTP and MCP, previewed and pu
   const link = await call("GET", "/s/equipment-borrowing", undefined, {});
   assert.equal(link.status, 302);
   assert.equal(link.headers.location, "/#/sites/view/equipment-borrowing");
+  // The agent restores the second release, which programs may since the organization allows it.
+  const restoredByAgent = await tool("sites_release_restore", { site, release: listedReleases[0].id }, agent.headers);
+  assert.equal(restoredByAgent.error, false, String(restoredByAgent.body));
+  assert.deepEqual([restoredByAgent.body.release.number, restoredByAgent.body.release.via], [4, "Claude"]);
 });
 
 test("proposals from agents change nothing until a person accepts them (SAT-14 step 3)", async (context) => {
@@ -198,6 +213,12 @@ test("proposals from agents change nothing until a person accepts them (SAT-14 s
   assert.equal(rejected.body.state, "rejected");
   assert.equal((await capability("sites.project.get", { site }, ada)).body.theme.name, "Simple");
   assert.deepEqual((await capability("sites.proposal.list", { site, state: "open" }, ada)).body, []);
+  // Proposals listed, accepted and rejected over MCP too, by an agent the person signed in; it decides as the person.
+  const another = await tool("sites_proposal_create", { site, kind: "branding", content: { theme: { name: "Level" } } }, agent.headers);
+  assert.deepEqual((await tool("sites_proposal_list", { site, state: "open" }, agent.headers)).body.map((entry: { id: string }) => entry.id), [another.body.id]);
+  assert.equal((await tool("sites_proposal_reject", { proposal: another.body.id }, agent.headers)).body.state, "rejected");
+  const third = await tool("sites_proposal_create", { site, kind: "branding", content: { theme: { name: "Vision" } } }, agent.headers);
+  assert.equal((await tool("sites_proposal_accept", { proposal: third.body.id }, agent.headers)).body.state, "accepted");
 });
 
 test("without an origin of their own, Sites keep drafts and serve nothing", async (context) => {

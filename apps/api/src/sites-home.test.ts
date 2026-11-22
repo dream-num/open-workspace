@@ -12,7 +12,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 test("an administrator designates and configures the company home, which belongs to the organization (SAT-13)", async (context) => {
-  const { capability, call, person } = await accountsServer(context, { WORKSPACE_SITES_ORIGIN: "http://sites.localhost:4998" });
+  const { capability, call, person, app, mcp } = await accountsServer(context, { WORKSPACE_SITES_ORIGIN: "http://sites.localhost:4998" });
   const hedy = await person("hedy", "admin");
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
@@ -63,6 +63,11 @@ test("an administrator designates and configures the company home, which belongs
   await ok("organization.member.update", { userId: "ada", state: "active" }, hedy);
   await ok("drive.access.grant", { id: handbook, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
   assert.deepEqual((await ok("sites.home.get", {}, grace)).navigation.map((item: { label: string }) => item.label), ["Handbook", "Benefits"]);
+  // An assistant Grace signed in sees the same home over MCP; designating and configuring are not tools (administrative).
+  const agent = await app("Claude", grace);
+  const overMcp = (await mcp("tools/call", { name: "sites_home_get", arguments: {} }, agent.headers)).body.result as { isError?: boolean; content: { text: string }[] };
+  assert.deepEqual(JSON.parse(overMcp.content[0].text).navigation.map((item: { label: string }) => item.label), ["Handbook", "Benefits"]);
+  assert.ok((await mcp("tools/call", { name: "sites_home_update", arguments: { name: "Mine" } }, agent.headers)).body.result?.isError ?? true);
 
   // Step 3: the navigation changes in Admin and shows at the same entry, with no change of the HTML; landing can be turned off.
   const current = await ok("sites.home.get", {}, hedy);

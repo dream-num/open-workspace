@@ -41,7 +41,11 @@ export function useReader() {
   const principal = who?.principal;
   const role: WorkspaceRole | undefined = principal?.workspace?.role;
   const deployment = Boolean(principal?.scopes.includes("admin"));
-  return { id: principal?.user.id, role, deployment, administers: deployment || administers(role), owner: deployment || role === "owner" };
+  return {
+    id: principal?.user.id, role, deployment, administers: deployment || administers(role), owner: deployment || role === "owner",
+    /** The groups they administer (W16), whose pages and settings are theirs to see. */
+    groups: principal?.workspace?.administers ?? [],
+  };
 }
 
 export function useDate() {

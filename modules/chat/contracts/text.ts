@@ -1,0 +1,175 @@
+/*
+ * A message's text and how it is shown (CHAT-010, CHAT-015). The text is kept as people type it, with the marks of
+ * Google Chat's formatting: *bold*, _italic_, ~strikethrough~, `code`, a block of code between ``` lines, lines
+ * starting "- " or "1. " as lists, and web addresses as links. It is shown from this fixed set and never as HTML from
+ * the sender: `blocks` turns it into a tree a page draws with its own elements. A mention is a reference to a person
+ * by id with the place of its text in the message, never the text alone (CHAT-011).
+ */
+
+/** A mention: who, and which part of the text names them, in UTF-16 code units as JavaScript counts. */
+export interface Mention { user: string; start: number; length: number }
+
+export type Inline =
+  | { type: "text"; text: string }
+  | { type: "bold" | "italic" | "strike"; children: Inline[] }
+  | { type: "code"; text: string }
+  | { type: "link"; href: string; text: string }
+  | { type: "mention"; user: string; text: string }
+  | { type: "everyone"; text: string };
+
+export type Block =
+  | { type: "paragraph"; children: Inline[] }
+  | { type: "code"; text: string }
+  | { type: "list"; ordered: boolean; items: Inline[][] };
+
+/** The text that names everyone in a conversation. */
+export const EVERYONE = "@all";
+
+/** The longest message, in characters: Google Chat's limit is 4,096 (support.google.com/chat/answer/7651360). */
+export const MESSAGE_LIMIT = 4096;
+
+const LINK = /\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}]/g;
+
+/** The marks that wrap a span, and what each makes. */
+const marks: Record<string, "bold" | "italic" | "strike"> = { "*": "bold", _: "italic", "~": "strike" };
+
+/** Parses one line or a run of lines without blocks, given which parts are mentions. */
+function inline(text: string, offset: number, mentions: Mention[], everyone: boolean): Inline[] {
+  // Mentions, the everyone mention and links are cut out first: their text is not read for marks.
+  type Piece = { start: number; end: number; node: Inline };
+  const pieces: Piece[] = [];
+  for (const mention of mentions) {
+    const start = mention.start - offset;
+    const end = start + mention.length;
+    if (start >= 0 && end <= text.length) pieces.push({ start, end, node: { type: "mention", user: mention.user, text: text.slice(start, end) } });
+  }
+  if (everyone) {
+    for (let at = text.indexOf(EVERYONE); at >= 0; at = text.indexOf(EVERYONE, at + EVERYONE.length)) {
+      pieces.push({ start: at, end: at + EVERYONE.length, node: { type: "everyone", text: EVERYONE } });
+    }
+  }
+  for (const found of text.matchAll(LINK)) {
+    const start = found.index!;
+    pieces.push({ start, end: start + found[0].length, node: { type: "link", href: found[0], text: found[0] } });
+  }
+  pieces.sort((left, right) => left.start - right.start);
+  const kept: Piece[] = [];
+  for (const piece of pieces) if (!kept.length || piece.start >= kept[kept.length - 1].end) kept.push(piece);
+  const out: Inline[] = [];
+  let at = 0;
+  for (const piece of kept) {
+    if (piece.start > at) out.push(...marked(text.slice(at, piece.start)));
+    out.push(piece.node);
+    at = piece.end;
+  }
+  if (at < text.length) out.push(...marked(text.slice(at)));
+  return out;
+}
+
+/** Applies the marks to plain text: code first, whose content is literal, then the others, which may nest. */
+function marked(text: string): Inline[] {
+  const out: Inline[] = [];
+  let plain = "";
+  const flush = () => { if (plain) out.push({ type: "text", text: plain }); plain = ""; };
+  for (let at = 0; at < text.length;) {
+    const char = text[at];
+    // A mark opens at a word's start and closes at a word's end, as in Google Chat: "2*3*4" stays as it is.
+    const opens = (char === "`" || char in marks) && (at === 0 || /[\s([{"']/.test(text[at - 1])) && at + 1 < text.length && !/\s/.test(text[at + 1]);
+    if (opens) {
+      let close = at + 1;
+      for (; close < text.length; close++) {
+        if (text[close] === char && !/\s/.test(text[close - 1]) && (close + 1 === text.length || /[\s.,;:!?)\]}"']/.test(text[close + 1]))) break;
+      }
+      if (close < text.length && close > at + 1) {
+        flush();
+        const inside = text.slice(at + 1, close);
+        out.push(char === "`" ? { type: "code", text: inside } : { type: marks[char], children: marked(inside) });
+        at = close + 1;
+        continue;
+      }
+    }
+    plain += char;
+    at++;
+  }
+  flush();
+  return out;
+}
+
+/** The blocks of a message: code blocks, lists and paragraphs, each with its inline parts. */
+export function blocks(text: string, mentions: Mention[] = [], everyone = false): Block[] {
+  const out: Block[] = [];
+  const lines = text.split("\n");
+  let offset = 0;
+  let paragraph: { start: number; lines: string[] } | undefined;
+  let list: { ordered: boolean; items: Inline[][] } | undefined;
+  const endParagraph = () => {
+    if (paragraph) out.push({ type: "paragraph", children: inline(paragraph.lines.join("\n"), paragraph.start, mentions, everyone) });
+    paragraph = undefined;
+  };
+  const endList = () => {
+    if (list) out.push({ type: "list", ...list });
+    list = undefined;
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (line.trim() === "```") {
+      // A block of code runs to the next fence, or to the end.
+      endParagraph();
+      endList();
+      const body: string[] = [];
+      let end = index + 1;
+      for (; end < lines.length && lines[end].trim() !== "```"; end++) body.push(lines[end]);
+      out.push({ type: "code", text: body.join("\n") });
+      for (let skipped = index; skipped <= Math.min(end, lines.length - 1); skipped++) offset += lines[skipped].length + 1;
+      index = end;
+      continue;
+    }
+    const item = /^(\s*)([-*•]|\d+[.)])\s+/.exec(line);
+    if (item) {
+      endParagraph();
+      const ordered = /\d/.test(item[2]);
+      if (list && list.ordered !== ordered) endList();
+      list ??= { ordered, items: [] };
+      list.items.push(inline(line.slice(item[0].length), offset + item[0].length, mentions, everyone));
+    } else {
+      endList();
+      if (paragraph) paragraph.lines.push(line);
+      else paragraph = { start: offset, lines: [line] };
+    }
+    offset += line.length + 1;
+  }
+  endParagraph();
+  endList();
+  return out;
+}
+
+/** The text without its marks, on one line: for a conversation's last message in a list, or a notification. */
+export function snippet(text: string, length = 140): string {
+  const plain = text.replace(/```/g, "").replace(/(^|\s)[*_~`](\S(?:.*?\S)?)[*_~`](?=\s|$|[.,;:!?])/g, "$1$2").replace(/\s+/g, " ").trim();
+  return plain.length > length ? `${plain.slice(0, length - 1)}…` : plain;
+}
+
+/**
+ * Where each picked person's name is in the text, in order of appearance: what is sent as the message's mentions.
+ * A name deleted from the text is no mention; a name typed twice is mentioned where it was picked.
+ */
+export function mentionsIn(text: string, picked: { user: string; name: string }[]): Mention[] {
+  const out: Mention[] = [];
+  const taken: [number, number][] = [];
+  for (const { user, name } of picked) {
+    const needle = `@${name}`;
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+      const end = at + needle.length;
+      if (taken.some(([start, stop]) => at < stop && end > start)) continue;
+      taken.push([at, end]);
+      out.push({ user, start: at, length: needle.length });
+      break;
+    }
+  }
+  return out.sort((left, right) => left.start - right.start);
+}
+
+/** Checks that mentions fit the text they are said to be in. */
+export const mentionsFit = (text: string, mentions: Mention[]) =>
+  mentions.every((mention) => Number.isInteger(mention.start) && Number.isInteger(mention.length) && mention.start >= 0 && mention.length > 0
+    && mention.start + mention.length <= text.length);

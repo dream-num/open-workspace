@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { BRIDGE, bridgeActions, bridgeCapabilities, type BridgeAction, type BridgeAnswer, type BridgeRequest } from "@open-workspace/sites-contracts";
+import { BINDING_CHANGED, BRIDGE, bridgeActions, bridgeCapabilities, SOURCE_SAVED, type BridgeAction, type BridgeAnswer, type BridgeNotice, type BridgeRequest } from "@open-workspace/sites-contracts";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -16,6 +17,9 @@ import { openFrame, type Frame } from "./api";
 /** What the frame shows: the published site, or a version of the draft. */
 export interface FrameTarget { site?: string; home?: boolean; version?: number; page?: string }
 
+/** How often an open page asks whether the visitor may still see the data it shows: access taken away ends within it (SITE-14). */
+const RECHECK_MS = 4000;
+
 export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
   target: FrameTarget; title: string; className?: string; onOpened?: (frame: Frame) => void; reload?: number;
 }) {
@@ -26,6 +30,32 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
   const [renewal, setRenewal] = useState(0);
   const opened = useRef(onOpened);
   opened.current = onOpened;
+  // The bindings the page asked about, with their spreadsheet and what the visitor may do now (S3).
+  const watched = useRef(new Map<string, { source?: string; read?: boolean; write?: boolean }>());
+  const notify = (binding: string) => {
+    const window_ = element.current?.contentWindow;
+    if (window_ && frame) window_.postMessage({ bridge: BRIDGE, event: "binding.changed", binding } satisfies BridgeNotice, frame.origin);
+  };
+  const check = async (binding: string) => {
+    if (!frame) return;
+    const before = watched.current.get(binding);
+    const now = await callCapability<{ source: string; read: boolean; write: boolean }>("sites.binding.check", {
+      site: frame.info.site, binding, ...(frame.info.release === null ? { version: frame.info.version } : {}),
+    }).catch(() => ({ source: before?.source, read: false, write: false }));
+    watched.current.set(binding, now);
+    if (before?.read !== undefined && (before.read !== now.read || before.write !== now.write)) notify(binding);
+  };
+  // What someone else changes in a bound spreadsheet arrives as its save; the page reads it again, and nothing it shows is written back.
+  useLiveEvents(frame ? [SOURCE_SAVED, BINDING_CHANGED] : [], (event) => {
+    const changed = event.type === BINDING_CHANGED ? undefined : (event.data as { id?: string } | undefined)?.id ?? event.subject;
+    for (const [binding, state] of watched.current) if (!changed || state.source === changed) notify(binding);
+  });
+  useEffect(() => {
+    if (!frame) return;
+    watched.current.clear();
+    const timer = window.setInterval(() => { for (const binding of watched.current.keys()) void check(binding); }, RECHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [frame]);
 
   useEffect(() => {
     let live = true;
@@ -62,8 +92,12 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
       if (request.action === "site.info") return answer({ ok: true, output: frame!.info });
       const capability = bridgeCapabilities[request.action as BridgeAction];
       if (!capability) return refuse("unsupported", `The bridge does not do ${String(request.action)}.`);
+      const given = request.input && typeof request.input === "object" ? request.input as Record<string, unknown> : {};
+      if (typeof given.binding === "string" && !watched.current.has(given.binding)) {
+        watched.current.set(given.binding, {});
+        void check(given.binding);
+      }
       try {
-        const given = request.input && typeof request.input === "object" ? request.input as Record<string, unknown> : {};
         // What the frame shows is the page's to say, not the frame's: its Site, and its release or draft version.
         const output = await callCapability(capability, { ...given, site: frame!.info.site, ...(frame!.info.release === null ? { version: frame!.info.version } : {}) });
         answer({ ok: true, output });

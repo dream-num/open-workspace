@@ -39,6 +39,7 @@ export default {
   "sites.app.sites.name": "协作平台",
   "sites.backToSites": "返回协作平台",
   "sites.bind.allowDownload": "有权下载该表格的访问者可以下载此列表",
+  "sites.bind.allowUpdate": "有权编辑该表格的访问者可以在列表中修改记录；其他人可以试填数值，但不会保存",
   "sites.bind.bind": "绑定",
   "sites.bind.bound": "已绑定的数据",
   "sites.bind.byName": "表格中的命名区域或表",

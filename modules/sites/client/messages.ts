@@ -35,6 +35,7 @@ export default {
   "sites.analyticsUnavailable": "Analytics are not part of a workspace Site.",
   "sites.backToSites": "Back to Sites",
   "sites.bind.allowDownload": "Visitors who may download the spreadsheet can download this list",
+  "sites.bind.allowUpdate": "Visitors who may edit the spreadsheet change records in the list; others try values without saving",
   "sites.bind.bind": "Bind",
   "sites.bind.bound": "Bound data",
   "sites.bind.byName": "A named range or table of the spreadsheet",

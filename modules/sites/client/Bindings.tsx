@@ -49,6 +49,7 @@ export function BindDialog({ site, files, editing, onClose, onInsert, onChanged 
   const [range, setRange] = useState("A1:C20");
   const [kept, setKept] = useState("");
   const [download, setDownload] = useState(editing?.allow.download ?? false);
+  const [changes, setChanges] = useState(editing?.operations.includes("update") ?? false);
   const [binding, setBinding] = useState<DataBinding | undefined>(editing);
   const [fields, setFields] = useState<BindingField[]>(editing?.fields ?? []);
   const [failure, setFailure] = useState("");
@@ -73,10 +74,10 @@ export function BindDialog({ site, files, editing, onClose, onInsert, onChanged 
     const chosen = keptChoices.find((entry) => entry.id === kept);
     const made = await callCapability<DataBinding>("sites.binding.create", {
       site, name: name.trim(), source, sheet, ...(pick === "range" ? { range } : chosen ? { target: chosen.kind === "name" ? { name: { id: chosen.id } } : { table: { id: chosen.id } } } : {}),
-      operations: component === "form" ? ["append"] : ["list"], allowDownload: component === "list" && download,
+      operations: component === "form" ? ["append"] : changes ? ["list", "update"] : ["list"], allowDownload: component === "list" && download,
     });
     setBinding(made);
-    setFields(made.fields.map((field) => component === "form" ? { ...field, visible: false } : field));
+    setFields(made.fields.map((field) => component === "form" ? { ...field, visible: false } : { ...field, writable: false }));
     onChanged();
   });
   const saveFields = () => act(async () => {
@@ -123,6 +124,7 @@ export function BindDialog({ site, files, editing, onClose, onInsert, onChanged 
           </select>}
         </fieldset>
         {component === "list" && <label className="ss-check"><input type="checkbox" checked={download} onChange={(event) => setDownload(event.target.checked)}/>{t("sites.bind.allowDownload")}</label>}
+        {component === "list" && <label className="ss-check"><input type="checkbox" checked={changes} onChange={(event) => setChanges(event.target.checked)}/>{t("sites.bind.allowUpdate")}</label>}
       </>}
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>

@@ -34,8 +34,11 @@ import { token, turnedOffReason } from "./module.ts";
 /** A capability as a module contributes it: its definition and its implementation. */
 export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   definition: CapabilityDefinition;
-  /** Whether it can run now. Absent: whenever its module runs. */
-  availability?(): Availability | Promise<Availability>;
+  /**
+   * Whether it can run now for the caller, whose context says which organization asks: a use of a model that one
+   * organization turned off is off there and nowhere else. Absent: whenever its module runs.
+   */
+  availability?(context: ExecutionContext): Availability | Promise<Availability>;
   /**
    * The resources an input points at and what the call does to each, such as `read` or `edit` (core/access.ts),
    * for authorization to decide before the implementation runs. A capability whose implementation asks on its
@@ -178,10 +181,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const now = options.now ?? Date.now;
 
   const nothingOff: ReadonlySet<string> = new Set();
-  async function availabilityOf(capability: Capability, off: ReadonlySet<string>): Promise<Availability> {
+  async function availabilityOf(capability: Capability, off: ReadonlySet<string>, context: ExecutionContext): Promise<Availability> {
     if (off.has(capability.definition.module)) return { state: "not_enabled", reason: turnedOffReason(capability.definition.module) };
     try {
-      return (await capability.availability?.()) ?? { state: "ready" };
+      return (await capability.availability?.(context)) ?? { state: "ready" };
     } catch (error) {
       return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     }
@@ -222,7 +225,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
       const [off, administration] = await Promise.all([offFor(context), opened(context)]);
       return Promise.all(allowed.map(async ({ capability, definition }) => ({
-        ...definition, channels: channelsFor(definition, administration), availability: await availabilityOf(capability, off),
+        ...definition, channels: channelsFor(definition, administration), availability: await availabilityOf(capability, off, context),
       })));
     },
 
@@ -259,7 +262,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
     if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
-    const availability = await availabilityOf(capability, await offFor(context));
+    const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));

@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useSession } from "./account";
 import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
+import { useLiveEvents } from "./live";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
 import { listFiles, subscribe } from "./storage";
@@ -13,6 +14,8 @@ const SignIn = lazy(() => import("./SignIn"));
 const NoOrganization = lazy(() => import("./NoOrganization"));
 const Consent = lazy(() => import("./Consent"));
 const getRoute = () => window.location.hash.slice(1) || "/";
+/** The changes to files others make, which the lists and the open file follow. */
+const FILE_EVENTS = ["files.file.*"];
 
 /**
  * The frame every app runs in: it keeps the file catalog in step with storage and shows the page the address
@@ -33,6 +36,7 @@ export function Workspace() {
   // Whose files to list is known once the server has said who this is, or that there is no server.
   const known = who !== undefined && !mustSignIn && !outside;
 
+  const reloading = useRef<() => void>(undefined);
   useEffect(() => {
     if (!known) return;
     let pass = 0;
@@ -42,9 +46,19 @@ export function Workspace() {
         .catch((error: unknown) => { if (pass === version) setError(errorText(error)); });
     }
     reload();
+    reloading.current = reload;
     const unsubscribe = subscribe(reload);
-    return () => { pass++; unsubscribe(); };
+    return () => { pass++; unsubscribe(); reloading.current = undefined; };
   }, [known]);
+  // On a workspace server, what others change arrives over the live channel (K2): Drive's lists and the editor shell,
+  // which show what this frame holds, follow it. Changes that come together are read once.
+  const soon = useRef<number>(undefined);
+  const reloadSoon = () => {
+    if (soon.current !== undefined) return;
+    soon.current = window.setTimeout(() => { soon.current = undefined; reloading.current?.(); }, 100);
+  };
+  useEffect(() => () => window.clearTimeout(soon.current), []);
+  useLiveEvents(known ? FILE_EVENTS : [], reloadSoon, reloadSoon);
   useEffect(() => {
     const change = () => setRoute(getRoute());
     window.addEventListener("hashchange", change);

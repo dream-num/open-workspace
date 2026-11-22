@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { test, type TestContext } from "node:test";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * The live channel through the server as it is put together (K2): a change one person makes reaches another's
+ * connection at once, filtered by what they may read; a connection that reconnects resumes; and every refusal is a
+ * message after the upgrade.
+ */
+
+async function listening(context: TestContext, variables: Record<string, string> = {}) {
+  const workspace = await accountsServer(context, variables);
+  await workspace.server.app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = workspace.server.app.server.address() as AddressInfo;
+  return { ...workspace, url: `ws://127.0.0.1:${port}${LIVE_ROUTE}` };
+}
+
+/** A client of the channel: what it was sent, and how it ended. */
+async function client(context: TestContext, url: string, headers: Headers) {
+  const socket = new WebSocket(url, { protocols: [LIVE_PROTOCOL], headers });
+  const received: LiveServerMessage[] = [];
+  const waiting: (() => void)[] = [];
+  socket.onmessage = (message) => {
+    received.push(JSON.parse(String(message.data)));
+    waiting.splice(0).forEach((wake) => wake());
+  };
+  const closed = new Promise<{ code: number; reason: string }>((resolve) => { socket.onclose = (event) => resolve({ code: event.code, reason: event.reason }); });
+  await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The live channel did not open.")); });
+  context.after(() => socket.close());
+  return {
+    socket, received, closed,
+    events: () => received.filter((message) => message.type === "event").map((message) => (message as { event: EventEnvelope }).event),
+    say: (message: object) => socket.send(JSON.stringify(message)),
+    /** Waits until `ready` holds of what was received, or fails after `ms`. */
+    async until(ready: (received: LiveServerMessage[]) => boolean, ms = 2000) {
+      const end = Date.now() + ms;
+      while (!ready(received)) {
+        if (Date.now() > end) assert.fail(`Not received within ${ms} ms: ${JSON.stringify(received)}`);
+        await new Promise<void>((resolve) => { waiting.push(resolve); setTimeout(resolve, 50); });
+      }
+    },
+  };
+}
+
+const named = (event: EventEnvelope) => `${event.type} ${event.subject}`;
+
+test("a change one person makes reaches another's connection within a second, and one they may not read never does (EVT-01, AUTH-09)", async (context) => {
+  const { url, call, capability, person } = await listening(context);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const make = async (name: string) => (await call("POST", "/workspace-api/files", { kind: "doc", name, parentId: null }, ada)).body.id as string;
+  const shared = await make("Plans");
+  const secret = await make("Diary");
+  assert.equal((await capability("drive.access.grant", { id: shared, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+
+  const live = await client(context, url, grace);
+  assert.equal(live.socket.protocol, LIVE_PROTOCOL);
+  live.say({ type: "subscribe", types: ["files.file.*"] });
+  // The subscription is read before the changes below are made: a message on the connection is read in order.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const started = Date.now();
+  assert.equal((await capability("drive.file.update", { id: secret, name: "Dear diary" }, ada)).status, 200);
+  assert.equal((await capability("drive.file.update", { id: shared, name: "Plans for 2027" }, ada)).status, 200);
+  await live.until((received) => received.length > 0, 1000);
+  assert.ok(Date.now() - started < 1000);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(live.events().map(named), [`files.file.changed ${shared}`], "Grace is sent the change of the file shared with her, and nothing of the other");
+  assert.deepEqual(live.events()[0].data, { id: shared, kind: "doc", fields: ["name"] });
+});
+
+test("a connection that reconnects after the last event it received is sent what it missed, once, and then what comes next", async (context) => {
+  const { url, call, capability, person } = await listening(context);
+  const ada = await person("ada", "member");
+  const file = (await call("POST", "/workspace-api/files", { kind: "doc", name: "Notes", parentId: null }, ada)).body.id as string;
+  const first = await client(context, url, ada);
+  first.say({ type: "subscribe", types: ["files.file.*"] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await capability("drive.file.update", { id: file, name: "Notes 1" }, ada);
+  await first.until((received) => received.length === 1);
+  const last = first.events()[0].id;
+  first.socket.close();
+  await first.closed;
+
+  // While it is away, two changes.
+  await capability("drive.file.update", { id: file, name: "Notes 2" }, ada);
+  await capability("drive.file.update", { id: file, starred: true, name: "Notes 3" }, ada);
+  const again = await client(context, url, ada);
+  again.say({ type: "subscribe", types: ["files.file.*"], after: last });
+  await again.until((received) => received.length === 2);
+  await capability("drive.file.update", { id: file, name: "Notes 4" }, ada);
+  await again.until((received) => received.length === 3);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const ids = again.events().map((event) => event.id);
+  assert.equal(new Set(ids).size, 3, "nothing is sent twice");
+  assert.ok(!ids.includes(last), "what it had received is not sent again");
+
+  // From an event the workspace does not keep, it is told to reload.
+  const lost = await client(context, url, ada);
+  lost.say({ type: "subscribe", types: ["files.file.*"], after: "an-event-it-never-kept" });
+  await lost.until((received) => received.some((message) => message.type === "reset"));
+});
+
+test("every refusal comes after the upgrade, as a message, and the connection is closed", async (context) => {
+  const { url, person, server } = await listening(context);
+  const ada = await person("ada", "member");
+  const refused = async (headers: Headers) => {
+    const live = await client(context, url, headers);
+    const { code } = await live.closed;
+    return [code, live.received.map((message) => message.type === "error" ? message.code : message.type)];
+  };
+  assert.deepEqual(await refused({}), [1008, ["unauthenticated"]]);
+  assert.deepEqual(await refused({ cookie: ada.cookie, origin: "https://elsewhere.example" }), [1008, ["forbidden"]]);
+  // A plain request is told to upgrade.
+  const plain = await server.app.inject({ method: "GET", url: LIVE_ROUTE });
+  assert.equal(plain.statusCode, 426);
+});
+
+test("an app with a token opens the channel for the person who allowed it", async (context) => {
+  const { url, call, capability, person, app } = await listening(context);
+  const ada = await person("ada", "member");
+  const { headers } = await app("Phone", ada, "read");
+  const file = (await call("POST", "/workspace-api/files", { kind: "doc", name: "Shopping", parentId: null }, ada)).body.id as string;
+  const live = await client(context, url, headers);
+  live.say({ type: "subscribe", types: ["files.*"] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await capability("drive.file.update", { id: file, name: "Shopping list" }, ada);
+  await live.until((received) => received.length === 1);
+  assert.deepEqual(live.events().map(named), [`files.file.changed ${file}`]);
+});
+
+test("a member who is suspended is cut off within 5 seconds (AUTH-08)", async (context) => {
+  const { url, person, database } = await listening(context);
+  const grace = await person("grace", "member");
+  const live = await client(context, url, grace);
+  live.say({ type: "subscribe", types: ["*"] });
+  const started = Date.now();
+  await database.organization.putMember("default", "grace", "member", "suspended", "test", Date.now());
+  const { code } = await live.closed;
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(code, 1008);
+  assert.deepEqual(live.received.map((message) => message.type === "error" && message.code), ["forbidden"]);
+});

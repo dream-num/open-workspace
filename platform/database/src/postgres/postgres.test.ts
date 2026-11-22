@@ -25,6 +25,8 @@ import { postgresSubscriptions } from "./subscriptions.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./work.ts";
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { postgresAutomation } from "./automation.ts";
+import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
+import { postgresModels } from "./models.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -82,6 +84,11 @@ automationRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresAutomation(database);
+});
+modelsRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresModels(database);
 });
 auditContract("postgres", async () => {
   const database = await fresh();

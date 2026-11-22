@@ -29,7 +29,7 @@ Date: 2026-11-22. Status: accepted for X1; the two choices the brief left open w
 
 ## Consequences
 
-- `platform/core` gains `subscription.ts` and the task events; `platform/server-core` gains `subscriptions/` (the service, the webhooks, the repository with its contract), `tasks/events.ts`, an `ending` hook and a given id for tasks, the outbox's `following`, a `Sealer`, and `callback` in the pipeline; `platform/database` gains migration 14 with `subscriptions` and `subscription_deliveries` on both databases.
+- `platform/core` gains `subscription.ts` and the task events; `platform/server-core` gains `subscriptions/` (the service, the webhooks, the repository with its contract), `tasks/events.ts`, an `ending` hook and a given id for tasks, the outbox's `following`, a `Sealer`, and `callback` in the pipeline; `platform/database` gains migration 15 with `subscriptions` and `subscription_deliveries` on both databases.
 - Order in the cursor is the outbox's sequence. With PostgreSQL, a transaction that commits after a later one may take a lower number, so a reader that reads at that moment can step past it; it is still delivered. Reading in commit order belongs with the bus of several machines (N3).
 - Admin's pages for subscriptions and their logs are X5's; they call these capabilities. Outside connections for flows, with their own proof and callbacks into a waiting flow, are X6's and are a different thing: the workspace calling out, not being subscribed to.
 - Exporting a workbook to PDF, AGT-06's own task, comes with T1 and G6; its callback works as every task capability's does.

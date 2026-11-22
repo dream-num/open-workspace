@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { OutboxRepository } from "./repository.ts";
 
@@ -46,5 +47,28 @@ export function outboxContract(name: string, make: () => OutboxRepository | Prom
     await assert.rejects(store.atomically(async (inside) => { await inside.add(event("gone"), 1); throw new Error("no"); }), /no/);
     assert.equal(await store.get("gone"), undefined);
     assert.deepEqual(await store.undispatched(10), []);
+  });
+
+  test(`${name}: a transaction asked for while another runs begins once that one has ended, and sees what it kept`, async () => {
+    const store = await make();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const order: string[] = [];
+    const first = store.atomically(async (inside) => {
+      await inside.add(event("held"), 1);
+      await held;
+      order.push("the first ends");
+    });
+    await wait(20);
+    const second = store.atomically(async (inside) => {
+      order.push("the second begins");
+      return inside.get("held");
+    });
+    await wait(20);
+    order.push("released");
+    release();
+    const [, seen] = await Promise.all([first, second]);
+    assert.deepEqual(order, ["released", "the first ends", "the second begins"]);
+    assert.equal(seen?.id, "held");
   });
 }

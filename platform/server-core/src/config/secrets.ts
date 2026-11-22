@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { token } from "../module.ts";
 import type { ConfigRepository } from "./repository.ts";
 
 /*
@@ -21,6 +22,13 @@ export interface SecretStore {
   write(value: string, reference?: string, store?: ConfigRepository): Promise<string>;
   read(reference: string): Promise<string | undefined>;
 }
+
+/**
+ * The sealed secrets, for a module that keeps secrets of its own besides its settings, as the models module keeps
+ * the key of each connection to a model provider. It stores the reference and never shows the value: a reference is
+ * read back only to use the secret. Writing an empty value under a reference forgets what it held.
+ */
+export const SECRETS = token<SecretStore>("workspace.secrets", "sealed secrets, which only the server reads back");
 
 export const isSecretReference = (value: unknown): value is string => typeof value === "string" && /^secret:[0-9a-f-]{36}$/.test(value);
 

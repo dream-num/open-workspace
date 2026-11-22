@@ -3,12 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mail on the server",
+  "description": "Mail on the server: the contract and its providers, Stalwart's instance, mailboxes, sending once and delivery",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/mail-contracts": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {

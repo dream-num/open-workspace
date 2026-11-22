@@ -3,20 +3,30 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Mail in the page",
+  "description": "Mail in the page: Web Mail following Gmail, and Admin › Apps › Mail",
   "exports": {
-    ".": "./manifest.tsx"
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/core": "workspace:*",
-    "@open-workspace/intl": "workspace:*"
+    "@open-workspace/intl": "workspace:*",
+    "@open-workspace/mail-contracts": "workspace:*"
   },
   "openWorkspace": {
     "client": [
       {
         "export": "mail",
         "order": 5
+      }
+    ],
+    "admin": [
+      {
+        "export": "mailPages",
+        "from": "./admin",
+        "many": true,
+        "order": 40
       }
     ]
   }

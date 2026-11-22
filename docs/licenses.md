@@ -26,6 +26,8 @@ The models module (A1) brought the Vercel AI SDK on 2026-11-22, twelve packages:
 
 U1 bundles `@fontsource-variable/google-sans@5.3.2` and `@fontsource-variable/roboto@5.3.0` so the shell and product home pages have the same fonts on machines with different system fonts. Their packages unpack to 13.9 MB and 2.1 MB. The production page builds the normal weight-axis WOFF2 faces (962,836 and 231,060 bytes across its emitted subsets). Browsers fetch matching subsets by Unicode range, with 35,968 bytes for the Latin Google Sans face and 43,136 bytes for Latin Roboto. DM Sans and system fonts handle fallback. The render page reads the same color tokens without loading these UI font faces.
 
+PE1 brought `pinyin-pro` 3.29.5 (MIT, no dependencies) on 2026-11-22, for the server alone: the directory finds a Chinese name by its full pinyin reading (PEO-001, PAT-09), which needs a dictionary of readings, and reads a name's first character as a surname so that a surname with a reading of its own reads right. The initial letters come from the runtime's own collation (`platform/intl/src/readings.ts`) and need nothing installed; the page never loads the dictionary.
+
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
 ## Planned

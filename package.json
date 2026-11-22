@@ -202,6 +202,7 @@
     "lucide-react": "0.577.0",
     "openid-client": "6.9.0",
     "pg": "8.23.1",
+    "pinyin-pro": "3.29.5",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-markdown": "10.1.0",

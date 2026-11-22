@@ -7,7 +7,8 @@
 // As a program it prints `{"imap": n, "smtp": n, "control": n}` once it listens. /stub/* on the control port is the
 // tests': /stub/reset, /stub/account {address, password, folders: [{name, specialUse, messages: [{raw, flags, date}]}]},
 // /stub/state?address= (folders with each message's UID, flags, date and Message-ID), /stub/password, /stub/fail
-// {uid, folder, times} (the next fetches of that message fail), /stub/hold {ms} (each FETCH waits).
+// {uid, folder, times} (the next fetches of that message fail), /stub/hold {ms} (each FETCH waits), /stub/fetches (how many
+// FETCH commands have come, held or not).
 import { createServer as createTcp } from "node:net";
 import { createServer as createHttp } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,8 @@ export function createMailStandin() {
   let accounts = new Map();
   let failing = new Map();
   let holdMs = 0;
-  const reset = () => { accounts = new Map(); failing = new Map(); holdMs = 0; };
+  let fetches = 0;
+  const reset = () => { accounts = new Map(); failing = new Map(); holdMs = 0; fetches = 0; };
 
   function account(address, password, folders = []) {
     const box = { address, password, folders: new Map() };
@@ -315,6 +317,7 @@ export function createMailStandin() {
           return ok();
         }
         case "FETCH": {
+          fetches++;
           if (holdMs) await new Promise((done) => setTimeout(done, holdMs));
           const items = Array.isArray(rest[1]) ? rest[1] : [rest[1]];
           const expanded = items.flatMap((item) => (String(item).toUpperCase() === "FAST" ? ["FLAGS", "INTERNALDATE", "RFC822.SIZE"] : [item]));
@@ -450,6 +453,7 @@ export function createMailStandin() {
       case "/stub/password": { const found = accounts.get(String(input.address).toLowerCase()); if (found) found.password = input.password; return json(found ? 200 : 404, {}); }
       case "/stub/fail": failing.set(`${input.folder}:${input.uid}`, input.times ?? 1); return json(200, {});
       case "/stub/hold": holdMs = input.ms ?? 0; return json(200, {});
+      case "/stub/fetches": return json(200, { fetches });
       case "/stub/add": {
         const found = accounts.get(String(input.address).toLowerCase());
         const target = found && [...found.folders.values()].find((entry) => entry.name === input.folder);

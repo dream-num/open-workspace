@@ -131,14 +131,17 @@ test("MAT-12 and MAT-13: stopped and run again, nothing is copied twice and the 
   await oldMailbox();
   const { capability, imported, target, alice, waited } = await server(context);
   const made = (await capability("mail.import.create", { source: { ...source, port: old.imap }, target: alice.id })).body;
-  // Every fetch is slow enough to stop the import in the middle.
-  await stub("hold", { ms: 250 });
+  // The first fetch is held long enough to stop the import while it waits: that message is still copied, and no
+  // other is. Stopping is checked before each message, so this does not depend on how fast the machine is.
+  await stub("hold", { ms: 1_500 });
+  const before = (await stub("fetches") as { fetches: number }).fetches;
   const started = (await capability("mail.import.start", { id: made.id })).body;
-  for (let tries = 0; tries < 100 && ((await capability("mail.import.get", { id: made.id })).body.totals.copied < 1); tries++) await new Promise((done) => setTimeout(done, 50));
+  for (let tries = 0; tries < 400 && (await stub("fetches") as { fetches: number }).fetches === before; tries++) await new Promise((done) => setTimeout(done, 25));
   const stopped = (await capability("mail.import.stop", { id: made.id })).body;
   assert.equal(stopped.state, "stopped");
   await waited(started.task);
-  assert.ok((await capability("mail.import.get", { id: made.id })).body.totals.copied < 4, "stopped in the middle");
+  const middle = (await capability("mail.import.get", { id: made.id })).body;
+  assert.deepEqual([middle.state, middle.totals.copied], ["stopped", 1], "stopped in the middle");
   await stub("hold", { ms: 0 });
   await capability("mail.import.start", { id: made.id });
   const resumed = await imported(made.id);

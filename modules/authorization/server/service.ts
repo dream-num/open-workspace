@@ -181,7 +181,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (!choice) throw new WorkspaceError("invalid_input", `${key} is one of ${definition.choices.join(", ")}.`);
     if (!choice.available) {
       if (choice.excludedBy === "policy") throw new WorkspaceError("forbidden", "Your organization's policy does not allow that here.");
-      if (choice.excludedBy === "drive") throw new WorkspaceError("forbidden", "The team Drive this is in does not allow that.");
+      if (choice.excludedBy === "drive") throw new WorkspaceError("forbidden", "The project's policy does not allow that.");
       throw new WorkspaceError("forbidden", "The folder this is in does not allow that.");
     }
     return line;
@@ -214,8 +214,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   function refusal(action: Action, limited: NonNullable<AccessExplanation["actions"][Action]["limitedBy"]>) {
     const verb = verbs[action] ?? "That";
     if (limited.kind === "role") return new WorkspaceError("forbidden", action === "delete" ? `${verb} is for its owner.` : `${verb} needs ${article(limited.needs ?? "manager")}'s access.`);
-    if (limited.kind === "drive" && !limited.needs) return new WorkspaceError("forbidden", `${verb} is restricted by its team Drive.`);
-    const by = limited.kind === "policy" ? "your organization's policy" : limited.kind === "drive" ? "its team Drive"
+    if (limited.kind === "drive" && !limited.needs) return new WorkspaceError("forbidden", `${verb} is restricted by its project.`);
+    const by = limited.kind === "policy" ? "your organization's policy" : limited.kind === "drive" ? "its project"
       : limited.where ? "the folder it is in" : "its settings";
     return new WorkspaceError("forbidden", `${verb} is limited to ${limited.needs}s and above by ${by}.`);
   }
@@ -248,7 +248,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (!placement.boundary && subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
     if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
     if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id)) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
-    if (placement.boundary?.permitsGrant && !await placement.boundary.permitsGrant(subject)) throw new WorkspaceError("forbidden", "The team Drive does not allow that sharing.");
+    if (placement.boundary?.permitsGrant && !await placement.boundary.permitsGrant(subject)) throw new WorkspaceError("forbidden", "The project's policy does not allow that sharing.");
   }
 
   async function removeGrant(store: AccessRepository, context: ExecutionContext, resource: ResourceRef, subject: Subject, placement: Placement) {

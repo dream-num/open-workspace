@@ -58,11 +58,11 @@ const settingInput = {
     expectedVersion: { type: "integer", minimum: 0 }, lock: { type: ["string", "null"], pattern: "\\S" },
   },
 } as const;
-const notFound = () => new WorkspaceError("not_found", "That team Drive is unavailable.");
-const managerOnly = () => new WorkspaceError("forbidden", "Only a manager of this team Drive can do that.");
-const changedSettings = () => new WorkspaceError("conflict", "The team Drive settings have changed. Reload them and try again.");
+const notFound = () => new WorkspaceError("not_found", "The requested item is unavailable.");
+const managerOnly = () => new WorkspaceError("forbidden", "Only a manager can do that.");
+const changedSettings = () => new WorkspaceError("conflict", "The settings have changed. Reload them and try again.");
 const requireAdmin = (context: ExecutionContext) => {
-  if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators can manage its team Drives from Admin.");
+  if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators can manage its Team Drives from Admin.");
 };
 
 function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRole | undefined {
@@ -200,11 +200,11 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       const current = await findDrive(store, context, id, { fromAdmin });
       if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();
       if (!inWorkspace) throw new WorkspaceError("invalid_input", "Choose an active member of this organization.");
-      if (inWorkspace === "guest" && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "This team Drive does not allow organization guests.");
+      if (inWorkspace === "guest" && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
       const previous = (await store.teamDriveMembers(context.workspace, id)).find((entry) => entry.userId === userId);
       if (previous?.role === role) return current;
-      if (previous && action === "add") throw new WorkspaceError("conflict", "That person is already a member of this team Drive. Change their role instead.");
-      if (!previous && action === "update") throw new WorkspaceError("not_found", "That person is not a member of this team Drive.");
+      if (previous && action === "add") throw new WorkspaceError("conflict", "That person is already a member. Change their role instead.");
+      if (!previous && action === "update") throw new WorkspaceError("not_found", "That person is not on the member list.");
       await store.putTeamDriveMember(context.workspace, id, userId, role);
       if (previous) {
         await notifyChange(context, id, ["members"]);
@@ -249,7 +249,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       description: "Creates a team Drive owned by the organization and makes the caller its first manager.",
     }, async ({ name }, context) => {
       if (!context.role || context.role === "guest" || context.actor.kind === "system") {
-        throw new WorkspaceError("forbidden", "Only members of an organization can create a team Drive.");
+        throw new WorkspaceError("forbidden", "Only members of an organization can create a project.");
       }
       const entry = await create(callerOf(context), name.trim());
       return detail(context, entry.id);

@@ -14,7 +14,7 @@ export function planChange(catalog: OwnedFile[], id: string, patch: FilePatch, n
   const sourceDrive = driveIdOf(catalog, id);
   if (!sourceDrive) return entry;
   // Restoring from a trashed folder must not accidentally take the file out of its Drive.
-  if (catalog.find((file) => file.id === sourceDrive)?.trashedAt) throw new CatalogError("Restore the team Drive first.");
+  if (catalog.find((file) => file.id === sourceDrive)?.trashedAt) throw new CatalogError("Restore the project first.");
   return { ...entry, parentId: sourceDrive, modifiedAt: now };
 }
 
@@ -68,7 +68,7 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   if (source && source !== target) {
     const role = drives.find((drive) => drive.id === source)?.role;
     if (role !== "manager" && role !== "contentManager") {
-      throw new WorkspaceError("forbidden", "A team Drive manager or content manager must move files out of the Drive.");
+      throw new WorkspaceError("forbidden", "Only a manager or content manager can move files out of a project.");
     }
   }
   if (entry.parentId && entry.parentId !== patch.parentId) await access.check(caller, entry.parentId, "create_child");

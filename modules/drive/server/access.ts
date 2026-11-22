@@ -172,7 +172,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         const capability = Object.entries(capabilityOf).find(([, mapped]) => mapped === action)?.[0] as keyof FileCapabilities | undefined;
         const allowed = capability ? granted.capabilities[capability]
           : action === "restore" ? granted.capabilities.canTrash : atLeast(granted.role, "editor");
-        if (!allowed) throw new WorkspaceError("forbidden", "The team Drive does not allow that action.");
+        if (!allowed) throw new WorkspaceError("forbidden", "The project does not allow that action.");
         return;
       }
       await authorization.check(caller.context, fileRef(caller.workspace, id), action);

@@ -9,12 +9,15 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { aiCapabilities, draftCapability, modelUses } from "./ai.ts";
 import { documentCapabilities, flowCapabilities, FLOW_KIND, type DocumentFlows, type Settings } from "./documents.ts";
 import { startEngine } from "./engine.ts";
 import { AUTOMATION_REPOSITORY, type AutomationRepository, type Flow, type Starter, type Step } from "./repository.ts";
 import { matchesFilter, startRunner } from "./runner.ts";
+import { templateCapability } from "./templates.ts";
 
 /*
  * Flows across modules (W7, F1, F2; docs/design/automation.md). A flow's starter is an event some module declares or
@@ -24,7 +27,8 @@ import { matchesFilter, startRunner } from "./runner.ts";
  *
  * W7's flows of one starter and one step stay as they were (engine.ts). F1's are kept as files of Drive: an Open
  * Workflow document drawn as a flowchart, checked before it is turned on (verify.ts), run step by step as tasks with
- * each step's state kept (runner.ts).
+ * each step's state kept (runner.ts). F2 adds the AI steps, describing a flow in words, and templates (ai.ts,
+ * templates.ts).
  */
 
 const base = {
@@ -127,8 +131,8 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
 
 export const automation: ServerModule = {
   manifest: {
-    id: "automation", version: "0.2.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, CONFIGURATION],
-    events: Object.values(flowEvents), configuration: automationSettings,
+    id: "automation", version: "0.2.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, MODELS, CONFIGURATION],
+    events: Object.values(flowEvents), configuration: automationSettings, models: modelUses,
   },
   start(_context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
@@ -136,6 +140,7 @@ export const automation: ServerModule = {
     const events = services.get(EVENTS);
     const registry = services.get(CAPABILITIES);
     const configuration = services.find(CONFIGURATION);
+    const models = services.find(MODELS);
     const documents = services.find(DOCUMENTS);
     const engine = startEngine({ repository, events, tasks, registry });
     const value = async <T extends ConfigValue>(key: string, workspace: string): Promise<T> =>
@@ -201,7 +206,8 @@ export const automation: ServerModule = {
     return {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, documents ? withRemove : undefined),
-        ...(documents ? flowCapabilities(flows, { repository, runner, tasks }) : []),
+        ...(documents ? [...flowCapabilities(flows, { repository, runner, tasks }), draftCapability(flows, models, events), templateCapability(flows, events)] : []),
+        ...aiCapabilities(models),
       ],
     };
   },

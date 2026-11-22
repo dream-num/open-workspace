@@ -4,4 +4,4 @@
  */
 export { flowDslVersion } from "@open-workspace/automation-contracts";
 export type { FlowDocument, FlowFunction, FlowRunView, FlowView } from "@open-workspace/automation-contracts";
-export { checkIfTask, exportAs, insertTask } from "@open-workspace/automation-contracts/tree";
+export { checkIfTask, exportAs, insertTask, readFlow } from "@open-workspace/automation-contracts/tree";

@@ -118,6 +118,28 @@ export const files: ServerModule = {
       if (!file) throw new WorkspaceError("not_found", "There is no such file.");
       return { ...file, driveId: driveIdOf(catalog, id) };
     };
+    /**
+     * Makes committed bytes the content of a file, in one transaction with the event that says so, if the caller may
+     * still edit it and it is still what `was` says. A completed upload keeps the entry's current metadata.
+     */
+    async function nameBytes(caller: Caller, id: string, key: string, facts: { size: number; sha256: string }, was: Partial<Pick<OwnedFile, "parentId" | "kind" | "driveId">>, more?: (store: typeof repository) => Promise<void>) {
+      const { workspace, user } = caller;
+      await access.check(caller, id, "edit");
+      await repository.atomically(async (store) => {
+        const catalog = await store.catalog(workspace);
+        const current = catalog.find((entry) => entry.id === id);
+        // It must not put a moved file back in its old folder, nor bytes into what is no longer an upload.
+        if (!current || ("parentId" in was && current.parentId !== was.parentId) || current.kind !== was.kind
+          || ("driveId" in was && driveIdOf(catalog, id) !== was.driveId)) {
+          throw new WorkspaceError("conflict", "The file moved or changed kind during the upload. Try again.");
+        }
+        const entry = current.kind === "upload" ? { ...current, size: facts.size } : current;
+        await store.put(workspace, user, entry);
+        await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
+        await more?.(store);
+        await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+      });
+    }
     /** Where something made from a file goes: next to it, when the caller may add to its folder; at the top of their files otherwise. */
     const besides = async (caller: Caller, source: OwnedFile) => source.parentId && await access.may(caller, source.parentId, "create_child") ? source.parentId : null;
     /** The person a page's request is from, in the organization it works in. */
@@ -270,19 +292,7 @@ export const files: ServerModule = {
           const announced = Number(request.headers["content-length"]);
           const facts = await pending.commit(Number.isFinite(announced) && announced >= 0 ? { size: announced } : undefined);
           state = "committed";
-          await access.check(caller, id, "edit");
-          await repository.atomically(async (store) => {
-            const catalog = await store.catalog(workspace);
-            const current = catalog.find((entry) => entry.id === id);
-            // A completed upload keeps the entry's current metadata. It must not put a moved file back in its old folder.
-            if (!current || current.parentId !== file.parentId || current.kind !== file.kind || driveIdOf(catalog, id) !== file.driveId) {
-              throw new WorkspaceError("conflict", "The file moved or changed kind during the upload. Try again.");
-            }
-            const entry = current.kind === "upload" ? { ...current, size: facts.size } : current;
-            await store.put(workspace, user, entry);
-            await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
-            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
-          });
+          await nameBytes(caller, id, key, facts, file);
           state = "named";
           return reply.send(await access.view(caller, id));
         } catch (error) {

@@ -45,7 +45,7 @@ export interface ConfigurationService extends ConfigReader {
   /** The value in effect, for the module that owns the setting. A secret's is read with `secret`. */
   value<T extends ConfigValue>(key: string, at?: ConfigContext): Promise<T | undefined>;
   secret(key: string, at?: ConfigContext): Promise<string | undefined>;
-  /** Read several settings from one copy of each place's stored values. */
+  /** Read several settings from one snapshot across all supplied places. */
   snapshot(at: ConfigContext): Promise<ConfigReader>;
   /** Checks a change as `change` would and says what it would bring about, without keeping it. */
   preview(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest): Promise<EffectiveSetting>;
@@ -203,13 +203,13 @@ export function createConfiguration(options: {
     definitions: () => [...byKey.values()].map(publicDefinition),
     definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
     async snapshot(at) {
-      const lists = await Promise.all(configScopes.map(async (scope) => {
-        const id = at[scope];
-        const entries = id ? await repository.list(scope, id) : [];
-        return [scope, new Map(entries.map((entry) => [entry.key, entry]))] as const;
-      }));
-      const byScope = new Map(lists);
-      return readerOf({ get: async (scope, id, key) => at[scope] === id ? byScope.get(scope)?.get(key) : undefined });
+      const places = { ...at };
+      const stored = configScopes.some((scope) => places[scope]) ? await repository.listAt(places) : [];
+      const entries = new Map(stored.map((entry) => [`${entry.scope}\u0000${entry.key}`, entry]));
+      return readerOf({ async get(scope, id, key) {
+        const entry = entries.get(`${scope}\u0000${key}`);
+        return entry?.scopeId === id ? entry : undefined;
+      } });
     },
     async value(key, at = {}) {
       const definition = known(key);

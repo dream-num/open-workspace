@@ -11,6 +11,10 @@ const values = (entry: StoredSetting) => [entry.scope, entry.scopeId, entry.key,
 
 export function sqliteConfig(database: SqliteDatabase): ConfigRepository {
   const list = database.prepare("SELECT * FROM config_values WHERE scope = ? AND scope_id = ? ORDER BY key");
+  const listAt = database.prepare(`
+    SELECT * FROM config_values
+    WHERE (scope = 'organization' AND scope_id = ?) OR (scope = 'installation' AND scope_id = ?) OR (scope = 'user' AND scope_id = ?)
+  `);
   const get = database.prepare("SELECT * FROM config_values WHERE scope = ? AND scope_id = ? AND key = ?");
   const put = database.prepare(`
     INSERT INTO config_values (scope, scope_id, key, value, lock, version, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -27,6 +31,7 @@ export function sqliteConfig(database: SqliteDatabase): ConfigRepository {
   `);
   return repositoryOf<ConfigRepository>(database, {
     list: (scope, scopeId) => (list.all(scope, scopeId) as SettingRow[]).map(setting),
+    listAt: ({ organization, installation, user }) => (listAt.all(organization || null, installation || null, user || null) as SettingRow[]).map(setting),
     get: (scope, scopeId, key) => { const row = get.get(scope, scopeId, key) as SettingRow | undefined; return row && setting(row); },
     put: (entry) => void put.run(...values(entry)),
     remove: (scope, scopeId, key) => void remove.run(scope, scopeId, key),

@@ -23,6 +23,20 @@ export function configRepositoryContract(name: string, make: () => ConfigReposit
     assert.equal((await store.list("user", "ada")).length, 1);
   });
 
+  test(`${name}: a configuration snapshot includes only the supplied places`, async () => {
+    const store = await make();
+    const org = setting({ lock: "Policy" });
+    const install = setting({ scope: "installation", scopeId: "desk", value: "24" });
+    const person = setting({ scope: "user", scopeId: "person", value: null, version: 2 });
+    for (const value of [org, install, person, setting({ scopeId: "person" }), setting({ scope: "user", scopeId: "other" })]) {
+      await store.put(value);
+    }
+    const rows = await store.listAt({ organization: "org", installation: "desk", user: "person" });
+    assert.deepEqual(rows.sort((a, b) => a.scope.localeCompare(b.scope)), [install, org, person]);
+    assert.deepEqual(await store.listAt({ user: "person" }), [person]);
+    assert.deepEqual(await store.listAt({}), []);
+  });
+
   test(`${name}: the history of a key at a place comes back newest first`, async () => {
     const store = await make();
     await store.record({ ...setting(), lock: null });

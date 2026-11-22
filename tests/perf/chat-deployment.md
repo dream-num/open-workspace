@@ -97,3 +97,46 @@ The generator wrote 100.08 requests/s to sockets. All 1,000 sends were confirmed
 A separate sequential control compared the officially released x86-64 and x86-64-v3 Tuwunel 2.0.0 executables on copies of the deep fixture. Each confirmed 1,000/1,000 at a target of 100/s. The x86-64 build completed 91.99/s and the v3 build 98.06/s. Socket write to response headers measured 587/962 ms and 50/180 ms at median/p95 respectively. The v3 asset SHA-256 was `e9041222f163393b45a269cbd1d92a100f466764aed29abc584e5c202cb3ec62`. These single native HTTP runs leave the Workspace release gate open.
 
 With migration 112 in an instrumented three-page repeat, the unread summary took 60 ms across 228 calls during a 15.15-second main-thread capture. Reading complete Chat membership rows took 774 ms, organization profiles 687 ms and active roles 592 ms. The following revision limits profile reads to the visible participants and latest sender in each conversation preview while checking the whole roster's organization roles. Separately, the Chromium renderer profile attributed 11.048 seconds of self time to language fallback calculation. The client now reuses the fallback chain for consecutive lookups with the same interface and organization languages. Both changes passed scoped independent review.
+
+## Release candidate 80029404
+
+M1 merge `4455a5da` and the measured [#158 candidate](https://github.com/dream-num/open-workspace/pull/158) have the same tree, `0778abcf4cf25d4f9c11577d2a99c648e4cea9a6`. [Ordinary CI passed](https://github.com/dream-num/open-workspace/actions/runs/45067067921). Both combined runs below missed CHAT-120 delivery. [CAT-27](../../docs/requirements-chat.md#4-non-functional-requirements) specifies users, room size, history, rate and deadlines. No CPU, RAM or host minimum is specified.
+
+The [qualification workflow and commands](https://github.com/dream-num/open-workspace/blob/bbcad79bba143dcc1c1b52534e23bc1c5908d4d1/.github/workflows/m1-cat27-qualification.yml) pin the release client, API, test probe and Tuwunel 2.0.0 binary. After all 100,000 message bodies are checked in order, the stores are stopped and copied. The burst uses 1,000 synthetic people, two spaces of 500, the release API with embedded worker, and three open browser pages. Each acknowledged send is matched to its Matrix response. The actual timeline must insert at least 475 of its 500 expected messages within one second.
+
+| Combined measurement | Hosted v1 | Shared host, v3 |
+| --- | ---: | ---: |
+| HTTP request bodies flushed per second | 100.03 | 100.07 |
+| Sends acknowledged / scheduled | 1,000 / 1,000 | 1,000 / 1,000 |
+| Completions per second including drain | 48.81 | 83.73 |
+| Open timeline within one second / eventually visible | 46 / 500 | 230 / 500 |
+| Open timeline p95 | 10,262 ms | 2,022 ms |
+| Notifications within five seconds / sampled | 5 / 10 | 10 / 10 |
+| Slowest notification | 9,799 ms | 1,817 ms |
+| Other page read update / removal | 106 / 182 ms | 139 / 35 ms |
+| Workspace ingress to Matrix PUT creation p95 | 4 ms | 1 ms |
+| Matrix socket write to response headers p95 | 10,042 ms | 1,796 ms |
+| Provider timestamp to timeline insertion p95 | 173 ms | 136 ms |
+
+The [hosted run](https://github.com/dream-num/open-workspace/actions/runs/45067530505/job/137346925377) used Ubuntu 24.04, two Intel Xeon 6975P-C vCPUs, 7.6 GiB RAM and Chromium 145.0.7632.6. All 2,000 history pages of 50 messages were verified. API page p95 was 51 ms. The shared Linux host had nine logical AMD EPYC 9V74 CPUs, 9.7 GiB RAM and Chromium 153.0.8010.0. Immediately before that run CPU idle averaged 89% over five seconds, with 4.74 GiB available. During it at least 2.28 GiB remained available and one-minute load peaked at 5.03. Both used Node 24.22.3, libsql 0.5.29, the default homeserver cache and the same release client.
+
+### Binary and cache controls
+
+The [Tuwunel release guide](https://github.com/matrix-construct/tuwunel/blob/v2.0.0-assets/docs/deploying.md) recommends the highest binary the CPU supports. V1 targets baseline x86-64. V3 requires an x86-64-v3 CPU. On the tested AMD host glibc's loader reported v3 support, including AVX2, BMI1/2, FMA and SSE4.2. Compressed release SHA-256 values are `1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d` (v1) and `e9041222f163393b45a269cbd1d92a100f466764aed29abc584e5c202cb3ec62` (v3).
+
+Native controls used `tests/perf/chat-provider-rate.mts`, a fresh copy of the same stopped fixture per run, and two full rooms. Tuwunel was bound to logical CPUs 7–8 and the generator to CPU 6. Every run acknowledged 1,000 requests at a target of 100/s. Cache is the official `[global.cache] capacity_modifier`.
+
+| Run order | Binary | Cache | Socket write to headers p95 | Completed/s |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | v1 | 1 | 630 ms | 94.84 |
+| 2 | v3 | 1 | 179 ms | 99.93 |
+| 3 | v3 | 2 | 2,538 ms | 75.23 |
+| 4 | v3 | 2 | 749 ms | 93.60 |
+| 5 | v3 | 1 | 2,777 ms | 77.39 |
+| 6 | v1 | 1 | 7,958 ms | 50.60 |
+
+Competing load varied. The first pair had over 4 GiB available throughout. The last run reached 1.36 GiB available and one-minute load 9.14. The cache increase gave no repeatable benefit. The largest measured end-to-end interval in both combined runs was inside the outbound homeserver request.
+
+To reproduce the combined v3 run, use the qualification workflow's settings and stopped copies. Set `database_path` in the copied homeserver config to `$run/matrix/tuwunel/database`, start the verified v3 executable with `taskset -c 7,8 "$tuwunel" --config "$run/matrix/tuwunel/tuwunel.toml"`, and invoke the same deployment test under `taskset -c 0-5`. The release API, browser and generator inherit that mask. The uncompressed v3 binary SHA-256 was `6fe97b4bf6b1449af05f4aa2f078ae7e2f42d6c41d29c09b96942d18f6972881`. The stopped SQLite copy used here was `5ad90aeaf1652371f7c4e08179a3d4ec1855485c5571eb38cdac2f6e98c41f91`. [The issue handoff includes additional traces and PostgreSQL observations](https://github.com/dream-num/open-workspace/issues/32#issuecomment-7085026930).
+
+The provider API confirms a send with the homeserver's event ID. The measured socket write rate quantifies offered load. Confirmations through drain quantify completed work. The open-page and notification deadlines apply during the burst. The release's [RocksDB settings](https://github.com/matrix-construct/tuwunel/blob/v2.0.0-assets/src/core/config/rocksdb.rs) already assume SSD/NVMe, with hardware-accelerated checksums and CPU-scaled buffer sizing. Tuwunel also supports tuning write-buffer size and background compaction threads. Choosing either requires evidence of flush or compaction stalls. A next diagnostic on an isolated deployment is to sample its read-only [database statistics](https://github.com/matrix-construct/tuwunel/blob/v2.0.0-assets/src/admin/debug/database_stats.rs) during the failing burst and profile the release binary with its matching debug symbols. The [timeline append](https://github.com/matrix-construct/tuwunel/blob/v2.0.0-assets/src/service/rooms/timeline/append.rs) awaits [notification processing for room members](https://github.com/matrix-construct/tuwunel/blob/v2.0.0-assets/src/service/pusher/append.rs). A function-level profile would quantify that work.

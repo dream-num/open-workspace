@@ -52,7 +52,7 @@ test("presentation text and notes are translated, while layouts and drawing posi
 
 test("a missing response, control character or invalid anchor cannot publish a partial document", async () => {
   const doc = { body: { dataStream: "Red\r\n" } };
-  for (const reply of [[], [""], ["new\rparagraph"], ["extra", "answer"]]) {
+  for (const reply of [[], Array<string>(1), [""], ["new\rparagraph"], ["extra", "answer"]]) {
     await assert.rejects(translateSnapshot("doc", doc, async () => reply), { code: "unavailable" });
     assert.equal(doc.body.dataStream, "Red\r\n");
   }
@@ -82,4 +82,24 @@ test("UTF-16 offsets include supplementary characters and opaque imported runs n
   assert.deepEqual(out.body.textRuns, [{ st: 0, ed: 9, ts: { fs: 18 } }]);
   assert.deepEqual(out.body.docxExportExcludedRanges, [{ start: 9, end: 14 }]);
   assert.deepEqual(out.body.docxRawBlocks, [{ startIndex: 9, xml: "<private/>" }]);
+});
+
+test("a real XLSX array formula keeps every imported text cache after translation, export and reopen", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { UniverInstanceType } = await import("@univerjs/core");
+  const { importBuffer, exportToBuffer, ExchangeFormat } = await import("@univerjs-pro/exchange-node");
+  const type = UniverInstanceType.UNIVER_SHEET;
+  const options = { type: UniverInstanceType.UNIVER_SHEET, fileName: "array-cache.xlsx" } as const;
+  const source = await importBuffer(await readFile(new URL("./fixtures/array-cache.xlsx", import.meta.url)), options);
+  const out = await translateSnapshot("sheet", source, async parts => {
+    assert.deepEqual(parts, ["boat"]);
+    return ["bateau"];
+  });
+  const reopened = await importBuffer(await exportToBuffer(out, { type, format: ExchangeFormat.XLSX }), options);
+  const row = Object.values((reopened as import("@univerjs/core").IWorkbookData).sheets)[0]!.cellData![0]!;
+  assert.equal(row[0].v, "bateau");
+  assert.match(row[1].f!, /^=IF\(/u);
+  assert.equal(row[2].ref, "C1:D1");
+  assert.equal(row[2].v, "Ocean");
+  assert.equal(row[3].v, "Lake");
 });

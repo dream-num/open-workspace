@@ -30,7 +30,7 @@ export class TranslationText {
   update(apply: (results: readonly string[]) => void) { this.updates.push(apply); }
 
   apply(results: readonly string[]) {
-    if (results.length !== this.parts.length || results.some(text => typeof text !== "string" || !text.trim() || /[\u0000-\u001f\u007f\u2028\u2029]/u.test(text))) {
+    if (!Array.isArray(results) || results.length !== this.parts.length || Array.from(results).some(text => typeof text !== "string" || !text.trim() || /[\u0000-\u001f\u007f\u2028\u2029]/u.test(text))) {
       throw new WorkspaceError("unavailable", "The translator returned missing, empty or structurally invalid text.");
     }
     for (const apply of this.updates) apply(results);

@@ -72,6 +72,7 @@ Decisions so far:
 | [0044](decisions/0044-protected-files-in-approved-browsers.md) | Protected files open only in approved browsers, bound by DBSC or a page key verified again with WebAuthn; nothing else reaches them at first |
 | [0045](decisions/0045-restore-keeps-revocations.md) | A restore starts held, invalidates every session, and applies again the revocations a journal outside the machine kept |
 | [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
+| [0048](decisions/0048-calls-in-the-core-a-port-and-meet.md) | The contracts of calls are in the core, other modules reach calls through the `CALLS` port, Meet's page draws every call, and the media service is reached over a signed HTTP RPC with leases |
 
 ## Rules
 

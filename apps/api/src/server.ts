@@ -312,6 +312,34 @@ export async function compose(config: Config, available: ServerModule[] = instal
       }));
     },
   }, {
+    // The catalog of events beside the catalog of capabilities (AGF-010): what subscriptions, flows and `events tail`
+    // can follow, with the schema of each one's data, for programs and for Admin's developer page (X5).
+    definition: {
+      ...hostQuery, id: "workspace.eventtype.list",
+      description: "Lists the kinds of event this server's modules declare: each type with its version, what happened, the resource it is about, the JSON Schema of its data, and whether the caller's organization has its module on. Subscriptions, flows and events tail follow these types.",
+      leftOut: { automation: "Not a step of flows: it lists the events flows start from, for the people and programs that make them." },
+      input: { type: "object", additionalProperties: false, properties: { module: { type: "string", description: "Only the events of this module, by its id." } } },
+      output: {
+        type: "array",
+        items: {
+          type: "object", required: ["type", "module", "version", "description", "data", "on"],
+          properties: {
+            type: { type: "string" }, module: { type: "string" }, version: { type: "integer" }, description: { type: "string" },
+            resource: { type: "string", description: "The type of resource it is about, when it is about one." },
+            data: { type: "object", description: "The JSON Schema of the event's data." },
+            on: { type: "boolean", description: "Whether the caller's organization has its module on: off, nothing of it is delivered." },
+          },
+        },
+      },
+    },
+    run: async (input, context) => {
+      const off = await modulesOff(context.workspace);
+      const { module } = input as { module?: string };
+      return events.definitions().map((event) => ({ ...event, module: event.type.split(".")[0] }))
+        .filter((event) => !module || event.module === module)
+        .map(({ type, module: owner, version, description, resource, data }) => ({ type, module: owner, version, description, ...(resource ? { resource } : {}), data, on: !off.has(owner) }));
+    },
+  }, {
     // Per-organization enablement (EXT-11): the deployment loads the code, an organization's administrators decide
     // whether its people have it. The setting is the organization's own, changed with the version it was read at.
     definition: {

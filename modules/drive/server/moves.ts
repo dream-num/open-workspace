@@ -1,3 +1,4 @@
+import type { Action } from "@open-workspace/core/access";
 import { CatalogError, planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller } from "@open-workspace/server-core/documents";
@@ -45,7 +46,7 @@ function descendants(catalog: OwnedFile[], id: string) {
   return ids;
 }
 
-/** Check the source and destination before moving, then make sure neither changed before the write. */
+/** Check the planned placement, then recheck permissions and placement in the write transaction. */
 export async function prepareMove(repository: FilesRepository, access: FilesAccess, caller: Caller, id: string, patch: FilePatch) {
   const { workspace, user } = caller;
   const catalog = await repository.catalog(workspace);
@@ -76,10 +77,13 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   const ids = [id, entry.parentId];
   const expectedPath = JSON.stringify(pathOf(catalog, ids));
   const expectedDrives = JSON.stringify(teamState(drives));
-  return async (store: FilesRepository, current: OwnedFile[], next: WorkspaceFile) => {
+  return async (store: FilesRepository, current: OwnedFile[], next: WorkspaceFile, actions: Action[]) => {
+    if (next.parentId !== entry.parentId || JSON.stringify(pathOf(current, ids)) !== expectedPath) {
+      throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
+    }
+    await access.checkMove(store, caller, id, next.parentId, "parentId" in patch ? [...actions, "move"] : actions);
     const currentDrives = source || target ? await store.teamDrives(workspace, user) : [];
-    if (next.parentId !== entry.parentId || JSON.stringify(pathOf(current, ids)) !== expectedPath
-      || JSON.stringify(teamState(currentDrives)) !== expectedDrives) {
+    if (JSON.stringify(teamState(currentDrives)) !== expectedDrives) {
       throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
     }
     if (source && !target) {

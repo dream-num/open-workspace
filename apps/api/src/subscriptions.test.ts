@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { installed } from "./server.ts";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { DeliveryView, EventPage, SubscriptionView, SubscriptionWithSecret } from "@open-workspace/core/subscription";
 import type { TaskView } from "@open-workspace/core/task";
@@ -214,4 +221,75 @@ test("a task asked for with a callback, over HTTP and over MCP, has its end deli
   const callbacks = await ok<SubscriptionView[]>("workspace.subscription.list", { kind: "callback" }, sync.headers);
   assert.equal(callbacks.length, 3);
   assert.ok(callbacks.every((entry) => entry.state === "ended"));
+});
+
+const realMailInstalled = installed.some(module => module.manifest.id === "mail" && module.manifest.state !== "planned");
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning real Mail off removes discovery, denies existing calls and suppresses pending deliveries (AGT-08)`, { skip: !realMailInstalled && "Mail is not installed in this deployment." }, async context => {
+  // The test drives real services deterministically: dispatch each outbox event and drain its real tasks.
+  let events!: Events, tasks!: Tasks, registry!: CapabilityRegistry;
+  const driver: ServerModule = {
+    manifest: { id: "mailofffixture", platform: PLATFORM_API, version: "0.1.0", requires: [EVENTS, TASKS, CAPABILITIES] },
+    start(_context, services) {
+      events = services.get(EVENTS); tasks = services.get(TASKS); registry = services.get(CAPABILITIES);
+      return {};
+    },
+  };
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  const { call, capability, person, app, mcp } = await accountsServer(context, {
+    WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  }, [...installed, driver]);
+  if (pg) context.after(() => pg.stop());
+  const admin = await person("mail-owner", "owner");
+  const client = await app("Mail assistant", admin);
+  const step: ExecutionContext = {
+    channel: "automation", actor: { id: "mail-owner", name: "Mail Owner", kind: "person" },
+    role: "owner", scopes: ["read", "write"], workspace: "default", requestId: "test-mail-step",
+  };
+  const tool = "mail_mailbox_list", command = "mail.mailbox.list";
+  async function mailTools() {
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const { result } = (await mcp("tools/list", cursor ? { cursor } : {}, client.headers)).body;
+      names.push(...result.tools.map(({ name }: { name: string }) => name).filter(name => name.startsWith("mail_")));
+      cursor = result.nextCursor;
+    } while (cursor);
+    return names;
+  }
+  async function drain() {
+    for (let i = 0; i < 6; i++) { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
+  }
+  const hook = await receiver(context);
+  const subscription = await capability("workspace.subscription.create", { address: hook.url("/mail"), types: ["mail.instance.changed"] }, admin);
+  assert.equal(subscription.status, 200, JSON.stringify(subscription.body));
+  const announce = () => events.publish(step, "mail.instance.changed", { change: "disconnected", mode: "off" });
+  const before = await announce();
+  await drain();
+  assert.deepEqual(hook.received.map(row => row.event.id), [before.id]);
+  assert.ok((await mailTools()).includes(tool));
+  assert.deepEqual(await registry.execute(command, {}, step), []);
+  const pending = await announce();
+  assert.equal((await capability("workspace.module.turn", { module: "mail", on: false }, admin)).status, 200);
+  assert.deepEqual(await mailTools(), []);
+  const stale = (await mcp("tools/call", { name: tool, arguments: {} }, client.headers)).body.result;
+  assert.equal(stale.isError, true);
+  assert.match(stale.content[0].text, /turned mail off/i);
+  const refused = await capability(command, {}, admin);
+  assert.deepEqual([refused.status, refused.body.code], [403, "not_enabled"]);
+  assert.match(refused.body.message, /turned mail off/i);
+  const route = await call("GET", "/workspace-api/mail/mailboxes/fixture/messages/example/original", undefined, admin);
+  assert.deepEqual([route.status, route.body.code], [403, "not_enabled"]);
+  await assert.rejects(registry.execute(command, {}, step), { code: "not_enabled", message: /turned mail off/i });
+  await drain();
+  assert.ok(await events.get(pending.id), "the pending event remains in the durable outbox");
+  assert.deepEqual(hook.received.map(row => row.event.id), [before.id]);
+  const read = await capability("workspace.event.list", { subscription: subscription.body.id }, admin);
+  assert.equal(read.status, 200);
+  assert.deepEqual(read.body.events, []);
+  assert.equal((await capability("workspace.module.turn", { module: "mail", on: true }, admin)).status, 200);
+  assert.ok((await mailTools()).includes(tool));
+  const resumed = await announce();
+  await drain();
+  assert.deepEqual(hook.received.map(row => row.event.id), [before.id, resumed.id]);
 });

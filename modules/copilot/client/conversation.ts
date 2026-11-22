@@ -174,7 +174,8 @@ export function startOver() {
 export async function open(session: string) {
   try {
     const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
-    set({ session: kept.id, turns: kept.turns.map(keptTurn) });
+    // A turn still going is replayed from its first event, so that its text is not shown twice.
+    set({ session: kept.id, turns: kept.turns.map((turn) => ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 }) });
     for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
   } catch (error) {
     set({ ...state, error: messageOf(error) });

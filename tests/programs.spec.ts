@@ -27,14 +27,20 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
-  const listed = await call("tools/list", {});
-  expect(listed.result.nextCursor).toBeUndefined();
-  for (const { name, inputSchema } of listed.result.tools) {
+  // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
+  const tools: { name: string; inputSchema: object }[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await call("tools/list", cursor ? { cursor } : {});
+    tools.push(...listed.result.tools);
+    cursor = listed.result.nextCursor;
+  } while (cursor);
+  for (const { name, inputSchema } of tools) {
     for (const keyword of ["oneOf", "anyOf", "allOf"]) {
       expect(inputSchema, `${name} exposes a top-level ${keyword}`).not.toHaveProperty(keyword);
     }
   }
-  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",

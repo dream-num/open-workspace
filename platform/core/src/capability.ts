@@ -29,12 +29,27 @@ export interface CapabilityDefinition {
   channels: readonly Channel[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
   requires: { scopes: readonly Scope[] };
-  /** What running it does outside the answer, so that a client can ask before it runs a destructive one. */
+  /**
+   * What running it does outside the answer, so that a client can ask before it runs a destructive one. `none` is the
+   * effect of a read: MCP clients see it as read-only.
+   */
   effect: "none" | "write" | "external" | "destructive";
   /** `task` answers with a task to follow instead of the result. */
   execution: "inline" | "task";
   /** Whether running it twice with the same input does what running it once does. */
   idempotent: boolean;
+  /**
+   * Why it is not served on each channel it leaves out, written for a person reading the catalog and for a model that
+   * looks for another way: administration that reaches MCP only where an organization opens it, a change kept from
+   * agents. Every channel missing from `channels` has its reason here (AGF-001); `pnpm check` refuses one without.
+   */
+  leftOut?: Partial<Record<Channel, string>>;
+  /**
+   * Whether it reaches beyond the workspace: the Internet, another system, a mailbox kept elsewhere. MCP clients see it
+   * as `openWorldHint`. Optional only so that definitions written before it still compile: `pnpm check` asks every
+   * capability to say, so nothing is taken for granted.
+   */
+  openWorld?: boolean;
   /**
    * Administration: organizations' and the deployment's settings, members, roles and apps. Not offered to outside MCP
    * clients unless an organization opens it to them, and then still checked call by call (ADM-06, AT-50).
@@ -62,6 +77,15 @@ export interface Availability {
 export interface CatalogEntry extends CapabilityDefinition {
   availability: Availability;
 }
+
+/**
+ * Why administration leaves out MCP and flows, for the capabilities marked `administrative` to give as their
+ * `leftOut` (decision 0024). Once an organization opens administration to apps, the catalog lists it on MCP instead.
+ */
+export const administrationLeftOut = {
+  mcp: "Administration reaches MCP clients only where the organization's administrators opened it to apps (decision 0024); there it is listed as a tool.",
+  automation: "Administration is not a step of flows: it is served over HTTP to Admin, and over MCP where an organization opens it (decision 0024).",
+} as const satisfies Partial<Record<Channel, string>>;
 
 /** The form of a capability's id. */
 export const CAPABILITY_ID = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/;

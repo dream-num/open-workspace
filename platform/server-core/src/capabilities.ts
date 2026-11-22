@@ -224,9 +224,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     async catalog(context) {
       const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
       const [off, administration] = await Promise.all([offFor(context), opened(context)]);
-      return Promise.all(allowed.map(async ({ capability, definition }) => ({
-        ...definition, channels: channelsFor(definition, administration), availability: await availabilityOf(capability, off, context),
-      })));
+      return Promise.all(allowed.map(async ({ capability, definition }) => {
+        const channels = channelsFor(definition, administration);
+        const { leftOut } = definition;
+        // A channel the caller is served on has no reason to be left out: administration opened to apps is on MCP.
+        const reasons = leftOut && Object.fromEntries(Object.entries(leftOut).filter(([channel]) => !channels.includes(channel as Channel)));
+        return { ...definition, channels, ...(reasons ? { leftOut: reasons } : {}), availability: await availabilityOf(capability, off, context) };
+      }));
     },
 
     async execute(id, input, context) {

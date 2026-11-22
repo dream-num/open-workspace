@@ -22,6 +22,16 @@ Proves: AT-13, AT-28, AT-38, AT-50.
 
 Can run beside: The CLI.
 
+## X4: Annotations
+
+Needs: W2, W7, and the definition's `openWorld` and `leftOut` in `platform/core`.
+
+1. Each tool's annotations from its capability: `readOnlyHint` from an effect of `none`, `destructiveHint` from `destructive`, `idempotentHint` from `idempotent`, `openWorldHint` from `openWorld` (`tools.ts`)
+2. A call of a tool the capability leaves out of MCP answers with its `leftOut.mcp`
+3. `pnpm check` refuses a capability that does not say what the annotations are made from (`scripts/capabilities.mjs`)
+
+Proves: AGT-01, through HTTP and MCP (`apps/api/src/catalog.test.ts`, `tests/programs.spec.ts`).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

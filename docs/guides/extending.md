@@ -177,11 +177,11 @@ const rooms = new Map<string, { title: string; host: string }>();
 // What programs and flows can do: described once, served by every channel it names.
 const createRoom: Capability<{ title?: string }> = {
   definition: {
-    id: "meet.room.create", version: 1, module: "meet", kind: "command", effect: "write", idempotent: false,
-    description: "Creates a meeting room and answers with the link to join it.",
+    id: "meet.room.create", version: 1, module: "meet", kind: "command", effect: "write", idempotent: false, openWorld: false,
+    description: "Creates a meeting room, titled as given, and answers with the link people open to join it.",
     input: { type: "object", properties: { title: { type: "string", description: "What the meeting is about." } } },
     output: { type: "object", properties: { link: { type: "string" } }, required: ["link"] },
-    channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] }, execution: "inline",
+    channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] }, execution: "inline",
   },
   run: ({ title }, context) => {
     const id = randomUUID();
@@ -214,7 +214,7 @@ export const meet: ServerModule = {
     }, async (request) => { /* make the room */ });
     return {
       status: () => ({ rooms: rooms.size }),    // the page reads it as modules.meet from serverStatus()
-      capabilities: [createRoom],             // served over HTTP, to MCP clients and to flows
+      capabilities: [createRoom],             // served over HTTP, to MCP clients, on the command line and to flows
       close: () => sockets.close(),
     };
   },
@@ -249,7 +249,19 @@ Then register it in its package.json ([Registering a module](#registering-a-modu
 
 ## Capabilities
 
-A capability is what a program or a flow can ask a module to do (platform/core/src/capability.ts, platform/server-core/src/capabilities.ts). Its definition says it once: an id `<module>.<noun>.<verb>`, a version, a description written for a model and for a person, the JSON Schema of its input and of its output, the channels it is served over (`http`, `mcp`, `automation`), the scopes it needs, its effect, and whether running it twice does the same as once. Its implementation takes the input and an `ExecutionContext`, never a current user kept somewhere. An `availability` function says when it cannot run now and why, so that nothing is offered that would fail for want of setup.
+A capability is what a program or a flow can ask a module to do (platform/core/src/capability.ts, platform/server-core/src/capabilities.ts). Its definition says it once: an id `<module>.<noun>.<verb>`, a version, a description written for a model and for a person, the JSON Schema of its input and of its output, the channels it is served over (`http`, `mcp`, `cli`, `automation`) and why it leaves out any other, the scopes it needs, its effect, whether running it twice does the same as once, and whether it reaches beyond the workspace. Its implementation takes the input and an `ExecutionContext`, never a current user kept somewhere. An `availability` function says when it cannot run now and why, so that nothing is offered that would fail for want of setup.
+
+**What a capability must declare.** `pnpm check` puts the server together with every module and refuses, with the reasons, a capability that does not have all of these (`scripts/capabilities.mjs`, AGF-011):
+
+- `input`: an object schema that names its fields in `properties`, `properties: {}` when it takes nothing, each field with a type or, for a value that may be anything, a description;
+- `output`: a schema that says what it answers with: an object's fields, a list's items;
+- `description`: at least 80 characters, for a model and a person: what it does, what it answers with, what it needs, and which capability gives the ids it takes;
+- `effect`: `none` for a query, which reads; `write`, `external` (changes something outside the workspace) or `destructive` (removes for good) for a command;
+- `idempotent`: always true for a query;
+- `openWorld`: whether it reaches beyond the workspace, the Internet or another system, as verifying a domain in DNS does; true for an `external` effect;
+- `leftOut`: for each of `http`, `mcp`, `cli` and `automation` missing from `channels`, the reason in a sentence of at least 30 characters, written for the person reading the catalog and the agent looking for another way. Administration gives `administrationLeftOut` from platform/core/src/capability.ts. A capability on the command line is on HTTP too, since the command line calls it there.
+
+MCP clients see `effect`, `idempotent` and `openWorld` as the tool's `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`, and `GET /workspace-api/capabilities` lists `leftOut` beside the channels. An event declared in a manifest is refused without a schema of its data that names its fields, each with a type or a description.
 
 The server checks every definition when the module starts and stops with the reasons when one breaks a rule. Every call, whatever the channel, goes through one pipeline: the channel, the scopes, availability, the input against its schema, authorization of the resources it points at, the answer kept under an idempotency key if the caller gave one, the implementation, and the audit record of a command or a refusal. A refusal is a `WorkspaceError` with a code from platform/core/src/errors.ts. Over HTTP the capability is `POST /workspace-api/capabilities/<id>`; to MCP clients it is the tool `<module>_<noun>_<verb>`. Nothing needs to be added to either adapter.
 

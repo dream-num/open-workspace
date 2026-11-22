@@ -6,6 +6,7 @@ import { after, before, test, type TestContext } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
+import { postgresCalendar } from "../postgres/calendar.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
@@ -14,6 +15,7 @@ import { postgresModels } from "../postgres/models.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
+import { sqliteCalendar } from "../sqlite/calendar.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
@@ -84,6 +86,17 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  // Ada's calendar in her list, an event Grace is invited to, and a business calendar.
+  const calendar = sqliteCalendar(database);
+  await calendar.putCalendar({ id: "cal", workspace: "default", owner: { id: "u-ada", name: "Ada" }, name: "Ada", color: "#039be5", timeZone: "Europe/London", primary: true, organizationAccess: "freeBusy", version: 1, createdAt: now });
+  await calendar.putListEntry({ workspace: "default", user: "u-ada", calendar: "cal", shown: true, addedAt: now });
+  await calendar.putEvent({
+    id: "event", workspace: "default", calendar: "cal", title: "Review", allDay: false, start: "2026-11-20T09:00:00", end: "2026-11-20T10:00:00", timeZone: "Europe/London",
+    startInstant: "2026-11-20T09:00:00.000Z", endInstant: "2026-11-20T10:00:00.000Z", dst: { skipped: "shiftForward", repeated: "earlier" }, transparency: "busy", visibility: "default",
+    status: "confirmed", organizer: { id: "u-ada", name: "Ada" }, attendees: [{ id: "u-grace", name: "Grace", response: "needsAction" }], attachments: [], timeZoneRules: "2026e",
+    version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, rangeStart: 1_795_683_600_000, rangeEnd: 1_795_687_200_000,
+  });
+  await calendar.putBusinessCalendar("default", { id: "acme", name: "Acme", version: 1, timeZone: "Europe/London", weekdays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }], holidays: [], workdays: [], source: { provider: "manual" } });
   database.close();
   return { directory, now };
 }
@@ -105,6 +118,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "calendars", rows: 1 }, { table: "calendar_lists", rows: 1 }, { table: "calendar_events", rows: 1 }, { table: "calendar_attendees", rows: 1 }, { table: "calendar_business", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -132,6 +146,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  const [calendarBefore, calendarMoved] = [sqliteCalendar(source), postgresCalendar(target)];
+  assert.deepEqual(await calendarMoved.invited("default", "u-grace", 0, Number.MAX_SAFE_INTEGER), await calendarBefore.invited("default", "u-grace", 0, Number.MAX_SAFE_INTEGER));
+  assert.deepEqual(await calendarMoved.businessCalendars("default"), await calendarBefore.businessCalendars("default"));
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());

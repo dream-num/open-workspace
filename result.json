@@ -1,0 +1,1 @@
+{"job":"660792d57bb250321860f6cea43e31ca12964fd8","step":"e2e","args":["tests/chat.spec.ts","tests/programs.spec.ts","tests/languages.spec.ts"],"code":1,"seconds":166,"host":"Mac.lan"}

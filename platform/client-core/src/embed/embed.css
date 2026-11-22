@@ -1,0 +1,33 @@
+.emb-picker, .emb-editor, .emb-message {
+  box-sizing: border-box; height: 100dvh; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
+  font: 14px/1.4 var(--ow-font-family-body);
+}
+.emb-picker { display: flex; flex-direction: column; padding: 24px; gap: 16px; }
+.emb-picker h1, .emb-editor h1 { margin: 0; font: 400 22px/28px var(--ow-font-family-display); }
+.emb-picker button, .emb-editor button { font: inherit; cursor: pointer; }
+.emb-picker button:disabled { cursor: default; color: var(--ow-color-on-surface-disabled); }
+.emb-search { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 44px; border-radius: 24px; background: var(--ow-color-page); }
+.emb-search input { min-width: 0; flex: 1; border: 0; background: transparent; color: inherit; font: inherit; }
+.emb-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--ow-color-divider-soft); color: var(--ow-color-primary); }
+.emb-tabs strong, .emb-tabs button { padding: 8px 4px; }
+.emb-tabs strong { border-bottom: 2px solid currentColor; }
+.emb-tabs button, .emb-file { border: 0; background: transparent; color: inherit; }
+.emb-files { flex: 1; min-height: 0; overflow: auto; }
+.emb-files p { color: var(--ow-color-on-surface-variant); text-align: center; margin: 32px 0; }
+.emb-file { display: flex; align-items: center; gap: 12px; padding: 0 12px; min-height: 48px; width: 100%; text-align: start; overflow-wrap: anywhere; }
+.emb-file:hover { background: var(--ow-color-page); }
+.emb-file[aria-pressed="true"] { background: var(--ow-color-primary-container); }
+.emb-picker footer { display: flex; justify-content: flex-end; gap: 8px; }
+.emb-picker footer button, .emb-editor header button { border: 1px solid var(--ow-color-outline); border-radius: 20px; background: var(--ow-color-surface); color: var(--ow-color-primary); padding: 8px 20px; }
+.emb-picker footer .emb-primary:enabled { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.emb-editor { display: flex; flex-direction: column; }
+.emb-editor header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; min-height: 48px; border-bottom: 1px solid var(--ow-color-divider-soft); }
+.emb-editor h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
+.emb-editor header span[role="status"] { color: var(--ow-color-on-surface-variant); }
+.emb-canvas { position: relative; flex: 1; min-height: 0; }
+.emb-canvas .univer-mount { position: absolute; inset: 0; }
+.emb-message { display: grid; align-content: center; justify-items: center; padding: 24px; text-align: center; }
+@media (max-width: 599px) {
+  .emb-picker { padding: 16px; gap: 12px; }
+  .emb-editor header { padding: 8px; gap: 6px; }
+}

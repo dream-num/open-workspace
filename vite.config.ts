@@ -10,6 +10,7 @@ const proxy = { "/universer-api": { target: server, ws: true }, "/workspace-api/
 
 export default defineConfig({
   base: "./",
+  build: { rollupOptions: { input: ["index.html", "embed/picker/index.html", "embed/editor/index.html"] } },
   plugins: [react()],
   server: { proxy },
   preview: { proxy },

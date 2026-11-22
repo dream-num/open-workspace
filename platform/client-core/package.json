@@ -13,6 +13,7 @@
     "./apps": "./src/apps.ts",
     "./capabilities": "./src/capabilities.ts",
     "./covers": "./src/covers.tsx",
+    "./embed": "./src/embed/Frame.tsx",
     "./editor/session": "./src/editor/session.ts",
     "./form-factor": "./src/formFactor.ts",
     "./home": "./src/home/index.ts",

@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from "react";
+import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedMutation, type EmbedResource, type EmbedWrite } from "@open-workspace/core/embedding";
+import { editorFor, kindById } from "../apps";
+import type { EditorSession } from "../editor/session";
+import { formFactor } from "../formFactor";
+import { getLocale, loadLocale, useT } from "../i18n";
+import { ProductIcon } from "../shell";
+import { EmbedRequestError, type EmbedConnection } from "./connection";
+
+type State = "loading" | "ready" | "saving" | "saved" | "error" | "conflict" | "unavailable";
+const labels: Record<State, string> = {
+  loading: "workspace.embedLoading", ready: "workspace.embedReady", saving: "workspace.embedSaving", saved: "workspace.embedSaved",
+  error: "workspace.embedSaveFailed", conflict: "workspace.embedConflict", unavailable: "workspace.embedUnavailable",
+};
+type Props = { connection: EmbedConnection; workspace: string; file: EmbedResource; access: "edit" | "read" };
+
+export default function EmbeddedEditor({ connection, workspace, file: { id, kind, name }, access }: Props) {
+  const t = useT();
+  const host = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<State>("loading");
+  const [attempt, setAttempt] = useState(0);
+  const save = useRef<() => void>(() => {});
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const editable = access === "edit";
+    const container = document.createElement("div");
+    container.className = "univer-mount";
+    host.current!.appendChild(container);
+    let session: EditorSession | undefined;
+    let stop: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    let saving = false;
+    let paused = false;
+    let touched = false;
+    let dirty = false;
+    let mutations: EmbedMutation[] = [];
+    let content: EmbedContent;
+    const touch = () => { touched = true; };
+    const inputs = ["pointerdown", "keydown", "paste", "drop", "compositionstart"] as const;
+    for (const type of inputs) container.addEventListener(type, touch, true);
+
+    function fail(error: unknown) {
+      if (signal.aborted) return;
+      paused = true;
+      if (error instanceof EmbedRequestError && [401, 403, 404, 410].includes(error.status)) {
+        container.hidden = true;
+        setState("unavailable");
+      } else if (error instanceof EmbedRequestError && error.status === 409) setState("conflict");
+      else setState("error");
+    }
+    async function flush() {
+      if (!session || !editable || saving || paused || signal.aborted) return;
+      const batch = mutations;
+      if (content.writeMode === "snapshot" ? !dirty : !batch.length) return;
+      mutations = [];
+      dirty = false;
+      saving = true;
+      setState("saving");
+      try {
+        const update: EmbedWrite = content.writeMode === "mutations"
+          ? { base: content.revision, mutations: batch }
+          : { base: content.revision, snapshot: session.save(), preview: session.preview() };
+        const result = await connection.request<{ revision: number }>(embedRoutes.content, update, signal);
+        if (signal.aborted) return;
+        content.revision = result.revision;
+        connection.send({ protocol: EMBED_PROTOCOL, type: "saved", resource: { workspace, type: "drive.file", id }, revision: result.revision });
+        setState("saved");
+      } catch (error) {
+        dirty = true;
+        mutations = [...batch, ...mutations];
+        fail(error);
+      } finally {
+        saving = false;
+        if (!paused && !signal.aborted && (dirty || mutations.length)) void flush();
+      }
+    }
+    function schedule() {
+      if (!editable || paused || signal.aborted) return;
+      clearTimeout(timer);
+      setState("saving");
+      timer = setTimeout(() => void flush(), 360);
+    }
+    save.current = () => {
+      if (!session || !editable || !touched) return;
+      session.prepareSave?.();
+      if (content.writeMode === "snapshot") dirty = true;
+      paused = false;
+      void flush();
+    };
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirty || mutations.length || saving) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    const load = async () => {
+      const product = kindById(kind);
+      const form = formFactor();
+      const loader = product && editorFor(product, form);
+      if (!loader) { setState("unavailable"); return; }
+      const [module, fetched] = await Promise.all([loader(), connection.request<EmbedContent>(embedRoutes.content, undefined, signal)]);
+      await loadLocale();
+      if (signal.aborted) return;
+      content = fetched;
+      // Embeds are mounted from the scoped endpoint. The normal workspace session and its recovery cache belong to the main editor.
+      const engine = await module.mount(container, { id, kind, name, parentId: null, createdAt: 0, modifiedAt: 0 }, content.snapshot, { locale: getLocale(), formFactor: form });
+      if (signal.aborted) { engine.dispose(); return; }
+      session = engine;
+      if (!editable) {
+        if (engine.readOnly) await engine.readOnly(true);
+        else container.inert = true;
+      }
+      if (signal.aborted) return;
+      stop = engine.watch({
+        edited() { if (editable && touched && content.writeMode === "snapshot") { dirty = true; schedule(); } },
+        mutation(change) { if (editable && touched && content.writeMode === "mutations") { mutations.push(change); schedule(); } },
+        acted() {}, grew() {},
+      });
+      setState("ready");
+    };
+    setState("loading");
+    void load().catch(() => { if (!signal.aborted) setState("unavailable"); });
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      window.removeEventListener("beforeunload", warn);
+      for (const type of inputs) container.removeEventListener(type, touch, true);
+      stop?.();
+      session?.dispose();
+      container.remove();
+    };
+  }, [connection, workspace, id, kind, name, access, attempt]);
+
+  return <main className="emb-editor">
+    <header><ProductIcon kind={kind} size={28}/><h1>{name}</h1>
+      <span role="status">{t(state === "ready" && access === "read" ? "workspace.embedReadOnly" : labels[state])}</span>
+      {access === "edit" && ["ready", "saved", "error", "saving"].includes(state) && <button onClick={() => save.current()}>{t("workspace.embedSave")}</button>}
+      {state === "conflict" && <button onClick={() => setAttempt((value) => value + 1)}>{t("workspace.embedReload")}</button>}
+    </header>
+    <div className="emb-canvas" ref={host} hidden={state === "unavailable"}/>
+  </main>;
+}

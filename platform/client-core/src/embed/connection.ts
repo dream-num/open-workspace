@@ -28,7 +28,7 @@ export function connect(audience: string, token: string) {
 /** A portal may replace a session without navigating. Credentials live only in the frame's memory. */
 export function listenForPortal(entry: EmbedEntry, accept: (connection: EmbedConnection) => void) {
   const audience = new URLSearchParams(window.location.search).get("parent");
-  if (window.parent === window || !isEmbedOrigin(audience)) return undefined;
+  if (window.parent === window || window.parent !== window.top || !isEmbedOrigin(audience)) return undefined;
   const receive = (event: MessageEvent) => {
     if (event.source !== window.parent || event.origin !== audience) return;
     const message = event.data;

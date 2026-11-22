@@ -1,0 +1,27 @@
+import { useState } from "react";
+import { EMBED_PROTOCOL, type EmbedResource, type EmbedSessionView } from "@open-workspace/core/embedding";
+import { useT } from "../i18n";
+import { ProductIcon } from "../shell";
+import { Search } from "../ui/icons";
+import type { EmbedConnection } from "./connection";
+
+export function Picker({ session, connection }: { session: EmbedSessionView; connection: EmbedConnection }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState("");
+  const files = session.resources.filter((file) => file.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const pick = (file: EmbedResource) => connection.send({ protocol: EMBED_PROTOCOL, type: "picked", resource: { workspace: session.workspace, type: "drive.file", id: file.id } });
+  const chosen = files.find((file) => file.id === selected);
+  return <main className="emb-picker">
+    <h1>{t("workspace.embedPickFile")}</h1>
+    <label className="emb-search"><Search size={20}/><input type="search" aria-label={t("workspace.embedSearch")} placeholder={t("workspace.embedSearch")} value={query} onChange={(event) => setQuery(event.target.value)}/></label>
+    <div className="emb-tabs"><strong>{t("workspace.embedFiles")}</strong><button disabled title={t("workspace.embedUploadUnavailable")}>{t("workspace.embedUpload")}</button></div>
+    <div className="emb-files" role="group" aria-label={t("workspace.embedFiles")}>
+      {files.length ? files.map((file) => <button key={file.id} className="emb-file" aria-pressed={selected === file.id}
+        onClick={() => setSelected(file.id)} onDoubleClick={() => pick(file)}><ProductIcon kind={file.kind} size={24}/>{file.name}</button>)
+        : <p role="status">{t(query ? "workspace.embedNoMatches" : "workspace.embedNoFiles")}</p>}
+    </div>
+    <footer><button onClick={() => connection.send({ protocol: EMBED_PROTOCOL, type: "cancelled" })}>{t("workspace.cancel")}</button>
+      <button className="emb-primary" disabled={!chosen} onClick={() => chosen && pick(chosen)}>{t("workspace.embedSelect")}</button></footer>
+  </main>;
+}

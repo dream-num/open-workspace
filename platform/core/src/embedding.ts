@@ -25,6 +25,16 @@ export interface EmbedGrant {
   audience: string;
 }
 
+/** A resource the session holder still has permission to see. */
+export interface EmbedResource { id: string; name: string; kind: string }
+export interface EmbedSessionView { entry: EmbedEntry; access: "read" | "edit"; workspace: string; resources: EmbedResource[] }
+export interface EmbedContent { snapshot: unknown; revision: number; writeMode: "snapshot" | "mutations" }
+export interface EmbedMutation { id: string; params: { unitId: string; [key: string]: unknown } }
+/** The content response selects the write path. A changed base is never silently overwritten. */
+export type EmbedWrite =
+  | { base: number; snapshot: unknown; preview?: string }
+  | { base: number; mutations: EmbedMutation[] };
+
 export const embedRoutes = {
   page: (entry: EmbedEntry) => `/embed/${entry}`,
   session: "/workspace-api/embed/session",
@@ -53,14 +63,16 @@ export const issueEmbedSession = {
   input: {
     type: "object", additionalProperties: false, required: ["audience", "entry", "access", "resourceIds"],
     properties: {
-      audience: { type: "string", minLength: 1, maxLength: 2048 }, entry: { enum: ["picker", "editor"] },
+      audience: { type: "string", minLength: 1, maxLength: 2048, examples: ["https://portal.example"] }, entry: { enum: ["picker", "editor"] },
       access: { enum: ["read", "edit"] },
       resourceIds: { type: "array", maxItems: EMBED_LIMITS.resources, uniqueItems: true, items: id },
       lifetimeSeconds: { type: "integer", minimum: 1, maximum: EMBED_LIMITS.lifetimeSeconds },
     },
-    if: { properties: { entry: { const: "editor" } } },
-    then: { properties: { resourceIds: { type: "array", minItems: 1, maxItems: 1 } } },
-    else: { properties: { access: { const: "read" } } },
+    examples: [{ audience: "https://portal.example", entry: "picker", access: "read", resourceIds: ["report"] }],
+    oneOf: [
+      { type: "object", properties: { entry: { type: "string", enum: ["picker"] }, access: { type: "string", enum: ["read"] } } },
+      { type: "object", properties: { entry: { type: "string", enum: ["editor"] }, resourceIds: { type: "array", items: id, minItems: 1, maxItems: 1 } } },
+    ],
   },
   output: {
     type: "object", required: ["token", "expiresAt", "entry", "audience"],

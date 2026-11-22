@@ -17,7 +17,7 @@
     "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
     "test:client": "node --experimental-strip-types --test scripts/test-client.ts",
-    "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
+    "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"connectors/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "test:e2e": "playwright test",
     "serve": "node scripts/modules.mjs && node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
     "cli": "node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/main.ts",

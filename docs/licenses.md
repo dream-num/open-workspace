@@ -53,7 +53,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `@dicebear/core`, `@dicebear/styles` | The agents' pictures, from the CC0 1.0 styles `pixelbot`, `voxel-bot`, `critters`, `thumbs` and `clay` only (WA1, [decision 0043](decisions/0043-agent-faces-and-names.md)) | MIT; the styles used CC0 1.0 | Ours | Planned |
 | Vandelay | Bringing old mail into Stalwart (E8, [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md)), run apart in `services/mail-import`, never in the workspace's package | To check in E8's first step | Theirs | Planned |
 | `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Planned |
-| `@aws-sdk/*` | S3, through the Univer SDK's storage adapters (N1) | Apache-2.0 | Ours | Planned |
+| `@aws-sdk/*` | S3 object storage (N1) | Apache-2.0 | Ours | The storage connector uses `@aws-sdk/client-s3` 3.1175.0. |
 | A Temporal polyfill (`temporal-polyfill` or `@js-temporal/polyfill`) | Time (G4) | MIT, ISC | Ours | Planned |
 | Valkey 7.2 or later | The cluster's bus | BSD-3-Clause | Theirs; the default named and tested | Planned |
 | SeaweedFS | Object storage on one's own machines | Apache-2.0 | Theirs; the default named and tested | Planned |

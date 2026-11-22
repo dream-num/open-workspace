@@ -98,6 +98,7 @@ export default {
   "office.menu.file.new.doc": "文档",
   "office.menu.file.new.pdf": "PDF",
   "office.menu.file.new.sheet": "电子表格",
+  "office.menu.file.new.site": "网站",
   "office.menu.file.new.slide": "演示文稿",
   "office.menu.file.new.smartdoc": "智能文档",
   "office.menu.file.offline": "可离线使用",

@@ -4,7 +4,7 @@ import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
-import type { FilesAccess } from "./access.ts";
+import { driveIdOf, type FilesAccess } from "./access.ts";
 import { putNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
@@ -41,7 +41,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (stored && stored.kind !== "snapshot") throw new CatalogError(`${file.name} has not been converted yet. Open it in its editor once.`);
       return { snapshot: stored ? JSON.parse(stored.body ?? "null") ?? undefined : undefined, revision: contentRevision(file) };
     },
-    create: async (caller, file, content) => {
+    create: async (caller, file, content, initialize) => {
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       return repository.atomically(async (store) => {
         const { workspace } = caller;
@@ -50,6 +50,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
+        await initialize?.();
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
@@ -98,10 +99,11 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     allowed: (caller, id, action) => access.may(caller, id, action),
     capabilities: async (caller, id) => (await access.view(caller, id))?.capabilities,
     async entry(workspace, id) {
-      const file = (await repository.catalog(workspace)).find((entry) => entry.id === id);
+      const catalog = await repository.catalog(workspace);
+      const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
-      const { owner: _owner, ownerName: _name, ...entry } = file;
-      return entry;
+      const { owner, ownerName: _name, ...entry } = file;
+      return { ...entry, accessOwner: driveIdOf(catalog, id) ?? owner, inTrash: isTrashed(catalog, file) };
     },
     mirror: (by, id, content) => repository.atomically(async (store) => {
       const { workspace } = by;

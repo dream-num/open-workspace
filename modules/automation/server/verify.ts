@@ -251,6 +251,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       continue;
     }
     const input = ((node.task as { with?: Record<string, unknown> }).with ?? {});
+    const before = findings.filter((finding) => finding.severity === "error").length;
     const properties = (entry.input.properties ?? {}) as Record<string, Record<string, unknown>>;
     for (const required of (entry.input.required ?? []) as string[]) {
       if (input[required] === undefined || input[required] === "") error("input_missing", `${titleOf(entry)} needs ${required}.`, `Fill in ${required}.`, `${node.pointer}/with/${required}`);
@@ -269,9 +270,10 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
         error("input_invalid", `${field} needs ${describeTypes(typesOf(schema))}${Array.isArray(schema.enum) ? `: one of ${schema.enum.join(", ")}` : ""}.`, `Change ${field}.`, at);
       }
     }
-    // What the pipeline would answer now, as the owner, and what the capability says of the input.
+    // What the pipeline would answer now, as the owner, and what the capability says of the input; an input already
+    // found wanting is not asked about again, so each problem is said once.
     const pointer = node.pointer;
-    checks.push(options.registry.check(entry.id, sampled(input, entry.input as Record<string, unknown>, variables), { ...context, channel: "automation" }).then(({ refusal, findings: found }) => {
+    if (findings.filter((finding) => finding.severity === "error").length === before) checks.push(options.registry.check(entry.id, sampled(input, entry.input as Record<string, unknown>, variables), { ...context, channel: "automation" }).then(({ refusal, findings: found }) => {
       if (refusal) {
         const fix = refusal.code === "forbidden" ? "Ask for access, or choose something you may change."
           : refusal.code === "not_found" ? "Choose something that is there and that you can open."

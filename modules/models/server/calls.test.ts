@@ -11,7 +11,7 @@ import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
-import { createCalls, type DeclaredUse } from "./calls.ts";
+import { createCalls, type CallsOptions, type DeclaredUse } from "./calls.ts";
 import { memoryModels } from "./memory.ts";
 import type { ModelConnection } from "./repository.ts";
 
@@ -42,11 +42,11 @@ const uses = new Map([
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Pick<CallsOptions, "speechFor" | "streamWaitMs"> = {}) {
   const repository = memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
-  const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: true, waitMs, pollMs: 50, now });
+  const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: true, waitMs, pollMs: 50, now, ...options });
   const connection: ModelConnection = {
     id: "c1", name: "Stand-in", preset: "openai-compatible", address: stub.url, keyRef: await secrets.write("stub-key-for-tests"), private: false,
     limits: { concurrency: 2, timeoutMs: 10_000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "ada",
@@ -151,9 +151,12 @@ test("a use without a model takes its kind's default; one turned off, without a 
   await assert.rejects(service.generate(ask(), context), (error: WorkspaceError) => error.code === "not_enabled");
   // Another organization's choice is its own.
   assert.equal((await service.available("minutes.summary", { ...context, workspace: "other" })).state, "not_configured");
-  assert.equal((await service.available("copilot.voice", context)).state, "unsupported");
+  // Speech recognition is a use like the others since voice input (V1): without a model it says so.
+  assert.equal((await service.available("copilot.voice", context)).state, "not_configured");
   assert.equal((await service.available("nobody.declared", context)).state, "unsupported");
-  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: new Uint8Array(), mediaType: "audio/wav" } }, context), (error: WorkspaceError) => error.code === "unsupported");
+  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: new Uint8Array(64), mediaType: "audio/L16;rate=16000" } }, context), (error: WorkspaceError) => error.code === "not_configured");
+  // A recording kept as a resource is read by the package that keeps recordings.
+  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { workspace: "default", type: "drive.file", id: "f1" } }, context), (error: WorkspaceError) => error.code === "unsupported");
 });
 
 test("a call that waits its turn longer than its use may goes on to the next model, and says so in usage", async () => {
@@ -169,4 +172,37 @@ test("a call that waits its turn longer than its use may goes on to the next mod
   assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
   assert.deepEqual((await repository.usage("default", { limit: 10 })).reverse().map((entry) => `${entry.connection} ${entry.model} ${entry.outcome}`),
     ["c2 gpt-4.1 done", "c2 gpt-4.1 waited", "c1 gpt-4.1-mini done"]);
+});
+
+test("a buffered speech session holds the connection slot, settles without a text reader, and releases it on input failure", async () => {
+  let requests = 0;
+  const { service, calls, repository } = await setUp(undefined, undefined, {
+    streamWaitMs: 100,
+    speechFor: () => ({
+      streams: () => false,
+      transcribe: async () => { requests++; return { text: "Can you hear me?" }; },
+      stream: () => { throw new Error("Expected the whole-recording engine."); },
+    }),
+  });
+  const connection = (await repository.connection("c1"))!;
+  connection.limits.concurrency = 1;
+  await repository.putConnection(connection);
+  calls.queue(connection);
+  await repository.putModel({ connection: connection.id, model: "whisper", name: "Whisper", capabilities: ["transcription"], corrected: false, enabled: true });
+  await repository.putDefault({ kind: "transcription", model: { connection: connection.id, model: "whisper" }, changedBy: "ada", changedAt: 1 });
+  const input = { use: "copilot.voice", format: { mediaType: "audio/L16", sampleRate: 16000 }, signal: new AbortController().signal };
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const one = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(32000); await gate; })() }, context);
+  await assert.rejects(service.streamTranscribe({ ...input, audio: (async function* () {})() }, context), /busy/);
+  assert.equal(requests, 0);
+  finish();
+  assert.deepEqual(await one.done, { text: "Can you hear me?", seconds: 1, language: undefined });
+  assert.deepEqual((await Array.fromAsync(one.text)).map(piece => [piece.final, piece.text]), [[true, "Can you hear me?"]]);
+  assert.equal(requests, 1);
+  const sourceFailure = await service.streamTranscribe({ ...input, audio: (async function* () { throw new Error("Microphone disconnected."); })() }, context);
+  await assert.rejects(sourceFailure.done, /Microphone disconnected/);
+  const next = await service.streamTranscribe({ ...input, audio: (async function* () { yield Buffer.alloc(32000); })() }, context);
+  assert.equal((await next.done).seconds, 1);
+  assert.equal(requests, 2);
 });

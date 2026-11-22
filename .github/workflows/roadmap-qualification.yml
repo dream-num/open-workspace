@@ -1,4 +1,4 @@
-name: C1 restored Copilot on the Office and Sites base
+name: V1 authenticated voice endpoints on the integrated main lineage
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a7b7d97fe1bde7bee78c3205f8474951cad72959
+          ref: a6d5992c1b29554298442d76dff29830a0485349
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = a7b7d97fe1bde7bee78c3205f8474951cad72959
+      - run: test "$(git rev-parse HEAD)" = a6d5992c1b29554298442d76dff29830a0485349
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/copilot.spec.ts tests/sites.spec.ts tests/programs.spec.ts
+        run: pnpm test:e2e tests/programs.spec.ts tests/languages.spec.ts tests/group-administration.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

@@ -1,0 +1,1 @@
+{"job":"d946d6efe8f24a19af112d94c77119da13132733","step":"e2e","args":["tests/calendar.spec.ts","tests/admin.spec.ts","tests/languages.spec.ts","tests/programs.spec.ts","tests/home.spec.ts"],"code":1,"seconds":191,"host":"Mac.lan"}

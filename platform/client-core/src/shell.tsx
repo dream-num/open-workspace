@@ -98,7 +98,7 @@ export function AppsLauncher({ current }: { current: string }) {
   // An app for those the server lets do more, such as Admin, is offered to them alone. Administering is also what
   // an organization's owners and administrators do, for their organization.
   const principal = who?.principal;
-  const shown = apps().filter((app) => !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
+  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && administers(principal?.workspace?.role))));
   return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">

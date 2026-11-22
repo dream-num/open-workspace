@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { startEmpty } from "./support/workspace";
+import { resetOrganizationLanguage, resetPreferences, setLanguage } from "./support/localization";
 
 /*
  * The interface languages (docs/design/globalization.md, section 5). English and Simplified Chinese are complete:
@@ -9,6 +10,9 @@ import { startEmpty } from "./support/workspace";
  * show English until their texts are finalized.
  */
 test.beforeEach(startEmpty);
+test.beforeEach(resetOrganizationLanguage);
+test.beforeEach(resetPreferences);
+test.afterEach(resetPreferences);
 
 type Missing = { id: string; english: string }[];
 const missing = (page: Page) => page.evaluate(() =>
@@ -17,9 +21,9 @@ const missing = (page: Page) => page.evaluate(() =>
 // Each kind of file and how many of its home page's template cards to open: the blank one, and one from a template.
 const kinds: [string, number][] = [["doc", 2], ["smartdoc", 2], ["sheet", 2], ["slide", 2], ["base", 1], ["board", 1], ["pdf", 1]];
 
-test("shows Drive, the app homes and every editor in Chinese with no text missing", async ({ page }) => {
+test("shows Drive, the app homes and every editor in Chinese with no text missing", async ({ page, request }) => {
   test.setTimeout(240_000);
-  await page.addInitScript(() => localStorage.setItem("open-workspace:locale", "zh-CN"));
+  await setLanguage(request, "zh-CN");
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   await expect(page.getByRole("heading", { name: "欢迎使用云端硬盘" })).toBeVisible();

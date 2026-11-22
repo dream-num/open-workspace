@@ -6,7 +6,8 @@ import {
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { appName, apps, describe, homeApp, templateText, type AppPageProps } from "../apps";
-import { nounParams, setLocale, useLocale, useT } from "../i18n";
+import { nounParams, useLocale, useT } from "../i18n";
+import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { Cover } from "../covers";
 import { Miniature } from "../Miniature";
 import { ancestry, formatActivity, isContainer, isTrashed, type Kind, type WorkspaceFile } from "../model";
@@ -132,6 +133,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
   };
   const productTemplates = made.templates ?? [];
   const homeLabel = t("workspace.productHome", { name: product });
+  const other = interfaceLocales().find((choice) => choice !== locale);
 
   const fileMenu = (file: WorkspaceFile) => <Popover className="ph-menu ph-file-menu" align="center" label={t("workspace.actionsForName", { name: file.name })} icon={<EllipsisVertical size={20}/>}>
     <button type="button" onClick={() => setRenaming(file)}><Type size={20}/>{t("workspace.rename")}</button>
@@ -157,8 +159,8 @@ export default function ProductHome({ app, files }: AppPageProps) {
           onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
       </form>
       <div className="ph-bar-end">
-        <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
-          onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
+        {other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
+          onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
         <AppsLauncher current={app.id}/>
         <AccountMenu/>
       </div>

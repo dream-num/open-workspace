@@ -26,6 +26,7 @@
     "./host": "./src/host.ts",
     "./idempotency": "./src/idempotency.ts",
     "./identity": "./src/identity.ts",
+    "./localization": "./src/localization.ts",
     "./manifest": "./src/manifest.ts",
     "./memberships": "./src/memberships.ts",
     "./models": "./src/models.ts",
@@ -46,6 +47,7 @@
     "./worker": "./src/worker.ts"
   },
   "dependencies": {
-    "@open-workspace/core": "workspace:*"
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
   }
 }

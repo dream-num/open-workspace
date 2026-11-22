@@ -51,6 +51,19 @@ function configuration(context: TestContext, env: Record<string, string> = {}, s
 const org = { organization: "acme" };
 const ada = { organization: "acme", user: "ada" };
 
+test("a narrowed list keeps its intersection when the deployment removes an entry", async () => {
+  const definition: ConfigDefinition = {
+    key: "workspace.allowed", version: 1, type: "list", narrows: true, label: "Allowed options", description: "Options the organization can use.",
+    scopes: ["organization"], effect: "live",
+  };
+  const repository = memoryConfig();
+  const configured = (allowed: string) => createConfiguration({ definitions: [definition], repository,
+    deployment: loadDeployment([definition], { WORKSPACE_WORKSPACE_ALLOWED: allowed }), secrets: sealedSecrets(repository, Buffer.alloc(32)) });
+  await configured("en,zh,ja").change(definition.key, "organization", org, { value: ["en", "ja"], expectedVersion: 0, actor: "ada" });
+  assert.deepEqual(await configured("en,zh").value(definition.key, org), ["en"]);
+  assert.deepEqual(await configured("zh").value(definition.key, org), []);
+});
+
 test("a value from the environment and an organization's own are each in effect where they apply, with their source (AT-41)", async (context) => {
   const { service } = configuration(context, { WORKSPACE_WORKSPACE_THEME: "dark" });
   assert.deepEqual(await service.resolve("workspace.theme"), { key: "workspace.theme", value: "dark", source: "environment" });

@@ -1,5 +1,9 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.deploymentLanguages": "Deployment language and region",
+  "admin.organizationLanguages": "Organization language and region",
+  "admin.settingLockReason": "Lock for members with a reason",
+  "admin.settingVersion": "Version {version}",
   "admin.audit.anyOutcome": "Any outcome",
   "admin.audit.byApp": "{person} through {app}",
   "admin.audit.capability": "Action",

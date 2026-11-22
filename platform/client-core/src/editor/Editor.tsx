@@ -1,7 +1,8 @@
 import { CircleAlert, CloudCheck, CloudUpload, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccountMenu } from "../AccountMenu";
-import { declareMessages, getLocale, loadLocale, nounParams, setLocale, translate, translateText, useLocale } from "../i18n";
+import { declareMessages, getLocale, loadLocale, nounParams, translate, translateText, useLocale } from "../i18n";
+import { chooseInterfaceLocale } from "../localization";
 import { coverAfterEditing } from "../covers";
 import { appName, appOfKind, describe, editorFor, kindById, messagesOf, type FileViewProps } from "../apps";
 import { formFactor, type FormFactor } from "../formFactor";
@@ -396,7 +397,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
     trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
     download: exportFile,
     fullScreen: () => document.fullscreenElement ? document.exitFullscreen() : shell.current?.requestFullscreen(),
-    setLocale,
+    setLocale: chooseInterfaceLocale,
     zoom: (ratio) => { setZoom(ratio); return loaded?.session.zoom(ratio); },
     saveAs: (content, extension) => download(content, `${file.name}.${extension}`),
     watermark: async (text) => {

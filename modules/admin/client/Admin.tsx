@@ -44,7 +44,7 @@ async function capability<T>(id: string, input: object): Promise<T> {
 /** A module's name in the left column. The platform's own settings are the server's. */
 // The names people know the parts by, where a module's id is not one: the files are Drive, conversion and
 // collaboration are Office's, and the platform's own settings are the server's.
-const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", exchange: "Office", authorization: "Permissions", identity: "Accounts" };
+const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", exchange: "Office", authorization: "Permissions", identity: "Accounts", localization: "Language and region" };
 const moduleName = (module: string) => translateText(`admin.module.${module}`, knownAs[module] ?? module[0].toUpperCase() + module.slice(1));
 const label = (setting: Setting) => translateText(`admin.setting.${setting.key}.label`, setting.label);
 const description = (setting: Setting) => translateText(`admin.setting.${setting.key}.description`, setting.description);
@@ -99,21 +99,24 @@ function fromText(setting: Setting, text: string): unknown {
   return text;
 }
 
-function SettingRow({ setting, onSaved }: { setting: Setting; onSaved: () => void }) {
+function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved: () => void; workspace?: string }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(() => asText(setting));
+  const [lock, setLock] = useState(setting.own?.lock ?? "");
   const [error, setError] = useState<{ code: string; message: string }>();
   const [busy, setBusy] = useState(false);
-  const editable = setting.scopes.includes("organization") && !setting.effective.locked;
   const { effective, own } = setting;
+  const localization = setting.module === "localization";
+  // A lock from this organization applies to its members. An administrator can still change it.
+  const editable = Boolean(own) && setting.scopes.includes("organization") && (!effective.locked || effective.locked.by === "organization");
   const kept = Boolean(own && (own.value !== undefined || own.set));
 
-  async function save(change: { value?: unknown }) {
+  async function save(change: { value?: unknown; lock?: string | null }) {
     setBusy(true);
     setError(undefined);
     try {
-      await capability("admin.setting.change", { key: setting.key, ...change, expectedVersion: own?.version ?? 0 });
+      await capability("admin.setting.change", { key: setting.key, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace });
       setEditing(false);
       onSaved();
     } catch (failure) {
@@ -127,7 +130,7 @@ function SettingRow({ setting, onSaved }: { setting: Setting; onSaved: () => voi
     const value = fromText(setting, text);
     // An empty secret field leaves the secret as it is.
     if (setting.type === "secret" && !text) { setEditing(false); return; }
-    void save({ value });
+    void save(localization ? { value: text === asText(setting) && own?.value === undefined ? undefined : value, lock: lock.trim() || null } : { value });
   };
 
   return <section className="ad-setting" aria-labelledby={`${setting.key}-label`}>
@@ -139,20 +142,24 @@ function SettingRow({ setting, onSaved }: { setting: Setting; onSaved: () => voi
       {!editing && <>
         <div className="ad-value">{shown(setting, effective.value, t)}</div>
         <div className="ad-source">
-          {effective.locked
-            ? <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: t(layers[effective.locked.by]), reason: effective.locked.reason })}</span>
-            : <span>{t(sources[effective.source])}</span>}
+          <span>{t(sources[effective.source])}</span>
+          {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: t(layers[effective.locked.by]), reason: effective.locked.reason })}</span>}
           {setting.narrows && <span>{t("admin.narrows")}</span>}
           {effective.pending && <span className="ad-pending">{t("admin.pending")}</span>}
           {!setting.scopes.length && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
+          {localization && !own && setting.scopes.length > 0 && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
+          {localization && own && <span>{t("admin.settingVersion", { version: own.version })}</span>}
         </div>
         {editable && <div className="ad-actions">
-          <button type="button" className="ad-button" onClick={() => { setText(asText(setting)); setError(undefined); setEditing(true); }}>{t("admin.change")}</button>
+          <button type="button" className="ad-button" disabled={busy} onClick={() => { setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setEditing(true); }}>{t("admin.change")}</button>
           {kept && <button type="button" className="ad-button" disabled={busy} onClick={() => void save({})}>{t("admin.inherit")}</button>}
         </div>}
       </>}
       {editing && <form className="ad-edit" onSubmit={submit}>
         <Field setting={setting} value={text} onChange={setText}/>
+        {localization && <label className="ad-hint">{t("admin.settingLockReason")}
+          <input className="ad-input" value={lock} onChange={(event) => setLock(event.target.value)}/>
+        </label>}
         {setting.type === "secret" && <p className="ad-hint">{t("admin.secretHint")}</p>}
         <div className="ad-actions">
           <button type="button" className="ad-button" onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
@@ -167,6 +174,23 @@ function SettingRow({ setting, onSaved }: { setting: Setting; onSaved: () => voi
   </section>;
 }
 
+function DeploymentLanguage() {
+  const t = useT();
+  const [settings, setSettings] = useState<Setting[]>();
+  const [failure, setFailure] = useState<string>();
+  useEffect(() => {
+    void capability<Setting[]>("admin.setting.list", { scope: "deployment" }).then((answer) => setSettings(answer.filter(({ module }) => module === "localization")))
+      .catch(() => setFailure(t("admin.notAdministrator")));
+  }, []);
+  return <>
+    <a className="ad-button" href="#/admin/localization">{t("admin.organizationLanguages")}</a>
+    <h1>{t("admin.deploymentLanguages")}</h1>
+    {failure ? <p role="alert">{failure}</p> : settings
+      ? settings.map((setting) => <SettingRow key={setting.key} setting={setting} onSaved={() => {}}/>)
+      : <p role="status">{t("admin.loading")}</p>}
+  </>;
+}
+
 export default function Admin({ app, route }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
@@ -174,6 +198,7 @@ export default function Admin({ app, route }: AppPageProps) {
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
   const module = route.split("/")[2] ?? "";
+  const deploymentLanguages = module === "localization" && route.split("/")[3] === "deployment";
 
   const load = useCallback(() => {
     capability<Setting[]>("admin.setting.list", { scope: "organization" })
@@ -190,7 +215,8 @@ export default function Admin({ app, route }: AppPageProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, locale]);
   // A page for the deployment's administrators is not offered to an organization's.
-  const deployment = Boolean(useSession()?.principal?.scopes.includes("admin"));
+  const principal = useSession()?.principal;
+  const deployment = Boolean(principal?.scopes.includes("admin"));
   const contributedPages = useMemo(() => adminPages().filter((entry) => deployment || !entry.deployment), [deployment]);
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
   const words = query.trim().toLowerCase();
@@ -235,10 +261,13 @@ export default function Admin({ app, route }: AppPageProps) {
           : pageId === overview.id ? <Overview/>
           : page ? <Planned entry={page}/>
           : <p className="ad-message">{t("admin.noPage")}</p>)}
-        {settings && !pageId && (module || words) && <>
+        {deploymentLanguages && !words && <DeploymentLanguage/>}
+        {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>
           <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
+          {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
           {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
-          {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`} setting={setting} onSaved={load}/>)
+          {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
+            setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)
             : <p className="ad-message">{t("admin.noSettings")}</p>}
         </>}
       </main>

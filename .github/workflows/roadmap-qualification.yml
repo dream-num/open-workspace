@@ -1,4 +1,4 @@
-name: X5 developer catalog and organizational grants
+name: Copilot Sites embed voice Chat and G2 acceptance
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dcb386481fdf9c0a6def1cfc0f31a4de87f3e52a
+          ref: f9afa35de8c40248d513455d8fa209713b775f92
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = dcb386481fdf9c0a6def1cfc0f31a4de87f3e52a
+      - run: test "$(git rev-parse HEAD)" = f9afa35de8c40248d513455d8fa209713b775f92
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/developer-access.spec.ts
+        run: pnpm test:e2e tests/copilot.spec.ts tests/sites.spec.ts tests/embed.spec.ts tests/extensions.spec.ts tests/voice-composer.spec.ts tests/programs.spec.ts tests/language-and-region.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

@@ -72,8 +72,12 @@ export function recordingPcm(bytes: Uint8Array, mediaType: string) {
   const [type, ...parameters] = mediaType.toLowerCase().split(";").map(value => value.trim());
   if (type === "audio/wav" || type === "audio/x-wav" || type === "audio/wave") return pcmOf(bytes);
   if (type !== "audio/l16" && type !== "audio/pcm") return undefined;
-  const rate = parameters.find(parameter => parameter.startsWith("rate="));
-  const sampleRate = rate ? Number(rate.slice(5)) : 16_000;
+  const fields = parameters.map(parameter => parameter.split("=").map(value => value.trim()));
+  if (fields.some(([name, value]) => name === "channels" && value !== "1")) return undefined;
+  const rates = fields.filter(([name]) => name === "rate");
+  if (rates.length > 1) return undefined;
+  const rate = rates[0]?.[1];
+  const sampleRate = rate === undefined ? 16_000 : Number(rate);
   if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000 || bytes.byteLength % 2) return undefined;
   return { pcm: bytes, sampleRate };
 }

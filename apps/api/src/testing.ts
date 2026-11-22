@@ -28,7 +28,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
   });
   const server = await compose(config, available);
   const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
-    directory: data, url: config.databaseUrl,
+    directory: config.data, url: config.databaseUrl,
   });
   context.after(async () => {
     await server.close();

@@ -1,5 +1,10 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
-import { actions, cell, saved, startEmpty } from "./support/workspace";
+import { actions, cell, saved, SERVER, startEmpty } from "./support/workspace";
 
 /*
  * Worktree stays off (W12, AT-10): no entry of Drive or of an editor offers a branch of a document, and the server
@@ -47,4 +52,20 @@ test("no entry offers a branch of a document, and the server refuses one (AT-10)
   const refused = await request.post("/workspace-api/worktrees", { data: {} });
   expect(refused.status()).toBe(503);
   expect((await refused.json()).code).toBe("not_enabled");
+});
+
+
+test("the CLI lists document commands and refuses an old branch command (AT-10)", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "worktree-cli-"));
+  const cli = (args: string[]) => promisify(execFile)(process.execPath, [
+    "--experimental-strip-types", "apps/cli/src/main.ts", ...args,
+  ], { env: { ...process.env, XDG_CONFIG_HOME: directory, WORKSPACE_SERVER: SERVER } });
+  try {
+    const { stdout } = await cli(["capabilities"]);
+    expect(stdout).toContain("drive.file.list");
+    expect(stdout).not.toMatch(BRANCH);
+    await expect(cli(["worktree", "branch", "merge"])).rejects.toThrow(/is not a command/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

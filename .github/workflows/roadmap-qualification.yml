@@ -1,4 +1,4 @@
-name: Complete V1 voice ports verification
+name: Complete W16 group contracts verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 73f0e5bc16161477ae7f63f8c19f469126f7fcc0
+          ref: 58edc9004e33740b726f97689f184e524b2665e4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 73f0e5bc16161477ae7f63f8c19f469126f7fcc0
+      - run: test "$(git rev-parse HEAD)" = 58edc9004e33740b726f97689f184e524b2665e4
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
@@ -36,7 +36,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: V1 voice ports-playwright
+          name: W16 group contracts-playwright
           path: |
             test-results/
             playwright-report/

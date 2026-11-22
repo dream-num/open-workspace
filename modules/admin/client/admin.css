@@ -77,3 +77,24 @@
 .ad-row-actions { text-align: right; white-space: nowrap; }
 .ad-more { margin-top: 16px; }
 .ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Apps › Developers (developer.tsx): tabs over the catalogs, rows that open on their detail. */
+.ad-tabs { display: flex; gap: 0; max-width: 1040px; border-bottom: 1px solid #dadce0; margin-bottom: 16px; }
+.ad-tabs button { height: 48px; padding: 0 16px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: #444746; font: 500 14px/20px var(--ph-heading); cursor: pointer; }
+.ad-tabs button.selected { color: #0b57d0; border-bottom-color: #0b57d0; }
+.ad-tabs button:hover { background: #f1f3f4; }
+.ad-disclose { padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
+.ad-disclose:hover .ad-code { text-decoration: underline; }
+.ad-table tr.ad-detail td { background: #f8fafd; }
+.ad-table tr.ad-detail p { margin: 0 0 8px; max-width: 760px; line-height: 20px; }
+.ad-table tr.ad-detail h3 { margin: 8px 0 4px; font: 500 12px/16px var(--ph-heading); color: #444746; }
+.ad-status.off { background: #f1f3f4; color: #5f6368; }
+.ad-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 8px; font-size: 13px; }
+.ad-facts dt { color: #444746; }
+.ad-facts dd { margin: 0; }
+.ad-fact { display: contents; }
+.ad-schemas { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.ad-schema { margin: 0; max-height: 320px; overflow: auto; padding: 8px 12px; border: 1px solid #dadce0; border-radius: 4px; background: #fff; font: 400 12px/16px "Roboto Mono", ui-monospace, monospace; }
+.ad-chip { display: inline-block; margin: 0 4px 4px 0; padding: 0 6px; border-radius: 4px; background: #f1f3f4; }
+.ad-link { display: inline-flex; align-items: center; text-decoration: none; }
+.ad-deliveries { margin-top: 24px; max-width: 1040px; }

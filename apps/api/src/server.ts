@@ -5,6 +5,7 @@ import swagger from "@fastify/swagger";
 import fastify from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
+import { openBlobStores } from "@open-workspace/connector-storage";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
@@ -38,6 +39,7 @@ import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -104,12 +106,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // The address may hold a password, so the reason is the driver's and the address is not repeated.
       throw new SettingError(`The ${config.database === "postgres" ? "PostgreSQL database WORKSPACE_DATABASE_URL names" : "SQLite database in WORKSPACE_DATA"} could not be opened: ${error instanceof Error ? error.message : String(error)}`);
     });
+  // Where the bytes of files are kept (N1): the data directory, or the object store the settings name, which the
+  // Univer Server SDK's own S3 stores share. Closed after the database, whose adapters use its client.
+  const storage = openBlobStores(config.storage, config.data);
+  const closeData = async () => { await database.close(); await storage.stores.close(); };
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
   const all = [...available, accounts];
   const wrong = manifestProblems(all);
   if (wrong.length) {
-    await database.close();
+    await closeData();
     throw new SettingError(wrong.join(" "));
   }
   const definitions = [...platformSettings, ...organizationSettings, ...subscriptionSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
@@ -123,7 +129,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config, secrets,
     });
   } catch (error) {
-    await database.close();
+    await closeData();
     throw new SettingError(error instanceof DeploymentError || error instanceof Error ? error.message : String(error));
   }
   // Which services each organization has (EXT-11): what the deployment loaded, less what the organization turned off.
@@ -214,12 +220,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(BLOB_STORAGE, storage.stores)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
-  if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration());
+  if (loaded.some(uses)) bindings.bind(COLLABORATION_STORAGE, await database.collaboration(storage.objects).catch(async (error: unknown) => {
+    await closeData();
+    throw new SettingError(error instanceof Error ? error.message : String(error));
+  }));
   // A workspace of one's own has one person and nothing to sign in to, who works in the deployment's first
   // organization as its owner. Any other setting brings accounts, which provide who is asking.
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
@@ -247,7 +257,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const context = createContext(config, app, () => identity!, modulesOff, localize);
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
-    await database.close();
+    await closeData();
     throw error;
   });
   identity = host.find(IDENTITY)!;
@@ -341,7 +351,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
     await host.close();
-    await database.close();
+    await closeData();
     throw error;
   }
 
@@ -430,7 +440,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // What the worker started ends before the modules it runs for close.
       await worker?.stop();
       await host.close();
-      await database.close();
+      await closeData();
     },
   };
 }

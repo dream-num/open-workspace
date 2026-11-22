@@ -20,7 +20,10 @@ export default function Groups({ route, delegatedGroup }: AdminPageProps) {
     <Administrators key={delegatedGroup.id} groupId={delegatedGroup.id}/>
   </>;
   const id = route.split("/")[0];
-  return id ? <GroupPage key={id} id={decodeURIComponent(id)}/> : <GroupList/>;
+  if (!id) return <GroupList/>;
+  let groupId: string;
+  try { groupId = decodeURIComponent(id); } catch { return <p role="alert">{t("organization.groups.gone")}</p>; }
+  return <GroupPage key={groupId} id={groupId}/>;
 }
 
 function GroupList() {

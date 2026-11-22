@@ -1,7 +1,7 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
-import { useSession } from "./account";
+import { sessionScope, useSession } from "./account";
 import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
@@ -107,7 +107,7 @@ function LauncherApps({ current }: { current: string }) {
   const fullAdmin = principal?.scopes.includes("admin") || administers(principal?.workspace?.role);
   const organization = principal?.workspace;
   const delegated = useAdministeredGroups(organization && organization.role !== "guest" && !fullAdmin && apps().some((app) => app.id === "admin")
-    ? JSON.stringify([organization.id, principal.user.id]) : undefined);
+    ? sessionScope(who) : undefined);
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.groups.length)))));
   return (

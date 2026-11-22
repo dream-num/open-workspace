@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { LocalizationPreferencesView } from "../platform/core/src/localization-settings";
 import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 const key = "copilot.agentExternalActions";
@@ -51,11 +52,32 @@ test("a delegated group administrator sets member policy within the organization
     const rule = grace.getByRole("region", { name: "Agent actions outside the workspace", exact: true });
     await rule.getByRole("button", { name: "Change" }).click();
     await rule.getByRole("combobox").selectOption("forbidden");
+    await rule.getByRole("button", { name: "Preview" }).click();
+    await expect(rule.getByRole("status")).toHaveText("Effective value after saving: Forbidden");
     await rule.getByRole("button", { name: "Save" }).click();
     await expect(rule.locator(".ad-value")).toHaveText("Forbidden");
+    await rule.getByRole("button", { name: "Policy history" }).click();
+    await expect(rule.getByRole("listitem")).toContainText("Version 1");
     await rule.getByRole("button", { name: /inherit/i }).click();
     await expect(rule.locator(".ad-value")).toHaveText("Ask first");
     expect((await policy(member, "user")).effective).toMatchObject({ value: "forbidden", sourceGroups: [support.id] });
+
+    const preferences = async () => (await call<LocalizationPreferencesView>(grace, "localization.preferences.get")).preferences.uiLocale;
+    const language = await preferences();
+    const setLanguage = async (value: string, expectedVersion: number) => {
+      await call(grace, "localization.preferences.update", { changes: { uiLocale: { value, expectedVersion } } });
+    };
+    await setLanguage("zh-CN", language.version);
+    try {
+      await visit(grace, directory + "/" + sales.id);
+      await expect(grace.getByRole("navigation").getByRole("link", { name: "群组" })).toBeVisible();
+      await expect(grace.getByRole("table", { name: "群组管理员" })).toContainText("Grace Hopper");
+      await expect(grace.getByRole("region", { name: "智能体在工作区外的操作", exact: true })).toContainText("先询问");
+    } finally {
+      const current = await preferences();
+      if (typeof language.own === "string") await setLanguage(language.own, current.version);
+      else await call(grace, "localization.preferences.reset", { expectedVersions: { uiLocale: current.version } });
+    }
 
     await visit(grace, directory + "/" + support.id);
     await expect(grace.getByRole("alert")).toBeVisible();

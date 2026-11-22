@@ -1,5 +1,10 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.noGroupAccess": "You do not have permission to open this Admin page.",
+  "admin.groupHistory": "Policy history",
+  "admin.noGroupHistory": "This group has no changes to this policy.",
+  "admin.previewGroupPolicy": "Preview",
+  "admin.previewValue": "Effective value after saving: {value}",
   "admin.groupPolicies": "Group policies",
   "admin.setting.copilot.agentExternalActions.label": "Agent actions outside the workspace",
   "admin.setting.copilot.agentExternalActions.description": "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.",

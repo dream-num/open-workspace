@@ -1,5 +1,10 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.noGroupAccess": "您没有权限打开这个管理页面。",
+  "admin.groupHistory": "政策更改记录",
+  "admin.noGroupHistory": "此群组尚未更改这项政策。",
+  "admin.previewGroupPolicy": "预览",
+  "admin.previewValue": "保存后生效的值：{value}",
   "admin.groupPolicies": "群组政策",
   "admin.setting.copilot.agentExternalActions.label": "智能体在工作区外的操作",
   "admin.setting.copilot.agentExternalActions.description": "选择智能体在工作区外执行操作时应遵循的规则：禁止、先询问或允许。",

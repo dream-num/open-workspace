@@ -3,16 +3,22 @@ import { groupAdminCapabilities, type AdministeredGroup } from "@open-workspace/
 import { callCapability } from "./capabilities";
 
 /** Resolve only the signed-in person's explicit grants, when a menu or group console needs them. */
-export function useAdministeredGroups(identity?: string) {
-  const [result, setResult] = useState<{ identity: string; groups: AdministeredGroup[]; failed?: boolean }>();
+export function useAdministeredGroups(identity?: string, route = "") {
+  const [result, setResult] = useState<{ identity: string; route: string; groups: AdministeredGroup[] }>();
   useEffect(() => {
     if (!identity) return;
     let current = true;
-    void callCapability<AdministeredGroup[]>(groupAdminCapabilities.groups.id).then(
-      (groups) => { if (current) setResult({ identity, groups }); },
-      () => { if (current) setResult({ identity, groups: [], failed: true }); },
-    );
-    return () => { current = false; };
-  }, [identity]);
-  return result?.identity === identity ? result : undefined;
+    let version = 0;
+    const read = () => {
+      const pass = ++version;
+      void callCapability<AdministeredGroup[]>(groupAdminCapabilities.groups.id).then(
+        (groups) => { if (current && pass === version) setResult({ identity, route, groups }); },
+        () => { if (current && pass === version) setResult({ identity, route, groups: [] }); },
+      );
+    };
+    read();
+    window.addEventListener("focus", read);
+    return () => { current = false; window.removeEventListener("focus", read); };
+  }, [identity, route]);
+  return result?.identity === identity && result?.route === route ? result : undefined;
 }

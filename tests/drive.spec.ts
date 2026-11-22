@@ -80,7 +80,7 @@ test("organizes local files across folders, search, recent, and trash", async ({
 // A 2 × 2 PNG, enough for the browser to decode and draw a thumbnail from.
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4XmN0av3CwMDAxAAGABQ8Ab/CZoIlAAAAAElFTkSuQmCC", "base64");
 
-test("previews uploaded files and groups files in projects", async ({ page }) => {
+test("previews uploaded files and groups files in shared drives", async ({ page }) => {
   await page.goto("/#/files");
   await page.getByLabel("File upload").setInputFiles([
     { name: "notes.md", mimeType: "", buffer: Buffer.from("# Release notes\n\n- [x] Import\n\n| Format | Export |\n| --- | --- |\n| xlsx | yes |\n") },
@@ -114,23 +114,27 @@ test("previews uploaded files and groups files in projects", async ({ page }) =>
   await expect(page.getByRole("status")).toContainText("File moved");
   await expect(cell(page, "archive.bin")).toHaveCount(0);
 
-  // A project is a top-level container next to My files, with its own folders.
-  await side(page, "Projects").click();
-  await expect(page.getByText("No projects yet")).toBeVisible();
+  // Shared drives are top-level containers next to My files.
+  await expect(side(page, "Shared with me")).toBeVisible();
+  await side(page, "Shared drives").click();
+  await expect(page).toHaveURL(/#\/projects$/);
+  await expect(page.getByText("No shared drives yet")).toBeVisible();
   await page.getByRole("button", { name: "New", exact: true }).click();
-  await menuItem(page, "New project").click();
-  await page.getByLabel("Name", { exact: true }).fill("Website relaunch");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await menuItem(page, "New shared drive").click();
+  const createDrive = page.getByRole("dialog", { name: "New shared drive" });
+  await createDrive.getByLabel("Name", { exact: true }).fill("Website relaunch");
+  await createDrive.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Website relaunch", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/#\/project\/[^/]+$/);
   await page.getByRole("button", { name: "New", exact: true }).click();
   await menuItem(page, "New folder").click();
   await page.getByLabel("Name", { exact: true }).fill("Assets");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await cell(page, "Assets").dblclick();
-  await expect(page.getByRole("navigation", { name: "Folder" })).toHaveText("ProjectsWebsite relaunchAssets");
+  await expect(page.getByRole("navigation", { name: "Folder" })).toHaveText("Shared drivesWebsite relaunchAssets");
   await expect(side(page, "Website relaunch")).toHaveAttribute("aria-current", "page");
 
-  // Files move into a project or one of its folders; My files does not list the project itself.
+  // Files move into shared drives and their folders, which are listed separately from My files.
   await side(page, "My files").click();
   await expect(cell(page, "Website relaunch")).toHaveCount(0);
   await cell(page, "notes.md").click({ button: "right" });
@@ -145,8 +149,8 @@ test("previews uploaded files and groups files in projects", async ({ page }) =>
   await cell(page, "Assets").dblclick();
   await expect(cell(page, "notes.md")).toBeVisible();
 
-  // A project cannot be moved; trashing it takes its files along, and Undo brings it back.
-  await side(page, "Projects").click();
+  // A shared drive cannot be moved. Trashing it takes its files along, and Undo brings it back.
+  await side(page, "Shared drives").click();
   await cell(page, "Website relaunch").click({ button: "right" });
   await menuItem(page, "Organize").hover();
   await expect(menuItem(page, "Move")).toBeDisabled();
@@ -155,7 +159,7 @@ test("previews uploaded files and groups files in projects", async ({ page }) =>
   const trash = (await menuItem(page, "Move to trash").boundingBox())!;
   await page.mouse.move(trash.x + 24, trash.y + trash.height / 2);
   await menuItem(page, "Move to trash").click();
-  await expect(page.getByText("No projects yet")).toBeVisible();
+  await expect(page.getByText("No shared drives yet")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search in Drive" }).fill("notes.md");
   await expect(page.getByText("No matching files")).toBeVisible();
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();

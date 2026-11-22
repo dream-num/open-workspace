@@ -30,7 +30,7 @@ test("a team's members can only move, change, and take files according to their 
   const folder = (await call("POST", routes.files, { kind: "folder", name: "Working files", parentId: null }, ada)).body as FileView;
   const nestedDrive = await call("PATCH", routes.file(id), { parentId: folder.id }, ada);
   assert.equal(nestedDrive.status, 409);
-  assert.equal(nestedDrive.body.message, "A project stays at the top level.");
+  assert.equal(nestedDrive.body.message, "A shared drive stays at the top level.");
   assert.equal((await call("PATCH", routes.file(id), { parentId: folder.id }, eve)).status, 403);
   assert.equal((await call("PATCH", routes.file(id), { parentId: folder.id }, hedy)).status, 404);
   const renamedDrive = await call("PATCH", routes.file(id), { parentId: null, name: "New research" }, ada);

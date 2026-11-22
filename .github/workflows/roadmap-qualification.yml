@@ -1,4 +1,4 @@
-name: V1 shared voice input and authenticated endpoints
+name: W10 embedding and extensions
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0c55e5873f80e082e05a6e844ac39af1252c86cf
+          ref: 4dac573f39ec69da90fe6884f0bc6222a2429a3b
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 0c55e5873f80e082e05a6e844ac39af1252c86cf
+      - run: test "$(git rev-parse HEAD)" = 4dac573f39ec69da90fe6884f0bc6222a2429a3b
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/voice-composer.spec.ts tests/programs.spec.ts tests/languages.spec.ts
+        run: pnpm test:e2e tests/embed.spec.ts tests/extensions.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

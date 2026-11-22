@@ -170,6 +170,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       const joined = await store.member(invitation.workspace, user.id);
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
+    groupExists: async (workspace, groupId) => Boolean(await repository.group(workspace, groupId)),
     administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
     async people(workspace, userIds) {

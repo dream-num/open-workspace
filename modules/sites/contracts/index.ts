@@ -227,7 +227,13 @@ export const BRIDGE = "open-workspace.sites/1";
 export const bridgeActions = ["site.info"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
 
+export const siteEventTypes = [
+  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided",
+] as const;
+
 export interface BridgeRequest {
+  /** Encrypted launch ticket bound to this opaque frame and its viewer. */
+  ticket: string;
   bridge: typeof BRIDGE;
   /** The page's own id for the request, which the answer repeats. */
   id: string;

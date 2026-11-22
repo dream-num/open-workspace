@@ -45,6 +45,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | Tuwunel | Chat's homeserver (M1) | Apache-2.0 | Ours, as an optional service | Being verified (M1.0) |
 | Stalwart, Community edition | Self-hosted mail (E1), one instance per organization | AGPL-3.0, by named exception ([decision 0027](decisions/0027-mail-providers-and-stalwart.md)) | Theirs: upstream's unmodified release, fetched by the deployer's command or upstream's container, reached only over JMAP, SMTP, IMAP and its management interface; never in the workspace's packages or images | Planned |
 | `@ag-ui/*` | Copilot's events (C1) | MIT | Ours | Planned |
+| Vandelay | Bringing old mail into Stalwart (E8, [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md)), run apart in `services/mail-import`, never in the workspace's package | To check in E8's first step | Theirs | Planned |
 | `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Planned |
 | `@aws-sdk/*` | S3, through the Univer SDK's storage adapters (N1) | Apache-2.0 | Ours | Planned |
 | A Temporal polyfill (`temporal-polyfill` or `@js-temporal/polyfill`) | Time (G4) | MIT, ISC | Ours | Planned |

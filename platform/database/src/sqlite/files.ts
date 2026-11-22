@@ -1,7 +1,7 @@
 import type { FilesRepository } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, type ContentRow, type FileRow, type MarkRow,
+  catalogQuery, contentColumns, contentValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, type ContentRow, type FileRow, type MarkRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -93,12 +93,11 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
     referencedBlobs(keys) {
       if (!keys.length) return [];
-      const marks = keys.map(() => "?").join(", ");
-      const legacy = legacyKeys(keys);
       const found = new Set((database.prepare(`
-        SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IN (${marks})
-        ${legacy.length ? `UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id IN (${legacy.map(() => "?").join(", ")})` : ""}
-      `).all(...keys, ...legacy) as { key: string }[]).map((row) => row.key));
+        WITH requested(key) AS (SELECT value FROM json_each(?))
+        SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IN (SELECT key FROM requested)
+        UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id IN (SELECT key FROM requested)
+      `).all(JSON.stringify(keys)) as { key: string }[]).map((row) => row.key));
       return keys.filter((key) => found.has(key));
     },
   }, { readJoins: ["catalog", "teamDrives"] });

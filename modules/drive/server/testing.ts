@@ -148,6 +148,8 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     await store.putContent(two, "g1", { kind: "bytes", blob: "g1.k1", size: 1 });
     await store.putContent(one, "s1", { kind: "snapshot", body: "{}" });
     assert.deepEqual((await store.referencedBlobs(["u1.k1", "u1.k0", "u2", "g1.k1", "g1", "s1", "nothing"])).sort(), ["g1.k1", "u1.k1", "u2"]);
+    const largeBatch = Array.from({ length: 35_000 }, (_, index) => `unreferenced.${index}`);
+    assert.deepEqual(await store.referencedBlobs([...largeBatch, "u1.k1", "u2"]), ["u1.k1", "u2"]);
     await store.putContent(one, "u1", { ...stored, blob: "u1.k2" });
     assert.deepEqual(await store.referencedBlobs(["u1.k1", "u1.k2"]), ["u1.k2"]);
     await store.remove(one, ["u1"]);

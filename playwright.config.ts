@@ -49,6 +49,7 @@ export default defineConfig({
       env: {
         PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
         ...accountsDatabase,
+        ...(process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET ? { WORKSPACE_S3_BUCKET: process.env.PLAYWRIGHT_ACCOUNTS_S3_BUCKET } : {}),
         WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",
       },

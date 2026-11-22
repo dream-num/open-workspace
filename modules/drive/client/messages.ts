@@ -148,6 +148,7 @@ export default {
   "drive.newProject": "New shared drive",
   "drive.noFilesHereYet": "No files here yet",
   "drive.noMatchingFiles": "No matching files",
+  "drive.waitingForFileContent": "Waiting for file contents…",
   "drive.noPreviewAvailable": "No preview available",
   "drive.noProjectsYet": "No shared drives yet",
   "drive.noRecentFiles": "No recent files",

@@ -189,9 +189,10 @@ A cell is a whole cluster serving a set of organizations. A small global directo
 
 ## 15. What ties today's code to one machine
 
+N1 lets Drive and Office use an S3-compatible store for file bytes. A fresh PostgreSQL collaboration database can also keep sheet blocks there. The [installation guide](../guides/installation.md#choosing-file-storage) covers the choice and upgrades. A cluster also needs the changes below.
+
 | Today | Package that changes it |
 | --- | --- |
-| The bytes of files in the data directory | N1: `BlobStorage` on an S3-compatible store, W11's storage part brought forward, and the SDK's S3 adapters |
 | Collaboration without pub/sub, on a single-node license | N4, with the owner's license |
 | One advisory lock for every write transaction on PostgreSQL | N6 |
 | The secret key kept in the data directory when not set | N2: the cluster's key, given at joining |

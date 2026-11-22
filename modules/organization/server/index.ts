@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
+import { pinyin } from "pinyin-pro";
 import type { User } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
@@ -8,11 +9,14 @@ import {
   administers, DOMAIN, domainOf, joinPolicies, verificationRecord, workspaceRoles,
   type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
+import { AUTHORIZATION_LATER } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { peopleCapabilities } from "./people.ts";
 import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
 
 /*
@@ -519,7 +523,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
-    optional: [EVENTS],
+    optional: [EVENTS, AUTHORIZATION_LATER, LOCALIZATION],
     events: [
       {
         type: "organization.member.joined", version: 1, resource: "organization.member",
@@ -548,6 +552,24 @@ export const organization: ServerModule = {
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
     services.provide(MEMBERSHIPS, membershipsOf(repository, news));
-    return { capabilities: organizationCapabilities(repository, { news }) };
+    // Whom people worked with lately, for the picker (PEO-003): a mention made, or a document shared, in either direction.
+    events?.listen((event) => {
+      const data = event.data as { mention?: { kind?: string; id?: string }; subject?: { kind?: string; id?: string } };
+      const other = event.type.endsWith(".mention.created") ? data.mention : event.type === "authorization.access.changed" ? data.subject : undefined;
+      if (!other?.id || (other.kind !== "person" && other.kind !== "user" && other.kind !== "group") || event.actorkind === "system") return;
+      const kind = other.kind === "group" ? "group" as const : "person" as const;
+      const at = Date.parse(event.time);
+      void repository.touch(event.workspace, event.actorid, [{ kind, id: other.id }], at)
+        .then(() => kind === "person" ? repository.touch(event.workspace, other.id!, [{ kind: "person", id: event.actorid }], at) : undefined)
+        .catch(() => undefined);
+    });
+    const authorization = services.find(AUTHORIZATION_LATER);
+    const localization = services.find(LOCALIZATION);
+    const people = peopleCapabilities(repository, {
+      // A person's name is read surname first, so that a surname with a reading of its own reads right: zeng, not ceng.
+      pinyin: (text, { surname }) => pinyin(text, { toneType: "none", type: "array", ...(surname ? { surname: "head" } : {}) }),
+      authorization: () => authorization?.(), localization: () => localization,
+    });
+    return { capabilities: [...organizationCapabilities(repository, { news }), ...people] };
   },
 };

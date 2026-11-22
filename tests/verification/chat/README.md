@@ -1,6 +1,6 @@
 # Repeat the M1.0 provider probes
 
-These probes reproduce the observations in the [verification report](../VERIFICATION.md) using synthetic data and an isolated Tuwunel process. They run from a scratch directory outside the Workspace build.
+These probes reproduce the observations in the [verification report](../../../modules/chat/VERIFICATION.md) using synthetic data and an isolated Tuwunel process. They run from a scratch directory outside the Workspace build.
 
 Use Node 24 and the [Tuwunel 2.0.0 release](https://github.com/matrix-construct/tuwunel/releases/tag/v2.0.0-assets). The measured binary was the Linux x86-64 v1 `.zst` asset. Match its SHA-256 against the release entry before decompressing it with `zstd -d`. The probes use the Apache-2.0 Matrix SDK for live Chat behavior. Vite and Playwright use the versions already pinned in the Workspace lockfile and exercise the browser loading boundary. `loglevel` suppresses SDK transport output during the probes. Google Chrome is required only for that browser check.
 
@@ -9,11 +9,11 @@ Use Node 24 and the [Tuwunel 2.0.0 release](https://github.com/matrix-construct/
 Run this from the repository root. The setup prints the scratch path and writes a loopback-only server configuration and matching synthetic credentials there.
 
 ```sh
-scratch="$(node modules/chat/verification/prepare.mts)"
+scratch="$(node tests/verification/chat/prepare.mts)"
 npm install --prefix "$scratch" --no-save --package-lock=false matrix-js-sdk@45.1.0 loglevel@1.9.2 vite@7.3.8 @playwright/test@1.58.2
 ```
 
-On Windows, use the same commands in WSL2 to run the probes there. To run Node and Chrome on the Windows host, prepare the scratch directory in PowerShell using `$scratch = node modules/chat/verification/prepare.mts` and use `npm.cmd` for installation. Use the mapped Linux path of that same scratch directory in the server terminal. The Windows probes reach WSL2 with localhost forwarding.
+On Windows, use the same commands in WSL2 to run the probes there. To run Node and Chrome on the Windows host, prepare the scratch directory in PowerShell using `$scratch = node tests/verification/chat/prepare.mts` and use `npm.cmd` for installation. Use the mapped Linux path of that same scratch directory in the server terminal. The Windows probes reach WSL2 with localhost forwarding.
 
 ## Start the server
 

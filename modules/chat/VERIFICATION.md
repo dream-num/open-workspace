@@ -42,6 +42,6 @@ Synapse documents a mature PostgreSQL deployment. Its AGPLv3 or commercial licen
 
 ## Repeating the probes
 
-The [verification harness](verification/README.md) contains the fixture scripts, pinned setup instructions and expected outcomes. Run it on a private loopback deployment. The recorded durations describe the original machine and can vary across repeats.
+The [verification harness](../../tests/verification/chat/README.md) contains the fixture scripts, pinned setup instructions and expected outcomes. Run it on a private loopback deployment. The recorded durations describe the original machine and can vary across repeats.
 
 A fresh run from the retained sources reproduced zero restricted search results and a count of 25. The SDK, replay, cold restore and browser-loading probes also completed successfully.

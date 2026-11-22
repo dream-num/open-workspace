@@ -35,6 +35,13 @@ export function configRepositoryContract(name: string, make: () => ConfigReposit
     assert.deepEqual(rows.sort((a, b) => a.scope.localeCompare(b.scope)), [install, org, person]);
     assert.deepEqual(await store.listAt({ user: "person" }), [person]);
     assert.deepEqual(await store.listAt({}), []);
+    // A person's groups are read together, and no other group's.
+    const sales = setting({ scope: "group", scopeId: "sales", value: "8" });
+    const finance = setting({ scope: "group", scopeId: "finance", value: "4" });
+    for (const value of [sales, finance, setting({ scope: "group", scopeId: "projects" })]) await store.put(value);
+    const grouped = await store.listAt({ organization: "org", groups: ["sales", "finance"] });
+    assert.deepEqual(grouped.sort((a, b) => `${a.scope}${a.scopeId}`.localeCompare(`${b.scope}${b.scopeId}`)), [finance, sales, org]);
+    assert.deepEqual(await store.listAt({ groups: [] }), []);
   });
 
   test(`${name}: the history of a key at a place comes back newest first`, async () => {

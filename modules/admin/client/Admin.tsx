@@ -60,12 +60,12 @@ function shown(setting: Setting, value: ConfigValue | undefined, t: (id: string,
 /** Where a value in effect comes from, as the row says it. */
 const sources: Record<ConfigLayer, string> = {
   default: "admin.source.default", file: "admin.source.file", environment: "admin.source.environment",
-  organization: "admin.source.organization", installation: "admin.source.installation", user: "admin.source.user",
+  organization: "admin.source.organization", group: "admin.source.group", installation: "admin.source.installation", user: "admin.source.user",
 };
 /** Who locked a setting, inside a sentence. */
 const layers: Record<ConfigLayer, string> = {
   default: "admin.layer.default", file: "admin.layer.file", environment: "admin.layer.environment",
-  organization: "admin.layer.organization", installation: "admin.layer.installation", user: "admin.layer.user",
+  organization: "admin.layer.organization", group: "admin.layer.group", installation: "admin.layer.installation", user: "admin.layer.user",
 };
 
 /** The control a setting's type asks for, holding its text until it is saved. */

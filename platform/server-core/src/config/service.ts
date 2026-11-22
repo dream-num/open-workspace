@@ -1,4 +1,4 @@
-import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, SettingExplanation, StoredSettingState } from "@open-workspace/core/configuration";
 import { configLayers, configScopes } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -6,19 +6,27 @@ import { token } from "../module.ts";
 import type { DeploymentValues } from "./loader.ts";
 import type { ConfigRepository, SettingChange, StoredSetting } from "./repository.ts";
 import { isSecretReference, type SecretStore } from "./secrets.ts";
-import { check, narrowable, within, type ServerConfigDefinition } from "./values.ts";
+import { check, narrowable, strictest, within, type ServerConfigDefinition } from "./values.ts";
 
 /*
  * The configuration service (CFG-01 to CFG-07). Each setting is resolved on its own, through the layers of the
  * architecture's section 12: the module's default, the deployment file, the environment, then the organization,
- * the installation and the person, each where the setting lets it. A limit only narrows on the way down, and its
- * value in effect is the strictest. A place may lock a setting for the places below it, with a reason. A change
- * names the version it was read at and is refused when someone saved in between. Secrets are written here and
- * never read back through it, except by the server for its own use.
+ * its groups, the installation and the person, each where the setting lets it. A limit only narrows on the way
+ * down, and its value in effect is the strictest. A place may lock a setting for the places below it, with a reason.
+ * A change names the version it was read at and is refused when someone saved in between. Secrets are written here
+ * and never read back through it, except by the server for its own use.
+ *
+ * Groups (W16, decision 0042) are one layer with many places: a person belongs to several groups, and what their
+ * groups set for them is the strictest of what each sets, its lock included, so that no group's rule loosens
+ * another's (WSA-062). That is why only a limit may be set per group.
  */
 
-/** The places a setting is resolved for. A layer whose place is not given is passed over. */
-export interface ConfigContext { organization?: string; installation?: string; user?: string }
+/**
+ * The places a setting is resolved for. A layer whose place is not given is passed over. `group` is the one group a
+ * change or a reading is for; `groups` the groups a person is in, which the service asks the organization for when a
+ * person and their organization are given and neither is.
+ */
+export interface ConfigContext { organization?: string; group?: string; groups?: string[]; installation?: string; user?: string }
 
 export interface ChangeRequest {
   /** The new value; `undefined` removes the place's own value, so that it inherits again. */
@@ -34,6 +42,8 @@ export interface ChangeRequest {
 export interface ConfigReader {
   resolve(key: string, at?: ConfigContext): Promise<EffectiveSetting>;
   stored(key: string, scope: ConfigScope, at: ConfigContext): Promise<StoredSettingState>;
+  /** The value in effect with what each layer holds and why it took or not (WSA-064). Never a secret's value. */
+  explain(key: string, at?: ConfigContext): Promise<SettingExplanation>;
 }
 
 interface ChangedSetting { key: string; state: StoredSettingState }
@@ -63,8 +73,11 @@ export const CONFIGURATION = token<ConfigurationService>("workspace.configuratio
 /** The places a call is made from: its workspace, which is the organization until W4 brings more, and its person. */
 export const placesOf = (workspace: string, user?: string): ConfigContext => ({ organization: workspace, user });
 
-const layerOf: Record<ConfigScope, ConfigLayer> = { organization: "organization", installation: "installation", user: "user" };
-const scopeNames: Record<ConfigScope, string> = { organization: "an organization", installation: "an installation", user: "a person" };
+const layerOf: Record<ConfigScope, ConfigLayer> = { organization: "organization", group: "group", installation: "installation", user: "user" };
+const scopeNames: Record<ConfigScope, string> = { organization: "an organization", group: "a group", installation: "an installation", user: "a person" };
+
+/** What one layer holds about a setting at the places asked. A group's layer holds one entry per group. */
+interface Held { layer: ConfigLayer; group?: string; value?: ConfigValue; lock?: string; changedAt?: number; lockedBy?: string }
 
 export function createConfiguration(options: {
   definitions: ServerConfigDefinition[];
@@ -74,6 +87,8 @@ export function createConfiguration(options: {
   /** When this server started: a restart setting changed after it is pending. */
   startedAt?: number;
   now?: () => number;
+  /** The groups of an organization a person is in, for the settings set per group. Without it, a person has none. */
+  groupsOf?: (organization: string, user: string) => Promise<string[]>;
 }): ConfigurationService {
   const { deployment, repository, secrets } = options;
   const now = options.now ?? Date.now;
@@ -85,6 +100,10 @@ export function createConfiguration(options: {
     if (byKey.has(definition.key)) problems.push(`${definition.key} is declared twice.`);
     if (definition.narrows && !narrowable(definition)) problems.push(`${definition.key} cannot be a limit: only switches, numbers and lists narrow.`);
     if (definition.type === "secret" && definition.narrows) problems.push(`${definition.key} is a secret and cannot be a limit.`);
+    if (definition.scopes.includes("group") && !definition.narrows) {
+      problems.push(`${definition.key} is set per group and is not a limit: a person in two groups could not get the stricter of the two.`);
+    }
+    if (definition.type === "enum" && definition.narrows && !definition.options?.length) problems.push(`${definition.key} is a limit among choices and names none.`);
     try {
       byKey.set(definition.key, definition.default === undefined ? definition : { ...definition, default: check(definition, definition.default) });
     } catch (error) { problems.push(`The default of ${(error as Error).message}`); }
@@ -117,29 +136,64 @@ export function createConfiguration(options: {
     };
   };
 
+  /** The groups whose values apply at `at`: the one asked for, the ones given, or the person's own. */
+  async function groupsAt(definition: ServerConfigDefinition, at: ConfigContext) {
+    if (!definition.scopes.includes("group")) return [];
+    if (at.group) return [at.group];
+    if (at.groups) return at.groups;
+    return at.organization && at.user && options.groupsOf ? options.groupsOf(at.organization, at.user) : [];
+  }
+
   /** The layers that have something to say about `key` at `at`, from the top, as far as `below` (excluded). */
   async function layers(definition: ServerConfigDefinition, at: ConfigContext, below?: ConfigScope, store: Pick<ConfigRepository, "get"> = repository) {
-    const found: { layer: ConfigLayer; value?: ConfigValue; lock?: string; changedAt?: number }[] = [];
+    const found: Held[] = [];
     if (definition.default !== undefined) found.push({ layer: "default", value: definition.default });
     const fixed = deployment.values.get(definition.key);
     if (fixed) found.push({ layer: fixed.source, value: fixed.value });
     for (const scope of configScopes) {
       if (scope === below) break;
-      const id = at[scope];
-      if (!id || !definition.scopes.includes(scope)) continue;
-      const stored = await store.get(scope, id, definition.key);
-      if (!stored) continue;
-      found.push({ layer: layerOf[scope], value: parse(definition, stored), lock: stored.lock ?? undefined, changedAt: stored.changedAt });
+      if (!definition.scopes.includes(scope)) continue;
+      const one = at[scope];
+      const ids = scope === "group" ? await groupsAt(definition, at) : one ? [one] : [];
+      for (const id of ids) {
+        const stored = await store.get(scope, id, definition.key);
+        if (!stored) continue;
+        found.push({ layer: layerOf[scope], ...(scope === "group" ? { group: id } : {}), value: parse(definition, stored), lock: stored.lock ?? undefined, changedAt: stored.changedAt });
+      }
     }
     return found;
   }
 
-  function combine(definition: ConfigDefinition, found: Awaited<ReturnType<typeof layers>>): EffectiveSetting {
+  /**
+   * The groups' entries as one: the strictest of their values, and the first of their locks (WSA-062). The group
+   * named is the one whose value it is, or, for a lock, the one that locked.
+   */
+  function merged(definition: ConfigDefinition, found: Held[]): Held[] {
+    const groups = found.filter((entry) => entry.layer === "group");
+    if (groups.length < 2) return found;
+    const valued = groups.filter((entry) => entry.value !== undefined);
+    const chosen = valued.length ? strictest(definition, valued.map((entry) => entry.value!)) : undefined;
+    const locked = groups.find((entry) => entry.lock);
+    const one: Held = {
+      layer: "group", group: chosen ? valued[chosen.from].group : locked?.group,
+      ...(chosen ? { value: chosen.value, changedAt: valued[chosen.from].changedAt } : {}),
+      ...(locked ? { lock: locked.lock, lockedBy: locked.group } : {}),
+    };
+    const at = found.indexOf(groups[0]);
+    return [...found.slice(0, at), one, ...found.slice(at).filter((entry) => entry.layer !== "group")];
+  }
+
+  /** Walks the layers from the top. `outcome` hears, for each entry, whether its value took and why not. */
+  function combine(definition: ConfigDefinition, all: Held[], outcome?: (entry: Held, applied: boolean, passed?: "locked" | "looser") => void): EffectiveSetting {
+    const found = merged(definition, all);
     let effective: EffectiveSetting = { key: definition.key, source: "default" };
     let current: ConfigValue | undefined;
     let changedAt: number | undefined;
+    let stopped = false;
     for (const entry of found) {
+      if (stopped) { outcome?.(entry, false, "locked"); continue; }
       const value = entry.value;
+      let took = false;
       if (value !== undefined) {
         // The deployment sets a limit as it likes. Below it, a limit takes a value only where it is stricter;
         // anything that is not a limit overrides.
@@ -147,22 +201,47 @@ export function createConfiguration(options: {
         const upper = current;
         const intersection = definition.narrows && !deploymentLayer && Array.isArray(upper) && Array.isArray(value)
           ? value.filter((item) => upper.includes(item)) : undefined;
-        const takes = intersection || !definition.narrows || current === undefined || deploymentLayer || within(definition, current, value);
-        if (takes) {
+        took = Boolean(intersection) || !definition.narrows || current === undefined || deploymentLayer || within(definition, current, value);
+        if (took) {
           current = intersection ?? value;
-          effective = { ...effective, source: entry.layer };
+          effective = { key: definition.key, source: entry.layer, ...(entry.group ? { group: entry.group } : {}), ...(effective.locked ? { locked: effective.locked } : {}) };
           changedAt = entry.changedAt;
         }
       }
+      outcome?.(entry, took, value !== undefined && !took ? "looser" : undefined);
       if (entry.lock) {
-        effective = { ...effective, locked: { by: entry.layer, reason: entry.lock } };
-        break;
+        const by = entry.lockedBy ?? entry.group;
+        effective = { ...effective, locked: { by: entry.layer, reason: entry.lock, ...(by ? { group: by } : {}) } };
+        stopped = true;
       }
     }
     if (definition.type === "secret") effective = { ...effective, set: current !== undefined };
     else if (current !== undefined) effective = { ...effective, value: current };
     if (definition.effect === "restart" && changedAt !== undefined && changedAt > startedAt) effective = { ...effective, pending: true };
     return effective;
+  }
+
+  /** The value in effect with each layer's part in it, each group apart (WSA-064). */
+  function explanation(definition: ConfigDefinition, found: Held[]): SettingExplanation {
+    const outcomes = new Map<Held, { applied: boolean; passed?: "locked" | "looser" }>();
+    const effective = combine(definition, found, (entry, applied, passed) => outcomes.set(entry, { applied, ...(passed ? { passed } : {}) }));
+    const groupOutcome = [...outcomes.entries()].find(([entry]) => entry.layer === "group")?.[1];
+    const secret = definition.type === "secret";
+    return {
+      ...effective,
+      layers: found.map((entry) => {
+        let result = outcomes.get(entry) ?? groupOutcome ?? { applied: false };
+        // Of several groups, the one whose value is in effect applied; the others were looser, or locked out above.
+        if (entry.layer === "group" && !outcomes.has(entry) && result.applied) {
+          result = effective.source === "group" && effective.group === entry.group ? result : entry.value === undefined ? { applied: false } : { applied: false, passed: "looser" };
+        }
+        return {
+          layer: entry.layer, ...(entry.group ? { group: entry.group } : {}),
+          ...(secret ? { set: entry.value !== undefined } : entry.value !== undefined ? { value: entry.value } : {}),
+          ...(entry.lock ? { lock: entry.lock } : {}), ...result,
+        };
+      }),
+    };
   }
 
   async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, store = repository) {
@@ -186,16 +265,23 @@ export function createConfiguration(options: {
     return { definition, id, value };
   }
 
-  const readerOf = (store: Pick<ConfigRepository, "get">): ConfigReader => ({
-    async resolve(key, at = {}) {
-      const definition = known(key);
-      return combine(definition, await layers(definition, at, undefined, store));
-    },
-    async stored(key, scope, at) {
-      const definition = known(key);
-      return state(definition, await store.get(scope, placeOf(scope, at), key));
-    },
-  });
+  const readerOf = (store: Pick<ConfigRepository, "get">, groups?: (at: ConfigContext) => Promise<string[] | undefined>): ConfigReader => {
+    const places = async (at: ConfigContext) => at.group || at.groups || !groups ? at : { ...at, groups: await groups(at) };
+    return {
+      async resolve(key, at = {}) {
+        const definition = known(key);
+        return combine(definition, await layers(definition, await places(at), undefined, store));
+      },
+      async stored(key, scope, at) {
+        const definition = known(key);
+        return state(definition, await store.get(scope, placeOf(scope, at), key));
+      },
+      async explain(key, at = {}) {
+        const definition = known(key);
+        return explanation(definition, await layers(definition, await places(at), undefined, store));
+      },
+    };
+  };
 
   const publicDefinition = ({ normalize: _normalize, minimumItems: _minimumItems, retainResetVersion: _retainResetVersion, ...definition }: ServerConfigDefinition): ConfigDefinition => definition;
   const service: ConfigurationService = {
@@ -203,13 +289,15 @@ export function createConfiguration(options: {
     definitions: () => [...byKey.values()].map(publicDefinition),
     definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
     async snapshot(at) {
-      const places = { ...at };
-      const stored = configScopes.some((scope) => places[scope]) ? await repository.listAt(places) : [];
-      const entries = new Map(stored.map((entry) => [`${entry.scope}\u0000${entry.key}`, entry]));
-      return readerOf({ async get(scope, id, key) {
-        const entry = entries.get(`${scope}\u0000${key}`);
-        return entry?.scopeId === id ? entry : undefined;
-      } });
+      // A person's groups are asked once for the snapshot, and only when a setting is set per group.
+      const perGroup = [...byKey.values()].some((definition) => definition.scopes.includes("group"));
+      const groups = !perGroup ? [] : at.group ? [at.group] : at.groups ?? (at.organization && at.user && options.groupsOf ? await options.groupsOf(at.organization, at.user) : []);
+      const { group: _group, groups: _groups, ...single } = at;
+      const places = { ...single, ...(groups.length ? { groups } : {}) };
+      const stored = groups.length || single.organization || single.installation || single.user ? await repository.listAt(places) : [];
+      const entries = new Map(stored.map((entry) => [`${entry.scope}\u0000${entry.scopeId}\u0000${entry.key}`, entry]));
+      return readerOf({ get: async (scope, id, key) => entries.get(`${scope}\u0000${id}\u0000${key}`) },
+        async (asked) => asked.organization === at.organization && asked.user === at.user ? groups : undefined);
     },
     async value(key, at = {}) {
       const definition = known(key);
@@ -226,9 +314,12 @@ export function createConfiguration(options: {
       return last.layer === "file" || last.layer === "environment" ? String(last.value) : secrets.read(String(last.value));
     },
     async preview(key, scope, at, request) {
-      const { definition, value } = await plan(key, scope, at, request);
-      const found = (await layers(definition, at)).filter((entry) => entry.layer !== layerOf[scope]);
-      const own = { layer: layerOf[scope], value: definition.type === "secret" && value !== undefined ? "secret:00000000-0000-0000-0000-000000000000" : value, lock: request.lock ?? undefined, changedAt: now() };
+      const { definition, value, id } = await plan(key, scope, at, request);
+      const found = (await layers(definition, at)).filter((entry) => entry.layer !== layerOf[scope] || (scope === "group" && entry.group !== id));
+      const own: Held = {
+        layer: layerOf[scope], ...(scope === "group" ? { group: id } : {}),
+        value: definition.type === "secret" && value !== undefined ? "secret:00000000-0000-0000-0000-000000000000" : value, lock: request.lock ?? undefined, changedAt: now(),
+      };
       // The place's own entry goes where its layer is, among the others.
       const order = (layer: ConfigLayer) => configLayers.indexOf(layer);
       const merged = [...found, own].sort((left, right) => order(left.layer) - order(right.layer));

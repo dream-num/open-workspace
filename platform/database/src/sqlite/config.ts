@@ -31,7 +31,11 @@ export function sqliteConfig(database: SqliteDatabase): ConfigRepository {
   `);
   return repositoryOf<ConfigRepository>(database, {
     list: (scope, scopeId) => (list.all(scope, scopeId) as SettingRow[]).map(setting),
-    listAt: ({ organization, installation, user }) => (listAt.all(organization || null, installation || null, user || null) as SettingRow[]).map(setting),
+    listAt: ({ organization, installation, user, groups }) => [
+      ...(listAt.all(organization || null, installation || null, user || null) as SettingRow[]),
+      // A person's groups are few; their values are read beside the others, in the same snapshot.
+      ...(groups?.length ? database.prepare(`SELECT * FROM config_values WHERE scope = 'group' AND scope_id IN (${groups.map(() => "?").join(", ")})`).all(...groups) as SettingRow[] : []),
+    ].map(setting),
     get: (scope, scopeId, key) => { const row = get.get(scope, scopeId, key) as SettingRow | undefined; return row && setting(row); },
     put: (entry) => void put.run(...values(entry)),
     remove: (scope, scopeId, key) => void remove.run(scope, scopeId, key),

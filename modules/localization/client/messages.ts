@@ -11,6 +11,7 @@ export default {
   "localization.source.default": "Inherited from the product",
   "localization.source.deployment": "Inherited from the deployment",
   "localization.source.organization": "Inherited from your organization",
+  "localization.source.group": "Inherited from your group",
   "localization.source.installation": "Inherited from the installation",
   "localization.source.user": "Saved in your preferences",
   "localization.source.device": "Using this device’s time zone",

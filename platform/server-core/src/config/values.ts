@@ -84,13 +84,38 @@ function checkType(definition: ServerConfigDefinition, value: unknown): ConfigVa
   }
 }
 
-/** Whether `lower` is as strict as `upper` or stricter, for a setting that only narrows. */
+/**
+ * Whether `lower` is as strict as `upper` or stricter, for a setting that only narrows. A choice that narrows lists
+ * its options from the loosest to the strictest, such as allowed, ask first, forbidden (decision 0042).
+ */
 export function within(definition: ConfigDefinition, upper: ConfigValue, lower: ConfigValue): boolean {
   if (definition.type === "boolean") return upper === true || lower === false;
   if (definition.type === "integer" || definition.type === "number") return (lower as number) <= (upper as number);
   if (definition.type === "list") return (lower as string[]).every((item) => (upper as string[]).includes(item));
+  if (definition.type === "enum" && definition.options) {
+    return definition.options.indexOf(lower as string) >= definition.options.indexOf(upper as string);
+  }
   return lower === upper;
 }
 
+/**
+ * The strictest of several values of a limit, as a person in several groups gets it (WSA-062): a switch off where
+ * any is off, the smallest number, what every list allows, the choice furthest along its options. Answers it with
+ * the position of the value it came from, or of the first, for a list that none of them holds alone.
+ */
+export function strictest(definition: ConfigDefinition, values: ConfigValue[]): { value: ConfigValue; from: number } {
+  if (definition.type === "list") {
+    const lists = values as string[][];
+    const value = lists[0].filter((item) => lists.every((list) => list.includes(item)));
+    const from = lists.findIndex((list) => list.length === value.length && list.every((item) => value.includes(item)));
+    return { value, from: Math.max(from, 0) };
+  }
+  let from = 0;
+  for (let index = 1; index < values.length; index++) {
+    if (!within(definition, values[index], values[from])) from = index;
+  }
+  return { value: values[from], from };
+}
+
 /** Which kinds of setting can be a limit. */
-export const narrowable = (definition: ConfigDefinition) => ["boolean", "integer", "number", "list"].includes(definition.type);
+export const narrowable = (definition: ConfigDefinition) => ["boolean", "integer", "number", "list", "enum"].includes(definition.type);

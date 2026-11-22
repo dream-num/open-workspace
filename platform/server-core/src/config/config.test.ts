@@ -201,3 +201,93 @@ test("every variable the server reads is a platform setting, so none is reported
   assert.ok(read.length > 5);
   assert.deepEqual(read.filter((name) => !declared.has(name)), []);
 });
+
+/* Groups as a layer (W16, decision 0042): each group's administrators narrow what the organization leaves open. */
+const deleting: ConfigDefinition = {
+  key: "copilot.acts.destructive", version: 1, type: "enum", label: "Acts that cannot be undone", description: "Allowed, asked first or forbidden.",
+  options: ["allowed", "ask", "forbidden"], default: "allowed", scopes: ["organization", "group", "user"], narrows: true, effect: "live",
+};
+const budget: ConfigDefinition = {
+  key: "copilot.budget", version: 1, type: "number", label: "Daily budget", description: "In dollars.", default: 10, scopes: ["organization", "group", "user"], narrows: true, effect: "live",
+};
+const apps: ConfigDefinition = {
+  key: "copilot.apps", version: 1, type: "list", label: "Apps", description: "Which apps.", default: ["drive", "chat", "mail"], scopes: ["organization", "group", "user"], narrows: true, effect: "live",
+};
+
+function grouped(context: TestContext, membership: Record<string, string[]>) {
+  const repository = memoryConfig();
+  const all = [deleting, budget, apps];
+  const service = createConfiguration({
+    definitions: all, deployment: loadDeployment(all, {}), repository, secrets: sealedSecrets(repository, Buffer.alloc(32)),
+    groupsOf: async (_organization, user) => membership[user] ?? [],
+  });
+  return service;
+}
+
+test("a person in several groups gets the strictest of their groups, within the organization's locks (WAT-25)", async (context) => {
+  const service = grouped(context, { ada: ["sales", "projects"], bob: ["sales"] });
+  const sales = { organization: "acme", group: "sales" };
+  const projects = { organization: "acme", group: "projects" };
+  // The organization asks first before deleting and locks the daily budget's ceiling; groups narrow below it.
+  await service.change(deleting.key, "organization", org, { value: "ask", expectedVersion: 0, actor: "admin" });
+  await service.change(budget.key, "organization", org, { value: 5, lock: "Set by finance", expectedVersion: 0, actor: "admin" });
+  await assert.rejects(service.change(budget.key, "group", sales, { value: 2, expectedVersion: 0, actor: "grace" }), /locked by the organization: Set by finance/);
+  await assert.rejects(service.change(deleting.key, "group", sales, { value: "allowed", expectedVersion: 0, actor: "grace" }),
+    /may only be made stricter here: the organization allows "ask"/);
+  await service.change(deleting.key, "group", sales, { value: "forbidden", expectedVersion: 0, actor: "grace" });
+  await service.change(deleting.key, "group", projects, { value: "ask", expectedVersion: 0, actor: "linus" });
+  await service.change(apps.key, "group", sales, { value: ["drive", "chat"], expectedVersion: 0, actor: "grace" });
+  await service.change(apps.key, "group", projects, { value: ["chat", "mail"], expectedVersion: 0, actor: "linus" });
+
+  // Ada is in both: the stricter of every rule, and of lists what both allow; the source names the group.
+  assert.deepEqual(await service.resolve(deleting.key, { organization: "acme", user: "ada" }),
+    { key: deleting.key, value: "forbidden", source: "group", group: "sales" });
+  assert.deepEqual((await service.resolve(apps.key, { organization: "acme", user: "ada" })).value, ["chat"]);
+  assert.deepEqual(await service.resolve(budget.key, { organization: "acme", user: "ada" }),
+    { key: budget.key, value: 5, source: "organization", locked: { by: "organization", reason: "Set by finance" } });
+  // A person cannot loosen what a group of theirs set, and a group's lock holds for its members.
+  await assert.rejects(service.change(deleting.key, "user", { organization: "acme", user: "ada" }, { value: "ask", expectedVersion: 0, actor: "ada" }),
+    /may only be made stricter here: the group allows "forbidden"/);
+  await service.change(apps.key, "group", projects, { value: ["chat", "mail"], lock: "Projects use chat and mail", expectedVersion: 1, actor: "linus" });
+  assert.deepEqual((await service.resolve(apps.key, { organization: "acme", user: "ada" })).locked, { by: "group", reason: "Projects use chat and mail", group: "projects" });
+  await assert.rejects(service.change(apps.key, "user", { organization: "acme", user: "ada" }, { value: ["chat"], expectedVersion: 0, actor: "ada" }), /locked by the group/);
+  // Someone in no group has the organization's; a group's own reading shows that group alone.
+  assert.equal(await service.value(deleting.key, { organization: "acme", user: "carol" }), "ask");
+  assert.equal(await service.value(deleting.key, projects), "ask");
+  assert.equal(await service.value(deleting.key, { organization: "acme", user: "bob" }), "forbidden");
+  // A snapshot reads the person's groups once, and answers the same.
+  const snapshot = await service.snapshot({ organization: "acme", user: "ada" });
+  assert.equal((await snapshot.resolve(deleting.key, { organization: "acme", user: "ada" })).value, "forbidden");
+  assert.deepEqual((await snapshot.resolve(apps.key, { organization: "acme", user: "ada" })).value, ["chat"]);
+});
+
+test("the explanation of a setting names each layer, each group apart, and why a value did not apply (WSA-064)", async (context) => {
+  const service = grouped(context, { ada: ["sales", "projects"] });
+  await service.change(deleting.key, "organization", org, { value: "ask", expectedVersion: 0, actor: "admin" });
+  await service.change(deleting.key, "group", { organization: "acme", group: "sales" }, { value: "forbidden", expectedVersion: 0, actor: "grace" });
+  await service.change(deleting.key, "group", { organization: "acme", group: "projects" }, { value: "ask", expectedVersion: 0, actor: "linus" });
+  const explained = await service.explain(deleting.key, { organization: "acme", user: "ada" });
+  assert.equal(explained.value, "forbidden");
+  assert.deepEqual(explained.layers.map(({ layer, group, value, applied, passed }) => [layer, group ?? null, value, applied, passed ?? null]), [
+    ["default", null, "allowed", true, null],
+    ["organization", null, "ask", true, null],
+    ["group", "sales", "forbidden", true, null],
+    ["group", "projects", "ask", false, "looser"],
+  ]);
+  // Below a lock nothing applies.
+  await service.change(deleting.key, "organization", org, { value: "ask", lock: "Ask first, always", expectedVersion: 1, actor: "admin" });
+  const locked = await service.explain(deleting.key, { organization: "acme", user: "ada" });
+  assert.equal(locked.value, "ask");
+  assert.deepEqual(locked.layers.filter(({ layer }) => layer === "group").map(({ passed }) => passed), ["locked", "locked"]);
+});
+
+test("a setting set per group must be a limit, and a choice that narrows lists its options", () => {
+  assert.throws(() => createConfiguration({
+    definitions: [{ ...theme, key: "files.z", scopes: ["organization", "group"] }, { ...deleting, key: "files.w", options: [] }],
+    deployment: { values: new Map(), unknown: [] }, repository: memoryConfig(), secrets: sealedSecrets(memoryConfig(), Buffer.alloc(32)),
+  }), (error: Error) => {
+    assert.match(error.message, /files.z is set per group and is not a limit/);
+    assert.match(error.message, /files.w is a limit among choices and names none/);
+    return true;
+  });
+});

@@ -24,11 +24,14 @@ export interface StoredSetting {
 /** One change, as the history keeps it. `value` null is a reset. */
 export type SettingChange = Omit<StoredSetting, "lock"> & { lock: string | null };
 
+/** The places a snapshot reads: an organization, an installation and a person, and the groups the person is in. */
+export interface ConfigPlaces { organization?: string; installation?: string; user?: string; groups?: string[] }
+
 export interface ConfigRepository {
   /** Every value kept at one place. */
   list(scope: ConfigScope, scopeId: string): Promise<StoredSetting[]>;
-  /** Read the supplied places together in a single database snapshot. */
-  listAt(places: Partial<Record<ConfigScope, string>>): Promise<StoredSetting[]>;
+  /** Read the supplied places together in a single database snapshot: one place per scope, and any number of groups. */
+  listAt(places: ConfigPlaces): Promise<StoredSetting[]>;
   get(scope: ConfigScope, scopeId: string, key: string): Promise<StoredSetting | undefined>;
   put(setting: StoredSetting): Promise<void>;
   remove(scope: ConfigScope, scopeId: string, key: string): Promise<void>;

@@ -13,10 +13,11 @@ const columns = "scope, scope_id, key, value, lock, version, changed_by, changed
 export function postgresConfig(database: PostgresDatabase): ConfigRepository {
   return repositoryOf<ConfigRepository>(database, {
     list: async (on, scope, scopeId) => (await on.query<SettingRow>("SELECT * FROM config_values WHERE scope = $1 AND scope_id = $2 ORDER BY key", [scope, scopeId])).rows.map(setting),
-    async listAt(on, { organization, installation, user }) {
+    async listAt(on, { organization, installation, user, groups }) {
       const result = await on.query<SettingRow>(`SELECT * FROM config_values
-        WHERE (scope = 'organization' AND scope_id = $1) OR (scope = 'installation' AND scope_id = $2) OR (scope = 'user' AND scope_id = $3)`,
-      [organization || null, installation || null, user || null]);
+        WHERE (scope = 'organization' AND scope_id = $1) OR (scope = 'installation' AND scope_id = $2) OR (scope = 'user' AND scope_id = $3)
+          OR (scope = 'group' AND scope_id = ANY($4::text[]))`,
+      [organization || null, installation || null, user || null, groups ?? []]);
       return result.rows.map(setting);
     },
     async get(on, scope, scopeId, key) {

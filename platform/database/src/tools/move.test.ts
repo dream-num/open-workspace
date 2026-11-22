@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import Database from "libsql";
+import { putMailSamples, readMailSamples } from "@open-workspace/mail-server/testing";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
+import { postgresMail } from "../postgres/mail.ts";
 import { postgresModels } from "../postgres/models.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
@@ -18,6 +20,7 @@ import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
+import { sqliteMail } from "../sqlite/mail.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { moveToPostgres } from "./move.ts";
@@ -84,6 +87,8 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  // The organization's mail: its instance, a mailbox with its owner, a send, a provider, an import and a sign-in under way.
+  await putMailSamples(sqliteMail(database));
   database.close();
   return { directory, now };
 }
@@ -105,6 +110,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "mail_instances", rows: 1 }, { table: "mail_mailboxes", rows: 1 }, { table: "mail_access", rows: 1 }, { table: "mail_sends", rows: 1 },
+    { table: "mail_providers", rows: 1 }, { table: "mail_imports", rows: 1 }, { table: "mail_import_items", rows: 1 }, { table: "mail_pending", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -138,6 +145,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
   assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
+  const mailMoved = await readMailSamples(postgresMail(target));
+  assert.deepEqual(mailMoved, await readMailSamples(sqliteMail(source)));
+  assert.equal(mailMoved.pending?.verifier, "v");
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

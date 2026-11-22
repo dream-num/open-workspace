@@ -119,3 +119,28 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.mailbox("default", "lost"), undefined);
   });
 }
+
+/** One record of each kind the mail module keeps, put into a store: for a test that moves a whole installation. */
+export async function putMailSamples(store: MailRepository, workspace = "default") {
+  await store.putInstance(instance(workspace));
+  await store.putMailbox(mailbox(workspace, "alice"));
+  await store.putAccess(access(workspace, "alice", "ada", { owner: true, manage: true }));
+  await store.putSend(send(workspace, "s1"));
+  await store.putProvider({ workspace, provider: "gmail", enabled: true, clientId: "id", secretRef: "secret:00000000-0000-4000-8000-000000000003", version: 1, changedAt: 1, changedBy: "ada" });
+  await store.putImport({
+    workspace, id: "i1", source: { address: "old@example.com", host: "imap.example.com", port: 993, security: "tls", login: "old@example.com", secretRef: "secret:00000000-0000-4000-8000-000000000004", kind: "password" },
+    target: { mailbox: "alice", address: "alice@openworkspace.test" }, state: "done", folders: [{ folder: "INBOX", target: "inbox", source: 1, inTarget: 1, copied: 1, skipped: 0, failed: 0 }],
+    failures: [], indexed: true, engine: "workspace", createdBy: { id: "ada", name: "Ada" }, createdAt: 70, version: 3,
+  });
+  await store.putImportItem({ workspace, importId: "i1", folder: "INBOX", uidValidity: 7, uid: 1, key: "m1@example.com", emailId: "e1", state: "copied", size: 100 });
+  await store.putPending({ state: `pending-${workspace}`, workspace, user: "ada", userName: "Ada", provider: "gmail", verifier: "v", redirect: "https://workspace.example/callback", createdAt: 1 });
+}
+
+/** Everything `putMailSamples` put, read back; the sign-in in progress is taken, as reading it does. */
+export async function readMailSamples(store: MailRepository, workspace = "default") {
+  return {
+    instance: await store.instance(workspace), mailboxes: await store.mailboxes(workspace), access: await store.access(workspace, { mailbox: "alice" }),
+    sends: await store.sends(workspace, { limit: 10 }), providers: await store.providers(workspace), imports: await store.imports(workspace),
+    items: await store.importItems(workspace, "i1"), pending: await store.takePending(`pending-${workspace}`),
+  };
+}

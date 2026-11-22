@@ -12,9 +12,9 @@ Proves: AT-33, AT-34.
 
 ## F1: Flows as files
 
-Needs: W5, W7.
+Needs: W5, W7, W14.
 
-1. The definition schema and its validation against the registry
+1. The document types and the capability and event schemas in `contracts/`. Next are file revisions, the migration on both databases and validation against the DSL and the registry.
 2. The builder: steps with forms from input schemas
 3. Runs and their history
 

@@ -1,3 +1,5 @@
+import type { EventDefinition } from "./event.ts";
+
 /*
  * Tasks: work that runs apart from the request that asked for it (decision 0016, decision 0021). A task waits in
  * a queue, runs in the worker, and has a state a person can follow from the moment it is asked for until it ends.
@@ -41,6 +43,11 @@ export interface TaskView {
   actor: { id: string; name: string; kind: string };
   output?: unknown;
   error?: { code: string; message: string };
+  /**
+   * When the task was asked for with a `callback` address (AGF-005): the callback, a subscription of its own that
+   * receives the task's end once, and in the answer to that call the secret its delivery is signed with.
+   */
+  callback?: { subscription: string; secret?: string };
 }
 
 /** What a capability that runs as a task answers with at once: the task to follow. */
@@ -49,3 +56,26 @@ export interface TaskHandle {
   state: TaskState;
   position?: number;
 }
+
+const taskEvent = (verb: string, description: string, more: Record<string, unknown> = {}): EventDefinition => ({
+  type: `workspace.task.${verb}`, version: 1, description, resource: "workspace.task",
+  data: {
+    type: "object", required: ["id", "kind", "state"],
+    properties: {
+      id: { type: "string" }, kind: { type: "string" }, state: { type: "string" },
+      capability: { type: "string", description: "The capability it ran, for a task a capability answered with." }, ...more,
+    },
+  },
+});
+
+/**
+ * A task someone asked for has ended (AGF-005). The event names the task; whoever asked for it reads its output with
+ * `workspace.task.get`. Work the workspace does for nobody in particular, such as delivering events, tells nothing.
+ */
+export const taskEvents: EventDefinition[] = [
+  taskEvent("completed", "A task someone asked for ended done. Its output is read with workspace.task.get."),
+  taskEvent("failed", "A task someone asked for ended failed, with the reason.", {
+    error: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } },
+  }),
+  taskEvent("cancelled", "A task someone asked for was cancelled before it ended."),
+];

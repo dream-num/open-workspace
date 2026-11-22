@@ -33,7 +33,9 @@ test("a flow runs when its event happens, and Admin's reports show its run, the 
     await expect(tasks.getByRole("row").filter({ hasText: "workspace.event.deliver" }).first()).toContainText("Done");
     const queues = page.getByRole("table", { name: "Queues" });
     await expect(queues.getByRole("row").filter({ hasText: "automation" })).toContainText("4 at once, 2 per organization");
-    await expect(queues.getByRole("row").filter({ hasText: "events" })).toBeVisible();
+    await expect(queues.getByRole("row").filter({ has: page.getByRole("cell", { name: "events", exact: true }) })).toBeVisible();
+    // Deliveries to outside subscriptions wait in a queue of their own (X1).
+    await expect(queues.getByRole("row").filter({ has: page.getByRole("cell", { name: "events.outside", exact: true }) })).toBeVisible();
 
     // Admin › Reporting › Audit and investigation: the program's command, and the flow's, each with its way in.
     await navigation.getByRole("link", { name: "Audit and investigation", exact: true }).click();

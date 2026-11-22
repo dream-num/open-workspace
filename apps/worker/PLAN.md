@@ -10,6 +10,14 @@ Needs: W7 of `platform/server-core`.
 
 Proves: AT-21.
 
+## X1: Outside deliveries
+
+Needs: X1 of `platform/server-core`.
+
+1. Deliveries to outside subscriptions and callbacks on `events.outside`: done in `platform/server-core/src/subscriptions/service.ts`; a deployment that runs the worker apart runs them there too, with nothing to set
+
+Proves: AGT-03, AGT-04, AGT-06's callback.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

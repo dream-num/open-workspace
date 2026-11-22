@@ -107,6 +107,13 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       values.push(limit);
       return envelopes(on, `SELECT envelope FROM outbox WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values);
     },
+    following(on, { workspace, after, since, limit }) {
+      const values: unknown[] = [workspace, since];
+      let from = "";
+      if (after !== undefined) { values.push(after); from = `AND seq > COALESCE((SELECT seq FROM outbox WHERE id = $${values.length}), 0)`; }
+      values.push(limit);
+      return envelopes(on, `SELECT envelope FROM outbox WHERE workspace_id = $1 AND created_at >= $2 ${from} ORDER BY seq LIMIT $${values.length}`, values);
+    },
   }, { joins: true });
 }
 

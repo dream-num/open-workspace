@@ -63,6 +63,7 @@ Decisions so far:
 | [0035](decisions/0035-ways-in-for-agents.md) | Ways in for agents: MCP for every agent, the command line for agents with a shell; toolsets, server instructions and skills; errors with a hint, `retryable` and sign-in as 401; results cut with a cursor; after Univer Workspace's `uvw` and MCP server |
 | [0036](decisions/0036-flows-in-open-workflow.md) | A flow is an Open Workflow DSL 1.0 document (the CNCF's specification, formerly Serverless Workflow): capabilities as functions of a catalog, Check if as `switch`, approvals as `listen`, the agent starter from standard tasks; jq expressions; import and export are the file |
 | [0037](decisions/0037-live-channel.md) | The live channel: a WebSocket server of the platform's own; events confirmed after commit by a transaction of the outbox that waits its turn; replay from the outbox within 1,000 events, else a reset; access asked for every event |
+| [0038](decisions/0038-outside-subscriptions.md) | Outside subscriptions: the host's capabilities, owned by an app's grant or an administrator; a task per delivery on the queue `events.outside`; access asked as the owner before each attempt; retries over a day and a half, then paused; public https addresses only, against server-side request forgery; callbacks as subscriptions made before their task; a cursor over what the organization keeps |
 
 ## Rules
 

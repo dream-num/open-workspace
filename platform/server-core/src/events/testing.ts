@@ -30,6 +30,18 @@ export function outboxContract(name: string, make: () => OutboxRepository | Prom
     assert.deepEqual([await store.get("e1"), (await store.get("e3"))?.id], [undefined, "e3"], "an event handed on is forgotten once it is old; one waiting is kept");
   });
 
+  test(`${name}: a reader goes on from a cursor, oldest first, within what is kept`, async () => {
+    const store = await make();
+    for (const [index, id] of ["e1", "e2", "e3", "e4", "e5"].entries()) await store.add(event(id, index === 2 ? { workspace: "other" } : {}), (index + 1) * 10);
+    const ids = (events: EventEnvelope[]) => events.map((entry) => entry.id);
+    assert.deepEqual(ids(await store.following({ workspace: "default", since: 0, limit: 10 })), ["e1", "e2", "e4", "e5"]);
+    assert.deepEqual(ids(await store.following({ workspace: "default", after: "e2", since: 0, limit: 10 })), ["e4", "e5"]);
+    assert.deepEqual(ids(await store.following({ workspace: "default", after: "e1", since: 0, limit: 2 })), ["e2", "e4"]);
+    assert.deepEqual(ids(await store.following({ workspace: "default", since: 25, limit: 10 })), ["e4", "e5"], "nothing published before `since`");
+    assert.deepEqual(ids(await store.following({ workspace: "default", after: "e5", since: 0, limit: 10 })), []);
+    assert.deepEqual(ids(await store.following({ workspace: "other", after: "e1", since: 0, limit: 10 })), ["e3"]);
+  });
+
   test(`${name}: an event published in a transaction that fails is not there`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => { await inside.add(event("gone"), 1); throw new Error("no"); }), /no/);

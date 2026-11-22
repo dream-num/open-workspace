@@ -11,6 +11,8 @@ import { compose, installed } from "./server.ts";
 
 /* The server put together the way a deployment asks for it (server.ts). */
 
+// What a deployment has: the modules made for the tests are left out unless the server runs for them.
+const shipped = installed.filter((module) => !module.manifest.testing);
 // The modules whose place is made and which are not built yet: listed, never started (scripts/new-module.mjs).
 const planned = installed.filter((module) => module.manifest.state === "planned").map((module) => module.manifest.id);
 
@@ -36,7 +38,7 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
   const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
   assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
     // In the order the server has them: the built ones this deployment left out, and the planned ones.
-    installed.map(({ manifest }) => `${manifest.id} ${planned.includes(manifest.id) ? "planned" : "not_loaded"}`));
+    shipped.map(({ manifest }) => `${manifest.id} ${planned.includes(manifest.id) ? "planned" : "not_loaded"}`));
   // What a module would have offered is not there at all.
   assert.equal((await call("POST", "/workspace-api/capabilities/drive.file.list", {})).status, 404);
   assert.equal((await call("GET", "/workspace-api/files")).status, 404);
@@ -58,7 +60,7 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
   });
   await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    const buildable = installed.filter(({ manifest }) => !manifest.state).map(({ manifest }) => manifest.id).join(", ");
+    const buildable = shipped.filter(({ manifest }) => manifest.state !== "planned").map(({ manifest }) => manifest.id).join(", ");
     assert.equal(error.message, `WORKSPACE_MODULES names nonsense, which this server does not have. It has ${buildable}, or none.`);
     return true;
   });
@@ -167,11 +169,23 @@ test("whatever runs the server asks whether it lives and is ready, without signi
 });
 
 test("the module list says which events each module declares", async (context) => {
-  const listed = installed.map(({ manifest }) => ({ id: manifest.id, events: (manifest.events ?? []).map((event) => event.type) }));
+  const listed = shipped.map(({ manifest }) => ({ id: manifest.id, events: (manifest.events ?? []).map((event) => event.type) }));
   const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
   context.after(() => server.close());
   const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; events: string[] }[];
   assert.deepEqual(modules.map(({ id, events }) => ({ id, events })), listed);
+});
+
+test("a module made for the tests is there only when the server runs for them", async (context) => {
+  const fixture: ServerModule = { manifest: { id: "fixture", version: "0.0.0", platform: PLATFORM_API, testing: true }, start: () => ({ status: () => ({ ready: true }) }) };
+  const ids = async (env: Record<string, string>) => {
+    const server = await compose(settings(context, { WORKSPACE_MODULES: "none", ...env }), [...installed, fixture]);
+    context.after(() => server.close());
+    return ((await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string }[]).map(({ id }) => id);
+  };
+  assert.ok(!(await ids({})).includes("fixture"));
+  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "fixture" }), [...installed, fixture]), /WORKSPACE_MODULES names fixture, which this server does not have/);
+  assert.ok((await ids({ WORKSPACE_TESTING: "1" })).includes("fixture"));
 });
 
 test("a server given the built page hands it out at /, with its API beside it", async (context) => {

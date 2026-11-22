@@ -1,0 +1,58 @@
+import type { ModelsRepository } from "@open-workspace/models-server/repository";
+import {
+  connectionRow, connectionValues, defaultRow, defaultValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
+  type ConnectionRow, type DefaultRow, type ModelRow, type UsageRow, type UseRow,
+} from "../schema/models.ts";
+import { repositoryOf, type PostgresDatabase } from "./database.ts";
+
+export function postgresModels(database: PostgresDatabase): ModelsRepository {
+  return repositoryOf<ModelsRepository>(database, {
+    connections: async (on) => (await on.query<ConnectionRow>("SELECT * FROM models_connections ORDER BY created_at, id")).rows.map(connectionRow),
+    connection: async (on, id) => { const row = (await on.query<ConnectionRow>("SELECT * FROM models_connections WHERE id = $1", [id])).rows[0]; return row && connectionRow(row); },
+    async putConnection(on, entry) {
+      // An update in place, never a replacement: replacing the row would take its models and defaults with it.
+      await on.query(`INSERT INTO models_connections (id, name, preset, address, key_ref, region, private, limits, enabled, health, version, created_at, changed_at, changed_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, preset = excluded.preset, address = excluded.address, key_ref = excluded.key_ref, region = excluded.region,
+          private = excluded.private, limits = excluded.limits, enabled = excluded.enabled, health = excluded.health, version = excluded.version,
+          changed_at = excluded.changed_at, changed_by = excluded.changed_by`, connectionValues(entry));
+    },
+    async removeConnection(on, id) { await on.query("DELETE FROM models_connections WHERE id = $1", [id]); },
+    models: async (on, connectionId) => (connectionId
+      ? await on.query<ModelRow>("SELECT * FROM models_models WHERE connection_id = $1 ORDER BY model", [connectionId])
+      : await on.query<ModelRow>("SELECT * FROM models_models ORDER BY connection_id, model")).rows.map(modelRow),
+    async putModel(on, entry) {
+      await on.query(`INSERT INTO models_models (connection_id, model, name, capabilities, corrected, context_length, price, enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (connection_id, model) DO UPDATE SET name = excluded.name, capabilities = excluded.capabilities, corrected = excluded.corrected,
+          context_length = excluded.context_length, price = excluded.price, enabled = excluded.enabled`, modelValues(entry));
+    },
+    async removeModel(on, connectionId, model) { await on.query("DELETE FROM models_models WHERE connection_id = $1 AND model = $2", [connectionId, model]); },
+    defaults: async (on) => (await on.query<DefaultRow>("SELECT * FROM models_defaults ORDER BY kind")).rows.map(defaultRow),
+    async putDefault(on, entry) {
+      await on.query(`INSERT INTO models_defaults (kind, connection_id, model, changed_at, changed_by) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (kind) DO UPDATE SET connection_id = excluded.connection_id, model = excluded.model, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+      defaultValues(entry));
+    },
+    async removeDefault(on, kind) { await on.query("DELETE FROM models_defaults WHERE kind = $1", [kind]); },
+    uses: async (on, workspace) => (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 ORDER BY use_id", [workspace])).rows.map(useRow),
+    use: async (on, workspace, id) => { const row = (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 AND use_id = $2", [workspace, id])).rows[0]; return row && useRow(row); },
+    async putUse(on, entry) {
+      await on.query(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, version, changed_at, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
+          changed_at = excluded.changed_at, changed_by = excluded.changed_by`, useValues(entry));
+    },
+    async addUsage(on, entry) {
+      await on.query(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
+        duration_ms, outcome, detail, request_id, attempt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, usageValues(entry));
+    },
+    usage: async (on, workspace, { use: useId, outcome, before, limit }) => {
+      const where = ["workspace_id = $1"];
+      const values: unknown[] = [workspace];
+      if (useId) { values.push(useId); where.push(`use_id = $${values.length}`); }
+      if (outcome) { values.push(outcome); where.push(`outcome = $${values.length}`); }
+      if (before !== undefined) { values.push(before); where.push(`at < $${values.length}`); }
+      values.push(limit);
+      return (await on.query<UsageRow>(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(usageRow);
+    },
+  });
+}

@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { after, before, beforeEach, test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { memoryConfig } from "@open-workspace/server-core/config/memory";
+import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
+import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { createCalls, type DeclaredUse } from "./calls.ts";
+import { memoryModels } from "./memory.ts";
+import type { ModelConnection } from "./repository.ts";
+
+/*
+ * A call (calls.ts) against the stand-in provider of tests/support, started as a process of its own: the use resolved
+ * to its model or its kind's default, the connection's queue, fallbacks, Retry-After and usage (AI-02).
+ */
+
+const stubPath = fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url));
+let stub: { port: number; url: string; stop(): void };
+before(async () => {
+  const child = spawn(process.execPath, [stubPath], { stdio: ["ignore", "pipe", "inherit"] });
+  const [line] = await new Promise<string[]>((resolve) => createInterface({ input: child.stdout! }).once("line", (text) => resolve([text])));
+  const { port } = JSON.parse(line) as { port: number };
+  stub = { port, url: `http://127.0.0.1:${port}/v1`, stop: () => child.kill() };
+});
+after(() => stub.stop());
+const control = async (path: string, body?: object) =>
+  (await fetch(`http://127.0.0.1:${stub.port}/stub/${path}`, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {})).json();
+const asked = async (model: string) => (await control("requests") as { model?: string; at: number; keyed: boolean }[]).filter((entry) => entry.model === model);
+beforeEach(() => control("reset", {}));
+
+const context: ExecutionContext = { workspace: "default", role: "owner", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "r1" };
+const declared = (declaration: ModelUseDeclaration): [string, DeclaredUse] => [declaration.id, { declaration, module: declaration.id.split(".")[0] }];
+const uses = new Map([
+  declared({ id: "minutes.summary", kind: "chat", label: "Summaries", description: "Summarizes a meeting." }),
+  declared({ id: "knowledge.embedding", kind: "embedding", label: "Search", description: "Turns passages into vectors.", priority: "batch" }),
+  declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
+]);
+
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }) {
+  const repository = memoryModels();
+  const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
+  const tasks = createTasks({ repository: memoryTasks() });
+  const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: true, waitMs, pollMs: 50 });
+  const connection: ModelConnection = {
+    id: "c1", name: "Stand-in", preset: "openai-compatible", address: stub.url, keyRef: await secrets.write("stub-key-for-tests"), private: false,
+    limits: { concurrency: 2, timeoutMs: 10_000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "ada",
+  };
+  await repository.putConnection(connection);
+  for (const model of ["gpt-4.1", "gpt-4.1-mini"]) {
+    await repository.putModel({ connection: "c1", model, name: model, capabilities: ["chat", "tools", "structured-output", "images-in"], corrected: false, enabled: true, price: { input: 2, output: 8 } });
+  }
+  await repository.putModel({ connection: "c1", model: "text-embedding-3-small", name: "Embeddings", capabilities: ["embedding"], corrected: false, enabled: true });
+  calls.queue(connection);
+  tasks.start(20);
+  after(() => tasks.stop());
+  const primary = { connection: "c1", model: "gpt-4.1" }, fallback = { connection: "c1", model: "gpt-4.1-mini" };
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: true, model: primary, fallbacks: [fallback], version: 1, changedAt: 1, changedBy: "ada" });
+  return { repository, calls, service: calls.service };
+}
+const ask = (text = "What did we decide?") => ({ use: "minutes.summary", messages: [{ role: "user" as const, content: text }] });
+
+test("a use is answered by its model through the connection's queue, with the sealed key, and its usage is recorded", async () => {
+  const { service, repository } = await setUp();
+  const answer = await service.generate(ask(), context);
+  assert.equal(answer.text, "Answer from gpt-4.1: What did we decide?");
+  assert.equal(answer.finish, "stop");
+  assert.ok(answer.usage.inputTokens && answer.usage.outputTokens);
+  assert.deepEqual((await asked("gpt-4.1")).map((entry) => entry.keyed), [true]);
+  const [record] = await repository.usage("default", { limit: 10 });
+  assert.deepEqual([record.use, record.module, record.model, record.outcome, record.attempt, record.actor.id, record.requestId], ["minutes.summary", "minutes", "gpt-4.1", "done", 0, "ada", "r1"]);
+  assert.equal(record.costMicros, Math.round(record.inputTokens! * 2 + record.outputTokens! * 8));
+});
+
+test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)", async () => {
+  const { service, repository, calls } = await setUp();
+  // It fails: the fallback answers.
+  await control("script", { model: "gpt-4.1", responses: [{ status: 500 }] });
+  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  // It rate-limits for a second, within what the use waits: the same model is asked again once that second is over.
+  await control("script", { model: "gpt-4.1", responses: [{ status: 429, retryAfter: 1 }] });
+  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1: What did we decide?");
+  const [limited, again] = (await asked("gpt-4.1")).slice(-2);
+  assert.ok(again.at - limited.at >= 1000, `asked again ${again.at - limited.at} ms after the 429`);
+  // It rate-limits for two minutes, past what the use waits: the fallback answers at once, and the model is left alone.
+  await control("script", { model: "gpt-4.1", responses: [{ status: 429, retryAfter: 120 }] });
+  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  assert.ok(calls.resting("c1", "gpt-4.1")! > Date.now() + 100_000);
+  const before = (await asked("gpt-4.1")).length;
+  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  assert.equal((await asked("gpt-4.1")).length, before, "a model left alone is not asked");
+
+  const usage = (await repository.usage("default", { limit: 20 })).reverse().map((entry) => `${entry.model} ${entry.outcome} ${entry.attempt}`);
+  assert.deepEqual(usage, [
+    "gpt-4.1 failed 0", "gpt-4.1-mini done 1",
+    "gpt-4.1 rate_limited 0", "gpt-4.1 done 0",
+    "gpt-4.1 rate_limited 0", "gpt-4.1-mini done 1",
+    "gpt-4.1 rate_limited 0", "gpt-4.1-mini done 1",
+  ]);
+  const failed = (await repository.usage("default", { limit: 20, outcome: "failed" }))[0];
+  assert.match(failed.detail ?? "", /500/);
+});
+
+test("when every model of a use fails, the call says so, and each attempt is recorded", async () => {
+  const { service, repository } = await setUp();
+  await control("script", { model: "gpt-4.1", responses: [{ status: 500 }] });
+  await control("script", { model: "gpt-4.1-mini", responses: [{ status: 503 }] });
+  await assert.rejects(service.generate(ask(), context), (error: WorkspaceError) => error.code === "unavailable" && /None of the models of Summaries/.test(error.message));
+  assert.deepEqual((await repository.usage("default", { limit: 10 })).map((entry) => entry.outcome), ["failed", "failed"]);
+});
+
+test("an answer streams, a schema gets JSON that fits it, and tools come back as calls", async () => {
+  const { service } = await setUp();
+  const pieces: string[] = [];
+  const streamed = await service.generate({ ...ask("Stream it"), onText: (delta) => pieces.push(delta) }, context);
+  assert.ok(pieces.length > 1);
+  assert.equal(pieces.join(""), streamed.text);
+  assert.equal(streamed.text, "Answer from gpt-4.1: Stream it");
+  const structured = await service.generate({ ...ask(), output: { type: "object", required: ["title", "decisions"], properties: { title: { type: "string" }, decisions: { type: "array", items: { type: "string" } } } } }, context);
+  assert.deepEqual(structured.output, { title: "stub", decisions: [] });
+  const tooled = await service.generate({ ...ask(), tools: [{ name: "find_file", description: "Finds a file by name.", input: { type: "object", required: ["name"], properties: { name: { type: "string" } } } }] }, context);
+  assert.deepEqual([tooled.finish, tooled.toolCalls.map((call) => [call.name, call.input])], ["tool-calls", [["find_file", { name: "stub" }]]]);
+});
+
+test("a use without a model takes its kind's default; one turned off, without a model, or not built yet is unavailable with the reason", async () => {
+  const { service, repository } = await setUp();
+  assert.deepEqual(await service.available("knowledge.embedding", context), {
+    state: "not_configured", reason: "No model is chosen for Search, and no embedding model is the default. An administrator chooses one in Admin › Apps › AI models.",
+  });
+  await repository.putDefault({ kind: "embedding", model: { connection: "c1", model: "text-embedding-3-small" }, changedAt: 1, changedBy: "ada" });
+  assert.deepEqual(await service.available("knowledge.embedding", context), { state: "ready" });
+  const vectors = await service.embed({ use: "knowledge.embedding", values: ["agenda", "minutes"] }, context);
+  assert.deepEqual(vectors.embeddings, [[6, 3, 1], [7, 3, 1]]);
+
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 2, changedAt: 2, changedBy: "ada" });
+  const off = await service.available("minutes.summary", context);
+  assert.deepEqual(off, { state: "not_enabled", reason: "Summaries is turned off for your organization. An administrator can turn it on in Admin › Apps › AI models." });
+  await assert.rejects(service.generate(ask(), context), (error: WorkspaceError) => error.code === "not_enabled");
+  // Another organization's choice is its own.
+  assert.equal((await service.available("minutes.summary", { ...context, workspace: "other" })).state, "not_configured");
+  assert.equal((await service.available("copilot.voice", context)).state, "unsupported");
+  assert.equal((await service.available("nobody.declared", context)).state, "unsupported");
+  await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: new Uint8Array(), mediaType: "audio/wav" } }, context), (error: WorkspaceError) => error.code === "unsupported");
+});
+
+test("a call that waits its turn longer than its use may goes on to the next model, and says so in usage", async () => {
+  const { service, repository, calls } = await setUp({ interactive: 300, batch: 300 });
+  // A second connection to the stand-in that starts one call a minute.
+  const slow: ModelConnection = { ...(await repository.connection("c1"))!, id: "c2", name: "Slow", limits: { concurrency: 1, requestsPerMinute: 1, timeoutMs: 10_000 } };
+  await repository.putConnection(slow);
+  await repository.putModel({ connection: "c2", model: "gpt-4.1", name: "gpt-4.1", capabilities: ["chat"], corrected: false, enabled: true });
+  calls.queue(slow);
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: true, model: { connection: "c2", model: "gpt-4.1" }, fallbacks: [{ connection: "c1", model: "gpt-4.1-mini" }], version: 2, changedAt: 2, changedBy: "ada" });
+  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1: What did we decide?");
+  // The minute's call is used: the next waits its 300 ms, gives up its place and goes on to the fallback.
+  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  assert.deepEqual((await repository.usage("default", { limit: 10 })).reverse().map((entry) => `${entry.connection} ${entry.model} ${entry.outcome}`),
+    ["c2 gpt-4.1 done", "c2 gpt-4.1 waited", "c1 gpt-4.1-mini done"]);
+});

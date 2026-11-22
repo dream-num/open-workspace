@@ -10,6 +10,7 @@ import type { ServerConfigDefinition } from "./config/values.ts";
 import type { Identity } from "./identity.ts";
 import type { LocalizationResolver } from "./localization.ts";
 import type { Capability } from "./capabilities.ts";
+import type { ModelUseDeclaration } from "./models.ts";
 
 /*
  * The server is put together from modules: document conversion is one, file covers another, and a meeting
@@ -59,6 +60,11 @@ export interface ServerContext {
    * a module that serves through a transport of its own, such as a WebSocket, asks this before it lets a caller in.
    */
   isOn(workspace: string): Promise<boolean>;
+  /**
+   * The manifests of the modules the server loaded, in the order they start, for a module that serves what the others
+   * declare, as the models module lists every module's uses of models. Set by the host.
+   */
+  modules?: readonly ModuleManifest[];
 }
 
 /** What a call to a module the organization turned off is told. */
@@ -131,10 +137,21 @@ export interface ModuleManifest {
    */
   events?: EventDefinition[];
   /**
+   * Where it calls a model, each use under an id that starts with its id. Checked when the server starts; the models
+   * module lists them in Admin › Apps › AI models, where an administrator chooses the model of each, and resolves the
+   * module's calls by them (models.ts).
+   */
+  models?: ModelUseDeclaration[];
+  /**
    * `planned`: the module's place is made and its plan written (its README), and it does nothing yet. The server
    * lists it and never starts it, and a deployment cannot load it.
    */
   state?: "planned";
+  /**
+   * Made for the end-to-end tests, as a fixture that declares what no module declares yet: the server has it only
+   * when it runs for the tests (WORKSPACE_TESTING), and otherwise does not list it, check it or start it.
+   */
+  testing?: boolean;
   /**
    * An organization cannot turn it off (EXT-11): signing in, belonging, permissions, administering and keeping files
    * are what every other service stands on.

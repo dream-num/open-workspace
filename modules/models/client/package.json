@@ -1,0 +1,24 @@
+{
+  "name": "@open-workspace/models-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AI models in Admin: connections, models, uses and usage",
+  "exports": {
+    ".": "./admin.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "admin": [
+      {
+        "export": "modelsPages",
+        "many": true,
+        "order": 30
+      }
+    ]
+  }
+}

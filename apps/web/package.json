@@ -15,6 +15,7 @@
     "@open-workspace/localization-client": "workspace:*",
     "@open-workspace/mail-client": "workspace:*",
     "@open-workspace/meet-client": "workspace:*",
+    "@open-workspace/models-client": "workspace:*",
     "@open-workspace/office-client": "workspace:*",
     "@open-workspace/organization-client": "workspace:*",
     "@open-workspace/sites-client": "workspace:*"

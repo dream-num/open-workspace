@@ -73,6 +73,18 @@ test("a capability that cannot run now is in the catalog with its reason, and re
   assert.deepEqual((await broken.catalog(person()))[0].availability, { state: "unavailable", reason: "The notes service does not answer." });
 });
 
+test("availability is asked for the caller, so that what one organization turned off is off there alone", async () => {
+  const registry = createRegistry();
+  registry.register([note({
+    availability: (context) => context.workspace === "default" ? { state: "not_enabled", reason: "An administrator turned notes off here." } : { state: "ready" },
+  })]);
+  const elsewhere = { ...person(), workspace: "other" };
+  assert.deepEqual((await registry.catalog(person()))[0].availability, { state: "not_enabled", reason: "An administrator turned notes off here." });
+  assert.deepEqual((await registry.catalog(elsewhere))[0].availability, { state: "ready" });
+  assert.deepEqual(await refusal(registry.execute("notes.note.add", { text: "x" }, person())), { code: "not_enabled", message: "An administrator turned notes off here." });
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "x" }, elsewhere), { id: "n1" });
+});
+
 test("the catalog shows a caller what its scopes allow and nothing else", async () => {
   const registry = createRegistry();
   registry.register([note(), note({ definition: definition({ id: "notes.note.list", kind: "query", effect: "none", requires: { scopes: ["read"] } }) })]);

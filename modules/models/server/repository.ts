@@ -1,0 +1,145 @@
+import type { Actor } from "@open-workspace/core/context";
+import type { ModelKind } from "@open-workspace/server-core/models";
+import { token } from "@open-workspace/server-core/module";
+
+/*
+ * What the models module keeps (docs/design/models.md, section 1). Connections, the models they offer and the
+ * default model of each kind are the deployment's; which model serves each use, and whether it is on, is each
+ * organization's; usage is recorded per organization. A connection's key is not here: it is a sealed secret, and a
+ * connection keeps only its reference. Prompts and answers are kept nowhere.
+ */
+
+/** What a model can do. The module's catalog fills them when a connection's models are fetched; an administrator corrects them. */
+export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech"] as const;
+export type ModelCapability = (typeof modelCapabilities)[number];
+
+/** A model of a connection, as a use points at it. */
+export interface ModelRef { connection: string; model: string }
+
+export interface ConnectionLimits {
+  /** How many calls run at once, in one server. */
+  concurrency: number;
+  /** At most this many calls start in a minute, in one server. */
+  requestsPerMinute?: number;
+  /** How long one call may take. */
+  timeoutMs: number;
+}
+
+/** The outcome of the last test of a connection, or of a call that found it out of order. */
+export interface ConnectionHealth { at: number; ok: boolean; message?: string; models?: number }
+
+/** One account with a provider, one relay, or one model server of the company's own. */
+export interface ModelConnection {
+  id: string;
+  name: string;
+  /** The preset it was made from: `openai`, `anthropic`, `google`, `openrouter`, `deepseek`, `qwen`, `openai-compatible`. */
+  preset: string;
+  /** Its address, where the preset has none or it differs from the preset's. */
+  address?: string;
+  /** The reference of its key, sealed among the workspace's secrets; never the key. */
+  keyRef?: string;
+  /** Where the provider keeps and processes the data, as an administrator says it. */
+  region?: string;
+  /** Runs on the company's own machines: data sent through it does not leave the company. */
+  private: boolean;
+  limits: ConnectionLimits;
+  enabled: boolean;
+  health?: ConnectionHealth;
+  /** Raised by each change, which names the version it was read at. */
+  version: number;
+  createdAt: number;
+  changedAt: number;
+  changedBy: string;
+}
+
+/** A model a connection offers. */
+export interface ModelEntry {
+  connection: string;
+  /** Its id at the provider. */
+  model: string;
+  name: string;
+  capabilities: ModelCapability[];
+  /** The capabilities were set by an administrator, and a new fetch of the list leaves them. */
+  corrected: boolean;
+  contextLength?: number;
+  /** In US dollars per million tokens, for the usage's estimated cost. */
+  price?: { input: number; output: number };
+  enabled: boolean;
+}
+
+/** The deployment's model for a kind of use: what a use that is not assigned takes. */
+export interface KindDefault { kind: ModelKind; model: ModelRef; changedAt: number; changedBy: string }
+
+/** An organization's choices for one use. A use with no row is on, and takes its kind's default. */
+export interface UseSetting {
+  workspace: string;
+  use: string;
+  enabled: boolean;
+  /** The model it is assigned, or none for its kind's default. */
+  model?: ModelRef;
+  /** Tried in order when the model fails, is out of reach or rate-limited past the wait. */
+  fallbacks: ModelRef[];
+  version: number;
+  changedAt: number;
+  changedBy: string;
+}
+
+/** How one attempt at a call ended. */
+export type UsageOutcome = "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled";
+
+/** One attempt at a call, as usage keeps it: who, for what, through which model, at what cost and how it ended. */
+export interface UsageRecord {
+  id: string;
+  workspace: string;
+  at: number;
+  actor: Actor;
+  module: string;
+  use: string;
+  connection: string;
+  model: string;
+  operation: "generate" | "embed";
+  inputTokens?: number;
+  outputTokens?: number;
+  /** The estimated cost, in millionths of a US dollar, from the model's price. */
+  costMicros?: number;
+  durationMs: number;
+  outcome: UsageOutcome;
+  /** Why it did not answer, in words. */
+  detail?: string;
+  /** The request the call was made in, to find it from a log. */
+  requestId: string;
+  /** Which of the use's models it was: 0 for the first, then its fallbacks. */
+  attempt: number;
+}
+
+export interface UsageFilter {
+  use?: string;
+  outcome?: UsageOutcome;
+  /** Records older than this time, for the next page. */
+  before?: number;
+  limit: number;
+}
+
+export interface ModelsRepository {
+  connections(): Promise<ModelConnection[]>;
+  connection(id: string): Promise<ModelConnection | undefined>;
+  putConnection(connection: ModelConnection): Promise<void>;
+  /** Removes a connection with its models and the defaults that name them. */
+  removeConnection(id: string): Promise<void>;
+  /** The models of one connection, or of all, by connection and then by id. */
+  models(connection?: string): Promise<ModelEntry[]>;
+  putModel(model: ModelEntry): Promise<void>;
+  removeModel(connection: string, model: string): Promise<void>;
+  defaults(): Promise<KindDefault[]>;
+  putDefault(entry: KindDefault): Promise<void>;
+  removeDefault(kind: ModelKind): Promise<void>;
+  uses(workspace: string): Promise<UseSetting[]>;
+  use(workspace: string, use: string): Promise<UseSetting | undefined>;
+  putUse(setting: UseSetting): Promise<void>;
+  addUsage(record: UsageRecord): Promise<void>;
+  /** An organization's usage, newest first. */
+  usage(workspace: string, filter: UsageFilter): Promise<UsageRecord[]>;
+  atomically<T>(change: (store: ModelsRepository) => Promise<T>): Promise<T>;
+}
+
+export const MODELS_REPOSITORY = token<ModelsRepository>("models.repository", "where connections, models, uses and usage are kept");

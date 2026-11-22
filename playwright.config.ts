@@ -30,7 +30,7 @@ export default defineConfig({
       // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
       // Sites' pages come from an origin apart from the page's (tests/sites.spec.ts): another host name for this server.
-      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_SITES_ORIGIN: "http://localhost:3010" },
+      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_URL: baseURL, WORKSPACE_SITES_ORIGIN: "http://localhost:3010" },
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },

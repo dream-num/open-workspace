@@ -1,5 +1,5 @@
 import { extensionModule } from "@open-workspace/server-core/extension-module";
-import { extensionInstallations } from "@open-workspace/server-core/extension-installation";
+import { checkExtensionId, extensionInstallations } from "@open-workspace/server-core/extension-installation";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -87,8 +87,7 @@ export interface WorkspaceServer {
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
   const installations = await extensionInstallations(config.data);
   const extensions = installations.filter(entry => entry.state === "enabled").map(entry => entry.manifest);
-  const reserved = new Set(["workspace", "accounts", ...available.map(module => module.manifest.id)]);
-  for (const extension of extensions) if (reserved.has(extension.id)) throw new SettingError("Extension ID " + extension.id + " is reserved by the host.");
+  for (const extension of extensions) checkExtensionId(extension.id, available);
   available = [...available, ...extensions.map(extensionModule)];
   // A module made for the tests is not there at all unless the server runs for them.
   available = available.filter((module) => !module.manifest.testing || config.testing);

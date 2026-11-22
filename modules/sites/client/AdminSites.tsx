@@ -30,6 +30,8 @@ export default function AdminSites(_props: AdminPageProps) {
   const [chosen, setChosen] = useState("");
   const [access, setAccess] = useState<AccessList>();
   const [landing, setLanding] = useState<AdminSetting>();
+  // The switch shows what was asked at once; the setting as kept replaces it once saved, or once refused.
+  const [landingAsked, setLandingAsked] = useState<boolean>();
   const [name, setName] = useState("");
   const [primary, setPrimary] = useState("#1a73e8");
   const [navigation, setNavigation] = useState<SiteNavigationItem[]>([]);
@@ -141,8 +143,12 @@ export default function AdminSites(_props: AdminPageProps) {
             <a className="secondary" href={`#/file/${home.site}`}>{t("sites.admin.openEditor")}</a>
             <a className="secondary" href="#/company">{t("sites.admin.viewHome")}</a>
           </div>
-          <label className="ss-check"><input type="checkbox" checked={landing?.effective.value !== false} disabled={busy || !landing}
-            onChange={(event) => void act(() => callCapability("admin.setting.change", { key: HOME_LANDING, value: event.target.checked, expectedVersion: landing?.own?.version ?? 0 }))}/>{t("sites.admin.landing")}</label>
+          <label className="ss-check"><input type="checkbox" checked={landingAsked ?? landing?.effective.value !== false} disabled={busy || !landing}
+            onChange={(event) => {
+              const value = event.target.checked;
+              setLandingAsked(value);
+              void act(() => callCapability("admin.setting.change", { key: HOME_LANDING, value, expectedVersion: landing?.own?.version ?? 0 })).finally(() => setLandingAsked(undefined));
+            }}/>{t("sites.admin.landing")}</label>
         </section>
       </>}
     </>}

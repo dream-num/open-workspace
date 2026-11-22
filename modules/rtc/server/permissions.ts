@@ -7,6 +7,8 @@ import type { IdempotencyRepository } from "@open-workspace/server-core/idempote
 import { newGrantId, signGrant, verifyGrant } from "./grant.ts";
 
 const forbidden = () => new WorkspaceError("forbidden", "This call does not allow that action.");
+const inScope = (context: ExecutionContext, action: CallAction) =>
+  context.actor.kind !== "system" && context.scopes.includes(action === "call.join" || action === "media.subscribe" ? "read" : "write");
 const hidden = () => new WorkspaceError("not_found", "There is no such call or endpoint available to you.");
 
 export function createRtcPermissions(configuration: ConfigurationService, uses: Pick<IdempotencyRepository, "claim">, now = Date.now): RtcPermissions {
@@ -14,7 +16,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
   async function check(context: ExecutionContext, call: string, action: CallAction) {
     const member = await source?.membership(context.workspace, call, context.actor.id);
     if (!member || member.workspace !== context.workspace || member.call !== call || member.user !== context.actor.id || member.admission !== "admitted") throw hidden();
-    if (!callAllows(member.role, action, member.policy)) throw forbidden();
+    if (!inScope(context, action) || !callAllows(member.role, action, member.policy)) throw forbidden();
     return member;
   }
   async function membership(context: ExecutionContext, call: string, endpoint: string) {
@@ -40,7 +42,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
       const { key, lifetime } = await settings();
       const iat = Math.floor(now() / 1000);
       return signGrant({ v: 1, aud: JOIN_GRANT_AUDIENCE, org: context.workspace, call, participant: member.participant,
-        endpoint, sub: context.actor.id, actions: actionsOf(member.role, member.policy), iat, exp: iat + lifetime, jti: newGrantId(),
+        endpoint, sub: context.actor.id, actions: actionsOf(member.role, member.policy).filter(action => inScope(context, action)), iat, exp: iat + lifetime, jti: newGrantId(),
         policy: member.policyRevision, epoch: member.mediaEpoch }, key);
     },
     async consume(context, call, endpoint, grant): Promise<JoinGrantClaims> {
@@ -50,7 +52,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
       if (claims.org !== context.workspace || claims.sub !== context.actor.id || claims.call !== call || claims.endpoint !== endpoint) throw forbidden();
       const member = await membership(context, call, endpoint);
       if (claims.participant !== member.participant || claims.policy !== member.policyRevision || claims.epoch !== member.mediaEpoch ||
-          !claims.actions.every(action => callAllows(member.role, action, member.policy))) throw forbidden();
+          !claims.actions.every(action => inScope(context, action) && callAllows(member.role, action, member.policy))) throw forbidden();
       // Independent API processes race on the same database uniqueness constraint, until the grant itself expires.
       const used = await uses.claim({ workspace: context.workspace, actor: "service:rtc:join-grants", key: claims.jti,
         capability: "rtc.grant.consume", fingerprint: claims.jti, createdAt: time, expiresAt: claims.exp * 1000 });
@@ -65,7 +67,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
         if (!callAllows(member.role, "media.subscribe", member.policy) || object.kind !== "producer" || !object.active) throw forbidden();
         const publisher = await source!.endpoint(context.workspace, call, object.endpoint);
         if (!publisher?.active) throw forbidden();
-      } else if (action !== "close" || object.endpoint !== endpoint) throw forbidden();
+      } else if (action !== "close" || !context.scopes.includes("write") || object.endpoint !== endpoint) throw forbidden();
     },
   };
 }

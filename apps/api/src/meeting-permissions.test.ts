@@ -14,6 +14,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const workspace = "default";
   const recording = { workspace, type: "recording.recording", id: "recording-1" };
+  const transcript = { workspace, type: "transcription.transcript", id: "transcript-1" };
   const origin = { workspace, type: "meetingfixture.origin", id: "source-1" };
   const call = { workspace, type: "rtc.call", id: "call-1" };
   let operations!: ArtifactPermissions;
@@ -39,6 +40,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
       operations.register("recording.recording", { async get(ws, id) {
         if (ws === workspace && id === recording.id) return { resource: recording, callId: call.id, owner: "owner", revision: 2, source: origin };
       } });
+      operations.register("transcription.transcript", { async get(ws, id) {
+        if (ws === workspace && id === transcript.id) return { resource: transcript, callId: call.id, owner: "participant", revision: 1, source: recording };
+      } });
       operations.registerJobs({ async grant(ws, taskId) { return ws === workspace && grant.taskId === taskId ? grant : undefined; },
         async regionAllows() { return mayProcess; } });
       return {};
@@ -58,27 +62,48 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": meeting a
     assert.equal((await request(host, recording.id, recording.type, action)).status, 404);
   }
   assert.equal((await request(owner, recording.id, recording.type, "recording.share")).status, 404, "source has not been shared");
-  const give = async (type: string, id: string, who: string, role: "viewer" | "manager") => app.database.access.putGrant(workspace, {
+  const give = async (type: string, id: string, who: string, role: "viewer" | "editor" | "manager") => app.database.access.putGrant(workspace, {
     type, resource: id, subject: { kind: "user", id: who }, role, grantedBy: "host", grantedAt: 1 });
   await give(origin.type, origin.id, "owner", "manager");
   assert.equal((await request(owner, recording.id, recording.type, "recording.share")).status, 200);
+  await give(recording.type, recording.id, "participant", "editor");
+  assert.equal((await request(participant, transcript.id, transcript.type, "transcript.share")).status, 403, "sharing a transcript requires sharing its source recording");
   await give(recording.type, recording.id, "participant", "viewer");
   assert.equal((await request(participant, recording.id, recording.type, "recording.read")).status, 200);
   assert.equal((await request(participant, recording.id, recording.type, "recording.export")).status, 403);
   const program = await app.app("Participant's assistant", participant);
   const mcp = await app.mcp("tools/call", { name: toolName("recording.permission.check"), arguments: { id: recording.id, type: recording.type, action: "transcript.create" } }, program.headers);
   assert.equal(mcp.body.result.isError, true);
-  const worker: ExecutionContext = { workspace, actor: { kind: "system", id: "service:speech", name: "Speech" }, scopes: ["read"], channel: "automation", requestId: "job-1", taskId: grant.taskId };
+  const readOnly = await app.app("Observer", owner, "read");
+  const limited = await app.mcp("tools/call", { name: toolName("recording.permission.check"), arguments: { id: recording.id, type: recording.type, action: "recording.share" } }, readOnly.headers);
+  assert.equal(limited.body.result.isError, true, "an application cannot use a permission beyond its grant");
+  const worker: ExecutionContext = { workspace, actor: { kind: "system", id: "service:speech", name: "Speech" }, scopes: ["read", "write"], channel: "automation", requestId: "job-1", taskId: grant.taskId };
   await operations.job(worker, recording, "transcript.create");
   const [audit] = await app.database.work.audit.list({ workspace, limit: 20, actor: worker.actor.id, capability: "recording.permission.transcript.create" });
   assert.equal(audit.outcome, "done");
   assert.equal(audit.taskId, grant.taskId);
   assert.deepEqual(audit.operation, { service: "speech", onBehalfOf: "owner", model: "speech-test", resource: recording, parent: call, resourceRevision: 2 });
+  const delegated = { ...worker, requestId: "extra-data" };
+  await operations.job(delegated, { ...recording, ...{ personalNote: "private text" } }, grant.action);
+  const [clean] = await app.database.work.audit.list({ workspace, limit: 1, actor: worker.actor.id });
+  assert.deepEqual(clean.operation?.resource, recording);
+  const external = { ...recording, source: { connection: "external", id: "different" } };
+  await assert.rejects(operations.job(worker, external, grant.action), { code: "forbidden" });
+  const [refused] = await app.database.work.audit.list({ workspace, limit: 1, actor: worker.actor.id });
+  assert.equal(refused.operation?.resource, undefined);
   mayProcess = false;
   await assert.rejects(operations.job(worker, recording, grant.action), { code: "forbidden" });
   await assert.rejects(operations.job({ ...worker, taskId: "some-other-job" }, recording, grant.action), { code: "forbidden" });
   await assert.rejects(operations.job(worker, { ...recording, id: "other" }, grant.action), { code: "forbidden" });
   await assert.rejects(operations.job(worker, recording, "recording.share"), { code: "forbidden" });
+  mayProcess = true;
+  grant.revision = 1;
+  await assert.rejects(operations.job(worker, recording, grant.action), { code: "forbidden" });
+  grant.revision = 2;
+  await app.database.organization.putMember(workspace, "owner", "member", "suspended", "test", Date.now());
+  await assert.rejects(operations.job(worker, recording, grant.action), { code: "forbidden" });
+  await app.database.access.removeGrant(workspace, recording.type, recording.id, { kind: "user", id: "participant" });
+  assert.equal((await request(participant, recording.id, recording.type, "recording.read")).status, 404);
   const [human] = await app.database.work.audit.list({ workspace, limit: 20, actor: "participant", capability: "recording.permission.recording.export" });
   assert.equal(human.actor.kind, "person");
   assert.equal(human.outcome, "forbidden");

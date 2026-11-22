@@ -15,13 +15,16 @@ type ResourceAction = Exclude<ArtifactAction, "recording.start" | "recording.sto
 const rules: Record<ResourceAction, [ArtifactType, Action, Role]> = {
   "recording.read": [recording, "read", "viewer"], "recording.export": [recording, "export", "editor"], "recording.share": [recording, "share", "manager"],
   "transcript.create": [recording, "export", "editor"], "transcript.read": [transcript, "read", "viewer"], "transcript.edit": [transcript, "edit", "editor"],
-  "transcript.export": [transcript, "export", "editor"], "minutes.generate": [transcript, "export", "editor"],
+  "transcript.export": [transcript, "export", "editor"], "transcript.share": [transcript, "share", "manager"], "minutes.generate": [transcript, "export", "editor"],
   "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.share": [minutes, "share", "manager"],
 };
 const jobActions = { recorder: "recording.read", speech: "transcript.create", summary: "minutes.generate" } as const;
 const denied = () => new WorkspaceError("forbidden", "This action requires permission on its own resource.");
 const hidden = () => new WorkspaceError("not_found", "This resource is not available to you.");
-const same = (left: ResourceRef, right: ResourceRef) => left.workspace === right.workspace && left.id === right.id && left.type === right.type;
+// R1 authorizes native meeting resources. External connector identifiers have a different authority.
+const same = (left: ResourceRef, right: ResourceRef) => left.source === undefined && right.source === undefined &&
+  left.workspace === right.workspace && left.id === right.id && left.type === right.type;
+const nativeRef = ({ workspace, type, id }: ResourceRef): ResourceRef => ({ workspace, type, id });
 type Operation = NonNullable<AuditRecord["operation"]>;
 
 export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorization, config: ConfigurationService, audit: AuditRepository, memberships: Memberships): ArtifactPermissions {
@@ -29,7 +32,7 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
   const authorities = new Map<ArtifactType, ArtifactAuthority>();
   async function placement(resource: ResourceRef): Promise<ArtifactPlacement> {
     const item = await authorities.get(resource.type as ArtifactType)?.get(resource.workspace, resource.id);
-    if (!item || !same(item.resource, resource) || item.source.workspace !== resource.workspace) throw hidden();
+    if (!item || !same(item.resource, resource) || item.source.workspace !== resource.workspace || item.source.source !== undefined) throw hidden();
     return item;
   }
   async function audited(ctx: ExecutionContext, action: string, operation: Operation, work: () => Promise<void>) {
@@ -46,9 +49,23 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     if (!Object.hasOwn(rules, action)) throw denied();
     const [type, check, role] = rules[action as ResourceAction];
     if (item.resource.type !== type) throw denied();
+    const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read"].includes(action) ? "read" : "write";
+    if (!ctx.scopes.includes(scope)) throw denied();
     const reach = await auth.check(ctx, item.resource, check);
     if (!atLeast(reach.role, role)) throw denied();
-    if (check === "share") await auth.check(ctx, item.source, "share");
+    if (check !== "share") return;
+    // A downstream artifact cannot be shared more widely than the sources from which it was made.
+    const seen = new Set<string>([JSON.stringify([item.resource.type, item.resource.id])]);
+    let source = item.source;
+    for (;;) {
+      const key = JSON.stringify([source.type, source.id]);
+      if (seen.has(key)) throw denied();
+      seen.add(key);
+      const sourceReach = await auth.check(ctx, source, "share");
+      if (!artifactTypes.includes(source.type as ArtifactType)) return;
+      if (!atLeast(sourceReach.role, "manager")) throw denied();
+      source = (await placement(source)).source;
+    }
   }
   const callRef = (workspace: string, id: string) => ({ workspace, type: "rtc.call", id });
   return {
@@ -71,7 +88,7 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     },
     async record(context, call, action) {
       await audited(context, action, { parent: callRef(context.workspace, call) }, async () => {
-        if (context.actor.kind === "system" || (action !== "recording.start" && action !== "recording.stop")) throw denied();
+        if (context.actor.kind === "system" || !context.scopes.includes("write") || (action !== "recording.start" && action !== "recording.stop")) throw denied();
         const member = await rtc.check(context, call, "call.join");
         if (!mayRecord(member.role, await config.value<boolean>("recording.allowed", placesOf(context.workspace)) === true)) throw denied();
       });
@@ -80,8 +97,8 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
       const operation: Operation = {};
       await audited(context, action, operation, async () => {
         if (context.actor.kind === "system" || context.workspace !== resource.workspace) throw denied();
-        operation.resource = resource;
         const item = await placement(resource);
+        operation.resource = nativeRef(item.resource);
         operation.parent = callRef(context.workspace, item.callId);
         operation.resourceRevision = item.revision;
         await allowed(context, item, action);
@@ -97,8 +114,8 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
         operation.service = grant.service;
         operation.onBehalfOf = grant.onBehalfOf;
         operation.model = grant.model;
-        operation.resource = resource;
         const item = await placement(resource);
+        operation.resource = nativeRef(item.resource);
         operation.parent = callRef(context.workspace, item.callId);
         operation.resourceRevision = item.revision;
         if (grant.revision !== item.revision || !await jobs.regionAllows(context.workspace, grant)) throw denied();

@@ -16,9 +16,21 @@ import { notificationReason } from "./rules.ts";
 
 export interface ProjectionDeps {
   events?: Events;
-  /** Whether a person of the organization is still in it, with their role: someone who left is told nothing. */
+  /** Whether a person of the organization is still in it, with their role: someone who left is told nothing. Read before the transaction (rolesBefore). */
   roles(workspace: string, users: string[]): Promise<Map<string, string>>;
   now(): number;
+}
+
+/**
+ * The organization roles of the active members of these conversations, read before a transaction begins: the stores
+ * of other modules, the organization's among them, take no part in Chat's transactions. The projection asks the
+ * answer for who is told.
+ */
+export async function rolesBefore(repository: ChatRepository, roles: ProjectionDeps["roles"], workspace: string, conversations: string[]): Promise<ProjectionDeps["roles"]> {
+  const users = new Set<string>();
+  for (const id of new Set(conversations)) for (const member of await repository.members(workspace, id)) if (member.state === "active") users.add(member.user);
+  const known = users.size ? await roles(workspace, [...users]) : new Map<string, string>();
+  return async (_workspace, asked) => new Map(asked.filter((user) => known.has(user)).map((user) => [user, known.get(user)!]));
 }
 
 /** The context events are published under when no request caused them: the workspace itself. */

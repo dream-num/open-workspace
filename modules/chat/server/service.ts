@@ -14,7 +14,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage } from "./provider.ts";
-import { project, systemContext, type Removal } from "./projection.ts";
+import { project, rolesBefore, systemContext, type Removal } from "./projection.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -365,9 +365,10 @@ export function createChat(deps: ChatDeps) {
   // Sending, and what the provider gives back.
 
   async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal) {
+    const roles = await rolesBefore(repository, rolesOf, conversation.workspace, [conversation.id]);
     return repository.atomically(async (store) => {
       const fresh = (await store.conversation(conversation.workspace, conversation.id)) ?? conversation;
-      return project(store, { events, roles: rolesOf, now }, fresh, event, context, removal);
+      return project(store, { events, roles, now }, fresh, event, context, removal);
     });
   }
 

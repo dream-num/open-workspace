@@ -1,6 +1,6 @@
 import type { Events } from "@open-workspace/server-core/events";
 import type { ChatProvider } from "./provider.ts";
-import { project, systemContext } from "./projection.ts";
+import { project, rolesBefore, systemContext } from "./projection.ts";
 import type { ChatRepository } from "./repository.ts";
 
 /*
@@ -34,13 +34,17 @@ export function startConsumer(options: {
       await repository.putStream(workspace, next, now());
       return 0;
     }
+    // Who is told of a message depends on the organization's roles, read before the transaction.
+    const rooms = [...new Set(events.filter((event) => event.type === "message").map((event) => event.room))];
+    const conversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found.id] : []);
+    const roles = await rolesBefore(repository, options.roles, workspace, conversations);
     return repository.atomically(async (store) => {
       let handled = 0;
       for (const event of events) {
         const conversation = await store.conversationByRoom(workspace, event.room);
         if (!conversation || conversation.deletedAt) continue;
         const context = systemContext(workspace, event.eventId);
-        if (await project(store, { events: options.events, roles: options.roles, now }, conversation, event, context)) handled++;
+        if (await project(store, { events: options.events, roles, now }, conversation, event, context)) handled++;
       }
       await store.putStream(workspace, next, now());
       return handled;

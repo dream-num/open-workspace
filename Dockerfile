@@ -29,7 +29,11 @@ RUN pnpm install --frozen-lockfile --prefer-offline
 ARG VITE_UNIVER_LICENSE
 RUN pnpm build
 # Only what the server runs with, from the packages already fetched: no compilers, test tools or test databases.
-RUN CI=true pnpm install --frozen-lockfile --prod --offline && rm -rf services/covers render-page
+# pnpm can retain orphaned dev packages in an existing virtual store after a --prod install.
+# Start the production dependency tree empty. The external pnpm package cache serves this offline install.
+RUN find . -type d -name node_modules -prune -exec rm -rf '{}' + \
+    && CI=true pnpm install --frozen-lockfile --prod --offline \
+    && rm -rf services/covers render-page
 
 FROM node:${NODE_VERSION}-bookworm-slim
 ENV NODE_ENV=production \

@@ -136,12 +136,20 @@ try {
   if (correlate) {
     // Read the two timelines only after the last timed confirmation. The public event IDs match
     // the client transactions even when other room events appear in the paginated results.
+    const confirmedIds = new Set<string>();
     const events = new Map<string, number>();
     for (const group of [0, 1]) {
       const pending = new Set<string>();
       for (const [n, result] of settled.entries()) {
-        if (n % 2 === group && result.status === "fulfilled") pending.add(result.value.event_id);
+        if (n % 2 !== group) continue;
+        assert.ok(result.status === "fulfilled");
+        const id = result.value.event_id;
+        assert.ok(typeof id === "string" && id.length > 0);
+        assert.ok(!confirmedIds.has(id), "Every send should confirm a distinct event ID");
+        confirmedIds.add(id);
+        pending.add(id);
       }
+      assert.equal(pending.size, size, "Every sender in this room should confirm one event");
       let cursor: string | undefined;
       for (let page = 0; page < 30 && pending.size; page++) {
         const path = new URL(`/_matrix/client/v3/rooms/${encodeURIComponent(rooms[group])}/messages`, base);
@@ -159,10 +167,14 @@ try {
       }
       assert.equal(pending.size, 0, "Every confirmed event should be readable by its room member");
     }
+    assert.equal(confirmedIds.size, count);
+    assert.equal(events.size, count, "Every distinct confirmed event should be visible");
     const beforeEvent: number[] = [];
     const afterEvent: number[] = [];
     for (const [n, result] of settled.entries()) {
       assert.ok(result.status === "fulfilled");
+      assert.ok(Number.isFinite(wireAt[n]), "Every send should have a socket write timestamp");
+      assert.ok(Number.isFinite(headersAt[n]), "Every send should have a response header timestamp");
       const origin = events.get(String(result.value.event_id))!;
       beforeEvent.push(origin - wireAt[n]);
       afterEvent.push(headersAt[n] - origin);

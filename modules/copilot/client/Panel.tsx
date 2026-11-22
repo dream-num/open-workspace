@@ -5,7 +5,7 @@ import { ArrowLeft, Assistant, History as HistoryIcon, Plus, SlidersHorizontal, 
 import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
-import { startOver } from "./conversation";
+import { startOver } from "./store";
 import "./copilot.css";
 
 /*

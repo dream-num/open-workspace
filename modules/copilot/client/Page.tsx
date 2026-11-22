@@ -6,7 +6,7 @@ import { Plus } from "@open-workspace/client-core/ui/icons";
 import { Conversation } from "./Conversation";
 import { History } from "./History";
 import { Profile } from "./Profile";
-import { startOver } from "./conversation";
+import { startOver } from "./store";
 import "./copilot.css";
 
 /*

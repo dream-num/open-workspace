@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Trash2 } from "@open-workspace/client-core/ui/icons";
 import type { SessionSummary } from "@open-workspace/copilot-contracts";
-import { open, remove, useConversation } from "./conversation";
+import { open, remove, useConversation } from "./store";
 
 /** The person's conversations, the latest first: one opens it, the bin deletes it for good. */
 export function History({ onOpen }: { onOpen?: () => void }) {

@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, ProgressActivity, Send, StopCi
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ResolvedContext, RunStep } from "@open-workspace/copilot-contracts";
-import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./conversation";
+import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
 
 /*
  * The conversation, as Gemini's side panel shows it (docs/ui/copilot.md): what Copilot sees of the open app, a greeting

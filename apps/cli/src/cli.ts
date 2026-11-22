@@ -112,6 +112,9 @@ export const usage = `Open Workspace from a terminal.
   files upload <path> [--folder <id>] [--name <name>]
   files download <id> [--to <path>]
   task <id> [--wait]              Where a task stands, or wait until it ends.
+  add mail --test                 Start mail on this machine for trying it: Stalwart's pinned release,
+                                  checked by its checksum, with alice@ and bob@openworkspace.test bound to you.
+                                  Run again, it keeps their mail. For the deployment's administrators.
   events tail [--type <type>] [--interval <seconds>] [--once]
                                   The organization's events as they happen, one JSON line each (administrators).
   login [--server <address>] [--scope "read write"]
@@ -538,6 +541,30 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
   throw usageError(`files ${sub} is not a command: files, files upload or files download.`);
 }
 
+/**
+ * `add mail --test` (MAIL-011): the local test, as Admin › Apps › Mail starts it, by the same capability. The server
+ * fetches and runs Stalwart; the command waits for the task and says where to go next.
+ */
+async function add(terminal: Terminal, session: Session, args: string[]) {
+  const what = args.shift();
+  if (what !== "mail") throw usageError(`add ${what ?? ""} is not a command. It is: add mail --test.`);
+  if (!flag(args, "--test")) {
+    throw usageError("add mail --test starts the local test. A production instance is connected in Admin › Apps › Mail, or with: mail instance connect --address <https address> --admin-secret <secret>.");
+  }
+  terminal.out("Setting up the local test: fetching Stalwart's pinned release, checking it, and starting it on this machine…");
+  const started = await run(terminal, session, "mail.test.start", {}) as { id: string; state: string };
+  const task = await follow(terminal, session, started.id) as { state: string; error?: { message?: string } };
+  if (task.state !== "done") {
+    terminal.err(`The local test did not start: ${task.error?.message ?? task.state}`);
+    return exitCodes.taskFailed;
+  }
+  const instance = await run(terminal, session, "mail.instance.get", {}) as { address?: string; testAddresses?: string[]; health?: { version?: string } };
+  terminal.out(`Mail runs on this machine at ${instance.address ?? "its own address"}${instance.health?.version ? `, Stalwart ${instance.health.version}` : ""}.`);
+  terminal.out(`Test mailboxes, both bound to you: ${(instance.testAddresses ?? []).join(" and ")}. They mail each other; other domains are refused.`);
+  terminal.out(`Open Mail: ${new URL("/#/mail", session.server).toString()}`);
+  return exitCodes.ok;
+}
+
 /** The organization's events as they happen: what the subscriptions of X1 will carry, read here from the outbox. */
 async function events(terminal: Terminal, session: Session, args: string[]) {
   if (args.shift() !== "tail") throw usageError("events tail is the command.");
@@ -612,6 +639,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         return await files(terminal, await sessionOf(terminal, server), args);
       case "events":
         return await events(terminal, await sessionOf(terminal, server), args);
+      case "add":
+        return await add(terminal, await sessionOf(terminal, server), args);
       case "task": {
         const id = args.shift();
         if (!id) throw usageError("Name the task, by the id a call answered with.");

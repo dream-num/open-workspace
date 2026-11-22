@@ -133,6 +133,22 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     assert.deepEqual(await store.administeredBy("u-eve"), []);
   });
 
+  test(`${name}: whom a person worked with lately comes back the newest first (PE1)`, async () => {
+    const store = await make(people);
+    await store.putOrganization({ id: "w-2", name: "Second", joinPolicy: "invitation", createdAt: 5, createdBy: "u-ada" });
+    await store.touch("default", "u-ada", [{ kind: "person", id: "u-grace" }, { kind: "group", id: "g-sales" }], 10);
+    await store.touch("default", "u-ada", [{ kind: "person", id: "u-eve" }], 20);
+    // An older touch leaves the newer as it is; touching oneself is not working with someone.
+    await store.touch("default", "u-ada", [{ kind: "person", id: "u-eve" }, { kind: "person", id: "u-ada" }], 5);
+    await store.touch("default", "u-ada", [{ kind: "person", id: "u-grace" }], 30);
+    await store.touch("w-2", "u-ada", [{ kind: "person", id: "u-eve" }], 40);
+    assert.deepEqual(plain(await store.recent("default", "u-ada", 10)), [
+      { kind: "person", id: "u-grace", at: 30 }, { kind: "person", id: "u-eve", at: 20 }, { kind: "group", id: "g-sales", at: 10 },
+    ]);
+    assert.deepEqual(plain(await store.recent("default", "u-ada", 1)), [{ kind: "person", id: "u-grace", at: 30 }]);
+    assert.deepEqual(await store.recent("default", "u-grace", 10), []);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make(people);
     await assert.rejects(store.atomically(async (inside) => {

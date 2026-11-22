@@ -137,6 +137,18 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     async removeGroupAdministrator(on, workspace, id, userId) {
       await on.query("DELETE FROM workspace_group_admins WHERE workspace_id = $1 AND group_id = $2 AND user_id = $3", [workspace, id, userId]);
     },
+    async touch(on, workspace, userId, others, at) {
+      for (const other of others) {
+        if (other.kind === "person" && other.id === userId) continue;
+        await on.query(`
+          INSERT INTO workspace_people_recent (workspace_id, user_id, other_kind, other_id, at) VALUES ($1, $2, $3, $4, $5)
+          ON CONFLICT (workspace_id, user_id, other_kind, other_id) DO UPDATE SET at = GREATEST(workspace_people_recent.at, excluded.at)
+        `, [workspace, userId, other.kind, other.id, at]);
+      }
+    },
+    recent: async (on, workspace, userId, limit) => (await on.query<{ kind: "person" | "group"; id: string; at: string | number }>(
+      "SELECT other_kind AS kind, other_id AS id, at FROM workspace_people_recent WHERE workspace_id = $1 AND user_id = $2 ORDER BY at DESC, other_id LIMIT $3",
+      [workspace, userId, limit])).rows.map((row) => ({ kind: row.kind, id: row.id, at: Number(row.at) })),
     administeredBy: async (on, userId) => (await on.query<{ workspace: string; group: string }>(
       `SELECT workspace_id AS workspace, group_id AS "group" FROM workspace_group_admins WHERE user_id = $1 ORDER BY workspace_id, group_id`, [userId])).rows,
   });

@@ -18,6 +18,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     groups: new Map<string, Omit<Group, "memberCount">>(),
     groupMembers: new Map<string, { workspace: string; group: string; kind: GroupMember["kind"]; id: string }>(),
     groupAdministrators: new Map<string, Omit<GroupAdministrator, "name" | "email"> & { workspace: string }>(),
+    recent: new Map<string, { workspace: string; userId: string; kind: "person" | "group"; id: string; at: number }>(),
   };
   const key = (...parts: string[]) => parts.join("\u0000");
   const person = (id: string) => people.find((entry) => entry.id === id);
@@ -136,6 +137,15 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeGroupAdministrator: async (workspace, id, userId) => {
       if (state.groupAdministrators.get(key(id, userId))?.workspace === workspace) state.groupAdministrators.delete(key(id, userId));
     },
+    touch: async (workspace, userId, others, at) => {
+      for (const other of others) {
+        if (other.kind === "person" && other.id === userId) continue;
+        const there = state.recent.get(key(workspace, userId, other.kind, other.id));
+        if (!there || there.at < at) state.recent.set(key(workspace, userId, other.kind, other.id), { workspace, userId, ...other, at });
+      }
+    },
+    recent: async (workspace, userId, limit) => [...state.recent.values()].filter((entry) => entry.workspace === workspace && entry.userId === userId)
+      .sort((left, right) => right.at - left.at || left.id.localeCompare(right.id)).slice(0, limit).map(({ kind, id, at }) => ({ kind, id, at })),
     administeredBy: async (userId) => [...state.groupAdministrators.values()].filter((entry) => entry.userId === userId)
       .map(({ workspace, group }) => ({ workspace, group })).sort((left, right) => left.workspace.localeCompare(right.workspace) || left.group.localeCompare(right.group)),
     // All or nothing: what the change stored is put back when it fails.

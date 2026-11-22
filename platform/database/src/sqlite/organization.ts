@@ -42,6 +42,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ON CONFLICT (group_id, user_id) DO NOTHING
   `);
   const removeGroupAdministrator = sql("DELETE FROM workspace_group_admins WHERE workspace_id = ? AND group_id = ? AND user_id = ?");
+  const touch = sql(`
+    INSERT INTO workspace_people_recent (workspace_id, user_id, other_kind, other_id, at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, other_kind, other_id) DO UPDATE SET at = MAX(workspace_people_recent.at, excluded.at)
+  `);
+  const recent = sql("SELECT other_kind AS kind, other_id AS id, at FROM workspace_people_recent WHERE workspace_id = ? AND user_id = ? ORDER BY at DESC, other_id LIMIT ?");
   const administeredBy = sql("SELECT workspace_id AS workspace, group_id AS \"group\" FROM workspace_group_admins WHERE user_id = ? ORDER BY workspace_id, group_id");
   const owners = sql("SELECT COUNT(*) AS owners FROM memberships WHERE workspace_id = ? AND role = 'owner' AND state = 'active'");
   const invitations = sql("SELECT * FROM invitations WHERE workspace_id = ? ORDER BY created_at, email");
@@ -162,5 +167,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     putGroupAdministrator: (workspace, id, userId, grantedBy, grantedAt) => void putGroupAdministrator.run(userId, grantedBy, grantedAt, workspace, id),
     removeGroupAdministrator: (workspace, id, userId) => void removeGroupAdministrator.run(workspace, id, userId),
     administeredBy: (userId) => administeredBy.all(userId) as { workspace: string; group: string }[],
+    touch: (workspace, userId, others, at) => {
+      for (const other of others) if (other.kind !== "person" || other.id !== userId) touch.run(workspace, userId, other.kind, other.id, at);
+    },
+    recent: (workspace, userId, limit) => (recent.all(workspace, userId, limit) as { kind: "person" | "group"; id: string; at: number }[])
+      .map((row) => ({ kind: row.kind, id: row.id, at: Number(row.at) })),
   });
 }

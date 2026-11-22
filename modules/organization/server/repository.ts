@@ -71,6 +71,14 @@ export interface OrganizationRepository {
   administeredBy(userId: string): Promise<{ workspace: string; group: string }[]>;
 
   /**
+   * Who a person worked with lately (PE1, PEO-003): someone they mentioned or shared with, or who did so to them. Kept
+   * per pair with when it last happened, the newest replacing the older.
+   */
+  touch(workspace: string, userId: string, others: { kind: "person" | "group"; id: string }[], at: number): Promise<void>;
+  /** A person's most recent, the newest first. */
+  recent(workspace: string, userId: string, limit: number): Promise<{ kind: "person" | "group"; id: string; at: number }[]>;
+
+  /**
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes
    * through the repository it is handed, which works inside the transaction. The one outside does not.
    */

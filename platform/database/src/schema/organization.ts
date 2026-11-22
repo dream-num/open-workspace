@@ -91,6 +91,22 @@ const groupAdministrators = (time: "INTEGER" | "BIGINT") => `
   CREATE INDEX workspace_group_admins_user ON workspace_group_admins (user_id);
 `;
 
+/*
+ * Whom a person worked with lately (PE1, PEO-003): the people and groups they mentioned or shared with, or who did so
+ * to them, with when it last happened, so that a picker offers them before the rest of the directory.
+ */
+const recentPeople = (time: "INTEGER" | "BIGINT") => `
+  CREATE TABLE workspace_people_recent (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    other_kind TEXT NOT NULL,
+    other_id TEXT NOT NULL,
+    at ${time} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, other_kind, other_id)
+  );
+  CREATE INDEX workspace_people_recent_user ON workspace_people_recent (workspace_id, user_id, at);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -101,6 +117,11 @@ export const organizationMigrations: Migration[] = [{
   name: "group administrators",
   sqlite: groupAdministrators("INTEGER"),
   postgres: groupAdministrators("BIGINT"),
+}, {
+  id: 51,
+  name: "whom a person worked with lately",
+  sqlite: recentPeople("INTEGER"),
+  postgres: recentPeople("BIGINT"),
 }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */

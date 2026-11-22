@@ -33,7 +33,7 @@ export interface GenerateRequest {
 }
 
 /** Why a provider did not answer. `refused` and `failed` are its answer; `rate_limited` asks to come back later. */
-export class ProviderFailure extends Error {
+class ProviderFailure extends Error {
   readonly kind: "rate_limited" | "refused" | "failed" | "aborted";
   readonly status?: number;
   readonly retryAfterMs?: number;
@@ -67,11 +67,11 @@ export function failureOf(error: unknown, signal?: AbortSignal): ProviderFailure
     const status = error.statusCode;
     if (status === 429) return new ProviderFailure("rate_limited", "The provider is rate-limiting this model.", { status, retryAfterMs: retryAfterOf(error.responseHeaders) });
     if (status === 401 || status === 403) return new ProviderFailure("refused", `The provider refused the key (${status}).`, { status });
-    if (status !== undefined && status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}): ${error.message}`, { status });
+    if (status !== undefined && status >= 400 && status < 500) return new ProviderFailure("refused", `The provider did not accept the request (${status}).`, { status });
     if (status !== undefined) return new ProviderFailure("failed", `The provider failed (${status}).`, { status });
-    return new ProviderFailure("failed", `The provider could not be reached: ${error.message}`);
+    return new ProviderFailure("failed", "The provider could not be reached.");
   }
-  return new ProviderFailure("failed", error instanceof Error ? error.message : String(error));
+  return new ProviderFailure("failed", "The provider could not complete the request.");
 }
 
 const trimmed = (address: string) => address.replace(/\/+$/, "");
@@ -138,23 +138,31 @@ export function providerFor(endpoint: Endpoint): Provider {
       try {
         response = await fetch(`${base}/models`, { headers, signal });
       } catch (error) {
-        throw failureOf(error, signal);
+        if (signal.aborted) throw failureOf(error, signal);
+        throw new ProviderFailure("failed", "The provider could not be reached.");
       }
       if (!response.ok) {
         const headersOf = Object.fromEntries(response.headers.entries());
-        throw failureOf(new APICallError({ message: response.statusText, url: `${base}/models`, requestBodyValues: {}, statusCode: response.status, responseHeaders: headersOf }), signal);
+        throw failureOf(new APICallError({ message: "Model list request failed.", url: `${base}/models`, requestBodyValues: {}, statusCode: response.status, responseHeaders: headersOf }), signal);
       }
-      const body = await response.json() as {
-        data?: { id: string; display_name?: string; name?: string; context_length?: number }[];
-        models?: { name: string; displayName?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[];
-      };
-      if (endpoint.family === "google") {
-        return (body.models ?? []).map((entry) => ({
-          id: entry.name.replace(/^models\//, ""), name: entry.displayName, contextLength: entry.inputTokenLimit,
-          embeds: entry.supportedGenerationMethods?.includes("embedContent") && !entry.supportedGenerationMethods.includes("generateContent"),
-        }));
+      try {
+        const body = await response.json() as {
+          data: { id: string; display_name?: string; name?: string; context_length?: number }[];
+          models: { name: string; displayName?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[];
+        };
+        const models = endpoint.family === "google"
+          ? body.models.map((entry) => ({
+            id: entry.name.replace(/^models\//, ""), name: entry.displayName, contextLength: entry.inputTokenLimit,
+            embeds: entry.supportedGenerationMethods?.includes("embedContent") && !entry.supportedGenerationMethods.includes("generateContent"),
+          }))
+          : body.data.map((entry) => ({ id: entry.id, name: entry.display_name ?? entry.name, contextLength: entry.context_length }));
+        if (models.every((model) => typeof model.id === "string" && model.id.trim()
+          && (model.name === undefined || typeof model.name === "string")
+          && (model.contextLength === undefined || Number.isSafeInteger(model.contextLength) && model.contextLength > 0))) return models;
+      } catch (error) {
+        if (signal.aborted) throw failureOf(error, signal);
       }
-      return (body.data ?? []).map((entry) => ({ id: entry.id, name: entry.display_name ?? entry.name, contextLength: entry.context_length }));
+      throw new ProviderFailure("failed", "The provider returned an invalid model list.");
     },
 
     async generate(model, request, signal) {

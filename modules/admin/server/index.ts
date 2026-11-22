@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import { envName, type ConfigDefinition, type EffectiveSetting, type StoredSettingState } from "@open-workspace/core/configuration";
+import { envName, groupSettingIdSchema, type ConfigDefinition, type EffectiveSetting, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { localizationSettingKeys } from "@open-workspace/core/localization-settings";
@@ -7,7 +7,8 @@ import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
-import { EVENTS } from "@open-workspace/server-core/events";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -41,7 +42,7 @@ const query = { version: 1, module: "admin", channels: ["http", "cli"], leftOut:
 const anything: JsonSchema = {};
 const effectiveSchema: JsonSchema = {
   type: "object", required: ["key", "source"],
-  properties: { key: { type: "string" }, value: anything, set: { type: "boolean" }, source: { type: "string" }, locked: { type: "object" }, pending: { type: "boolean" } },
+  properties: { key: { type: "string" }, value: anything, set: { type: "boolean" }, source: { type: "string" }, sourceGroups: { type: "array", items: { type: "string" } }, locked: { type: "object" }, pending: { type: "boolean" } },
 };
 const ownSchema: JsonSchema = {
   type: "object", required: ["version"],
@@ -63,27 +64,28 @@ const changeInput: JsonSchema & { type: "object" } = {
     value: { description: "The organization's new value; left out, the organization's own value is removed and the setting inherits again." },
     lock: { type: ["string", "null"], description: "A reason locks the setting for the places below the organization; null lifts the lock." },
     expectedVersion: { type: "integer", minimum: 0, description: "The version of the organization's own value when it was read: 0 when it had none." },
+    groupId: groupSettingIdSchema,
     expectedWorkspace: { type: "string", minLength: 1, maxLength: 128, description: "The organization shown when the setting was read." },
   },
 };
 
 const definitions: CapabilityDefinition[] = [{
   ...query, id: "admin.setting.list", kind: "query", effect: "none", idempotent: true,
-  description: "Lists every setting of the deployment's modules with its value in effect and where it comes from. `deployment` shows the values the deployment's environment and file set; `organization` shows them for the caller's organization, with what it keeps of its own and the version to change it against.",
-  input: { type: "object", required: ["scope"], additionalProperties: false, properties: { scope: { enum: ["deployment", "organization"] } } },
+  description: "Lists every setting of the deployment's modules with its value in effect and where it comes from. `deployment` shows the values the deployment's environment and file set; `organization` shows them for the caller's organization, with what it keeps of its own and the version to change it against. Group administrators may request scope group and a groupId. Members may request scope user to see their own effective group policies.",
+  input: { type: "object", required: ["scope"], additionalProperties: false, properties: { scope: { enum: ["deployment", "organization", "group", "user"] }, groupId: groupSettingIdSchema } },
   output: { type: "array", items: settingSchema },
 }, {
   ...query, id: "admin.setting.preview", kind: "query", effect: "none", idempotent: true,
-  description: "Checks a change of an organization's setting as admin.setting.change would, and answers with the value that would be in effect, without keeping anything.",
+  description: "Checks a change of an organization or named group setting as admin.setting.change would, and answers with the value that would be in effect, without keeping anything.",
   input: changeInput, output: effectiveSchema,
 }, {
   ...query, id: "admin.setting.change", kind: "command", effect: "write", idempotent: false,
-  description: "Changes the organization's own value of a setting, or its lock, and answers with what the organization now keeps and the value in effect. Refused when someone saved since `expectedVersion`, when a limit would be loosened, or when the setting is locked or the deployment's alone.",
+  description: "Changes the organization's own value of a setting, or a named group's value within its organization's rules, and answers with what the organization now keeps and the value in effect. Refused when someone saved since `expectedVersion`, when a limit would be loosened, or when the setting is locked or the deployment's alone.",
   input: changeInput, output: { type: "object", required: ["own", "effective"], properties: { own: ownSchema, effective: effectiveSchema } },
 }, {
   ...query, id: "admin.setting.history", kind: "query", effect: "none", idempotent: true,
-  description: "The changes of the organization's own value of a setting, the newest first, with who made each.",
-  input: { type: "object", required: ["key"], additionalProperties: false, properties: { key: { type: "string" } } },
+  description: "The changes of the organization's or named group's own value of a setting, the newest first, with who made each.",
+  input: { type: "object", required: ["key"], additionalProperties: false, properties: { key: { type: "string" }, groupId: groupSettingIdSchema } },
   output: { type: "array", items: ownSchema },
 }];
 
@@ -103,7 +105,14 @@ function allowed(context: ExecutionContext, scope: "deployment" | "organization"
   throw new WorkspaceError("forbidden", scope === "deployment" ? "Only the deployment's administrators see its settings." : "Only the organization's administrators change its settings.");
 }
 
-export function adminCapabilities(configuration: ConfigurationService, localization?: LocalizationService): Capability[] {
+const groupSettingChanged = {
+  type: "admin.group.setting.changed", version: 1, resource: "organization.group",
+  description: "A group administrator changed a group setting or its lock.",
+  data: { type: "object" as const, required: ["groupId", "key", "version"], additionalProperties: false,
+    properties: { groupId: groupSettingIdSchema, key: { type: "string" }, version: { type: "integer" } } },
+};
+
+export function adminCapabilities(configuration: ConfigurationService, localization?: LocalizationService, memberships?: Memberships, events?: Events): Capability[] {
   const organization = (context: ExecutionContext, expectedWorkspace?: string) => {
     allowed(context, "organization");
     if (expectedWorkspace !== undefined && expectedWorkspace !== context.workspace) {
@@ -113,47 +122,80 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
   };
   const request = (input: { value?: unknown; lock?: string | null; expectedVersion: number }, context: ExecutionContext): ChangeRequest =>
     ({ value: input.value, lock: input.lock, expectedVersion: input.expectedVersion, actor: context.actor.id });
-  const settable = (key: string) => {
+  async function authorizeGroup(context: ExecutionContext, id: string, transaction = false) {
+    const check = async () => {
+      if (!memberships) throw new WorkspaceError("not_configured", "Group administration needs the organization directory.");
+      const role = (await memberships.of(context.actor.id)).find((member) => member.id === context.workspace)?.role;
+      if (context.scopes.includes("admin") || administers(role)) {
+        if (!await memberships.groupExists?.(context.workspace, id)) throw new WorkspaceError("not_found", "This group is unavailable.");
+        return;
+      }
+      if (!role || role === "guest" || !(await memberships.administeredGroups?.(context.workspace, context.actor.id))?.includes(id))
+        throw new WorkspaceError("forbidden", "You may administer only your assigned groups.");
+    };
+    return transaction && memberships?.withTransactionReads ? memberships.withTransactionReads(check) : check();
+  }
+  type Target = { groupId?: string; expectedWorkspace?: string };
+  async function target(input: Target, context: ExecutionContext) {
+    if (input.groupId === undefined) return { scope: "organization" as const, at: organization(context, input.expectedWorkspace) };
+    if (input.expectedWorkspace && input.expectedWorkspace !== context.workspace) throw new WorkspaceError("conflict", "The active organization changed.");
+    await authorizeGroup(context, input.groupId);
+    return { scope: "group" as const, at: { organization: context.workspace, group: input.groupId } };
+  }
+  const settable = (key: string, groupId?: string) => {
     const definition = configuration.definition(key);
     if (!definition) throw new WorkspaceError("not_found", `${key} is not a setting of this server.`);
+    if (groupId !== undefined && !definition.scopes.includes("group")) throw new WorkspaceError("forbidden", "This setting is outside group administration.");
     return definition;
   };
   const effective = (key: string, at: ConfigContext) => key === localizationSettingKeys.uiLocale && localization
     ? localization.defaultLanguage(at.organization) : configuration.resolve(key, at);
-  type Change = { key: string; value?: unknown; lock?: string | null; expectedVersion: number; expectedWorkspace?: string };
+  type Change = Target & { key: string; value?: unknown; lock?: string | null; expectedVersion: number; expectedWorkspace?: string };
   const run: Record<string, (input: never, context: ExecutionContext) => unknown> = {
-    "admin.setting.list": async ({ scope }: { scope: "deployment" | "organization" }, context: ExecutionContext) => {
-      if (scope === "deployment") allowed(context, "deployment");
-      const at = scope === "organization" ? organization(context) : {};
-      // An organization's administrators see what their organization may set, and nothing of how the deployment
-      // is run: in a deployment of several organizations that is not theirs to read.
-      const shown = configuration.definitions().filter((definition) => context.scopes.includes("admin") || definition.scopes.includes("organization"));
-      return Promise.all(shown.map(async (definition) => describe(configuration, definition,
-        await effective(definition.key, at),
-        scope === "organization" && definition.scopes.includes("organization") ? await configuration.stored(definition.key, "organization", at) : undefined)));
+    "admin.setting.list": async (input: Target & { scope: "deployment" | "organization" | "group" | "user" }, context: ExecutionContext) => {
+      const { scope, groupId } = input;
+      if ((scope === "group") !== (groupId !== undefined)) throw new WorkspaceError("invalid_input", "Group scope requires a group ID and only that scope accepts one.");
+      if (scope === "deployment") allowed(context, scope);
+      if (scope === "user" && (!context.role || context.role === "guest")) throw new WorkspaceError("forbidden", "Only members see their own group policies.");
+      const at = scope === "deployment" ? {} : scope === "user" ? placesOf(context.workspace, context.actor.id) : (await target(input, context)).at;
+      const shown = configuration.definitions().filter((definition) => scope === "group" || scope === "user"
+        ? definition.scopes.includes("group") : context.scopes.includes("admin") || definition.scopes.includes("organization"));
+      return Promise.all(shown.map(async (definition) => describe(configuration, definition, await effective(definition.key, at),
+        (scope === "organization" || scope === "group") && definition.scopes.includes(scope)
+          ? await configuration.stored(definition.key, scope, at) : undefined)));
     },
     "admin.setting.preview": async (input: Change, context: ExecutionContext) => {
-      settable(input.key);
-      return configuration.preview(input.key, "organization", organization(context, input.expectedWorkspace), request(input, context));
+      const { scope, at } = await target(input, context);
+      settable(input.key, input.groupId);
+      return configuration.preview(input.key, scope, at, request(input, context));
     },
     "admin.setting.change": async (input: Change, context: ExecutionContext) => {
-      settable(input.key);
-      const at = organization(context, input.expectedWorkspace);
-      const own = await configuration.change(input.key, "organization", at, request(input, context), context);
+      const { scope, at } = await target(input, context);
+      settable(input.key, input.groupId);
+      const change = request(input, context);
+      const groupId = input.groupId;
+      if (groupId !== undefined) {
+        if (!context.scopes.includes("write")) throw new WorkspaceError("forbidden", "Changing group policy requires write access.");
+        change.authorizeWrite = () => authorizeGroup(context, groupId, true);
+        change.afterWrite = async ({ version }) => { await events?.publish(context, groupSettingChanged.type,
+          { groupId, key: input.key, version }, { subject: groupId }); };
+      }
+      const own = await configuration.change(input.key, scope, at, change, context);
       return { own, effective: await effective(input.key, at) };
     },
-    "admin.setting.history": async ({ key }: { key: string }, context: ExecutionContext) => {
-      settable(key);
-      return configuration.history(key, "organization", organization(context));
+    "admin.setting.history": async (input: Target & { key: string }, context: ExecutionContext) => {
+      const { scope, at } = await target(input, context);
+      settable(input.key, input.groupId);
+      return configuration.history(input.key, scope, at);
     },
   };
   return definitions.map((definition) => ({ definition, run: run[definition.id] as Capability["run"] }));
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS], events: [groupSettingChanged] },
   start(_context, services) {
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
-    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION)), ...work] };
+    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work] };
   },
 };

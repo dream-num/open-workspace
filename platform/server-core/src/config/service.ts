@@ -1,10 +1,10 @@
 import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
-import { configLayers, configScopes } from "@open-workspace/core/configuration";
+import { configScopes } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { token } from "../module.ts";
 import type { DeploymentValues } from "./loader.ts";
-import type { ConfigRepository, SettingChange, StoredSetting } from "./repository.ts";
+import type { ConfigPlaces, ConfigRepository, SettingChange, StoredSetting } from "./repository.ts";
 import { isSecretReference, type SecretStore } from "./secrets.ts";
 import { check, narrowable, within, type ServerConfigDefinition } from "./values.ts";
 
@@ -29,6 +29,10 @@ export interface ChangeRequest {
   expectedVersion: number;
   /** Who changes it, for the history. */
   actor: string;
+  /** Rechecks authorization alongside the write when it depends on a mutable delegation. */
+  authorizeWrite?: () => Promise<void>;
+  /** Adds a producer event to the same transaction as the value and its history. */
+  afterWrite?: (state: StoredSettingState) => Promise<void>;
 }
 
 export interface ConfigReader {
@@ -72,6 +76,7 @@ export function createConfiguration(options: {
   repository: ConfigRepository;
   secrets: SecretStore;
   /** When this server started: a restart setting changed after it is pending. */
+  groupsOf?: (organization: string, user: string, transactional: boolean) => Promise<string[]>;
   startedAt?: number;
   now?: () => number;
 }): ConfigurationService {
@@ -83,7 +88,8 @@ export function createConfiguration(options: {
   const problems: string[] = [];
   for (const definition of options.definitions) {
     if (byKey.has(definition.key)) problems.push(`${definition.key} is declared twice.`);
-    if (definition.narrows && !narrowable(definition)) problems.push(`${definition.key} cannot be a limit: only switches, numbers and lists narrow.`);
+    if (definition.scopes.includes("group") && !definition.narrows) problems.push(`${definition.key} must declare a narrowing limit to support groups.`);
+    if (definition.narrows && !narrowable(definition)) problems.push(`${definition.key} cannot be a limit: only switches, numbers, ordered enums and lists narrow.`);
     if (definition.type === "secret" && definition.narrows) problems.push(`${definition.key} is a secret and cannot be a limit.`);
     try {
       byKey.set(definition.key, definition.default === undefined ? definition : { ...definition, default: check(definition, definition.default) });
@@ -96,15 +102,22 @@ export function createConfiguration(options: {
     if (!definition) throw new WorkspaceError("not_found", `${key} is not a setting of this server.`);
     return definition;
   };
-  const placeOf = (scope: ConfigScope, at: ConfigContext) => {
+  const placeOf = (scope: ConfigScope, at: ConfigContext, definition?: ConfigDefinition) => {
     const id = at[scope];
     if (!id) throw new WorkspaceError("invalid_input", `A change for ${scopeNames[scope]} names which one.`);
-    if (scope === "group") {
+    if (scope === "group" || (scope === "user" && definition?.scopes.includes("group"))) {
       if (!at.organization) throw new WorkspaceError("invalid_input", "A group setting needs its organization.");
       return JSON.stringify([at.organization, id]);
     }
     return id;
   };
+  const groupsAt = async (at: ConfigContext, transactional: boolean): Promise<string[]> => {
+    if (at.user && at.organization) return [...new Set(await options.groupsOf?.(at.organization, at.user, transactional) ?? [])].sort();
+    return at.group ? [at.group] : [];
+  };
+  interface LayerValue { layer: ConfigLayer; value?: ConfigValue; lock?: string; changedAt?: number; groups?: string[] }
+  type Reader = Pick<ConfigRepository, "get">;
+  type GroupLookup = (at: ConfigContext, transactional: boolean) => Promise<string[]>;
   const parse = (definition: ServerConfigDefinition, stored: StoredSetting): ConfigValue | undefined => {
     if (stored.value === null) return undefined;
     const value = JSON.parse(stored.value) as ConfigValue;
@@ -122,16 +135,39 @@ export function createConfiguration(options: {
   };
 
   /** The layers that have something to say about `key` at `at`, from the top, as far as `below` (excluded). */
-  async function layers(definition: ServerConfigDefinition, at: ConfigContext, below?: ConfigScope, store: Pick<ConfigRepository, "get"> = repository) {
-    const found: { layer: ConfigLayer; value?: ConfigValue; lock?: string; changedAt?: number }[] = [];
+  async function layers(definition: ServerConfigDefinition, at: ConfigContext, below?: ConfigScope, store: Reader = repository, lookup: GroupLookup = groupsAt, transactional = false) {
+    const found: LayerValue[] = [];
     if (definition.default !== undefined) found.push({ layer: "default", value: definition.default });
     const fixed = deployment.values.get(definition.key);
     if (fixed) found.push({ layer: fixed.source, value: fixed.value });
     for (const scope of configScopes) {
       if (scope === below) break;
-      const id = at[scope];
-      if (!id || !definition.scopes.includes(scope)) continue;
-      const stored = await store.get(scope, placeOf(scope, at), definition.key);
+      if (!definition.scopes.includes(scope)) continue;
+      if (scope === "group") {
+        // A lock on one group constrains the person after all their groups have had a say.
+        const group: LayerValue = { layer: "group", groups: [] };
+        for (const id of await lookup(at, transactional)) {
+          const saved = await store.get("group", placeOf("group", { ...at, group: id }), definition.key);
+          if (!saved) continue;
+          const value = parse(definition, saved);
+          if (value !== undefined) {
+            if (Array.isArray(group.value) && Array.isArray(value)) {
+              group.value = group.value.filter((item) => value.includes(item));
+              group.groups!.push(id);
+            } else if (group.value === undefined || within(definition, group.value, value)) {
+              if (value !== group.value) group.groups = [];
+              group.value = value;
+              group.groups!.push(id);
+            }
+          }
+          group.lock ??= saved.lock ?? undefined;
+          group.changedAt = Math.max(group.changedAt ?? 0, saved.changedAt);
+        }
+        if (group.value !== undefined || group.lock) found.push(group);
+        continue;
+      }
+      if (!at[scope]) continue;
+      const stored = await store.get(scope, placeOf(scope, at, definition), definition.key);
       if (!stored) continue;
       found.push({ layer: layerOf[scope], value: parse(definition, stored), lock: stored.lock ?? undefined, changedAt: stored.changedAt });
     }
@@ -155,6 +191,8 @@ export function createConfiguration(options: {
         if (takes) {
           current = intersection ?? value;
           effective = { ...effective, source: entry.layer };
+          if (entry.groups && entry.groups.length) effective.sourceGroups = entry.groups;
+          else delete effective.sourceGroups;
           changedAt = entry.changedAt;
         }
       }
@@ -169,15 +207,15 @@ export function createConfiguration(options: {
     return effective;
   }
 
-  async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, store = repository) {
+  async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, store = repository, transactional = false) {
     const definition = known(key);
     if (!definition.scopes.includes(scope)) {
       throw new WorkspaceError("forbidden", definition.scopes.length
         ? `${key} cannot be set for ${scopeNames[scope]}; it can be set for ${definition.scopes.map((name) => scopeNames[name]).join(" or ")}.`
         : `${key} is the deployment's, set in its environment; Admin does not change it.`);
     }
-    const id = placeOf(scope, at);
-    const above = combine(definition, await layers(definition, at, scope, store));
+    const id = placeOf(scope, at, definition);
+    const above = combine(definition, await layers(definition, at, scope, store, groupsAt, transactional));
     if (above.locked) throw new WorkspaceError("forbidden", `${key} is locked by the ${above.locked.by}: ${above.locked.reason}`);
     let value: ConfigValue | undefined;
     if (request.value !== undefined) {
@@ -190,14 +228,14 @@ export function createConfiguration(options: {
     return { definition, id, value };
   }
 
-  const readerOf = (store: Pick<ConfigRepository, "get">): ConfigReader => ({
+  const readerOf = (store: Reader, lookup: GroupLookup = groupsAt, transactional = false): ConfigReader => ({
     async resolve(key, at = {}) {
       const definition = known(key);
-      return combine(definition, await layers(definition, at, undefined, store));
+      return combine(definition, await layers(definition, at, undefined, store, lookup, transactional));
     },
     async stored(key, scope, at) {
       const definition = known(key);
-      return state(definition, await store.get(scope, placeOf(scope, at), key));
+      return state(definition, await store.get(scope, placeOf(scope, at, definition), key));
     },
   });
 
@@ -207,13 +245,17 @@ export function createConfiguration(options: {
     definitions: () => [...byKey.values()].map(publicDefinition),
     definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
     async snapshot(at) {
-      const places = { ...at };
-      const stored = configScopes.some((scope) => places[scope]) ? await repository.listAt(places) : [];
-      const entries = new Map(stored.map((entry) => [`${entry.scope}\u0000${entry.key}`, entry]));
-      return readerOf({ async get(scope, id, key) {
-        const entry = entries.get(`${scope}\u0000${key}`);
-        return entry?.scopeId === id ? entry : undefined;
-      } });
+      return repository.atomically(async (store) => {
+        const groups = [...byKey.values()].some((d) => d.scopes.includes("group")) ? await groupsAt(at, true) : [];
+        const places: ConfigPlaces = { organization: at.organization, installation: at.installation, user: at.user };
+        if (groups.length) places.group = groups.map((id) => placeOf("group", { ...at, group: id }));
+        if (at.organization && at.user) places.user = [at.user, JSON.stringify([at.organization, at.user])];
+        const stored = await store.listAt(places);
+        const idOf = (scope: ConfigScope, id: string, key: string) => JSON.stringify([scope, id, key]);
+        const entries = new Map(stored.map((entry) => [idOf(entry.scope, entry.scopeId, entry.key), entry]));
+        return readerOf({ async get(scope, id, key) { return entries.get(idOf(scope, id, key)); } },
+          async (target) => target.organization === at.organization && target.user === at.user && target.group === at.group ? groups : []);
+      });
     },
     async value(key, at = {}) {
       const definition = known(key);
@@ -230,13 +272,15 @@ export function createConfiguration(options: {
       return last.layer === "file" || last.layer === "environment" ? String(last.value) : secrets.read(String(last.value));
     },
     async preview(key, scope, at, request) {
-      const { definition, value } = await plan(key, scope, at, request);
-      const found = (await layers(definition, at)).filter((entry) => entry.layer !== layerOf[scope]);
-      const own = { layer: layerOf[scope], value: definition.type === "secret" && value !== undefined ? "secret:00000000-0000-0000-0000-000000000000" : value, lock: request.lock ?? undefined, changedAt: now() };
-      // The place's own entry goes where its layer is, among the others.
-      const order = (layer: ConfigLayer) => configLayers.indexOf(layer);
-      const merged = [...found, own].sort((left, right) => order(left.layer) - order(right.layer));
-      return combine(definition, merged);
+      const { id, definition, value } = await plan(key, scope, at, request);
+      const current = await repository.get(scope, id, key);
+      const proposed: StoredSetting = {
+        scope, scopeId: id, key, value: value === undefined ? null : JSON.stringify(definition.type === "secret" ? "secret:00000000-0000-0000-0000-000000000000" : value),
+        lock: request.lock === undefined ? current?.lock ?? null : request.lock,
+        changedAt: now(), changedBy: request.actor, version: (current?.version ?? 0) + 1,
+      };
+      return readerOf({ get: (layer, target, setting) => layer === scope && target === id && setting === key
+        ? Promise.resolve(proposed) : repository.get(layer, target, setting) }).resolve(key, at);
     },
     async change(key, scope, at, request, context) {
       const [changed] = await service.changeMany(scope, at, [{ ...request, key }], context);
@@ -252,7 +296,8 @@ export function createConfiguration(options: {
         const changed: ChangedSetting[] = [];
         for (const request of requests) {
           const { key } = request;
-          const { definition, id, value } = await plan(key, scope, at, request, store);
+          await request.authorizeWrite?.();
+          const { definition, id, value } = await plan(key, scope, at, request, store, true);
           const current = await store.get(scope, id, key);
           const version = current?.version ?? 0;
           if (version !== request.expectedVersion) {
@@ -266,21 +311,23 @@ export function createConfiguration(options: {
           }
           const lock = request.lock === undefined ? current?.lock ?? null : request.lock;
           const change: SettingChange = { scope, scopeId: id, key, value: json, lock, version: version + 1, changedBy: request.actor, changedAt: now() };
-          if (json === null && lock === null && !definition.retainResetVersion) await store.remove(scope, id, key);
+          if (json === null && lock === null && !definition.retainResetVersion && !definition.scopes.includes("group")) await store.remove(scope, id, key);
           else await store.put(change);
           await store.record(change);
-          changed.push({ key, state: state(definition, change) });
+          const saved = state(definition, change);
+          await request.afterWrite?.(saved);
+          changed.push({ key, state: saved });
         }
         for (const [module, listener] of listeners) {
           const own = changed.filter(({ key }) => key.startsWith(`${module}.`));
-          if (own.length) await listener(scope, at, own, readerOf(store), context);
+          if (own.length) await listener(scope, at, own, readerOf(store, groupsAt, true), context);
         }
         return changed;
       });
     },
     async history(key, scope, at) {
       const definition = known(key);
-      return (await repository.history(scope, placeOf(scope, at), key)).map((change) => state(definition, change));
+      return (await repository.history(scope, placeOf(scope, at, definition), key)).map((change) => state(definition, change));
     },
     unknownVariables: () => deployment.unknown,
   };

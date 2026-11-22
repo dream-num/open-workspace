@@ -212,8 +212,44 @@ test("only settings that declare the group scope can be set for a named group of
   const at = { organization: "north", group: "sales" };
   const request = { actor: "grace", value: 2, expectedVersion: 0 };
   await config.change(scoped.key, "group", at, request);
-  assert.deepEqual(await config.resolve(scoped.key, at), { key: scoped.key, source: "group", value: 2 });
+  assert.deepEqual(await config.resolve(scoped.key, at), { key: scoped.key, source: "group", value: 2, sourceGroups: ["sales"] });
   assert.equal(await config.value(scoped.key, { organization: "south", group: "sales" }), 5);
   await assert.rejects(config.change(legacy.key, "group", at, request), { code: "forbidden" });
   await assert.rejects(config.change(scoped.key, "group", { group: "sales" }, request), { code: "invalid_input" });
+});
+
+test("group ceilings intersect before group locks, in a stable membership snapshot", async () => {
+  const common = { version: 1, label: "Group rule", description: "A narrowing rule.", narrows: true,
+    scopes: ["organization", "group", "user"], effect: "live" } satisfies Partial<ConfigDefinition>;
+  const definitions: ConfigDefinition[] = [
+    { ...common, key: "sample.limit", type: "number", default: 10 },
+    { ...common, key: "sample.apps", type: "list", default: ["Mail", "Chat", "Drive"] },
+    { ...common, key: "sample.online", type: "boolean", default: true },
+    { ...common, key: "sample.actions", type: "enum", options: ["forbid", "ask", "allow"], default: "allow" },
+  ];
+  const repository = memoryConfig();
+  const member = { organization: "home", user: "lee" };
+  let groups = ["sales", "finance", "sales"];
+  const config = createConfiguration({ definitions, deployment: loadDeployment(definitions, {}), repository,
+    secrets: sealedSecrets(repository, Buffer.alloc(32)), groupsOf: async (workspace, user) => workspace === "home" && user === "lee" ? groups : [] });
+  const sales = { organization: "home", group: "sales" }, finance = { organization: "home", group: "finance" };
+  const update = (value: unknown, lock?: string) => ({ actor: "admin", value, expectedVersion: 0, lock });
+  await config.change("sample.limit", "group", finance, update(8, "Group ceiling"));
+  await config.change("sample.limit", "group", sales, update(2));
+  await config.change("sample.apps", "group", sales, update(["Mail", "Chat"]));
+  await config.change("sample.apps", "group", finance, update(["Chat", "Drive"]));
+  await config.change("sample.online", "group", sales, update(false));
+  await config.change("sample.actions", "group", sales, update("ask"));
+  await config.change("sample.actions", "user", member, update("forbid"));
+  const snapshot = await config.snapshot(member);
+  assert.equal((await snapshot.resolve("sample.limit", member)).value, 2);
+  assert.deepEqual((await snapshot.resolve("sample.apps", member)).value, ["Chat"]);
+  assert.equal(await config.value("sample.online", member), false);
+  assert.equal(await config.value("sample.actions", member), "forbid");
+  assert.equal(await config.value("sample.actions", { ...member, organization: "elsewhere" }), "allow");
+  await assert.rejects(config.change("sample.limit", "user", member, update(1)), { code: "forbidden" });
+  await assert.rejects(config.change("sample.online", "user", member, update(true)), { code: "forbidden" });
+  groups = ["finance"];
+  assert.equal(await config.value("sample.limit", member), 8);
+  assert.equal((await snapshot.resolve("sample.limit", member)).value, 2);
 });

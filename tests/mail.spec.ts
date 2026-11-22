@@ -5,10 +5,12 @@ import { startMailStandin } from "./support/imap-standin.mjs";
 import { SERVER, tool } from "./support/workspace";
 
 /*
- * Mail (E1, E2, E4): Admin › Apps › Mail, the local test, Web Mail following Gmail, sending once, delivery, search,
- * remote content, file cards and attached messages, and shared mailboxes between people. The local test runs the
- * stand-in for Stalwart (support/stalwart-standin.mjs) in place of the release, as playwright.config.ts says; nothing
- * reaches a real mail server. Subjects carry this run's mark, since the servers keep their mail between runs.
+ * Mail (E1 to E4, E8): Admin › Apps › Mail, the local test, Web Mail following Gmail, sending once, delivery, search,
+ * remote content, file cards and attached messages, shared mailboxes between people, mailboxes bound at Gmail, Microsoft
+ * 365 and an IMAP server, and old mail brought in. The local test runs the stand-in for Stalwart
+ * (support/stalwart-standin.mjs) in place of the release, and Google and Microsoft are support/mail-apis-standin.mjs, as
+ * playwright.config.ts says; nothing reaches a real mail server or provider. Subjects carry this run's mark, since the
+ * servers keep their mail between runs.
  */
 
 const run = Date.now().toString(36);
@@ -257,6 +259,80 @@ test("MAT-08: a person adds a mailbox on an allowed IMAP server from the menu of
     await expect(mailboxButton(page)).not.toHaveAccessibleName(`Mailboxes: ada-${run}@old.example`);
   } finally {
     await server.close();
+  }
+});
+
+test("MAT-06 and MAT-07 in the page: Gmail and Microsoft 365 are turned on in Admin; a person binds each at its sign-in, sends from Gmail, connects again once access is revoked, and opens a shared mailbox Microsoft gives", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  // Google's and Microsoft's sign-in and APIs are the stand-in playwright.config.ts starts on this port.
+  const apis = "http://127.0.0.1:3031";
+  const gmail = `ada-${run}@gmail.test`, grace = `grace-${run}@gmail.test`, office = `ada-${run}@contoso.test`, shared = `support-${run}@contoso.test`;
+  await stub(apis, "client", { id: "workspace-app", secret: "app-secret" });
+  await stub(apis, "user", { provider: "gmail", email: gmail, name: "Ada" });
+  await stub(apis, "user", { provider: "gmail", email: grace, name: "Grace" });
+  await stub(apis, "user", { provider: "microsoft", email: office, name: "Ada" });
+  await stub(apis, "shared", { address: shared, members: { [office]: { sendAs: true } } });
+  const addMailbox = async (choice: string) => {
+    await mailboxButton(page).click();
+    await page.getByRole("menuitem", { name: "Add another mailbox" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add a mailbox" });
+    await dialog.getByRole("button", { name: choice, exact: true }).click();
+    return dialog;
+  };
+  try {
+    await page.goto("/#/admin/p/mail.admin/providers");
+    for (const name of ["Gmail", "Microsoft 365"]) {
+      await page.getByRole("button", { name: `Set up ${name}` }).click();
+      const dialog = page.getByRole("dialog", { name: `Set up ${name}` });
+      await dialog.getByLabel(`Let people bind ${name} mailboxes`).check();
+      await dialog.getByLabel("Client ID").fill("workspace-app");
+      await dialog.getByLabel("Client secret").fill("app-secret");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByRole("row", { name: new RegExp(`^${name}`) }).locator(".ad-status")).toHaveText("On");
+    }
+
+    const { alice } = await localTest(request);
+    await page.goto(`/#/mail/${alice.id}/inbox`);
+    await stub(apis, "consent", { provider: "gmail", email: gmail });
+    await addMailbox("Gmail");
+    await expect(mailboxButton(page)).toHaveAccessibleName(`Mailboxes: ${gmail}`);
+    const window = await compose(page, grace, `From Gmail ${run}`, "Hello from Gmail.");
+    await window.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(window).toBeHidden();
+    await expect.poll(async () => ((await stub(apis, `messages?provider=gmail&email=${grace}`)) as { subject: string }[]).map((message) => message.subject)).toContain(`From Gmail ${run}`);
+
+    // Revoked at Google: the menu asks to connect again, and doing so brings the same mailbox back.
+    await stub(apis, "revoke", { provider: "gmail", email: gmail });
+    const bound = ((await capability(request, "mail.mailbox.list")).body as Mailbox[]).find((entry) => entry.address === gmail)!;
+    expect((await capability(request, "mail.folder.list", { mailbox: bound.id })).status).toBe(401);
+    await page.reload();
+    await mailboxButton(page).click();
+    const again = page.getByRole("menuitemradio", { name: new RegExp(gmail) });
+    await expect(again).toContainText("Connect again");
+    await stub(apis, "user", { provider: "gmail", email: gmail });
+    await stub(apis, "consent", { provider: "gmail", email: gmail });
+    await again.click();
+    await expect(page).toHaveURL(new RegExp(`#/mail/${bound.id}/inbox$`));
+    await mailboxButton(page).click();
+    await expect(page.getByRole("menuitemradio", { name: new RegExp(gmail) })).not.toContainText("Connect again");
+    await page.keyboard.press("Escape");
+
+    await stub(apis, "consent", { provider: "microsoft", email: office });
+    await addMailbox("Microsoft 365");
+    await expect(mailboxButton(page)).toHaveAccessibleName(`Mailboxes: ${office}`);
+    const dialog = await addMailbox("A shared Microsoft 365 mailbox");
+    await dialog.getByLabel("Open it with").selectOption({ label: office });
+    await dialog.getByLabel("Shared mailbox's address").fill(shared);
+    await dialog.getByRole("button", { name: "Add mailbox" }).click();
+    await expect(mailboxButton(page)).toHaveAccessibleName(`Mailboxes: ${shared}`);
+  } finally {
+    // The server keeps its data between runs: the mailboxes bound here go, the shared one first.
+    const listed = (await capability(request, "mail.mailbox.list")).body as Mailbox[];
+    for (const address of [shared, office, gmail]) {
+      const found = listed.find((entry) => entry.address === address);
+      if (found) await capability(request, "mail.binding.remove", { mailbox: found.id });
+    }
   }
 });
 

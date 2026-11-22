@@ -26,6 +26,7 @@ import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
+import { serveUploads } from "./uploads.ts";
 
 /*
  * The file catalog and the content of the files, kept on the server so that every browser, and every program
@@ -74,6 +75,10 @@ const settings: ConfigDefinition[] = [{
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
   default: 1024, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: "files.uploadChunkMegabytes", version: 1, type: "integer", label: "Upload part size",
+  description: "The size of the parts a file is uploaded in, in megabytes: an upload broken off goes on from the last part kept. 8 by default, as Google Cloud Storage recommends for resumable uploads; an object store keeps whole parts of 8 MB, so its parts are never smaller.",
+  default: 8, minimum: 1, maximum: 256, scopes: [], effect: "live",
 }];
 
 export const files: ServerModule = {
@@ -104,8 +109,15 @@ export const files: ServerModule = {
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.
-    const sweep = () => sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME })
-      .catch((error: unknown) => app.log.warn({ err: error }, "The sweep of the store of bytes did not finish."));
+    let expireUploads: ((now: number) => Promise<void>) | undefined;
+    const sweep = async () => {
+      try {
+        await expireUploads?.(Date.now());
+        await sweepBlobs({ repository, blobs, now: Date.now(), pendingBefore: Date.now() - UPLOAD_LIFETIME });
+      } catch (error) {
+        app.log.warn({ err: error }, "The sweep of the store of bytes did not finish.");
+      }
+    };
     const sweeping = setInterval(sweep, 60 * 60 * 1000);
     const firstSweep = setTimeout(sweep, 60 * 1000);
     sweeping.unref?.();
@@ -301,6 +313,14 @@ export const files: ServerModule = {
           if (state === "pending") await pending.abort().catch(() => undefined);
           throw error;
         }
+      });
+
+      // The same bytes in parts, each acknowledged with how much is kept (K4).
+      expireUploads = serveUploads(scope, {
+        repository, blobs, allow, me, allowed, view: (caller, id) => access.view(caller, id),
+        limit: async ({ workspace, user }) => await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024,
+        chunk: async ({ workspace, user }) => await configuration.value<number>("files.uploadChunkMegabytes", placesOf(workspace, user)) ?? 8,
+        name: (caller, id, key, facts, was, more) => nameBytes(caller, id, key, facts, was, more),
       });
 
       // One file as the caller may see it: what an open editor asks every few seconds, to follow its access (W8).

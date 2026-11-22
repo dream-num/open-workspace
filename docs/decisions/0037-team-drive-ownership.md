@@ -1,6 +1,6 @@
 # 0037 Team Drive ownership follows the catalog ancestry
 
-Date: 2026-11-22. Status: accepted for W15.
+Date: 2026-11-22. Status: proposed.
 
 ## Context
 
@@ -16,4 +16,4 @@ The Drive module owns the new `drive.drive.*` events. The legacy `files` module 
 
 ## Consequences
 
-Drive membership and settings have one source of truth at the project root. The authorization service calculates roles and policy with the ancestry of the file it sees. A team Drive's removed-member record prevents access through older file and folder grants. The move rechecks its source and destination placement and Drive policy versions before writing. Admin can appoint a manager to a Drive without gaining access to its contents.
+Drive membership and settings have one source of truth at the project root. The authorization service calculates roles and policy with the ancestry of the file it sees. A Team Drive's removed-member record prevents access through older file and folder grants. The move rechecks its source and destination placement and Drive policy versions before writing. A manager can leave even when they are the last effective manager, and the same state can arise through organization membership changes. An administrator can appoint a new manager without gaining access to Drive contents.

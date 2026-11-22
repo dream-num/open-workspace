@@ -11,6 +11,7 @@ import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresSites } from "../postgres/sites.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
@@ -19,6 +20,7 @@ import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteSites } from "../sqlite/sites.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { moveToPostgres } from "./move.ts";
 
@@ -84,6 +86,12 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  // A Site with one version of one page, whose bytes are kept once by their hash.
+  const sites = sqliteSites(database);
+  const ada = { id: "u-ada", name: "Ada" };
+  await sites.addProject({ workspace: "default", id: "site", version: 1, address: "team", editorsPublish: false, release: null, createdAt: now, createdBy: ada, updatedAt: now, updatedBy: ada });
+  await sites.putBlob("default", "h1", Buffer.from("<h1>Team</h1>").toString("base64"), 13);
+  await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
   database.close();
   return { directory, now };
 }
@@ -105,6 +113,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 0 },
+    { table: "site_proposals", rows: 0 }, { table: "site_bindings", rows: 0 }, { table: "site_submissions", rows: 0 }, { table: "site_home", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -138,6 +148,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
   assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
+  const [sitesBefore, sitesMoved] = [sqliteSites(source), postgresSites(target)];
+  assert.deepEqual(await sitesMoved.project("default", "site"), await sitesBefore.project("default", "site"));
+  assert.deepEqual(await sitesMoved.version("default", "site", 1), await sitesBefore.version("default", "site", 1));
+  assert.deepEqual(await sitesMoved.blobs("default", ["h1"]), await sitesBefore.blobs("default", ["h1"]));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

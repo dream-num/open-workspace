@@ -9,7 +9,9 @@ import { COLLABORATION } from "../collaboration.ts";
 import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
+import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
+import { slideTools } from "./slide.tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
 
 /*
@@ -61,6 +63,11 @@ export const office: ServerModule = {
     const collaboration = services.find(COLLABORATION);
     const license = config.browserLicense;
     const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });
+    const kit: ToolKit = {
+      fileOf,
+      read: async (context, file, kind, work) => (await onUnit(context, file, kind, false, work)).result,
+      change: async (context, _capability, file, kind, work) => (await onUnit(context, file, kind, true, work)).result,
+    };
 
     /** Opens a spreadsheet without a page, lets `work` use it, and keeps what it changed when `saves` says so. */
     async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: Workbook) => T | Promise<T>) {
@@ -198,6 +205,6 @@ export const office: ServerModule = {
       }),
     ];
 
-    return { capabilities };
+    return { capabilities: [...capabilities, ...slideTools(kit)] };
   },
 };

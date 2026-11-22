@@ -1,0 +1,105 @@
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { capability, command, id, kinds, query } from "./define.ts";
+import type { ToolKit } from "./kit.ts";
+import type { UnitKind } from "./session.ts";
+import { addSlides, changeSlide, layouts, openPresentation, previewOf, readPresentation, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
+
+/* The tools for presentations (T1): what a person does in Slides' filmstrip and on a slide's placeholders. */
+
+const presentations: UnitKind<Presentation> = {
+  type: kinds.slide,
+  open: (api, file, snapshot) => openPresentation(api, file.id, file.name, snapshot),
+  save: (presentation) => presentation.save(),
+  preview: previewOf,
+};
+
+const box = { type: "number", description: "In points of the slide, from its top left corner." };
+const presentationView = {
+  type: "object", required: ["name", "width", "height", "slides"],
+  properties: {
+    name: { type: "string" },
+    width: { type: "number", description: "The width of a slide." }, height: { type: "number", description: "The height of a slide." },
+    slides: {
+      type: "array", description: "The slides in the order they are shown.",
+      items: {
+        type: "object", required: ["id", "number", "elements"],
+        properties: {
+          id: { type: "string" }, number: { type: "integer", description: "Its place in the presentation, counted from 1." },
+          layout: { type: "string", description: `The layout it follows: ${Object.keys(layouts).join(", ")}, or the name of another.` },
+          notes: { type: "string", description: "The speaker notes." },
+          elements: {
+            type: "array", description: "What is on the slide, from back to front.",
+            items: {
+              type: "object", required: ["id", "type", "left", "top", "width", "height"],
+              properties: {
+                id: { type: "string" }, type: { type: "string", description: "placeholder, text, shape, connector, image, table, chart, group or media." },
+                role: { type: "string", description: "For a placeholder: what it holds, such as title, centerTitle, subtitle or body." },
+                text: { type: "string", description: "The text it shows, a paragraph per line." },
+                left: box, top: box, width: box, height: box,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+const slide = { type: ["integer", "string"], description: "The slide: its number, counted from 1, or its id." };
+
+export function slideTools(kit: ToolKit): Capability[] {
+  return [
+    capability<{ id: string }>({
+      ...query, id: "office.slide.read",
+      description: "Reads a presentation: its slides in order, each with its layout, its speaker notes and what is on it, from back to front: placeholders with what they hold (title, body), text, shapes and pictures, each with its text and where it is. Answers with the presentation's name, the size of a slide and the slides.",
+      input: { type: "object", required: ["id"], properties: { id } },
+      output: presentationView,
+    }, async ({ id: given }, context) => {
+      const file = await kit.fileOf(context, given, "slide");
+      return kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation));
+    }),
+    capability<{ id: string; slides: NewSlide[]; at?: number }>({
+      ...command, id: "office.slide.add", idempotent: false,
+      description: "Adds slides to a presentation, each made from a layout with its title, its body and its speaker notes. The body's lines become the bullets of the body placeholder. A presentation that holds nothing but the empty slide it was made with has that slide replaced. Answers with the presentation afterwards, as office.slide.read does.",
+      input: {
+        type: "object", required: ["id", "slides"],
+        properties: {
+          id,
+          slides: {
+            type: "array", minItems: 1, maxItems: 100, description: "The slides to add, in order.",
+            items: {
+              type: "object", additionalProperties: false,
+              properties: {
+                layout: { type: "string", enum: Object.keys(layouts), description: "Left out, it is title for a first slide with a title alone, and title_and_body otherwise." },
+                title: { type: "string" },
+                body: { type: "string", description: "Lines of text, one paragraph per line; the layout shows them as bullets." },
+                notes: { type: "string", description: "The speaker notes." },
+              },
+            },
+          },
+          at: { type: "integer", minimum: 1, description: "The number the first new slide takes, counted from 1. Left out, they go at the end." },
+        },
+      },
+      output: presentationView,
+    }, async ({ id: given, slides, at }, context) => {
+      const file = await kit.fileOf(context, given, "slide");
+      return kit.change(context, "office.slide.add", file, presentations, (api, presentation) => addSlides(api, presentation, slides, at));
+    }),
+    capability<{ id: string; change: SlideChange; slide: string | number; element?: string; text?: string; to?: number }>({
+      ...command, id: "office.slide.change", idempotent: false,
+      description: "Changes one slide of a presentation: set_title, set_body or set_notes puts text in its title, its body or its speaker notes; set_text puts text in one element office.slide.read names; move puts the slide at the number `to`; duplicate adds a copy after it; delete removes it; delete_element removes one element from it. Answers with the presentation afterwards.",
+      input: {
+        type: "object", required: ["id", "change", "slide"],
+        properties: {
+          id, change: { type: "string", enum: [...slideChanges] }, slide,
+          element: { type: "string", description: "For set_text and delete_element: the element's id." },
+          text: { type: "string", description: "For set_title, set_body, set_notes and set_text. A body's lines are its bullets." },
+          to: { type: "integer", minimum: 1, description: "For move: the number the slide takes, counted from 1." },
+        },
+      },
+      output: presentationView,
+    }, async ({ id: given, change, slide: which, element, text, to }, context) => {
+      const file = await kit.fileOf(context, given, "slide");
+      return kit.change(context, "office.slide.change", file, presentations, (_api, presentation) => changeSlide(presentation, change, { slide: which, element, text, to }));
+    }),
+  ];
+}

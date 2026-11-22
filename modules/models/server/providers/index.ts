@@ -97,6 +97,15 @@ function embeddingModel(endpoint: Endpoint, model: string) {
   }
 }
 
+/** The SDK serializes JSON results itself. Text from an agent tool is already ready to send. */
+function toolOutput(part: Extract<MessagePart, { type: "tool-result" }>) {
+  if (typeof part.output === "string") {
+    return part.error ? { type: "error-text" as const, value: part.output } : { type: "text" as const, value: part.output };
+  }
+  const value = (part.output ?? null) as JSONValue;
+  return part.error ? { type: "error-json" as const, value } : { type: "json" as const, value };
+}
+
 const partOf = (part: MessagePart) => {
   switch (part.type) {
     case "text": return { type: "text" as const, text: part.text };
@@ -104,7 +113,7 @@ const partOf = (part: MessagePart) => {
     case "tool-call": return { type: "tool-call" as const, toolCallId: part.id, toolName: part.name, input: part.input };
     case "tool-result": return {
       type: "tool-result" as const, toolCallId: part.id, toolName: part.name,
-      output: part.error ? { type: "error-json" as const, value: part.output as JSONValue } : { type: "json" as const, value: (part.output ?? null) as JSONValue },
+      output: toolOutput(part),
     };
   }
 };

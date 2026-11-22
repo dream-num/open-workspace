@@ -76,6 +76,7 @@ Decisions so far:
 | [0047](decisions/0047-authorization-reads-in-file-transactions.md) | A file move checks current permissions in the same transaction as its placement, with authorization reads limited to the participating repositories |
 | [0048](decisions/0048-shared-drive-naming.md) | Drive and Admin call the organization-owned storage Shared drives, keeping existing catalog and route identifiers |
 | [0050](decisions/0050-flows-expressions-and-checks.md) | Flows shares its expression interpreter and checks capability calls before activation |
+| [0051](decisions/0051-ag-ui-as-an-optional-adapter.md) | Copilot shows a run in its own events; AG-UI is an adapter beside them, and apps describe their surface in the core |
 
 ## Rules
 

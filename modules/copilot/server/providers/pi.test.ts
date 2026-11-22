@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { GenerateInput, GenerateResult, ModelService } from "@open-workspace/server-core/models";
+import type { AgentHooks, AgentTool, GateAnswer, ProviderEvent } from "../agent.ts";
+import { piProvider } from "./pi.ts";
+
+/*
+ * The provider `pi` against a models module that answers from a script: pi's loop runs, and every model call goes to
+ * `ModelService.generate` with the run's use, the conversation and the tools (decision 0041). No provider of pi-ai is
+ * used and nothing leaves the process.
+ */
+
+const context: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r1" };
+
+function scriptedModels(answers: (Partial<GenerateResult> & { delayMs?: number })[]) {
+  const asked: GenerateInput[] = [];
+  const service = {
+    async generate(input: GenerateInput) {
+      asked.push(structuredClone({ ...input, onText: undefined, signal: undefined }));
+      const next = answers.shift() ?? { text: "Nothing more." };
+      for (const piece of (next.text ?? "").match(/.{1,5}/gs) ?? []) {
+        if (input.signal?.aborted) throw new Error("The call was stopped.");
+        input.onText?.(piece);
+        if (next.delayMs) await new Promise((resolve) => setTimeout(resolve, next.delayMs));
+      }
+      if (input.signal?.aborted) throw new Error("The call was stopped.");
+      return { text: next.text ?? "", toolCalls: next.toolCalls ?? [], finish: next.toolCalls?.length ? "tool-calls" : "stop", usage: { inputTokens: 10, outputTokens: 5 } } satisfies GenerateResult;
+    },
+  };
+  return { models: service as unknown as ModelService, asked };
+}
+
+const sheetRead: AgentTool = {
+  name: "office_sheet_read", capability: "office.sheet.read", description: "Reads cells of a spreadsheet.", effect: "none",
+  input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 }, range: { type: ["string", "null"] } } },
+  execute: async (_call, input) => ({ text: JSON.stringify({ read: input, values: [[1, 2]] }), isError: false }),
+};
+
+function recorder(gate: (tool: AgentTool, input: unknown) => GateAnswer = () => ({ allow: true })) {
+  const events: ProviderEvent[] = [];
+  const after: string[] = [];
+  const hooks: AgentHooks = {
+    before: async ({ tool, input }) => gate(tool, input),
+    after: async ({ tool }, result) => { after.push(`${tool.capability}:${result.isError ? "error" : "ok"}`); },
+    event: (event) => events.push(event),
+  };
+  return { hooks, events, after };
+}
+
+test("pi answers through the models module: the use, the conversation and the tools go to generate, the text streams back", async () => {
+  const { models, asked } = scriptedModels([{ text: "The total is 3." }]);
+  const { hooks, events } = recorder();
+  const run = piProvider(models).start({ system: "You are Copilot.", history: [{ prompt: "Hi", answer: "Hello." }], prompt: "Sum A1:B1", use: "copilot.chat", maxTurns: 5, context }, [sheetRead], hooks);
+  assert.deepEqual(await run.done, { answer: "The total is 3.", state: "done" });
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].use, "copilot.chat");
+  assert.deepEqual(asked[0].messages.map((message) => message.role), ["system", "user", "assistant", "user"]);
+  assert.equal(asked[0].messages[0].content, "You are Copilot.");
+  assert.deepEqual(asked[0].tools?.map((tool) => tool.name), ["office_sheet_read"]);
+  assert.equal(events.filter((event) => event.type === "text.delta").map((event) => (event as { delta: string }).delta).join(""), "The total is 3.");
+  assert.deepEqual(events.filter((event) => event.type === "text.done").map((event) => (event as { text: string }).text), ["The total is 3."]);
+});
+
+test("a tool call goes through the gate, runs, and its result reaches the next model call; a refusal is told to the model", async () => {
+  const { models, asked } = scriptedModels([
+    { toolCalls: [{ id: "c1", name: "office_sheet_read", input: { id: "f1", range: "A1:B1" } }] },
+    { toolCalls: [{ id: "c2", name: "office_sheet_read", input: { id: "secret" } }] },
+    { text: "Done." },
+  ]);
+  const { hooks, events, after } = recorder((_tool, input) => (input as { id: string }).id === "secret" ? { allow: false, outcome: "refused", reason: "Not yours." } : { allow: true });
+  const run = piProvider(models).start({ system: "S", history: [], prompt: "Read", use: "copilot.chat", maxTurns: 5, context }, [sheetRead], hooks);
+  assert.deepEqual(await run.done, { answer: "Done.", state: "done" });
+  assert.deepEqual(after, ["office.sheet.read:ok"]);
+  const ended = events.filter((event) => event.type === "tool.ended") as Extract<ProviderEvent, { type: "tool.ended" }>[];
+  assert.deepEqual(ended.map((event) => [event.call, event.isError]), [["c1", false], ["c2", true]]);
+  assert.match(ended[1].text, /Not yours/);
+  const second = asked[1].messages.at(-1)!;
+  assert.equal(second.role, "tool");
+  assert.match(JSON.stringify(second.content), /\\"values\\":\[\[1,2\]\]/);
+  assert.match(JSON.stringify(asked[2].messages.at(-1)!.content), /Not yours/);
+});
+
+test("arguments that do not fit the schema never reach the tool; a run stops after its model calls; abort ends it as cancelled", async () => {
+  let ran = 0;
+  const counted: AgentTool = { ...sheetRead, execute: async () => { ran += 1; return { text: "{}", isError: false }; } };
+  const loop = scriptedModels(Array.from({ length: 5 }, (_, index) => ({ toolCalls: [{ id: `c${index}`, name: "office_sheet_read", input: index === 0 ? { range: 3 } : { id: "f1" } }] })));
+  const limited = piProvider(loop.models).start({ system: "S", history: [], prompt: "Loop", use: "copilot.chat", maxTurns: 3, context }, [counted], recorder().hooks);
+  const result = await limited.done;
+  assert.equal(result.state, "done");
+  assert.match(result.error ?? "", /stopped after 3 model calls/);
+  assert.equal(loop.asked.length, 3);
+  assert.equal(ran, 2, "the first call's arguments lacked the id and were refused by the schema");
+
+  const slow = scriptedModels([{ text: "A long answer that takes its time to arrive.", delayMs: 30 }]);
+  const stopped = piProvider(slow.models).start({ system: "S", history: [], prompt: "Talk", use: "copilot.chat", maxTurns: 3, context }, [], recorder().hooks);
+  setTimeout(() => stopped.abort(), 60);
+  assert.equal((await stopped.done).state, "cancelled");
+});
+
+test("what the person says during a run reaches the model at the next turn", async () => {
+  const { models, asked } = scriptedModels([{ toolCalls: [{ id: "c1", name: "office_sheet_read", input: { id: "f1" } }] }, { text: "Using column C." }]);
+  let run: ReturnType<ReturnType<typeof piProvider>["start"]> | undefined;
+  const slowRead: AgentTool = { ...sheetRead, execute: async () => { run!.steer("Use column C instead."); return { text: "{}", isError: false }; } };
+  run = piProvider(models).start({ system: "S", history: [], prompt: "Sum column B", use: "copilot.chat", maxTurns: 5, context }, [slowRead], recorder().hooks);
+  await run.done;
+  assert.deepEqual(asked[1].messages.slice(-1), [{ role: "user", content: "Use column C instead." }]);
+});

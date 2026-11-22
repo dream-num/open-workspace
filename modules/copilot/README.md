@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023; [WSA-001 to WSA-066](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
-| Today | `contracts/` defines the versioned agent.md profile and its organization and personal configuration setting. The server module is still a placeholder. Outside assistants use the MCP endpoint. |
+| Today | C1 is built. `contracts/` holds the profile and its agent.md form, sessions, runs, their steps and events, what a provider supports and the runs port (`COPILOT_RUNS`); the context protocol an app describes its surface in is the core's (`platform/core/src/surface.ts`). `server/` checks what the page has open against the person's access (`context.ts`), keeps agent.md as settings of the configuration service with the organization's policy above it (`profile.ts`), and runs a conversation's turns (`runs.ts`) on the agent provider `pi` (`providers/pi.ts`, pi-agent-core, every model call through `ModelService` under the use `copilot.chat`), with the capabilities an outside assistant of the person's may call as its tools, each run through the pipeline as the person on the agents' way in and tied to the run in the audit log (`copilot.run:<id>`); the gate asks again before each call whether the person still belongs, whether the target changed since it was read, and the person for what leaves the workspace or cannot be undone. Conversations and runs are kept in both databases (migration 40). `client/` is the panel beside every app (the side panel of client-core), Copilot's own page with the conversations and the person's agent.md. The sheets editor is the first context provider. The AG-UI adapter is `protocols/ag-ui`. |
 
 ## Owns
 
@@ -22,16 +22,17 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `copilot.context.resolve`, `copilot.profile.*`; the context provider contribution
-- `copilot.agent.*`, `copilot.proposal.*`, `copilot.activity.*`, `copilot.policy.*`, and the events `copilot.agent.acted` and `copilot.proposal.created`
+- Built (C1): `copilot.context.resolve`, `copilot.profile.read`, `.update`, `copilot.run.start`, `.read`, `.answer`, `.steer`, `.cancel`, `copilot.session.list`, `.read`, `.remove`; the events `copilot.run.started`, `copilot.run.ended`, `copilot.session.removed`, `copilot.profile.changed`; the runs port `COPILOT_RUNS` for interaction adapters; the use `copilot.chat`; the panel in every app's header
+- The context provider contribution, through client-core's `EditorSession.surface` and `provideSurface`
+- Later: `copilot.agent.*`, `copilot.proposal.*`, `copilot.activity.*`, `copilot.policy.*`, and the events `copilot.agent.acted` and `copilot.proposal.created`
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| C1.1 | Contracts and the module; the profile kept by the configuration service (SAT-03) | in progress. The profile contract and configuration declaration have tests. Profile routes and the settings interface are pending. |
-| C1.2 | The context protocol with a provider for sheets; acting as the person (SAT-02, SAT-04) | planned |
-| C1.3 | The agent provider `pi` on pi-agent-core, its `streamFn` over the models module and capabilities as its tools ([design](../../docs/design/copilot.md#9-the-runtime-pi-agent-core-inside-the-copilot-module)); the interaction adapter (SAT-01, SAT-05) | planned |
+| C1.1 | Contracts and the module; the profile kept by the configuration service (SAT-03) | done: `apps/api/src/copilot.test.ts`, `tests/copilot.spec.ts` |
+| C1.2 | The context protocol with a provider for sheets; acting as the person (SAT-02, SAT-04) | done: `apps/api/src/copilot.test.ts`, `tests/copilot.spec.ts` |
+| C1.3 | The agent provider `pi` on pi-agent-core, its `streamFn` over the models module and capabilities as its tools ([design](../../docs/design/copilot.md#9-the-runtime-pi-agent-core-inside-the-copilot-module)); the interaction adapter (SAT-01, SAT-05) | done: `apps/api/src/copilot.test.ts`, `apps/api/src/agui.test.ts`, `modules/copilot/server/providers/pi.test.ts` |
 | G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |
 | V2 | Voice input in the composer through the use `copilot.voice`: spoken prompts marked, speaking during a run (VAT-01, VAT-02) | planned |
 | WA1 | The agent's account, name, persona, picture (CC0 robots and creatures, decision 0043) and memory; its rules at four levels with their explanation, after W16 (WAT-01, WAT-05, WAT-09, WAT-22 to WAT-27) | planned |

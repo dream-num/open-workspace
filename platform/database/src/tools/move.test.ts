@@ -8,6 +8,7 @@ import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresConfig } from "../postgres/config.ts";
+import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
@@ -17,6 +18,7 @@ import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
+import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { sqliteModels } from "../sqlite/models.ts";
@@ -107,6 +109,14 @@ async function seeded(context: TestContext) {
   await sites.addProject({ workspace: "default", id: "site", version: 1, address: "team", editorsPublish: false, release: "first", createdAt: now, createdBy: ada, updatedAt: now, updatedBy: ada });
   await sites.putBlob("default", "h1", Buffer.from("<h1>Team</h1>").toString("base64"), 13);
   await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
+  // A conversation with Copilot, with one turn that read the sheet.
+  const copilot = sqliteCopilot(database);
+  await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
+  await copilot.putRun({
+    id: "r1", session: "s1", workspace: "default", user: "u-ada", state: "done", prompt: "Sum the costs", answer: "1300.", target: { resource: { workspace: "default", type: "drive.file", id: "sheet" }, name: "Budget", revision: now + 2 },
+    profileVersion: "p1", provider: "pi", use: "copilot.chat", startedAt: now + 1, endedAt: now + 5, artifacts: [],
+    steps: [{ call: "c1", capability: "office.sheet.read", effect: "none", title: "Reads cells of a spreadsheet.", target: true, outcome: "done", at: now + 2, endedAt: now + 3 }],
+  });
   database.close();
   return { directory, now };
 }
@@ -131,6 +141,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "models_usage", rows: 2 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
+    { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -142,6 +153,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
   for (const user of ["u-ada", "u-grace"]) assert.deepEqual(await moved.teamDrives("default", user), await before.teamDrives("default", user));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
+  assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
+  assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

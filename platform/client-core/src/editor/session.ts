@@ -4,6 +4,7 @@ import type { Locale } from "../i18n";
 import type { Kind, WorkspaceFile } from "../model";
 import type { MenuGroup } from "../ui/menu";
 import type { ToolEntry } from "../ui/Toolbar";
+import type { EditorSurface } from "../surface";
 
 /*
  * The contract between the editor shell (Editor.tsx) and an editor. The shell is the frame around an open
@@ -73,6 +74,11 @@ export interface EditorSession {
   exchange?: Exchange;
   /** Present when mounted for collaboration: the service keeps the content, and the shell shows how far it is. */
   collaboration?: CollaborationState;
+  /**
+   * What is selected and shown, for a reader such as Copilot (the context protocol, platform/client-core/src/surface.ts).
+   * Absent: a reader knows which file is open and says it does not see inside it.
+   */
+  surface?: () => EditorSurface;
 }
 
 /** Where a collaborated document stands with the server. */

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ChatProvider } from "./provider.ts";
 import { project, rolesBefore, systemContext } from "./projection.ts";
@@ -55,8 +56,13 @@ export function startConsumer(options: {
     let failures = 0;
     while (!stopping.signal.aborted) {
       try {
+        const started = performance.now();
         await round(workspace, options.timeoutMs ?? 25_000);
         failures = 0;
+        // A busy room wakes the long poll for every send. Let the next sync collect a short batch
+        // while the regular send path delivers immediately. Slow polls already exceed the window.
+        const remaining = 200 - (performance.now() - started);
+        if (remaining > 0) await sleep(remaining, undefined, { signal: stopping.signal, ref: false });
       } catch (error) {
         if (stopping.signal.aborted) return;
         // A homeserver that is away, or not set up, is asked again later, more slowly each time.

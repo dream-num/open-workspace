@@ -76,6 +76,8 @@ export class RetryLater extends Error {
 const final = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
 
 export interface EnqueueOptions {
+  /** The task's id, for a caller that must name the task before it exists, as a callback made for it does. */
+  id?: string;
   priority?: TaskPriority;
   /** Asking again with the same key answers the task asked for first. */
   idempotencyKey?: string;
@@ -133,6 +135,11 @@ export interface TaskOptions {
   leaseMs?: number;
   /** Told when a task ends, for logs and tests. */
   onEnded?(task: TaskView): void;
+  /**
+   * Called inside the transaction that ends a task, so that what it keeps is kept with the end or not at all: the
+   * event that tells whoever asked for the task (AGF-005).
+   */
+  ending?(task: TaskRecord): Promise<void>;
 }
 
 /** A pause that grows with each attempt, with jitter so that retries do not arrive together: 1 s, 2 s, 4 s … up to 5 min. */
@@ -182,10 +189,13 @@ export function createTasks(options: TaskOptions): Tasks {
   }
 
   async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
-    if (await repository.finish(task.id, owner, { state, ...detail, at: now() })) {
-      const ended = await repository.get(task.id);
-      if (ended) options.onEnded?.(viewOf(ended));
-    }
+    const ended = await repository.atomically(async (store) => {
+      if (!await store.finish(task.id, owner, { state, ...detail, at: now() })) return undefined;
+      const after = await store.get(task.id);
+      if (after) await options.ending?.(after);
+      return after;
+    });
+    if (ended) options.onEnded?.(viewOf(ended));
   }
 
   async function attempt(task: TaskRecord) {
@@ -316,7 +326,7 @@ export function createTasks(options: TaskOptions): Tasks {
       const queue = queues.get(kind.queue)!;
       const at = now();
       const record: TaskRecord = {
-        id: randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
+        id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
         actor: context.actor, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
@@ -349,7 +359,11 @@ export function createTasks(options: TaskOptions): Tasks {
       const task = await repository.get(id);
       if (!task) return undefined;
       if (finished(task.state)) return view(task);
-      const after = await repository.cancel(id, now());
+      const after = await repository.atomically(async (store) => {
+        const cancelled = await store.cancel(id, now());
+        if (cancelled?.state === "cancelled") await options.ending?.(cancelled);
+        return cancelled;
+      });
       if (after?.state === "cancelled") options.onEnded?.(viewOf(after));
       return after && view(after);
     },

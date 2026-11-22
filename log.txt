@@ -1,0 +1,2802 @@
+job ow-x3-programs-1795345162-3773: unit  at 27c9be53261aa4a23d68f5c8de0492b05fbd6f7d
+
+$ pnpm install --frozen-lockfile --prefer-offline
+Scope: all 45 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +745
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 745, reused 744, downloaded 0, added 128
+Progress: resolved 745, reused 745, downloaded 0, added 277
+Progress: resolved 745, reused 745, downloaded 0, added 455
+Progress: resolved 745, reused 745, downloaded 0, added 634
+Progress: resolved 745, reused 745, downloaded 0, added 743
+Progress: resolved 745, reused 745, downloaded 0, added 744
+Progress: resolved 745, reused 745, downloaded 0, added 745
+Progress: resolved 745, reused 745, downloaded 0, added 745, done
+
+dependencies:
++ @ai-sdk/anthropic 4.0.107
++ @ai-sdk/google 4.0.124
++ @ai-sdk/openai 4.0.122
++ @ai-sdk/openai-compatible 3.0.94
++ @base-ui/react 1.9.0
++ @fastify/static 10.1.12
++ @fastify/swagger 9.9.5
++ @fontsource-variable/dm-sans 5.2.8
++ @fontsource-variable/google-sans 5.3.2
++ @fontsource-variable/roboto 5.3.0
++ @formatjs/icu-messageformat-parser 3.5.23
++ @modelcontextprotocol/sdk 1.32.2
++ @univer-cli/doc-markdown-facade 1.5.2
++ @univer-cli/headless-univer 1.5.2
++ @univer-cli/unit-screenshot 1.5.2
++ @univer-cli/univer-render-page 1.5.2
++ @univer-cli/univer-render-runtime 1.5.2
++ @univerjs-pro/bases 1.5.2
++ @univerjs-pro/bases-dashboard 1.5.2
++ @univerjs-pro/bases-dashboard-ui 1.5.2
++ @univerjs-pro/bases-exchange-client 1.5.2
++ @univerjs-pro/bases-history-ui 1.5.2
++ @univerjs-pro/bases-thread-comment-ui 1.5.2
++ @univerjs-pro/bases-ui 1.5.2
++ @univerjs-pro/boards 1.5.2
++ @univerjs-pro/boards-chart 1.5.2
++ @univerjs-pro/boards-chart-ui 1.5.2
++ @univerjs-pro/boards-exchange-client 1.5.2
++ @univerjs-pro/boards-history-ui 1.5.2
++ @univerjs-pro/boards-latex-ui 1.5.2
++ @univerjs-pro/boards-mind 1.5.2
++ @univerjs-pro/boards-mind-ui 1.5.2
++ @univerjs-pro/boards-print 1.5.2
++ @univerjs-pro/boards-resources 1.5.2
++ @univerjs-pro/boards-resources-ui 1.5.2
++ @univerjs-pro/boards-table 1.5.2
++ @univerjs-pro/boards-table-ui 1.5.2
++ @univerjs-pro/boards-thread-comment-ui 1.5.2
++ @univerjs-pro/boards-ui 1.5.2
++ @univerjs-pro/chart-ui 1.5.2
++ @univerjs-pro/collaboration 1.5.2
++ @univerjs-pro/collaboration-client 1.5.2
++ @univerjs-pro/collaboration-client-ui 1.5.2
++ @univerjs-pro/collaboration-comment-database-postgres 1.5.2
++ @univerjs-pro/collaboration-comment-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-comment-endpoint 1.5.2
++ @univerjs-pro/collaboration-comment-service 1.5.2
++ @univerjs-pro/collaboration-database-postgres 1.5.2
++ @univerjs-pro/collaboration-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-endpoint 1.5.2
++ @univerjs-pro/collaboration-exchange-endpoint 1.5.2
++ @univerjs-pro/collaboration-exchange-service 1.5.2
++ @univerjs-pro/collaboration-file-blob-local 1.5.2
++ @univerjs-pro/collaboration-file-database-postgres 1.5.2
++ @univerjs-pro/collaboration-file-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-file-endpoint 1.5.2
++ @univerjs-pro/collaboration-file-service 1.5.2
++ @univerjs-pro/collaboration-history-database-postgres 1.5.2
++ @univerjs-pro/collaboration-history-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-history-endpoint 1.5.2
++ @univerjs-pro/collaboration-history-service 1.5.2
++ @univerjs-pro/collaboration-service 1.5.2
++ @univerjs-pro/collaboration-transport-node 1.5.2
++ @univerjs-pro/docs-callout 1.5.2
++ @univerjs-pro/docs-callout-ui 1.5.2
++ @univerjs-pro/docs-chart 1.5.2
++ @univerjs-pro/docs-chart-ui 1.5.2
++ @univerjs-pro/docs-code 1.5.2
++ @univerjs-pro/docs-code-ui 1.5.2
++ @univerjs-pro/docs-column 1.5.2
++ @univerjs-pro/docs-column-ui 1.5.2
++ @univerjs-pro/docs-exchange-client 1.5.2
++ @univerjs-pro/docs-formula-ui 1.5.2
++ @univerjs-pro/docs-history-ui 1.5.2
++ @univerjs-pro/docs-latex 1.5.2
++ @univerjs-pro/docs-latex-ui 1.5.2
++ @univerjs-pro/docs-list 1.5.2
++ @univerjs-pro/docs-list-ui 1.5.2
++ @univerjs-pro/docs-quote 1.5.2
++ @univerjs-pro/docs-quote-ui 1.5.2
++ @univerjs-pro/docs-sdt 1.5.2
++ @univerjs-pro/docs-sdt-ui 1.5.2
++ @univerjs-pro/docs-shape 1.5.2
++ @univerjs-pro/docs-shape-ui 1.5.2
++ @univerjs-pro/docs-table 1.5.2
++ @univerjs-pro/docs-table-ui 1.5.2
++ @univerjs-pro/engine-chart 1.5.2
++ @univerjs-pro/engine-formula 1.5.2
++ @univerjs-pro/engine-shape 1.5.2
++ @univerjs-pro/exchange-client 1.5.2
++ @univerjs-pro/exchange-node 1.5.2
++ @univerjs-pro/exchange-pdf-node-binding 1.2.0
++ @univerjs-pro/ink 1.5.2
++ @univerjs-pro/ink-ui 1.5.2
++ @univerjs-pro/license 1.5.2
++ @univerjs-pro/pdfs 1.5.2
++ @univerjs-pro/pdfs-editor 1.5.2
++ @univerjs-pro/pdfs-exchange-client 1.5.2
++ @univerjs-pro/pdfs-print 1.5.2
++ @univerjs-pro/pdfs-ui 1.5.2
++ @univerjs-pro/resources 1.5.2
++ @univerjs-pro/resources-ui 1.5.2
++ @univerjs-pro/shape-editor-ui 1.5.2
++ @univerjs-pro/sheets-chart-ui 1.5.2
++ @univerjs-pro/sheets-exchange-client 1.5.2
++ @univerjs-pro/sheets-history-ui 1.5.2
++ @univerjs-pro/sheets-outline-ui 1.5.2
++ @univerjs-pro/sheets-pivot-ui 1.5.2
++ @univerjs-pro/sheets-print 1.5.2
++ @univerjs-pro/sheets-shape-ui 1.5.2
++ @univerjs-pro/sheets-sparkline-ui 1.5.2
++ @univerjs-pro/slides 1.5.2
++ @univerjs-pro/slides-chart 1.5.2
++ @univerjs-pro/slides-chart-ui 1.5.2
++ @univerjs-pro/slides-exchange-client 1.5.2
++ @univerjs-pro/slides-history-ui 1.5.2
++ @univerjs-pro/slides-print 1.5.2
++ @univerjs-pro/slides-table 1.5.2
++ @univerjs-pro/slides-table-ui 1.5.2
++ @univerjs-pro/slides-thread-comment-ui 1.5.2
++ @univerjs-pro/slides-ui 1.5.2
++ @univerjs-pro/thread-comment-datasource 1.5.2
++ @univerjs/core 1.5.2
++ @univerjs/design 1.5.2
++ @univerjs/docs 1.5.2
++ @univerjs/docs-find-replace 1.5.2
++ @univerjs/docs-toc 1.5.2
++ @univerjs/docs-toc-ui 1.5.2
++ @univerjs/docs-ui 1.5.2
++ @univerjs/drawing 1.5.2
++ @univerjs/drawing-ui 1.5.2
++ @univerjs/engine-formula 1.5.2
++ @univerjs/engine-render 1.5.2
++ @univerjs/find-replace 1.5.2
++ @univerjs/preset-docs-advanced 1.5.2
++ @univerjs/preset-docs-collaboration 1.5.2
++ @univerjs/preset-docs-core 1.5.2
++ @univerjs/preset-docs-drawing 1.5.2
++ @univerjs/preset-docs-hyper-link 1.5.2
++ @univerjs/preset-docs-thread-comment 1.5.2
++ @univerjs/preset-sheets-advanced 1.5.2
++ @univerjs/preset-sheets-collaboration 1.5.2
++ @univerjs/preset-sheets-conditional-formatting 1.5.2
++ @univerjs/preset-sheets-core 1.5.2
++ @univerjs/preset-sheets-data-validation 1.5.2
++ @univerjs/preset-sheets-drawing 1.5.2
++ @univerjs/preset-sheets-filter 1.5.2
++ @univerjs/preset-sheets-find-replace 1.5.2
++ @univerjs/preset-sheets-hyper-link 1.5.2
++ @univerjs/preset-sheets-note 1.5.2
++ @univerjs/preset-sheets-sort 1.5.2
++ @univerjs/preset-sheets-table 1.5.2
++ @univerjs/preset-sheets-thread-comment 1.5.2
++ @univerjs/presets 1.5.2
++ @univerjs/protocol 1.5.2
++ @univerjs/rpc 1.5.2
++ @univerjs/sheets-crosshair-highlight 1.5.2
++ @univerjs/sheets-data-validation-ui 1.5.2
++ @univerjs/sheets-filter-ui 1.5.2
++ @univerjs/sheets-ui 1.5.2
++ @univerjs/themes 1.5.2
++ @univerjs/thread-comment-ui 1.5.2
++ @univerjs/ui 1.5.2
++ @univerjs/watermark 1.5.2
++ ai 7.0.179
++ ajv 8.20.0
++ fastify 5.12.8
++ idb 8.0.3
++ intl-messageformat 12.2.0
++ libsql 0.5.29
++ lucide-react 0.577.0
++ openid-client 6.9.0
++ pg 8.23.1
++ react 19.2.4
++ react-dom 19.2.4
++ react-markdown 10.1.0
++ remark-gfm 4.0.1
++ rxjs 7.8.2
++ zod 4.6.7
+
+devDependencies:
++ @material-symbols/svg-400 0.49.0
++ @open-workspace/client-core 0.0.0 <- platform/client-core
++ @open-workspace/interface-google 0.0.0 <- interfaces/google
++ @playwright/test 1.58.2
++ @tailwindcss/vite 4.3.5
++ @types/node 22.20.5
++ @types/pg 8.23.1
++ @types/react 19.3.0
++ @types/react-dom 19.3.0
++ @vitejs/plugin-react 5.2.0
++ embedded-postgres 18.7.0-beta.19
++ tailwindcss 4.3.5
++ typescript 5.9.3
++ vite 7.3.8
+
+. postinstall$ node scripts/features.mjs --install
+. postinstall: 18 of 18 features installed. Change them with pnpm features.
+. postinstall: Done
+Done in 10.7s using pnpm v10.33.4
+
+$ pnpm test:unit
+
+> open-workspace@0.1.0 test:unit /Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-x3-programs
+> node --experimental-strip-types --test "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+
+TAP version 13
+# Subtest: an app that signed in once at the copied address lists the core tools and makes a document; nothing is installed (AGT-12)
+ok 1 - an app that signed in once at the copied address lists the core tools and makes a document; nothing is installed (AGT-12)
+  ---
+  duration_ms: 3038.74775
+  type: 'test'
+  ...
+# Subtest: the skills come with the server's version, by the skills extension, as resources and as a tool reading the same bytes (AGF-018)
+ok 2 - the skills come with the server's version, by the skills extension, as resources and as a tool reading the same bytes (AGF-018)
+  ---
+  duration_ms: 974.058625
+  type: 'test'
+  ...
+# Subtest: a range on a sheet that is not there names the field, lists the sheets there are and hints at the lookup; the next call succeeds (AGT-14)
+ok 3 - a range on a sheet that is not there names the field, lists the sheets there are and hints at the lookup; the next call succeeds (AGT-14)
+  ---
+  duration_ms: 1734.792958
+  type: 'test'
+  ...
+# Subtest: an access that runs out mid-session answers 401 with where to sign in again (AGT-15)
+ok 4 - an access that runs out mid-session answers 401 with where to sign in again (AGT-15)
+  ---
+  duration_ms: 488.661375
+  type: 'test'
+  ...
+# Subtest: a create that timed out and is sent again with its key makes one document, and answers with the first answer (AGT-16)
+ok 5 - a create that timed out and is sent again with its key makes one document, and answers with the first answer (AGT-16)
+  ---
+  duration_ms: 593.732833
+  type: 'test'
+  ...
+# Subtest: an app signs in for a person with PKCE, calls the API and MCP as them, and stops when its grant is taken back (K1, AT-13)
+ok 6 - an app signs in for a person with PKCE, calls the API and MCP as them, and stops when its grant is taken back (K1, AT-13)
+  ---
+  duration_ms: 2057.588083
+  type: 'test'
+  ...
+# Subtest: a program without a browser signs in with a device code; administration needs the grant to say so; an organization blocks an app (K1, AT-50)
+ok 7 - a program without a browser signs in with a device code; administration needs the grant to say so; an organization blocks an app (K1, AT-50)
+  ---
+  duration_ms: 789.684916
+  type: 'test'
+  ...
+# Subtest: each app's capabilities are listed on HTTP, MCP, the command line and flows, or name why not (AGT-01)
+ok 8 - each app's capabilities are listed on HTTP, MCP, the command line and flows, or name why not (AGT-01)
+  ---
+  duration_ms: 3074.345667
+  type: 'test'
+  ...
+# Subtest: every capability over HTTP is described by its id, with its refusals and examples that fit its schema (X3)
+ok 9 - every capability over HTTP is described by its id, with its refusals and examples that fit its schema (X3)
+  ---
+  duration_ms: 1720.953083
+  type: 'test'
+  ...
+# Subtest: the client generated from the description compiles for every capability, and says the version it was made from
+ok 10 - the client generated from the description compiles for every capability, and says the version it was made from
+  ---
+  duration_ms: 3668.09425
+  type: 'test'
+  ...
+# Subtest: the generated client sends a command twice with one idempotency key: one effect, the same answer twice (AGT-09)
+ok 11 - the generated client sends a command twice with one idempotency key: one effect, the same answer twice (AGT-09)
+  ---
+  duration_ms: 697.105834
+  type: 'test'
+  ...
+# Subtest: a create call whose answer is lost is sent again with its key: one document, and the second answer is the first's (AGT-16)
+ok 12 - a create call whose answer is lost is sent again with its key: one document, and the second answer is the first's (AGT-16)
+  ---
+  duration_ms: 651.430791
+  type: 'test'
+  ...
+# Subtest: a program's change goes through collaboration, and Drive gets the newest content (AT-08)
+ok 13 - a program's change goes through collaboration, and Drive gets the newest content (AT-08)
+  ---
+  duration_ms: 4407.641959
+  type: 'test'
+  ...
+# Subtest: a document's changes outlive a restart of the server, and work goes on from where they stopped (AT-09)
+ok 14 - a document's changes outlive a restart of the server, and work goes on from where they stopped (AT-09)
+  ---
+  duration_ms: 2020.569333
+  type: 'test'
+  ...
+# Subtest: an export is a task of the workspace's queue, which the person sees and the SDK's routes answer for (W14)
+ok 15 - an export is a task of the workspace's queue, which the person sees and the SDK's routes answer for (W14)
+  ---
+  duration_ms: 2135.699625
+  type: 'test'
+  ...
+# Subtest: the catalog of events is read over HTTP and MCP, each with its version, what happened and the schema of its data (AGT-01)
+ok 16 - the catalog of events is read over HTTP and MCP, each with its version, what happened and the schema of its data (AGT-01)
+  ---
+  duration_ms: 2019.920209
+  type: 'test'
+  ...
+# Subtest: an organization that turns a service off sees it leave every way in, each refusal saying who turns it on (AGT-08)
+ok 17 - an organization that turns a service off sees it leave every way in, each refusal saying who turns it on (AGT-08)
+  ---
+  duration_ms: 996.049417
+  type: 'test'
+  ...
+# Subtest: two organizations have different services: each discovers and may call only what it has on (AT-28, AT-29)
+ok 18 - two organizations have different services: each discovers and may call only what it has on (AT-28, AT-29)
+  ---
+  duration_ms: 2191.685166
+  type: 'test'
+  ...
+# Subtest: administration is not offered to apps over MCP until the organization opens it, and is then checked call by call (AT-50)
+ok 19 - administration is not offered to apps over MCP until the organization opens it, and is then checked call by call (AT-50)
+  ---
+  duration_ms: 1099.602417
+  type: 'test'
+  ...
+# Subtest: work an app asked for runs only while its grant stands, and stops at its next step once taken back (AT-13, AG-04)
+ok 20 - work an app asked for runs only while its grant stands, and stops at its next step once taken back (AT-13, AG-04)
+  ---
+  duration_ms: 1380.68525
+  type: 'test'
+  ...
+# Subtest: suspended in one organization, a person's apps lapse there and nowhere else (AT-04)
+ok 21 - suspended in one organization, a person's apps lapse there and nowhere else (AT-04)
+  ---
+  duration_ms: 518.020208
+  type: 'test'
+  ...
+# Subtest: an administrator changes and locks a setting of a file they cannot open, removes access and hands it over (W13)
+ok 22 - an administrator changes and locks a setting of a file they cannot open, removes access and hands it over (W13)
+  ---
+  duration_ms: 1861.17925
+  type: 'test'
+  ...
+# Subtest: a change one person makes reaches another's connection within a second, and one they may not read never does (EVT-01, AUTH-09)
+ok 23 - a change one person makes reaches another's connection within a second, and one they may not read never does (EVT-01, AUTH-09)
+  ---
+  duration_ms: 2155.93825
+  type: 'test'
+  ...
+# Subtest: a connection that reconnects after the last event it received is sent what it missed, once, and then what comes next
+ok 24 - a connection that reconnects after the last event it received is sent what it missed, once, and then what comes next
+  ---
+  duration_ms: 1094.236541
+  type: 'test'
+  ...
+# Subtest: every refusal comes after the upgrade, as a message, and the connection is closed
+ok 25 - every refusal comes after the upgrade, as a message, and the connection is closed
+  ---
+  duration_ms: 697.0975
+  type: 'test'
+  ...
+# Subtest: an app with a token opens the channel for the person who allowed it
+ok 26 - an app with a token opens the channel for the person who allowed it
+  ---
+  duration_ms: 904.140917
+  type: 'test'
+  ...
+# Subtest: a member who is suspended is cut off within 5 seconds (AUTH-08)
+ok 27 - a member who is suspended is cut off within 5 seconds (AUTH-08)
+  ---
+  duration_ms: 2472.25325
+  type: 'test'
+  ...
+# Subtest: personal preferences resolve field by field, with locks, narrowing and versioned resets (GAT-01, GAT-06)
+ok 28 - personal preferences resolve field by field, with locks, narrowing and versioned resets (GAT-01, GAT-06)
+  ---
+  duration_ms: 613.355333
+  type: 'test'
+  ...
+# Subtest: two organizations and an MCP caller resolve independently, and stale administrators cannot overwrite a newer save (GAT-05, GAT-08)
+ok 29 - two organizations and an MCP caller resolve independently, and stale administrators cannot overwrite a newer save (GAT-05, GAT-08)
+  ---
+  duration_ms: 509.194542
+  type: 'test'
+  ...
+# Subtest: a queued capability retains its request's localization when settings change (GAT-05, GAT-07)
+ok 30 - a queued capability retains its request's localization when settings change (GAT-05, GAT-07)
+  ---
+  duration_ms: 332.157166
+  type: 'test'
+  ...
+# Subtest: deployment startup refuses invalid settings before they reach a request (GLB-018)
+ok 31 - deployment startup refuses invalid settings before they reach a request (GLB-018)
+  ---
+  duration_ms: 153.402084
+  type: 'test'
+  ...
+# Subtest: one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)
+ok 32 - one connection is added and tested, five defaults are chosen, and a use works without being assigned; the key is never shown again (AI-01)
+  ---
+  duration_ms: 2471.946833
+  type: 'test'
+  ...
+# Subtest: the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)
+ok 33 - the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)
+  ---
+  duration_ms: 2266.425333
+  type: 'test'
+  ...
+# Subtest: a use turned off: its feature is not offered, says why, and is refused; MCP does not list it (AI-03)
+ok 34 - a use turned off: its feature is not offered, says why, and is refused; MCP does not list it (AI-03)
+  ---
+  duration_ms: 1408.297041
+  type: 'test'
+  ...
+# Subtest: the deployment's administrators connect providers; an organization's choose its uses, also from an app over MCP once opened; members do neither
+ok 35 - the deployment's administrators connect providers; an organization's choose its uses, also from an app over MCP once opened; members do neither
+  ---
+  duration_ms: 1152.452042
+  type: 'test'
+  ...
+# Subtest: the host starts without Office and Drive, and offers what it has (AT-25)
+ok 36 - the host starts without Office and Drive, and offers what it has (AT-25)
+  ---
+  duration_ms: 1197.902792
+  type: 'test'
+  ...
+# Subtest: a deployment that loads Drive alone gets Drive, and Office's tools are not there
+ok 37 - a deployment that loads Drive alone gets Drive, and Office's tools are not there
+  ---
+  duration_ms: 988.20175
+  type: 'test'
+  ...
+# Subtest: a module whose needs nobody loaded stops the server, and says what is missing
+ok 38 - a module whose needs nobody loaded stops the server, and says what is missing
+  ---
+  duration_ms: 91.18625
+  type: 'test'
+  ...
+# Subtest: a planned module is listed and never started, and naming one stops the server
+ok 39 - a planned module is listed and never started, and naming one stops the server
+  ---
+  duration_ms: 2205.707375
+  type: 'test'
+  ...
+# Subtest: the database is SQLite or PostgreSQL, and PostgreSQL needs its address
+ok 40 - the database is SQLite or PostgreSQL, and PostgreSQL needs its address
+  ---
+  duration_ms: 8.271917
+  type: 'test'
+  ...
+# Subtest: Admin shows every module's settings to an administrator, changes the organization's, and is not offered to MCP clients (AT-39, AT-45)
+ok 41 - Admin shows every module's settings to an administrator, changes the organization's, and is not offered to MCP clients (AT-39, AT-45)
+  ---
+  duration_ms: 1807.042375
+  type: 'test'
+  ...
+# Subtest: the first administrator is named once, and a second run makes nobody an administrator (AT-49)
+ok 42 - the first administrator is named once, and a second run makes nobody an administrator (AT-49)
+  ---
+  duration_ms: 190.396084
+  type: 'test'
+  ...
+# Subtest: whatever runs the server asks whether it lives and is ready, without signing in, and every answer names its request
+ok 43 - whatever runs the server asks whether it lives and is ready, without signing in, and every answer names its request
+  ---
+  duration_ms: 340.816583
+  type: 'test'
+  ...
+# Subtest: the module list says which events each module declares
+ok 44 - the module list says which events each module declares
+  ---
+  duration_ms: 456.551791
+  type: 'test'
+  ...
+# Subtest: a module made for the tests is there only when the server runs for them
+ok 45 - a module made for the tests is there only when the server runs for them
+  ---
+  duration_ms: 797.045375
+  type: 'test'
+  ...
+# Subtest: a server given the built page hands it out at /, with its API beside it
+ok 46 - a server given the built page hands it out at /, with its API beside it
+  ---
+  duration_ms: 527.577292
+  type: 'test'
+  ...
+# Subtest: a file's link leads to the page, and the files Apple and Android read name the deployment's apps
+ok 47 - a file's link leads to the page, and the files Apple and Android read name the deployment's apps
+  ---
+  duration_ms: 330.94525
+  type: 'test'
+  ...
+# Subtest: a flow runs another module's capability when an event happens, once, and does not set itself off again (AT-33, AT-34)
+ok 48 - a flow runs another module's capability when an event happens, once, and does not set itself off again (AT-33, AT-34)
+  ---
+  duration_ms: 860.193209
+  type: 'test'
+  ...
+# Subtest: a change is kept when handing on its event fails, and the event is handed on again until it is taken (AT-21)
+ok 49 - a change is kept when handing on its event fails, and the event is handed on again until it is taken (AT-21)
+  ---
+  duration_ms: 977.748042
+  type: 'test'
+  ...
+# Subtest: a file is shared with whom its manager says, and what each may do is checked every time (AT-05, AT-06)
+ok 50 - a file is shared with whom its manager says, and what each may do is checked every time (AT-05, AT-06)
+  ---
+  duration_ms: 667.409041
+  type: 'test'
+  ...
+# Subtest: an app subscribes to new files in a folder: signed deliveries, nothing once its person loses the folder, nothing pending once its grant goes (AGT-03)
+ok 51 - an app subscribes to new files in a folder: signed deliveries, nothing once its person loses the folder, nothing pending once its grant goes (AGT-03)
+  ---
+  duration_ms: 9638.146125
+  type: 'test'
+  ...
+# Subtest: an address away for a while is tried again with the same id, and the cursor gives what it missed once each (AGT-04)
+ok 52 - an address away for a while is tried again with the same id, and the cursor gives what it missed once each (AGT-04)
+  ---
+  duration_ms: 3051.407167
+  type: 'test'
+  ...
+# Subtest: a task asked for with a callback, over HTTP and over MCP, has its end delivered there once, signed; one cancelled says so (AGT-06)
+ok 53 - a task asked for with a callback, over HTTP and over MCP, has its end delivered there once, signed; one cancelled says so (AGT-06)
+  ---
+  duration_ms: 1180.153375
+  type: 'test'
+  ...
+# Subtest: a team's members can only move, change, and take files according to their roles and settings (W15)
+ok 54 - a team's members can only move, change, and take files according to their roles and settings (W15)
+  ---
+  duration_ms: 6634.558333
+  type: 'test'
+  ...
+# Subtest: removal keeps team files in place and Admin can appoint a new manager without reading them (W15)
+ok 55 - removal keeps team files in place and Admin can appoint a new manager without reading them (W15)
+  ---
+  duration_ms: 833.084167
+  type: 'test'
+  ...
+# Subtest: login signs in with a device code, keeps the tokens for its owner alone, and the commands call the API with them (W9)
+ok 56 - login signs in with a device code, keeps the tokens for its owner alone, and the commands call the API with them (W9)
+  ---
+  duration_ms: 111.232625
+  type: 'test'
+  ...
+# Subtest: a declined sign-in, an unknown scope and an unknown command end with the reason
+ok 57 - a declined sign-in, an unknown scope and an unknown command end with the reason
+  ---
+  duration_ms: 4.457875
+  type: 'test'
+  ...
+# Subtest: every capability served over HTTP is a command, its flags read by its input schema (X2, AGF-006)
+ok 58 - every capability served over HTTP is a command, its flags read by its input schema (X2, AGF-006)
+  ---
+  duration_ms: 80.778375
+  type: 'test'
+  ...
+# Subtest: without a sign-in the commands work as the local person of a workspace of one's own, and files go up and come down
+ok 59 - without a sign-in the commands work as the local person of a workspace of one's own, and files go up and come down
+  ---
+  duration_ms: 15.069541
+  type: 'test'
+  ...
+# Subtest: events tail prints the organization's events oldest first, then each new one once (AGF-006)
+ok 60 - events tail prints the organization's events oldest first, then each new one once (AGF-006)
+  ---
+  duration_ms: 3.269333
+  type: 'test'
+  ...
+# Subtest: skills come from the server, written for its version, with capabilities named as commands (AGT-13)
+ok 61 - skills come from the server, written for its version, with capabilities named as commands (AGT-13)
+  ---
+  duration_ms: 9.094125
+  type: 'test'
+  ...
+# Subtest: a refusal is code and message with a hint in the command line's terms, or JSON with --json (AGF-019, AGT-14)
+ok 62 - a refusal is code and message with a hint in the command line's terms, or JSON with --json (AGF-019, AGT-14)
+  ---
+  duration_ms: 7.617666
+  type: 'test'
+  ...
+# Subtest: an access that ran out and cannot be renewed exits 3 and says to log in (AGT-15)
+ok 63 - an access that ran out and cannot be renewed exits 3 and says to log in (AGT-15)
+  ---
+  duration_ms: 10.238041
+  type: 'test'
+  ...
+# Subtest: a change that got no answer says its result is unknown and names the key to run it again with (AGF-019)
+ok 64 - a change that got no answer says its result is unknown and names the key to run it again with (AGF-019)
+  ---
+  duration_ms: 6.700375
+  type: 'test'
+  ...
+# Subtest: Admin's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 65 - Admin's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 52.633541
+  type: 'test'
+  ...
+# Subtest: an organization's administrators see and change what their organization may set, and nothing of how the deployment runs
+ok 66 - an organization's administrators see and change what their organization may set, and nothing of how the deployment runs
+  ---
+  duration_ms: 22.623041
+  type: 'test'
+  ...
+# Subtest: memory: grants are kept per resource and subject, changed in place, and found by subject
+ok 67 - memory: grants are kept per resource and subject, changed in place, and found by subject
+  ---
+  duration_ms: 1.494666
+  type: 'test'
+  ...
+# Subtest: memory: a setting is written against the version it was read at
+ok 68 - memory: a setting is written against the version it was read at
+  ---
+  duration_ms: 0.375208
+  type: 'test'
+  ...
+# Subtest: the owner manages; someone without a role is told nothing exists
+ok 69 - the owner manages; someone without a role is told nothing exists
+  ---
+  duration_ms: 16.447334
+  type: 'test'
+  ...
+# Subtest: a viewer reads and cannot edit or manage, whatever it sends (AT-05)
+ok 70 - a viewer reads and cannot edit or manage, whatever it sends (AT-05)
+  ---
+  duration_ms: 1.89525
+  type: 'test'
+  ...
+# Subtest: access comes down from folders, and a file moved into another folder answers by its new place (AT-07)
+ok 71 - access comes down from folders, and a file moved into another folder answers by its new place (AT-07)
+  ---
+  duration_ms: 5.60475
+  type: 'test'
+  ...
+# Subtest: everyone in the organization can be given access, guests apart, when the policy lets files be shared that way
+ok 72 - everyone in the organization can be given access, guests apart, when the policy lets files be shared that way
+  ---
+  duration_ms: 3.16125
+  type: 'test'
+  ...
+# Subtest: adding people goes no higher than one's own role; changing or removing them is managing; anyone may leave
+ok 73 - adding people goes no higher than one's own role; changing or removing them is managing; anyone may leave
+  ---
+  duration_ms: 29.529458
+  type: 'test'
+  ...
+# Subtest: a setting moves a line, a folder's setting is a ceiling for what is inside, and the policy a floor
+ok 74 - a setting moves a line, a folder's setting is a ceiling for what is inside, and the policy a floor
+  ---
+  duration_ms: 2.952959
+  type: 'test'
+  ...
+# Subtest: what is shared with someone is found by them, their groups and their membership; lists reach only what they may see (AT-19)
+ok 75 - what is shared with someone is found by them, their groups and their membership; lists reach only what they may see (AT-19)
+  ---
+  duration_ms: 0.9355
+  type: 'test'
+  ...
+# Subtest: an administrator manages a file they have no role on, and locks a setting its managers then cannot change (W13, ADM-03, AUTH-01)
+ok 76 - an administrator manages a file they have no role on, and locks a setting its managers then cannot change (W13, ADM-03, AUTH-01)
+  ---
+  duration_ms: 5.275916
+  type: 'test'
+  ...
+# Subtest: team Drive membership controls content management and applies copy ceilings to file actions (W15)
+ok 77 - team Drive membership controls content management and applies copy ceilings to file actions (W15)
+  ---
+  duration_ms: 4.461458
+  type: 'test'
+  ...
+# Subtest: a team Drive can replace or revoke a creator's default manager grant (W15, DRV-02)
+ok 78 - a team Drive can replace or revoke a creator's default manager grant (W15, DRV-02)
+  ---
+  duration_ms: 6.935708
+  type: 'test'
+  ...
+# Subtest: Flows use versioned default catalog calls and object inputs for MCP
+ok 79 - Flows use versioned default catalog calls and object inputs for MCP
+  ---
+  duration_ms: 11.549834
+  type: 'test'
+  ...
+# Subtest: Flows schemas accept W7 callers and require a revision for draft writes and tests
+ok 80 - Flows schemas accept W7 callers and require a revision for draft writes and tests
+  ---
+  duration_ms: 161.994083
+  type: 'test'
+  ...
+# Subtest: memory: flows are kept as given, per organization, and the enabled ones an event starts are found
+ok 81 - memory: flows are kept as given, per organization, and the enabled ones an event starts are found
+  ---
+  duration_ms: 3.176042
+  type: 'test'
+  ...
+# Subtest: memory: a run is added once per event, and a flow's chain and pace are known
+ok 82 - memory: a run is added once per event, and a flow's chain and pace are known
+  ---
+  duration_ms: 0.513625
+  type: 'test'
+  ...
+# Subtest: Calendar's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 83 - Calendar's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 7.84925
+  type: 'test'
+  ...
+# Subtest: Chat's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 84 - Chat's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 12.606542
+  type: 'test'
+  ...
+# Subtest: Contacts's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 85 - Contacts's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 9.724583
+  type: 'test'
+  ...
+# Subtest: Drive's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 86 - Drive's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 39.773
+  type: 'test'
+  ...
+# Subtest: with another store bound, Drive keeps its contract
+ok 87 - with another store bound, Drive keeps its contract
+  ---
+  duration_ms: 368.518708
+  type: 'test'
+  ...
+# Subtest: projects get a first manager through browser import, HTTP creation, and the folder capability
+ok 88 - projects get a first manager through browser import, HTTP creation, and the folder capability
+  ---
+  duration_ms: 215.804625
+  type: 'test'
+  ...
+# Subtest: a store that only reads offers reading and not changing, and says why
+ok 89 - a store that only reads offers reading and not changing, and says why
+  ---
+  duration_ms: 120.745291
+  type: 'test'
+  ...
+# Subtest: calls for different people at the same time keep apart, and each record names its own person
+ok 90 - calls for different people at the same time keep apart, and each record names its own person
+  ---
+  duration_ms: 304.675708
+  type: 'test'
+  ...
+# Subtest: an upload larger than the workspace takes is refused, whether its size is announced or not
+ok 91 - an upload larger than the workspace takes is refused, whether its size is announced or not
+  ---
+  duration_ms: 101.808375
+  type: 'test'
+  ...
+# Subtest: memory: team Drive membership and policy stay in their organization
+ok 92 - memory: team Drive membership and policy stay in their organization
+  ---
+  duration_ms: 3.537625
+  type: 'test'
+  ...
+# Subtest: memory: an entry is its owner's, in its organization
+ok 93 - memory: an entry is its owner's, in its organization
+  ---
+  duration_ms: 0.29275
+  type: 'test'
+  ...
+# Subtest: memory: a file is handed to another owner within its organization alone
+ok 94 - memory: a file is handed to another owner within its organization alone
+  ---
+  duration_ms: 1.25075
+  type: 'test'
+  ...
+# Subtest: memory: an entry is replaced by its id within its organization, and keeps its owner
+ok 95 - memory: an entry is replaced by its id within its organization, and keeps its owner
+  ---
+  duration_ms: 0.673916
+  type: 'test'
+  ...
+# Subtest: memory: the catalog is the organization's, whoever's each entry is
+ok 96 - memory: the catalog is the organization's, whoever's each entry is
+  ---
+  duration_ms: 0.301084
+  type: 'test'
+  ...
+# Subtest: memory: a star and an opening are each person's own, and go with the file
+ok 97 - memory: a star and an opening are each person's own, and go with the file
+  ---
+  duration_ms: 0.476541
+  type: 'test'
+  ...
+# Subtest: memory: an id names one file in the whole deployment
+ok 98 - memory: an id names one file in the whole deployment
+  ---
+  duration_ms: 0.132041
+  type: 'test'
+  ...
+# Subtest: memory: content is kept by id, goes with its entry, and stays in its organization
+ok 99 - memory: content is kept by id, goes with its entry, and stays in its organization
+  ---
+  duration_ms: 0.961958
+  type: 'test'
+  ...
+# Subtest: memory: a change made atomically is kept whole or not at all
+ok 100 - memory: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 1.643375
+  type: 'test'
+  ...
+# Subtest: a team Drive update requires a name or versioned settings over HTTP and MCP
+ok 101 - a team Drive update requires a name or versioned settings over HTTP and MCP
+  ---
+  duration_ms: 162.350792
+  type: 'test'
+  ...
+# Subtest: team Drive settings use a version and a locked setting cannot be changed with a rename
+ok 102 - team Drive settings use a version and a locked setting cannot be changed with a rename
+  ---
+  duration_ms: 84.515416
+  type: 'test'
+  ...
+# Subtest: an admin recovers a team Drive after its last manager leaves without joining it
+ok 103 - an admin recovers a team Drive after its last manager leaves without joining it
+  ---
+  duration_ms: 135.627375
+  type: 'test'
+  ...
+# Subtest: an administrator can remove a guest from a team Drive that no longer allows guests
+ok 104 - an administrator can remove a guest from a team Drive that no longer allows guests
+  ---
+  duration_ms: 33.223042
+  type: 'test'
+  ...
+# Subtest: Admin can recover an archived team Drive without returning it to the active list
+ok 105 - Admin can recover an archived team Drive without returning it to the active list
+  ---
+  duration_ms: 156.995667
+  type: 'test'
+  ...
+# Subtest: The identity pages' Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 106 - The identity pages' Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 16.539084
+  type: 'test'
+  ...
+# Subtest: Mail's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 107 - Mail's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 8.621875
+  type: 'test'
+  ...
+# Subtest: Meet's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 108 - Meet's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 6.364667
+  type: 'test'
+  ...
+# Subtest: The AI models pages' Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 109 - The AI models pages' Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 28.056916
+  type: 'test'
+  ...
+# Subtest: a use is answered by its model through the connection's queue, with the sealed key, and its usage is recorded
+ok 110 - a use is answered by its model through the connection's queue, with the sealed key, and its usage is recorded
+  ---
+  duration_ms: 292.88275
+  type: 'test'
+  ...
+# Subtest: the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)
+ok 111 - the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)
+  ---
+  duration_ms: 1227.04425
+  type: 'test'
+  ...
+# Subtest: when every model of a use fails, the call says so, and each attempt is recorded
+ok 112 - when every model of a use fails, the call says so, and each attempt is recorded
+  ---
+  duration_ms: 66.257125
+  type: 'test'
+  ...
+# Subtest: an answer streams, a schema gets JSON that fits it, and tools come back as calls
+ok 113 - an answer streams, a schema gets JSON that fits it, and tools come back as calls
+  ---
+  duration_ms: 303.771
+  type: 'test'
+  ...
+# Subtest: a use without a model takes its kind's default; one turned off, without a model, or not built yet is unavailable with the reason
+ok 114 - a use without a model takes its kind's default; one turned off, without a model, or not built yet is unavailable with the reason
+  ---
+  duration_ms: 103.701292
+  type: 'test'
+  ...
+# Subtest: a call that waits its turn longer than its use may goes on to the next model, and says so in usage
+ok 115 - a call that waits its turn longer than its use may goes on to the next model, and says so in usage
+  ---
+  duration_ms: 339.119833
+  type: 'test'
+  ...
+# Subtest: the catalog knows the families it keeps, through a relay's prefix, and takes an unknown model for chat
+ok 116 - the catalog knows the families it keeps, through a relay's prefix, and takes an unknown model for chat
+  ---
+  duration_ms: 2.629041
+  type: 'test'
+  ...
+# Subtest: a listed model keeps an administrator's corrections, its switch and its price; a new one is on
+ok 117 - a listed model keeps an administrator's corrections, its switch and its price; a new one is on
+  ---
+  duration_ms: 0.587459
+  type: 'test'
+  ...
+# Subtest: memory: connections and their models are kept as given, and a connection goes with its models and defaults
+ok 118 - memory: connections and their models are kept as given, and a connection goes with its models and defaults
+  ---
+  duration_ms: 14.124334
+  type: 'test'
+  ...
+# Subtest: memory: each organization's uses are its own, and a change replaces the setting
+ok 119 - memory: each organization's uses are its own, and a change replaces the setting
+  ---
+  duration_ms: 0.6585
+  type: 'test'
+  ...
+# Subtest: memory: usage is each organization's, newest first, by use and outcome, a page at a time
+ok 120 - memory: usage is each organization's, newest first, by use and outcome, a page at a time
+  ---
+  duration_ms: 1.333083
+  type: 'test'
+  ...
+# Subtest: memory: what is changed together is kept together, or not at all
+ok 121 - memory: what is changed together is kept together, or not at all
+  ---
+  duration_ms: 0.90325
+  type: 'test'
+  ...
+# Subtest: the editors' Chinese catalogs have every message, with its English source's arguments (GLB-021)
+ok 122 - the editors' Chinese catalogs have every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 49.269791
+  type: 'test'
+  ...
+# Subtest: The organization pages' Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 123 - The organization pages' Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 37.407
+  type: 'test'
+  ...
+# Subtest: the deployment's administrator owns the first organization, which lets in everyone the deployment lets sign in
+ok 124 - the deployment's administrator owns the first organization, which lets in everyone the deployment lets sign in
+  ---
+  duration_ms: 364.4355
+  type: 'test'
+  ...
+# Subtest: a roster reads requested active organization roles in one query
+ok 125 - a roster reads requested active organization roles in one query
+  ---
+  duration_ms: 146.984709
+  type: 'test'
+  ...
+# Subtest: an organization made later lets in only whom it invites, by a verified address, or its verified domain (AT-03)
+ok 126 - an organization made later lets in only whom it invites, by a verified address, or its verified domain (AT-03)
+  ---
+  duration_ms: 121.115625
+  type: 'test'
+  ...
+# Subtest: a membership is its own: suspended in one organization, untouched in another (AT-04)
+ok 127 - a membership is its own: suspended in one organization, untouched in another (AT-04)
+  ---
+  duration_ms: 37.92775
+  type: 'test'
+  ...
+# Subtest: administrators keep members within the rules: owners touch owners, and one owner stays (AUTH-01)
+ok 128 - administrators keep members within the rules: owners touch owners, and one owner stays (AUTH-01)
+  ---
+  duration_ms: 190.659292
+  type: 'test'
+  ...
+# Subtest: groups hold members and groups, and never come to hold themselves
+ok 129 - groups hold members and groups, and never come to hold themselves
+  ---
+  duration_ms: 21.146875
+  type: 'test'
+  ...
+# Subtest: an invitation is answered only by the person at its verified address
+ok 130 - an invitation is answered only by the person at its verified address
+  ---
+  duration_ms: 29.607958
+  type: 'test'
+  ...
+# Subtest: memory: a deployment starts with its first organization, open to everyone it lets sign in
+ok 131 - memory: a deployment starts with its first organization, open to everyone it lets sign in
+  ---
+  duration_ms: 2.55325
+  type: 'test'
+  ...
+# Subtest: memory: a person's memberships are each their own, with a role and a state
+ok 132 - memory: a person's memberships are each their own, with a role and a state
+  ---
+  duration_ms: 12.742792
+  type: 'test'
+  ...
+# Subtest: memory: an invitation is to one address in one organization, and is renewed rather than repeated
+ok 133 - memory: an invitation is to one address in one organization, and is renewed rather than repeated
+  ---
+  duration_ms: 0.553958
+  type: 'test'
+  ...
+# Subtest: memory: a domain is one organization's
+ok 134 - memory: a domain is one organization's
+  ---
+  duration_ms: 0.254167
+  type: 'test'
+  ...
+# Subtest: memory: groups hold people and groups, and a person is in every group above theirs
+ok 135 - memory: groups hold people and groups, and a person is in every group above theirs
+  ---
+  duration_ms: 1.592542
+  type: 'test'
+  ...
+# Subtest: memory: a change made atomically is kept whole or not at all
+ok 136 - memory: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 0.723417
+  type: 'test'
+  ...
+# Subtest: Sites's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 137 - Sites's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 28.647875
+  type: 'test'
+  ...
+# Subtest: the workspace's Chinese catalog has every message, with its English source's arguments (GLB-021)
+ok 138 - the workspace's Chinese catalog has every message, with its English source's arguments (GLB-021)
+  ---
+  duration_ms: 130.904
+  type: 'test'
+  ...
+# Subtest: postgres: team Drive membership and policy stay in their organization
+ok 139 - postgres: team Drive membership and policy stay in their organization
+  ---
+  duration_ms: 8172.601917
+  type: 'test'
+  ...
+# Subtest: postgres: an entry is its owner's, in its organization
+ok 140 - postgres: an entry is its owner's, in its organization
+  ---
+  duration_ms: 452.505334
+  type: 'test'
+  ...
+# Subtest: postgres: a file is handed to another owner within its organization alone
+ok 141 - postgres: a file is handed to another owner within its organization alone
+  ---
+  duration_ms: 461.34275
+  type: 'test'
+  ...
+# Subtest: postgres: an entry is replaced by its id within its organization, and keeps its owner
+ok 142 - postgres: an entry is replaced by its id within its organization, and keeps its owner
+  ---
+  duration_ms: 423.939292
+  type: 'test'
+  ...
+# Subtest: postgres: the catalog is the organization's, whoever's each entry is
+ok 143 - postgres: the catalog is the organization's, whoever's each entry is
+  ---
+  duration_ms: 383.057042
+  type: 'test'
+  ...
+# Subtest: postgres: a star and an opening are each person's own, and go with the file
+ok 144 - postgres: a star and an opening are each person's own, and go with the file
+  ---
+  duration_ms: 388.659792
+  type: 'test'
+  ...
+# Subtest: postgres: an id names one file in the whole deployment
+ok 145 - postgres: an id names one file in the whole deployment
+  ---
+  duration_ms: 326.459875
+  type: 'test'
+  ...
+# Subtest: postgres: content is kept by id, goes with its entry, and stays in its organization
+ok 146 - postgres: content is kept by id, goes with its entry, and stays in its organization
+  ---
+  duration_ms: 256.090334
+  type: 'test'
+  ...
+# Subtest: postgres: a change made atomically is kept whole or not at all
+ok 147 - postgres: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 216.152625
+  type: 'test'
+  ...
+# Subtest: postgres: grants are kept per resource and subject, changed in place, and found by subject
+ok 148 - postgres: grants are kept per resource and subject, changed in place, and found by subject
+  ---
+  duration_ms: 214.885208
+  type: 'test'
+  ...
+# Subtest: postgres: a setting is written against the version it was read at
+ok 149 - postgres: a setting is written against the version it was read at
+  ---
+  duration_ms: 212.667208
+  type: 'test'
+  ...
+# Subtest: postgres: a deployment starts with its first organization, open to everyone it lets sign in
+ok 150 - postgres: a deployment starts with its first organization, open to everyone it lets sign in
+  ---
+  duration_ms: 232.571583
+  type: 'test'
+  ...
+# Subtest: postgres: a person's memberships are each their own, with a role and a state
+ok 151 - postgres: a person's memberships are each their own, with a role and a state
+  ---
+  duration_ms: 250.650542
+  type: 'test'
+  ...
+# Subtest: postgres: an invitation is to one address in one organization, and is renewed rather than repeated
+ok 152 - postgres: an invitation is to one address in one organization, and is renewed rather than repeated
+  ---
+  duration_ms: 267.875458
+  type: 'test'
+  ...
+# Subtest: postgres: a domain is one organization's
+ok 153 - postgres: a domain is one organization's
+  ---
+  duration_ms: 226.183917
+  type: 'test'
+  ...
+# Subtest: postgres: groups hold people and groups, and a person is in every group above theirs
+ok 154 - postgres: groups hold people and groups, and a person is in every group above theirs
+  ---
+  duration_ms: 316.499625
+  type: 'test'
+  ...
+# Subtest: postgres: a change made atomically is kept whole or not at all
+ok 155 - postgres: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 255.666416
+  type: 'test'
+  ...
+# Subtest: postgres: an identity names its user once linked, and a user's details can change
+ok 156 - postgres: an identity names its user once linked, and a user's details can change
+  ---
+  duration_ms: 293.921209
+  type: 'test'
+  ...
+# Subtest: postgres: a session names its user until it ends or is removed
+ok 157 - postgres: a session names its user until it ends or is removed
+  ---
+  duration_ms: 286.980417
+  type: 'test'
+  ...
+# Subtest: postgres: a session remembers its person's verified address and the organization it chose
+ok 158 - postgres: a session remembers its person's verified address and the organization it chose
+  ---
+  duration_ms: 283.8205
+  type: 'test'
+  ...
+# Subtest: postgres: a sign-in attempt is handed out once, and old ones are swept
+ok 159 - postgres: a sign-in attempt is handed out once, and old ones are swept
+  ---
+  duration_ms: 289.224792
+  type: 'test'
+  ...
+# Subtest: postgres: an administrator's address becomes the person's who signs in with it, once
+ok 160 - postgres: an administrator's address becomes the person's who signs in with it, once
+  ---
+  duration_ms: 310.734167
+  type: 'test'
+  ...
+# Subtest: postgres: a change made atomically is kept whole or not at all
+ok 161 - postgres: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 263.865834
+  type: 'test'
+  ...
+# Subtest: postgres: a grant's tokens stand for its person and app until either is taken back
+ok 162 - postgres: a grant's tokens stand for its person and app until either is taken back
+  ---
+  duration_ms: 284.865917
+  type: 'test'
+  ...
+# Subtest: postgres: a code changes state once, from the state it is expected in, and runs out
+ok 163 - postgres: a code changes state once, from the state it is expected in, and runs out
+  ---
+  duration_ms: 310.336834
+  type: 'test'
+  ...
+# Subtest: postgres: an organization's word on an app, and the apps its people use
+ok 164 - postgres: an organization's word on an app, and the apps its people use
+  ---
+  duration_ms: 284.474584
+  type: 'test'
+  ...
+# Subtest: postgres: a value is kept per place and key, and replaced by its place and key
+ok 165 - postgres: a value is kept per place and key, and replaced by its place and key
+  ---
+  duration_ms: 267.384375
+  type: 'test'
+  ...
+# Subtest: postgres: a configuration snapshot includes only the supplied places
+ok 166 - postgres: a configuration snapshot includes only the supplied places
+  ---
+  duration_ms: 311.1725
+  type: 'test'
+  ...
+# Subtest: postgres: the history of a key at a place comes back newest first
+ok 167 - postgres: the history of a key at a place comes back newest first
+  ---
+  duration_ms: 303.373125
+  type: 'test'
+  ...
+# Subtest: postgres: a sealed secret is kept by its id with its version
+ok 168 - postgres: a sealed secret is kept by its id with its version
+  ---
+  duration_ms: 275.807208
+  type: 'test'
+  ...
+# Subtest: postgres: a change made atomically is kept whole or not at all
+ok 169 - postgres: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 299.385167
+  type: 'test'
+  ...
+# Subtest: postgres: a transaction keeps what it stored only when it ends well
+ok 170 - postgres: a transaction keeps what it stored only when it ends well
+  ---
+  duration_ms: 323.794084
+  type: 'test'
+  ...
+# Subtest: postgres: transactions take turns, so what one read still holds when it writes
+ok 171 - postgres: transactions take turns, so what one read still holds when it writes
+  ---
+  duration_ms: 401.292166
+  type: 'test'
+  ...
+# Subtest: postgres: inside a transaction, the repository outside it refuses to work
+ok 172 - postgres: inside a transaction, the repository outside it refuses to work
+  ---
+  duration_ms: 311.764125
+  type: 'test'
+  ...
+# Subtest: postgres: a transaction asked for inside a transaction is part of it
+ok 173 - postgres: a transaction asked for inside a transaction is part of it
+  ---
+  duration_ms: 286.162583
+  type: 'test'
+  ...
+# Subtest: postgres: the platform's stores join the transaction they are called in, whichever repository began it
+ok 174 - postgres: the platform's stores join the transaction they are called in, whichever repository began it
+  ---
+  duration_ms: 298.93375
+  type: 'test'
+  ...
+# Subtest: postgres: the repository of a transaction stops working when the transaction ends
+ok 175 - postgres: the repository of a transaction stops working when the transaction ends
+  ---
+  duration_ms: 287.19675
+  type: 'test'
+  ...
+# Subtest: postgres: tasks are added once per key, listed newest first, and kept as they were given
+ok 176 - postgres: tasks are added once per key, listed newest first, and kept as they were given
+  ---
+  duration_ms: 310.399958
+  type: 'test'
+  ...
+# Subtest: postgres: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost
+ok 177 - postgres: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost
+  ---
+  duration_ms: 335.761583
+  type: 'test'
+  ...
+# Subtest: postgres: a task its owner holds ends or goes back; one it does not hold is left alone
+ok 178 - postgres: a task its owner holds ends or goes back; one it does not hold is left alone
+  ---
+  duration_ms: 282.4715
+  type: 'test'
+  ...
+# Subtest: postgres: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again
+ok 179 - postgres: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again
+  ---
+  duration_ms: 269.636416
+  type: 'test'
+  ...
+# Subtest: postgres: what a transaction added is taken back when it fails
+ok 180 - postgres: what a transaction added is taken back when it fails
+  ---
+  duration_ms: 459.278208
+  type: 'test'
+  ...
+# Subtest: postgres: events are kept as published, handed on once, in order, and listed by organization
+ok 181 - postgres: events are kept as published, handed on once, in order, and listed by organization
+  ---
+  duration_ms: 269.241917
+  type: 'test'
+  ...
+# Subtest: postgres: a reader goes on from a cursor, oldest first, within what is kept
+ok 182 - postgres: a reader goes on from a cursor, oldest first, within what is kept
+  ---
+  duration_ms: 279.912
+  type: 'test'
+  ...
+# Subtest: postgres: an event published in a transaction that fails is not there
+ok 183 - postgres: an event published in a transaction that fails is not there
+  ---
+  duration_ms: 311.3895
+  type: 'test'
+  ...
+# Subtest: postgres: a transaction asked for while another runs begins once that one has ended, and sees what it kept
+ok 184 - postgres: a transaction asked for while another runs begins once that one has ended, and sees what it kept
+  ---
+  duration_ms: 331.8975
+  type: 'test'
+  ...
+# Subtest: postgres: flows are kept as given, per organization, and the enabled ones an event starts are found
+ok 185 - postgres: flows are kept as given, per organization, and the enabled ones an event starts are found
+  ---
+  duration_ms: 258.616042
+  type: 'test'
+  ...
+# Subtest: postgres: a run is added once per event, and a flow's chain and pace are known
+ok 186 - postgres: a run is added once per event, and a flow's chain and pace are known
+  ---
+  duration_ms: 308.245583
+  type: 'test'
+  ...
+# Subtest: postgres: connections and their models are kept as given, and a connection goes with its models and defaults
+ok 187 - postgres: connections and their models are kept as given, and a connection goes with its models and defaults
+  ---
+  duration_ms: 284.5785
+  type: 'test'
+  ...
+# Subtest: postgres: each organization's uses are its own, and a change replaces the setting
+ok 188 - postgres: each organization's uses are its own, and a change replaces the setting
+  ---
+  duration_ms: 277.856208
+  type: 'test'
+  ...
+# Subtest: postgres: usage is each organization's, newest first, by use and outcome, a page at a time
+ok 189 - postgres: usage is each organization's, newest first, by use and outcome, a page at a time
+  ---
+  duration_ms: 351.314708
+  type: 'test'
+  ...
+# Subtest: postgres: what is changed together is kept together, or not at all
+ok 190 - postgres: what is changed together is kept together, or not at all
+  ---
+  duration_ms: 343.834541
+  type: 'test'
+  ...
+# Subtest: postgres: audit records are kept as given and listed newest first by organization, with filters
+ok 191 - postgres: audit records are kept as given and listed newest first by organization, with filters
+  ---
+  duration_ms: 368.250333
+  type: 'test'
+  ...
+# Subtest: postgres: subscriptions are kept as made, found by owner, state, kind and resource, and changed field by field
+ok 192 - postgres: subscriptions are kept as made, found by owner, state, kind and resource, and changed field by field
+  ---
+  duration_ms: 443.454958
+  type: 'test'
+  ...
+# Subtest: postgres: attempts are counted one at a time, and a subscription goes with its log
+ok 193 - postgres: attempts are counted one at a time, and a subscription goes with its log
+  ---
+  duration_ms: 319.101542
+  type: 'test'
+  ...
+# Subtest: postgres: callbacks that ended long ago are forgotten, and what fails inside a transaction is not kept
+ok 194 - postgres: callbacks that ended long ago are forgotten, and what fails inside a transaction is not kept
+  ---
+  duration_ms: 278.7635
+  type: 'test'
+  ...
+# Subtest: postgres: a key is claimed once, keeps its answer until it expires, and can be released
+ok 195 - postgres: a key is claimed once, keeps its answer until it expires, and can be released
+  ---
+  duration_ms: 291.115125
+  type: 'test'
+  ...
+# Subtest: postgres: the steps run once, also when two servers start on one database at the same moment
+ok 196 - postgres: the steps run once, also when two servers start on one database at the same moment
+  ---
+  duration_ms: 288.278125
+  type: 'test'
+  ...
+# Subtest: postgres: W15 registers legacy projects without changing files or content
+ok 197 - postgres: W15 registers legacy projects without changing files or content
+  ---
+  duration_ms: 407.321125
+  type: 'test'
+  ...
+# Subtest: postgres: times in milliseconds come back as numbers, and an entry as the page keeps it
+ok 198 - postgres: times in milliseconds come back as numbers, and an entry as the page keeps it
+  ---
+  duration_ms: 291.524875
+  type: 'test'
+  ...
+# Subtest: postgres: the Univer Server SDK keeps its tables beside the workspace's, and opens them again
+ok 199 - postgres: the Univer Server SDK keeps its tables beside the workspace's, and opens them again
+  ---
+  duration_ms: 408.296375
+  type: 'test'
+  ...
+# Subtest: postgres: the database answers a ping while it is open, and not once it is closed
+ok 200 - postgres: the database answers a ping while it is open, and not once it is closed
+  ---
+  duration_ms: 354.852125
+  type: 'test'
+  ...
+# Subtest: sqlite: grants are kept per resource and subject, changed in place, and found by subject
+ok 201 - sqlite: grants are kept per resource and subject, changed in place, and found by subject
+  ---
+  duration_ms: 72.045708
+  type: 'test'
+  ...
+# Subtest: sqlite: a setting is written against the version it was read at
+ok 202 - sqlite: a setting is written against the version it was read at
+  ---
+  duration_ms: 20.740917
+  type: 'test'
+  ...
+# Subtest: sqlite: an identity names its user once linked, and a user's details can change
+ok 203 - sqlite: an identity names its user once linked, and a user's details can change
+  ---
+  duration_ms: 48.799041
+  type: 'test'
+  ...
+# Subtest: sqlite: a session names its user until it ends or is removed
+ok 204 - sqlite: a session names its user until it ends or is removed
+  ---
+  duration_ms: 11.373958
+  type: 'test'
+  ...
+# Subtest: sqlite: a session remembers its person's verified address and the organization it chose
+ok 205 - sqlite: a session remembers its person's verified address and the organization it chose
+  ---
+  duration_ms: 12.51925
+  type: 'test'
+  ...
+# Subtest: sqlite: a sign-in attempt is handed out once, and old ones are swept
+ok 206 - sqlite: a sign-in attempt is handed out once, and old ones are swept
+  ---
+  duration_ms: 12.331041
+  type: 'test'
+  ...
+# Subtest: sqlite: an administrator's address becomes the person's who signs in with it, once
+ok 207 - sqlite: an administrator's address becomes the person's who signs in with it, once
+  ---
+  duration_ms: 11.814584
+  type: 'test'
+  ...
+# Subtest: sqlite: a change made atomically is kept whole or not at all
+ok 208 - sqlite: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 11.265125
+  type: 'test'
+  ...
+# Subtest: sqlite: a grant's tokens stand for its person and app until either is taken back
+ok 209 - sqlite: a grant's tokens stand for its person and app until either is taken back
+  ---
+  duration_ms: 13.940042
+  type: 'test'
+  ...
+# Subtest: sqlite: a code changes state once, from the state it is expected in, and runs out
+ok 210 - sqlite: a code changes state once, from the state it is expected in, and runs out
+  ---
+  duration_ms: 13.614583
+  type: 'test'
+  ...
+# Subtest: sqlite: an organization's word on an app, and the apps its people use
+ok 211 - sqlite: an organization's word on an app, and the apps its people use
+  ---
+  duration_ms: 11.786625
+  type: 'test'
+  ...
+# Subtest: sqlite: a value is kept per place and key, and replaced by its place and key
+ok 212 - sqlite: a value is kept per place and key, and replaced by its place and key
+  ---
+  duration_ms: 13.302917
+  type: 'test'
+  ...
+# Subtest: sqlite: a configuration snapshot includes only the supplied places
+ok 213 - sqlite: a configuration snapshot includes only the supplied places
+  ---
+  duration_ms: 23.41875
+  type: 'test'
+  ...
+# Subtest: sqlite: the history of a key at a place comes back newest first
+ok 214 - sqlite: the history of a key at a place comes back newest first
+  ---
+  duration_ms: 14.67225
+  type: 'test'
+  ...
+# Subtest: sqlite: a sealed secret is kept by its id with its version
+ok 215 - sqlite: a sealed secret is kept by its id with its version
+  ---
+  duration_ms: 35.713459
+  type: 'test'
+  ...
+# Subtest: sqlite: a change made atomically is kept whole or not at all
+ok 216 - sqlite: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 14.737709
+  type: 'test'
+  ...
+# Subtest: sqlite: a transaction keeps what it stored only when it ends well
+ok 217 - sqlite: a transaction keeps what it stored only when it ends well
+  ---
+  duration_ms: 80.429458
+  type: 'test'
+  ...
+# Subtest: sqlite: transactions take turns, so what one read still holds when it writes
+ok 218 - sqlite: transactions take turns, so what one read still holds when it writes
+  ---
+  duration_ms: 67.373625
+  type: 'test'
+  ...
+# Subtest: sqlite: inside a transaction, the repository outside it refuses to work
+ok 219 - sqlite: inside a transaction, the repository outside it refuses to work
+  ---
+  duration_ms: 147.293042
+  type: 'test'
+  ...
+# Subtest: sqlite: a transaction asked for inside a transaction is part of it
+ok 220 - sqlite: a transaction asked for inside a transaction is part of it
+  ---
+  duration_ms: 71.18225
+  type: 'test'
+  ...
+# Subtest: sqlite: the platform's stores join the transaction they are called in, whichever repository began it
+ok 221 - sqlite: the platform's stores join the transaction they are called in, whichever repository began it
+  ---
+  duration_ms: 21.884292
+  type: 'test'
+  ...
+# Subtest: sqlite: the repository of a transaction stops working when the transaction ends
+ok 222 - sqlite: the repository of a transaction stops working when the transaction ends
+  ---
+  duration_ms: 13.146375
+  type: 'test'
+  ...
+# Subtest: sqlite: nothing else reaches the database while a transaction is open
+ok 223 - sqlite: nothing else reaches the database while a transaction is open
+  ---
+  duration_ms: 205.842958
+  type: 'test'
+  ...
+# Subtest: sqlite: the database answers a ping while it is open, and not once it is closed
+ok 224 - sqlite: the database answers a ping while it is open, and not once it is closed
+  ---
+  duration_ms: 34.260875
+  type: 'test'
+  ...
+# Subtest: sqlite: team Drive membership and policy stay in their organization
+ok 225 - sqlite: team Drive membership and policy stay in their organization
+  ---
+  duration_ms: 22.272917
+  type: 'test'
+  ...
+# Subtest: sqlite: an entry is its owner's, in its organization
+ok 226 - sqlite: an entry is its owner's, in its organization
+  ---
+  duration_ms: 12.968625
+  type: 'test'
+  ...
+# Subtest: sqlite: a file is handed to another owner within its organization alone
+ok 227 - sqlite: a file is handed to another owner within its organization alone
+  ---
+  duration_ms: 11.390875
+  type: 'test'
+  ...
+# Subtest: sqlite: an entry is replaced by its id within its organization, and keeps its owner
+ok 228 - sqlite: an entry is replaced by its id within its organization, and keeps its owner
+  ---
+  duration_ms: 12.229166
+  type: 'test'
+  ...
+# Subtest: sqlite: the catalog is the organization's, whoever's each entry is
+ok 229 - sqlite: the catalog is the organization's, whoever's each entry is
+  ---
+  duration_ms: 13.014416
+  type: 'test'
+  ...
+# Subtest: sqlite: a star and an opening are each person's own, and go with the file
+ok 230 - sqlite: a star and an opening are each person's own, and go with the file
+  ---
+  duration_ms: 11.882458
+  type: 'test'
+  ...
+# Subtest: sqlite: an id names one file in the whole deployment
+ok 231 - sqlite: an id names one file in the whole deployment
+  ---
+  duration_ms: 12.159333
+  type: 'test'
+  ...
+# Subtest: sqlite: content is kept by id, goes with its entry, and stays in its organization
+ok 232 - sqlite: content is kept by id, goes with its entry, and stays in its organization
+  ---
+  duration_ms: 12.196375
+  type: 'test'
+  ...
+# Subtest: sqlite: a change made atomically is kept whole or not at all
+ok 233 - sqlite: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 11.654042
+  type: 'test'
+  ...
+# Subtest: sqlite: W15 registers legacy projects without changing files or content
+ok 234 - sqlite: W15 registers legacy projects without changing files or content
+  ---
+  duration_ms: 16.457333
+  type: 'test'
+  ...
+# Subtest: sqlite: a deployment starts with its first organization, open to everyone it lets sign in
+ok 235 - sqlite: a deployment starts with its first organization, open to everyone it lets sign in
+  ---
+  duration_ms: 17.89075
+  type: 'test'
+  ...
+# Subtest: sqlite: a person's memberships are each their own, with a role and a state
+ok 236 - sqlite: a person's memberships are each their own, with a role and a state
+  ---
+  duration_ms: 38.550917
+  type: 'test'
+  ...
+# Subtest: sqlite: an invitation is to one address in one organization, and is renewed rather than repeated
+ok 237 - sqlite: an invitation is to one address in one organization, and is renewed rather than repeated
+  ---
+  duration_ms: 43.319917
+  type: 'test'
+  ...
+# Subtest: sqlite: a domain is one organization's
+ok 238 - sqlite: a domain is one organization's
+  ---
+  duration_ms: 36.634208
+  type: 'test'
+  ...
+# Subtest: sqlite: groups hold people and groups, and a person is in every group above theirs
+ok 239 - sqlite: groups hold people and groups, and a person is in every group above theirs
+  ---
+  duration_ms: 53.448916
+  type: 'test'
+  ...
+# Subtest: sqlite: a change made atomically is kept whole or not at all
+ok 240 - sqlite: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 15.161041
+  type: 'test'
+  ...
+# Subtest: sqlite: subscriptions are kept as made, found by owner, state, kind and resource, and changed field by field
+ok 241 - sqlite: subscriptions are kept as made, found by owner, state, kind and resource, and changed field by field
+  ---
+  duration_ms: 74.426875
+  type: 'test'
+  ...
+# Subtest: sqlite: attempts are counted one at a time, and a subscription goes with its log
+ok 242 - sqlite: attempts are counted one at a time, and a subscription goes with its log
+  ---
+  duration_ms: 25.439291
+  type: 'test'
+  ...
+# Subtest: sqlite: callbacks that ended long ago are forgotten, and what fails inside a transaction is not kept
+ok 243 - sqlite: callbacks that ended long ago are forgotten, and what fails inside a transaction is not kept
+  ---
+  duration_ms: 25.504083
+  type: 'test'
+  ...
+# Subtest: sqlite: tasks are added once per key, listed newest first, and kept as they were given
+ok 244 - sqlite: tasks are added once per key, listed newest first, and kept as they were given
+  ---
+  duration_ms: 78.606416
+  type: 'test'
+  ...
+# Subtest: sqlite: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost
+ok 245 - sqlite: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost
+  ---
+  duration_ms: 42.165333
+  type: 'test'
+  ...
+# Subtest: sqlite: a task its owner holds ends or goes back; one it does not hold is left alone
+ok 246 - sqlite: a task its owner holds ends or goes back; one it does not hold is left alone
+  ---
+  duration_ms: 67.542792
+  type: 'test'
+  ...
+# Subtest: sqlite: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again
+ok 247 - sqlite: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again
+  ---
+  duration_ms: 34.3825
+  type: 'test'
+  ...
+# Subtest: sqlite: what a transaction added is taken back when it fails
+ok 248 - sqlite: what a transaction added is taken back when it fails
+  ---
+  duration_ms: 28.413125
+  type: 'test'
+  ...
+# Subtest: sqlite: events are kept as published, handed on once, in order, and listed by organization
+ok 249 - sqlite: events are kept as published, handed on once, in order, and listed by organization
+  ---
+  duration_ms: 96.832209
+  type: 'test'
+  ...
+# Subtest: sqlite: a reader goes on from a cursor, oldest first, within what is kept
+ok 250 - sqlite: a reader goes on from a cursor, oldest first, within what is kept
+  ---
+  duration_ms: 113.782709
+  type: 'test'
+  ...
+# Subtest: sqlite: an event published in a transaction that fails is not there
+ok 251 - sqlite: an event published in a transaction that fails is not there
+  ---
+  duration_ms: 47.79425
+  type: 'test'
+  ...
+# Subtest: sqlite: a transaction asked for while another runs begins once that one has ended, and sees what it kept
+ok 252 - sqlite: a transaction asked for while another runs begins once that one has ended, and sees what it kept
+  ---
+  duration_ms: 114.867708
+  type: 'test'
+  ...
+# Subtest: sqlite: audit records are kept as given and listed newest first by organization, with filters
+ok 253 - sqlite: audit records are kept as given and listed newest first by organization, with filters
+  ---
+  duration_ms: 51.917625
+  type: 'test'
+  ...
+# Subtest: sqlite: a key is claimed once, keeps its answer until it expires, and can be released
+ok 254 - sqlite: a key is claimed once, keeps its answer until it expires, and can be released
+  ---
+  duration_ms: 34.002875
+  type: 'test'
+  ...
+# Subtest: sqlite: flows are kept as given, per organization, and the enabled ones an event starts are found
+ok 255 - sqlite: flows are kept as given, per organization, and the enabled ones an event starts are found
+  ---
+  duration_ms: 34.152375
+  type: 'test'
+  ...
+# Subtest: sqlite: a run is added once per event, and a flow's chain and pace are known
+ok 256 - sqlite: a run is added once per event, and a flow's chain and pace are known
+  ---
+  duration_ms: 21.187166
+  type: 'test'
+  ...
+# Subtest: sqlite: connections and their models are kept as given, and a connection goes with its models and defaults
+ok 257 - sqlite: connections and their models are kept as given, and a connection goes with its models and defaults
+  ---
+  duration_ms: 112.994167
+  type: 'test'
+  ...
+# Subtest: sqlite: each organization's uses are its own, and a change replaces the setting
+ok 258 - sqlite: each organization's uses are its own, and a change replaces the setting
+  ---
+  duration_ms: 19.739417
+  type: 'test'
+  ...
+# Subtest: sqlite: usage is each organization's, newest first, by use and outcome, a page at a time
+ok 259 - sqlite: usage is each organization's, newest first, by use and outcome, a page at a time
+  ---
+  duration_ms: 74.781
+  type: 'test'
+  ...
+# Subtest: sqlite: what is changed together is kept together, or not at all
+ok 260 - sqlite: what is changed together is kept together, or not at all
+  ---
+  duration_ms: 40.005583
+  type: 'test'
+  ...
+# Subtest: a moved installation reads the same in PostgreSQL, and every table has its rows
+ok 261 - a moved installation reads the same in PostgreSQL, and every table has its rows
+  ---
+  duration_ms: 12370.000083
+  type: 'test'
+  ...
+# Subtest: a move goes only into an empty database, and leaves it as it was when it is refused
+ok 262 - a move goes only into an empty database, and leaves it as it was when it is refused
+  ---
+  duration_ms: 760.78525
+  type: 'test'
+  ...
+# Subtest: collaborative documents the SDK keeps stop the move, before anything is written
+ok 263 - collaborative documents the SDK keeps stop the move, before anything is written
+  ---
+  duration_ms: 499.468
+  type: 'test'
+  ...
+# Subtest: a data directory without a workspace says so
+ok 264 - a data directory without a workspace says so
+  ---
+  duration_ms: 134.781083
+  type: 'test'
+  ...
+# Subtest: the interface languages are canonical, and this runtime formats and directs each as the list says
+ok 265 - the interface languages are canonical, and this runtime formats and directs each as the list says
+  ---
+  duration_ms: 120.087708
+  type: 'test'
+  ...
+# Subtest: a tag that is not well-formed, a well-formed one nobody supports and a known one are told apart (GAT-04)
+ok 266 - a tag that is not well-formed, a well-formed one nobody supports and a known one are told apart (GAT-04)
+  ---
+  duration_ms: 0.676292
+  type: 'test'
+  ...
+# Subtest: negotiation keeps the script: Traditional Chinese never becomes Simplified (GAT-10)
+ok 267 - negotiation keeps the script: Traditional Chinese never becomes Simplified (GAT-10)
+  ---
+  duration_ms: 1.923542
+  type: 'test'
+  ...
+# Subtest: Accept-Language is read by weight, and what is refused is left out
+ok 268 - Accept-Language is read by weight, and what is refused is left out
+  ---
+  duration_ms: 0.963166
+  type: 'test'
+  ...
+# Subtest: a context keeps the four settings apart and works out the details from the format region (GAT-01)
+ok 269 - a context keeps the four settings apart and works out the details from the format region (GAT-01)
+  ---
+  duration_ms: 6.513583
+  type: 'test'
+  ...
+# Subtest: what cannot be honoured is refused with the reason, not replaced by the server's own (GAT-04)
+ok 270 - what cannot be honoured is refused with the reason, not replaced by the server's own (GAT-04)
+  ---
+  duration_ms: 1.179583
+  type: 'test'
+  ...
+# Subtest: values are shown by the format region in the context's zone, whatever the runtime's own
+ok 271 - values are shown by the format region in the context's zone, whatever the runtime's own
+  ---
+  duration_ms: 10.153667
+  type: 'test'
+  ...
+# Subtest: messages fill their arguments and plurals in their own language, and plain text needs no formatter (GLB-019)
+ok 272 - messages fill their arguments and plurals in their own language, and plain text needs no formatter (GLB-019)
+  ---
+  duration_ms: 130.83575
+  type: 'test'
+  ...
+# Subtest: a translation that lacks a message, adds one or changes its arguments is reported (GLB-021)
+ok 273 - a translation that lacks a message, adds one or changes its arguments is reported (GLB-021)
+  ---
+  duration_ms: 5.834083
+  type: 'test'
+  ...
+# Subtest: a translation may put a noun in either of its forms
+ok 274 - a translation may put a noun in either of its forms
+  ---
+  duration_ms: 1.428292
+  type: 'test'
+  ...
+# Subtest: a call runs with the context it was given, and answers with the output
+ok 275 - a call runs with the context it was given, and answers with the output
+  ---
+  duration_ms: 267.975292
+  type: 'test'
+  ...
+# Subtest: the catalog refuses a capability that breaks its rules, with every reason
+ok 276 - the catalog refuses a capability that breaks its rules, with every reason
+  ---
+  duration_ms: 184.237459
+  type: 'test'
+  ...
+# Subtest: each stage refuses with its own code
+ok 277 - each stage refuses with its own code
+  ---
+  duration_ms: 13.782417
+  type: 'test'
+  ...
+# Subtest: a refusal says what is at fault, what to do next and whether to send it again (AGF-019)
+ok 278 - a refusal says what is at fault, what to do next and whether to send it again (AGF-019)
+  ---
+  duration_ms: 306.784
+  type: 'test'
+  ...
+# Subtest: a capability that cannot run now is in the catalog with its reason, and refuses with its state
+ok 279 - a capability that cannot run now is in the catalog with its reason, and refuses with its state
+  ---
+  duration_ms: 55.8125
+  type: 'test'
+  ...
+# Subtest: availability is asked for the caller, so that what one organization turned off is off there alone
+ok 280 - availability is asked for the caller, so that what one organization turned off is off there alone
+  ---
+  duration_ms: 12.918041
+  type: 'test'
+  ...
+# Subtest: the catalog shows a caller what its scopes allow and nothing else
+ok 281 - the catalog shows a caller what its scopes allow and nothing else
+  ---
+  duration_ms: 17.510792
+  type: 'test'
+  ...
+# Subtest: what an implementation throws becomes a refusal with a code
+ok 282 - what an implementation throws becomes a refusal with a code
+  ---
+  duration_ms: 10.975333
+  type: 'test'
+  ...
+# Subtest: authorization is asked about the resources a call points at
+ok 283 - authorization is asked about the resources a call points at
+  ---
+  duration_ms: 5.695792
+  type: 'test'
+  ...
+# Subtest: in testing, an output its schema does not allow is an error
+ok 284 - in testing, an output its schema does not allow is an error
+  ---
+  duration_ms: 17.925
+  type: 'test'
+  ...
+# Subtest: every call is recorded with who it was for and how it ended
+ok 285 - every call is recorded with who it was for and how it ended
+  ---
+  duration_ms: 7.604083
+  type: 'test'
+  ...
+# Subtest: a command, and every call refused, is recorded in the audit log; a query that answered is not
+ok 286 - a command, and every call refused, is recorded in the audit log; a query that answered is not
+  ---
+  duration_ms: 133.417292
+  type: 'test'
+  ...
+# Subtest: a command with an idempotency key runs once, answers the same again, and refuses the key for another input
+ok 287 - a command with an idempotency key runs once, answers the same again, and refuses the key for another input
+  ---
+  duration_ms: 117.442417
+  type: 'test'
+  ...
+# Subtest: a module an organization turned off is in its catalog as not_enabled and refused there, and nowhere else (EXT-11, AT-28)
+ok 288 - a module an organization turned off is in its catalog as not_enabled and refused there, and nowhere else (EXT-11, AT-28)
+  ---
+  duration_ms: 140.443875
+  type: 'test'
+  ...
+# Subtest: administration reaches MCP only where the organization opened it, and is checked call by call when it is (ADM-06, AT-50)
+ok 289 - administration reaches MCP only where the organization opened it, and is checked call by call when it is (ADM-06, AT-50)
+  ---
+  duration_ms: 49.9625
+  type: 'test'
+  ...
+# Subtest: long work is checked, then handed to the queue; the task's own call does it
+ok 290 - long work is checked, then handed to the queue; the task's own call does it
+  ---
+  duration_ms: 12.517666
+  type: 'test'
+  ...
+# Subtest: long work takes a callback address besides its own input, which the pipeline hands to the queue and the capability never sees (AGF-005)
+ok 291 - long work takes a callback address besides its own input, which the pipeline hands to the queue and the capability never sees (AGF-005)
+  ---
+  duration_ms: 171.93425
+  type: 'test'
+  ...
+# Subtest: the development license that comes with the repository is there
+ok 292 - the development license that comes with the repository is there
+  ---
+  duration_ms: 1.362042
+  type: 'test'
+  ...
+# Subtest: without settings the server uses the development license
+ok 293 - without settings the server uses the development license
+  ---
+  duration_ms: 0.753417
+  type: 'test'
+  ...
+# Subtest: a deployment's own licenses replace it
+ok 294 - a deployment's own licenses replace it
+  ---
+  duration_ms: 0.311291
+  type: 'test'
+  ...
+# Subtest: half a server pair stops the server instead of mixing two licenses
+ok 295 - half a server pair stops the server instead of mixing two licenses
+  ---
+  duration_ms: 2.451875
+  type: 'test'
+  ...
+# Subtest: memory: a value is kept per place and key, and replaced by its place and key
+ok 296 - memory: a value is kept per place and key, and replaced by its place and key
+  ---
+  duration_ms: 9.968334
+  type: 'test'
+  ...
+# Subtest: memory: a configuration snapshot includes only the supplied places
+ok 297 - memory: a configuration snapshot includes only the supplied places
+  ---
+  duration_ms: 11.7055
+  type: 'test'
+  ...
+# Subtest: memory: the history of a key at a place comes back newest first
+ok 298 - memory: the history of a key at a place comes back newest first
+  ---
+  duration_ms: 0.6965
+  type: 'test'
+  ...
+# Subtest: memory: a sealed secret is kept by its id with its version
+ok 299 - memory: a sealed secret is kept by its id with its version
+  ---
+  duration_ms: 0.14125
+  type: 'test'
+  ...
+# Subtest: memory: a change made atomically is kept whole or not at all
+ok 300 - memory: a change made atomically is kept whole or not at all
+  ---
+  duration_ms: 0.415208
+  type: 'test'
+  ...
+# Subtest: a narrowed list keeps its intersection when the deployment removes an entry
+ok 301 - a narrowed list keeps its intersection when the deployment removes an entry
+  ---
+  duration_ms: 2.527042
+  type: 'test'
+  ...
+# Subtest: a value from the environment and an organization's own are each in effect where they apply, with their source (AT-41)
+ok 302 - a value from the environment and an organization's own are each in effect where they apply, with their source (AT-41)
+  ---
+  duration_ms: 3.853083
+  type: 'test'
+  ...
+# Subtest: a limit only narrows on the way down, and a change that would widen it is refused with the reason (AT-42)
+ok 303 - a limit only narrows on the way down, and a change that would widen it is refused with the reason (AT-42)
+  ---
+  duration_ms: 8.231458
+  type: 'test'
+  ...
+# Subtest: a variable's text has one meaning per type, and anything else stops the server with every reason (AT-43)
+ok 304 - a variable's text has one meaning per type, and anything else stops the server with every reason (AT-43)
+  ---
+  duration_ms: 1.473625
+  type: 'test'
+  ...
+# Subtest: the deployment file comes first and the environment overrides it
+ok 305 - the deployment file comes first and the environment overrides it
+  ---
+  duration_ms: 3.039375
+  type: 'test'
+  ...
+# Subtest: a secret is written and rotated, and no read, history or error gives it back (AT-44)
+ok 306 - a secret is written and rotated, and no read, history or error gives it back (AT-44)
+  ---
+  duration_ms: 2.811625
+  type: 'test'
+  ...
+# Subtest: two people saving the same version: the second is refused, and the first change stands (AT-45)
+ok 307 - two people saving the same version: the second is refused, and the first change stands (AT-45)
+  ---
+  duration_ms: 1.136166
+  type: 'test'
+  ...
+# Subtest: a setting that takes effect on restart says it is pending, not that it is applied (AT-46)
+ok 308 - a setting that takes effect on restart says it is pending, not that it is applied (AT-46)
+  ---
+  duration_ms: 0.878833
+  type: 'test'
+  ...
+# Subtest: a preview says what a change would bring about, and keeps nothing
+ok 309 - a preview says what a change would bring about, and keeps nothing
+  ---
+  duration_ms: 2.171959
+  type: 'test'
+  ...
+# Subtest: resetting a place's own value lets it inherit again, and the history keeps the reset
+ok 310 - resetting a place's own value lets it inherit again, and the history keeps the reset
+  ---
+  duration_ms: 2.370375
+  type: 'test'
+  ...
+# Subtest: what the modules declare is checked when the server starts
+ok 311 - what the modules declare is checked when the server starts
+  ---
+  duration_ms: 0.412584
+  type: 'test'
+  ...
+# Subtest: every variable the server reads is a platform setting, so none is reported as unknown
+ok 312 - every variable the server reads is a platform setting, so none is reported as unknown
+  ---
+  duration_ms: 0.581
+  type: 'test'
+  ...
+# Subtest: a subscriber whose module an organization turned off is not handed that organization's events
+ok 313 - a subscriber whose module an organization turned off is not handed that organization's events
+  ---
+  duration_ms: 401.560584
+  type: 'test'
+  ...
+# Subtest: a listener hears an event once the transaction it was published in has committed, and never one that failed
+ok 314 - a listener hears an event once the transaction it was published in has committed, and never one that failed
+  ---
+  duration_ms: 203.681917
+  type: 'test'
+  ...
+# Subtest: the messages a client sends are read by their schema
+ok 315 - the messages a client sends are read by their schema
+  ---
+  duration_ms: 2.602166
+  type: 'test'
+  ...
+# Subtest: an event goes only to connections that subscribed to its type and may read what it is about
+ok 316 - an event goes only to connections that subscribed to its type and may read what it is about
+  ---
+  duration_ms: 488.192292
+  type: 'test'
+  ...
+# Subtest: access is asked for every event, once for each principal, so access taken away stops what is sent at once
+ok 317 - access is asked for every event, once for each principal, so access taken away stops what is sent at once
+  ---
+  duration_ms: 98.815792
+  type: 'test'
+  ...
+# Subtest: an event about no resource goes to the owners and administrators only, and a module turned off sends nothing
+ok 318 - an event about no resource goes to the owners and administrators only, and a module turned off sends nothing
+  ---
+  duration_ms: 102.021666
+  type: 'test'
+  ...
+# Subtest: a connection that resubscribes after the last event it saw is sent what it missed, oldest first and once
+ok 319 - a connection that resubscribes after the last event it saw is sent what it missed, oldest first and once
+  ---
+  duration_ms: 157.885583
+  type: 'test'
+  ...
+# Subtest: what the outbox no longer keeps, or too much to send, is a reset
+ok 320 - what the outbox no longer keeps, or too much to send, is a reset
+  ---
+  duration_ms: 238.876584
+  type: 'test'
+  ...
+# Subtest: a message that is not one is answered with an error, and the connection stays
+ok 321 - a message that is not one is answered with an error, and the connection stays
+  ---
+  duration_ms: 84.523416
+  type: 'test'
+  ...
+# Subtest: who may not have a connection is told why, and it is closed
+ok 322 - who may not have a connection is told why, and it is closed
+  ---
+  duration_ms: 100.805792
+  type: 'test'
+  ...
+# Subtest: who each connection is gets asked again: someone signed out or removed is closed, a switch of organization is a reset
+ok 323 - who each connection is gets asked again: someone signed out or removed is closed, a switch of organization is a reset
+  ---
+  duration_ms: 121.762583
+  type: 'test'
+  ...
+# Subtest: a role that changes changes what is sent
+ok 324 - a role that changes changes what is sent
+  ---
+  duration_ms: 109.452291
+  type: 'test'
+  ...
+# Subtest: a connection that falls behind is told to reload and closed
+ok 325 - a connection that falls behind is told to reload and closed
+  ---
+  duration_ms: 53.794292
+  type: 'test'
+  ...
+# Subtest: the bus is listened to while a connection is open, and the record shows what each was sent
+ok 326 - the bus is listened to while a connection is open, and the record shows what each was sent
+  ---
+  duration_ms: 39.803917
+  type: 'test'
+  ...
+# Subtest: memory: events are kept as published, handed on once, in order, and listed by organization
+ok 327 - memory: events are kept as published, handed on once, in order, and listed by organization
+  ---
+  duration_ms: 25.665375
+  type: 'test'
+  ...
+# Subtest: memory: a reader goes on from a cursor, oldest first, within what is kept
+ok 328 - memory: a reader goes on from a cursor, oldest first, within what is kept
+  ---
+  duration_ms: 0.670833
+  type: 'test'
+  ...
+# Subtest: memory: an event published in a transaction that fails is not there
+ok 329 - memory: an event published in a transaction that fails is not there
+  ---
+  duration_ms: 0.63575
+  type: 'test'
+  ...
+# Subtest: memory: a transaction asked for while another runs begins once that one has ended, and sees what it kept
+ok 330 - memory: a transaction asked for while another runs begins once that one has ended, and sees what it kept
+  ---
+  duration_ms: 65.25275
+  type: 'test'
+  ...
+# Subtest: modules start in the order their needs give, get what they declared, and close in reverse
+ok 331 - modules start in the order their needs give, get what they declared, and close in reverse
+  ---
+  duration_ms: 74.080583
+  type: 'test'
+  ...
+# Subtest: every module is told which modules the server loaded, so one can serve what the others declare
+ok 332 - every module is told which modules the server loaded, so one can serve what the others declare
+  ---
+  duration_ms: 1.0555
+  type: 'test'
+  ...
+# Subtest: what cannot start is refused before anything starts, with every reason
+ok 333 - what cannot start is refused before anything starts, with every reason
+  ---
+  duration_ms: 1.967875
+  type: 'test'
+  ...
+# Subtest: modules that need each other in a circle are refused, and named
+ok 334 - modules that need each other in a circle are refused, and named
+  ---
+  duration_ms: 0.473333
+  type: 'test'
+  ...
+# Subtest: a module gets only what its manifest names, and must provide what it says it provides
+ok 335 - a module gets only what its manifest names, and must provide what it says it provides
+  ---
+  duration_ms: 19.797625
+  type: 'test'
+  ...
+# Subtest: a module's settings and events carry its name, and each event is declared once (EVT-05, EXT-03)
+ok 336 - a module's settings and events carry its name, and each event is declared once (EVT-05, EXT-03)
+  ---
+  duration_ms: 16.63825
+  type: 'test'
+  ...
+# Subtest: a module's uses of models carry its name, a known kind and known needs, each declared once (ADM-02)
+ok 337 - a module's uses of models carry its name, a known kind and known needs, each declared once (ADM-02)
+  ---
+  duration_ms: 0.29725
+  type: 'test'
+  ...
+# Subtest: memory: subscriptions are kept as made, found by owner, state, kind and resource, and changed field by field
+ok 338 - memory: subscriptions are kept as made, found by owner, state, kind and resource, and changed field by field
+  ---
+  duration_ms: 2.263917
+  type: 'test'
+  ...
+# Subtest: memory: attempts are counted one at a time, and a subscription goes with its log
+ok 339 - memory: attempts are counted one at a time, and a subscription goes with its log
+  ---
+  duration_ms: 1.36125
+  type: 'test'
+  ...
+# Subtest: memory: callbacks that ended long ago are forgotten, and what fails inside a transaction is not kept
+ok 340 - memory: callbacks that ended long ago are forgotten, and what fails inside a transaction is not kept
+  ---
+  duration_ms: 272.304
+  type: 'test'
+  ...
+# Subtest: an app subscribes for its person, an administrator for themselves, and nobody else; the secret is shown once
+ok 341 - an app subscribes for its person, an administrator for themselves, and nobody else; the secret is shown once
+  ---
+  duration_ms: 308.180792
+  type: 'test'
+  ...
+# Subtest: new files in a folder are delivered signed, once each, only while the app's person may read them and its grant stands (AGT-03)
+ok 342 - new files in a folder are delivered signed, once each, only while the app's person may read them and its grant stands (AGT-03)
+  ---
+  duration_ms: 293.077042
+  type: 'test'
+  ...
+# Subtest: an address away for an hour is tried again with growing pauses and the same id, and the cursor gives each missed event once (AGT-04)
+ok 343 - an address away for an hour is tried again with growing pauses and the same id, and the cursor gives each missed event once (AGT-04)
+  ---
+  duration_ms: 240.009375
+  type: 'test'
+  ...
+# Subtest: Retry-After is honoured, 410 Gone pauses at once, and a delivery whose attempts are all used pauses the subscription
+ok 344 - Retry-After is honoured, 410 Gone pauses at once, and a delivery whose attempts are all used pauses the subscription
+  ---
+  duration_ms: 260.374792
+  type: 'test'
+  ...
+# Subtest: a rotated secret signs beside the previous one for a day, and a test delivery is logged as one
+ok 345 - a rotated secret signs beside the previous one for a day, and a test delivery is logged as one
+  ---
+  duration_ms: 38.089375
+  type: 'test'
+  ...
+# Subtest: a task asked for with a callback has its end delivered once, signed, to that address (AGT-06)
+ok 346 - a task asked for with a callback has its end delivered once, signed, to that address (AGT-06)
+  ---
+  duration_ms: 124.2835
+  type: 'test'
+  ...
+# Subtest: events of a service the organization turned off are not delivered, and a reader's cursor keeps to the days the organization keeps
+ok 347 - events of a service the organization turned off are not delivered, and a reader's cursor keeps to the days the organization keeps
+  ---
+  duration_ms: 57.343709
+  type: 'test'
+  ...
+# Subtest: signatures match the Standard Webhooks reference, and a receiver tells a changed body or an old delivery
+ok 348 - signatures match the Standard Webhooks reference, and a receiver tells a changed body or an old delivery
+  ---
+  duration_ms: 2.448791
+  type: 'test'
+  ...
+# Subtest: an address is https on the public internet: private networks only where allowed, loopback only for the tests, link-local never
+ok 349 - an address is https on the public internet: private networks only where allowed, loopback only for the tests, link-local never
+  ---
+  duration_ms: 143.786959
+  type: 'test'
+  ...
+# Subtest: Retry-After is read as seconds or as a date
+ok 350 - Retry-After is read as seconds or as a date
+  ---
+  duration_ms: 13.29975
+  type: 'test'
+  ...
+# Subtest: a delivery is one signed POST: the status and Retry-After come back, a refused address is never connected to
+ok 351 - a delivery is one signed POST: the status and Retry-After come back, a refused address is never connected to
+  ---
+  duration_ms: 30.613333
+  type: 'test'
+  ...
+# Subtest: an address that does not answer in time fails the attempt
+ok 352 - an address that does not answer in time fails the attempt
+  ---
+  duration_ms: 206.256334
+  type: 'test'
+  ...
+# Subtest: memory: tasks are added once per key, listed newest first, and kept as they were given
+ok 353 - memory: tasks are added once per key, listed newest first, and kept as they were given
+  ---
+  duration_ms: 1.550708
+  type: 'test'
+  ...
+# Subtest: memory: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost
+ok 354 - memory: due tasks come interactive first, then oldest, and a lease is taken, renewed and lost
+  ---
+  duration_ms: 1.50475
+  type: 'test'
+  ...
+# Subtest: memory: a task its owner holds ends or goes back; one it does not hold is left alone
+ok 355 - memory: a task its owner holds ends or goes back; one it does not hold is left alone
+  ---
+  duration_ms: 0.314625
+  type: 'test'
+  ...
+# Subtest: memory: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again
+ok 356 - memory: cancelling ends a waiting task and asks a running one to stop; retrying starts a failed one again
+  ---
+  duration_ms: 0.359125
+  type: 'test'
+  ...
+# Subtest: memory: what a transaction added is taken back when it fails
+ok 357 - memory: what a transaction added is taken back when it fails
+  ---
+  duration_ms: 0.3415
+  type: 'test'
+  ...
+# Subtest: a task runs as the one who asked, in its turn, and answers with its output
+ok 358 - a task runs as the one who asked, in its turn, and answers with its output
+  ---
+  duration_ms: 95.551208
+  type: 'test'
+  ...
+# Subtest: one organization's tasks wait while another's run, past its share
+ok 359 - one organization's tasks wait while another's run, past its share
+  ---
+  duration_ms: 1.829667
+  type: 'test'
+  ...
+# Subtest: a full queue, or an organization's full share of it, refuses new work clearly
+ok 360 - a full queue, or an organization's full share of it, refuses new work clearly
+  ---
+  duration_ms: 6.792666
+  type: 'test'
+  ...
+# Subtest: asking twice with one key gives one task
+ok 361 - asking twice with one key gives one task
+  ---
+  duration_ms: 7.049084
+  type: 'test'
+  ...
+# Subtest: a failed attempt is tried again after a growing pause; a refusal no attempt can change fails at once
+ok 362 - a failed attempt is tried again after a growing pause; a refusal no attempt can change fails at once
+  ---
+  duration_ms: 9.032125
+  type: 'test'
+  ...
+# Subtest: a service that asks to be left alone is left alone, and one out of reach rests the queue
+ok 363 - a service that asks to be left alone is left alone, and one out of reach rests the queue
+  ---
+  duration_ms: 7.725125
+  type: 'test'
+  ...
+# Subtest: an attempt that takes too long is stopped and tried again
+ok 364 - an attempt that takes too long is stopped and tried again
+  ---
+  duration_ms: 39.722333
+  type: 'test'
+  ...
+# Subtest: a waiting task is cancelled at once, a running one when it stops, and a failed one can be tried again
+ok 365 - a waiting task is cancelled at once, a running one when it stops, and a failed one can be tried again
+  ---
+  duration_ms: 123.019125
+  type: 'test'
+  ...
+# Subtest: a task whose actor left the organization does not run, and one a stopped process held is taken again
+ok 366 - a task whose actor left the organization does not run, and one a stopped process held is taken again
+  ---
+  duration_ms: 3.001042
+  type: 'test'
+  ...
+# Subtest: a task asked for inside a transaction does not run inside it
+ok 367 - a task asked for inside a transaction does not run inside it
+  ---
+  duration_ms: 56.539458
+  type: 'test'
+  ...
+# Subtest: a task of a module its organization turned off stops at its next attempt, and the others run (EXT-11, AT-29)
+ok 368 - a task of a module its organization turned off stops at its next attempt, and the others run (EXT-11, AT-29)
+  ---
+  duration_ms: 3.464792
+  type: 'test'
+  ...
+# Subtest: a context that can no longer be made ends the task with the reason, and the task does nothing (AG-04, AT-13)
+ok 369 - a context that can no longer be made ends the task with the reason, and the task does nothing (AG-04, AT-13)
+  ---
+  duration_ms: 3.1565
+  type: 'test'
+  ...
+# Subtest: text messages go both ways, with the subprotocol both sides speak
+ok 370 - text messages go both ways, with the subprotocol both sides speak
+  ---
+  duration_ms: 155.6685
+  type: 'test'
+  ...
+# Subtest: the closing handshake ends the connection on both sides, with its code
+ok 371 - the closing handshake ends the connection on both sides, with its code
+  ---
+  duration_ms: 18.310667
+  type: 'test'
+  ...
+# Subtest: a ping is answered with a pong
+ok 372 - a ping is answered with a pong
+  ---
+  duration_ms: 5.931416
+  type: 'test'
+  ...
+# Subtest: a long close reason is cut between characters
+ok 373 - a long close reason is cut between characters
+  ---
+  duration_ms: 7.3385
+  type: 'test'
+  ...
+# Subtest: what breaks the protocol is refused with the code that says why
+ok 374 - what breaks the protocol is refused with the code that says why
+  ---
+  duration_ms: 178.772375
+  type: 'test'
+  ...
+# Subtest: a message sent in several frames arrives whole
+ok 375 - a message sent in several frames arrives whole
+  ---
+  duration_ms: 10.23975
+  type: 'test'
+  ...
+# Subtest: a request that is not a WebSocket handshake this side speaks is answered and ended
+ok 376 - a request that is not a WebSocket handshake this side speaks is answered and ended
+  ---
+  duration_ms: 6.807708
+  type: 'test'
+  ...
+# Subtest: memory: audit records are kept as given and listed newest first by organization, with filters
+ok 377 - memory: audit records are kept as given and listed newest first by organization, with filters
+  ---
+  duration_ms: 1.388959
+  type: 'test'
+  ...
+# Subtest: memory: a key is claimed once, keeps its answer until it expires, and can be released
+ok 378 - memory: a key is claimed once, keeps its answer until it expires, and can be released
+  ---
+  duration_ms: 41.607292
+  type: 'test'
+  ...
+# Subtest: a command keeps one key across its attempts, so a call that got no answer is not done twice (AGT-16)
+ok 379 - a command keeps one key across its attempts, so a call that got no answer is not done twice (AGT-16)
+  ---
+  duration_ms: 51.464583
+  type: 'test'
+  ...
+# Subtest: the key the caller gives is the one sent, every time (AGT-09)
+ok 380 - the key the caller gives is the one sent, every time (AGT-09)
+  ---
+  duration_ms: 0.638625
+  type: 'test'
+  ...
+# Subtest: a query takes no key, and a refusal not marked retryable is not sent again
+ok 381 - a query takes no key, and a refusal not marked retryable is not sent again
+  ---
+  duration_ms: 0.547709
+  type: 'test'
+  ...
+# Subtest: a limit reached is waited out for as long as the server says, then sent again
+ok 382 - a limit reached is waited out for as long as the server says, then sent again
+  ---
+  duration_ms: 0.532708
+  type: 'test'
+  ...
+# Subtest: when no answer ever comes, the refusal says the result is unknown and names the key to send again with (AGF-019)
+ok 383 - when no answer ever comes, the refusal says the result is unknown and names the key to send again with (AGF-019)
+  ---
+  duration_ms: 0.719375
+  type: 'test'
+  ...
+# Subtest: each capability is a function at the path of its id, and a task is followed to its end
+ok 384 - each capability is a function at the path of its id, and a task is followed to its end
+  ---
+  duration_ms: 2.039209
+  type: 'test'
+  ...
+# Subtest: a JSON Schema becomes the TypeScript type it describes, and what it cannot say is unknown
+ok 385 - a JSON Schema becomes the TypeScript type it describes, and what it cannot say is unknown
+  ---
+  duration_ms: 1.068083
+  type: 'test'
+  ...
+# Subtest: the module written from a description types every capability and compiles with a program that uses it
+ok 386 - the module written from a description types every capability and compiles with a program that uses it
+  ---
+  duration_ms: 1587.813541
+  type: 'test'
+  ...
+# Subtest: the description names each operation by its capability, with examples, its key and every refusal (X3)
+ok 387 - the description names each operation by its capability, with examples, its key and every refusal (X3)
+  ---
+  duration_ms: 405.873875
+  type: 'test'
+  ...
+# Subtest: an example made from a schema takes its values, defaults and required fields
+ok 388 - an example made from a schema takes its values, defaults and required fields
+  ---
+  duration_ms: 43.681833
+  type: 'test'
+  ...
+# Subtest: a refusal carries what is at fault, what to do and whether to retry, and a limit says when (AGF-019)
+ok 389 - a refusal carries what is at fault, what to do and whether to retry, and a limit says when (AGF-019)
+  ---
+  duration_ms: 121.794834
+  type: 'test'
+  ...
+# Subtest: a tool is in its module's toolset, admin when it administers, core when people's work is what it finds, reads or writes (AGF-017)
+ok 390 - a tool is in its module's toolset, admin when it administers, core when people's work is what it finds, reads or writes (AGF-017)
+  ---
+  duration_ms: 1.404
+  type: 'test'
+  ...
+# Subtest: the skills are read with the server's version in place, and served with the digest of the bytes MCP reads (AGF-018)
+ok 391 - the skills are read with the server's version in place, and served with the digest of the bytes MCP reads (AGF-018)
+  ---
+  duration_ms: 2.945333
+  type: 'test'
+  ...
+# Subtest: a skill names tools over MCP and capabilities over HTTP, from the one file
+ok 392 - a skill names tools over MCP and capabilities over HTTP, from the one file
+  ---
+  duration_ms: 253.140208
+  type: 'test'
+  ...
+# Subtest: a command's tool takes an idempotency key, and a refusal is structured with its hint in the tool's terms (AGF-019)
+ok 393 - a command's tool takes an idempotency key, and a refusal is structured with its hint in the tool's terms (AGF-019)
+  ---
+  duration_ms: 4.929916
+  type: 'test'
+  ...
+# Subtest: an answer longer than the limit is cut with a cursor, and continued part by part to its end (AGF-020)
+ok 394 - an answer longer than the limit is cut with a cursor, and continued part by part to its end (AGF-020)
+  ---
+  duration_ms: 40.9365
+  type: 'test'
+  ...
+# Subtest: a tool is offered only for a capability that is served over MCP and can run now
+ok 395 - a tool is offered only for a capability that is served over MCP and can run now
+  ---
+  duration_ms: 11.876958
+  type: 'test'
+  ...
+# Subtest: every tool is annotated from its capability's effect, idempotency and reach (AGF-002)
+ok 396 - every tool is annotated from its capability's effect, idempotency and reach (AGF-002)
+  ---
+  duration_ms: 0.3725
+  type: 'test'
+  ...
+# Subtest: an output becomes text, JSON or an image
+ok 397 - an output becomes text, JSON or an image
+  ---
+  duration_ms: 0.196458
+  type: 'test'
+  ...
+# Subtest: the tools come in pages, in the order of their names, and a page after the list changed misses nothing that stayed (AT-38)
+ok 398 - the tools come in pages, in the order of their names, and a page after the list changed misses nothing that stayed (AT-38)
+  ---
+  duration_ms: 1.0665
+  type: 'test'
+  ...
+# Subtest: published team Drive tools use object inputs without top-level combinators
+ok 399 - published team Drive tools use object inputs without top-level combinators
+  ---
+  duration_ms: 0.296833
+  type: 'test'
+  ...
+# Subtest: a workspace that keeps the rules passes
+ok 400 - a workspace that keeps the rules passes
+  ---
+  duration_ms: 93.763584
+  type: 'test'
+  ...
+# Subtest: a client package that depends on a server package fails, and says which
+ok 401 - a client package that depends on a server package fails, and says which
+  ---
+  duration_ms: 143.45275
+  type: 'test'
+  ...
+# Subtest: a cycle fails, and is named
+ok 402 - a cycle fails, and is named
+  ---
+  duration_ms: 88.92325
+  type: 'test'
+  ...
+# Subtest: one module reaching into another fails, through a package or a relative path
+ok 403 - one module reaching into another fails, through a package or a relative path
+  ---
+  duration_ms: 74.501583
+  type: 'test'
+  ...
+# Subtest: an import that is not declared, or not exported, fails
+ok 404 - an import that is not declared, or not exported, fails
+  ---
+  duration_ms: 73.819292
+  type: 'test'
+  ...
+# Subtest: the Intl runtime may be used from either side, and itself uses only the core
+ok 405 - the Intl runtime may be used from either side, and itself uses only the core
+  ---
+  duration_ms: 202.703375
+  type: 'test'
+  ...
+# Subtest: a capability described for programs, with a reason for the channel it leaves out, passes
+ok 406 - a capability described for programs, with a reason for the channel it leaves out, passes
+  ---
+  duration_ms: 2.487042
+  type: 'test'
+  ...
+# Subtest: a capability without a schema of its input or output is refused
+ok 407 - a capability without a schema of its input or output is refused
+  ---
+  duration_ms: 0.414833
+  type: 'test'
+  ...
+# Subtest: a description that is little more than a name is refused
+ok 408 - a description that is little more than a name is refused
+  ---
+  duration_ms: 0.253625
+  type: 'test'
+  ...
+# Subtest: the effect, idempotency and reach are said, never taken for granted, and agree with the kind
+ok 409 - the effect, idempotency and reach are said, never taken for granted, and agree with the kind
+  ---
+  duration_ms: 0.47825
+  type: 'test'
+  ...
+# Subtest: a channel left out without a reason is refused, and so is a reason for a channel it is served on (AGF-001)
+ok 410 - a channel left out without a reason is refused, and so is a reason for a channel it is served on (AGF-001)
+  ---
+  duration_ms: 1.484958
+  type: 'test'
+  ...
+# Subtest: an event without a schema of its data is refused
+ok 411 - an event without a schema of its data is refused
+  ---
+  duration_ms: 1.319417
+  type: 'test'
+  ...
+# Subtest: the check reads the server's own registry, and fails for a module whose capability is not described (AGT-01)
+ok 412 - the check reads the server's own registry, and fails for a module whose capability is not described (AGT-01)
+  ---
+  duration_ms: 5136.48
+  type: 'test'
+  ...
+# Subtest: each module is a feature: core ones always installed, the others unless left out, planned ones marked
+ok 413 - each module is a feature: core ones always installed, the others unless left out, planned ones marked
+  ---
+  duration_ms: 23.057584
+  type: 'test'
+  ...
+# Subtest: the choice is kept in the copy, a feature added later is installed and asked about, and the variable wins
+ok 414 - the choice is kept in the copy, a feature added later is installed and asked about, and the variable wins
+  ---
+  duration_ms: 16.914459
+  type: 'test'
+  ...
+# Subtest: the lists hold the chosen features only, and the entries still depend on every module
+ok 415 - the lists hold the chosen features only, and the entries still depend on every module
+  ---
+  duration_ms: 89.0055
+  type: 'test'
+  ...
+# Subtest: a description that is wrong stops everything with every reason
+ok 416 - a description that is wrong stops everything with every reason
+  ---
+  duration_ms: 25.175833
+  type: 'test'
+  ...
+# Subtest: permissive licenses, fonts and data with attribution are allowed
+ok 417 - permissive licenses, fonts and data with attribution are allowed
+  ---
+  duration_ms: 2.181458
+  type: 'test'
+  ...
+# Subtest: terms that forbid commercial use, source-available terms and strong copyleft are refused
+ok 418 - terms that forbid commercial use, source-available terms and strong copyleft are refused
+  ---
+  duration_ms: 0.254125
+  type: 'test'
+  ...
+# Subtest: an expression is read as SPDX reads it
+ok 419 - an expression is read as SPDX reads it
+  ---
+  duration_ms: 0.203125
+  type: 'test'
+  ...
+# Subtest: Univer's packages are left to Univer's terms, and everything else is reported by name
+ok 420 - Univer's packages are left to Univer's terms, and everything else is reported by name
+  ---
+  duration_ms: 1.049583
+  type: 'test'
+  ...
+# Subtest: the notices carry each package's own license texts
+ok 421 - the notices carry each package's own license texts
+  ---
+  duration_ms: 12.941875
+  type: 'test'
+  ...
+# Subtest: a planned module gets both sides, keeps its plan, and says so on its Today line
+ok 422 - a planned module gets both sides, keeps its plan, and says so on its Today line
+  ---
+  duration_ms: 286.209708
+  type: 'test'
+  ...
+# Subtest: an id that is not lowercase letters and digits is refused
+ok 423 - an id that is not lowercase letters and digits is refused
+  ---
+  duration_ms: 69.367542
+  type: 'test'
+  ...
+# Subtest: the checked-in CSS comes from the two token contexts
+ok 424 - the checked-in CSS comes from the two token contexts
+  ---
+  duration_ms: 14.496042
+  type: 'test'
+  ...
+# Subtest: a token alias resolves in the chosen context
+ok 425 - a token alias resolves in the chosen context
+  ---
+  duration_ms: 0.822375
+  type: 'test'
+  ...
+# Subtest: color rendering and contrast use the same sRGB value
+ok 426 - color rendering and contrast use the same sRGB value
+  ---
+  duration_ms: 2.435708
+  type: 'test'
+  ...
+# Subtest: insufficient text contrast identifies the semantic pair
+ok 427 - insufficient text contrast identifies the semantic pair
+  ---
+  duration_ms: 1.294458
+  type: 'test'
+  ...
+# Subtest: migrated styles must use known tokens
+ok 428 - migrated styles must use known tokens
+  ---
+  duration_ms: 2.421542
+  type: 'test'
+  ...
+1..428
+# tests 428
+# suites 0
+# pass 428
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 54436.216417

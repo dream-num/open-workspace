@@ -70,10 +70,10 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
 });
 
 test("a planned module is listed and never started, and naming one stops the server", async (context) => {
-  assert.ok(planned.includes("calendar"), "calendar's place is made and it is not built");
-  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,calendar" })), (error: Error) => {
+  assert.ok(planned.includes("contacts"), "contacts' place is made and it is not built");
+  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,contacts" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    assert.equal(error.message, "WORKSPACE_MODULES names calendar, which is planned and not built yet.");
+    assert.equal(error.message, "WORKSPACE_MODULES names contacts, which is planned and not built yet.");
     return true;
   });
   // Every module loaded: the planned ones are still only listed.

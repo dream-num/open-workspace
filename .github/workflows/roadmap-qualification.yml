@@ -1,4 +1,4 @@
-name: T5 optional service and worker recovery integration
+name: X7 V1 X5 final native CLI and assistant workflow
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 26dee19368fd43e7c39e01a75151a536e15746be
+          ref: b1c6fcca35a11efb7d877fc88a566c7e825fd189
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 26dee19368fd43e7c39e01a75151a536e15746be
+      - run: test "$(git rev-parse HEAD)" = b1c6fcca35a11efb7d877fc88a566c7e825fd189
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/covers.spec.ts tests/exchange.spec.ts tests/office-tools.spec.ts
+        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts tests/programs.spec.ts tests/developer-access.spec.ts tests/voice-composer.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

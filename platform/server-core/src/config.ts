@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
-import { fromText } from "./config/values.ts";
-import { s3PathStyle } from "./config/platform.ts";
+import { readDeploymentFile } from "./config/loader.ts";
+import { check, fromText } from "./config/values.ts";
+import { platformSettings, s3PathStyle } from "./config/platform.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /** Everything the server takes from its environment, read in one place. */
@@ -65,6 +66,8 @@ export interface Config {
   secretKey: string | undefined;
   /** A JSON file of settings by key, from WORKSPACE_CONFIG_FILE, which the environment overrides (config/loader.ts). */
   configFile: string | undefined;
+  /** The deployment file read at startup, shared with the configuration service. */
+  deploymentFile: Record<string, unknown> | undefined;
   /**
    * The deployment's WORKSPACE_ variables as they were, for the configuration loader, which reads the modules'
    * settings from them and reports those nothing reads (config/loader.ts). Modules read their settings through
@@ -99,7 +102,13 @@ export interface S3Settings {
 }
 export type StorageSettings = { kind: "local" } | { kind: "s3"; s3: S3Settings };
 
-function storageOf(env: NodeJS.ProcessEnv): StorageSettings {
+function storageOf(variables: NodeJS.ProcessEnv, file: Config["deploymentFile"]): StorageSettings {
+  const env = { ...variables };
+  for (const setting of platformSettings) {
+    if (!setting.env || !(setting.key === "workspace.storage" || setting.key.startsWith("workspace.s3."))) continue;
+    const fromFile = file?.[setting.key];
+    if (fromFile !== undefined && !env[setting.env]?.trim()) env[setting.env] = String(check(setting, fromFile));
+  }
   const kind = env.WORKSPACE_STORAGE?.trim() || "local";
   if (kind === "local") return { kind };
   if (kind !== "s3") throw new Error(`WORKSPACE_STORAGE=${kind} is not one of local and s3.`);
@@ -151,6 +160,8 @@ function serverLicense(env: NodeJS.ProcessEnv): Config["serverLicense"] {
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
+  const deploymentFile = readDeploymentFile(configFile);
   return {
     host: env.HOST ?? "127.0.0.1",
     port: Number(env.PORT ?? 3010),
@@ -170,9 +181,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     modules: modulesOf(env.WORKSPACE_MODULES),
     database: env.WORKSPACE_DATABASE?.trim() || "sqlite",
     databaseUrl: env.WORKSPACE_DATABASE_URL?.trim() || undefined,
-    storage: storageOf(env),
+    storage: storageOf(env, deploymentFile),
     secretKey: env.WORKSPACE_SECRET_KEY?.trim() || undefined,
-    configFile: env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined,
+    configFile, deploymentFile,
     variables: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith("WORKSPACE_") && entry[1] !== undefined)),
     testing: env.WORKSPACE_TESTING === "1",
     worker: workerOf(env.WORKSPACE_WORKER),

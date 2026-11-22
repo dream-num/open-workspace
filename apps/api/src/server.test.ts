@@ -26,6 +26,16 @@ function settings(context: TestContext, env: Record<string, string>) {
 test("choosing S3 requires a bound object store before a workspace starts", async (context) => {
   const config = settings(context, { WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files" });
   await assert.rejects(compose(config, []), /S3 storage connector/);
+  const file = join(config.data, "deployment.json");
+  writeFileSync(file, JSON.stringify({ "workspace.storage": "s3", "workspace.s3.bucket": "from-file", "workspace.s3.pathStyle": false }));
+  const selected = settings(context, { WORKSPACE_CONFIG_FILE: file, WORKSPACE_S3_BUCKET: "overridden" });
+  assert.equal(selected.storage.kind, "s3");
+  assert.equal(selected.storage.s3.bucket, "overridden");
+  assert.equal(selected.storage.s3.pathStyle, false);
+  await assert.rejects(compose(selected, []), /S3 storage connector/);
+  const local = settings(context, { WORKSPACE_CONFIG_FILE: file, WORKSPACE_STORAGE: "local" });
+  const running = await compose(local, []);
+  await running.close();
 });
 
 test("the host starts without Office and Drive, and offers what it has (AT-25)", async (context) => {

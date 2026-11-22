@@ -28,7 +28,7 @@ import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
-import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
+import { DeploymentError, loadDeployment } from "@open-workspace/server-core/config/loader";
 import { organizationSettings, platformSettings } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
 import { SECRETS, sealedSecrets, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
@@ -121,7 +121,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   let configuration;
   try {
     configuration = createConfiguration({
-      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config, secrets,
+      definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
     });
   } catch (error) {
     await database.close();

@@ -35,7 +35,11 @@ test("PowerPoint reopens each slide's ordered placeholders, paragraphs and other
   const bytes = await exportSnapshotToBuffer({ snapshot: result.snapshot, sheetBlocks: [] }, { type: UniverInstanceType.UNIVER_SLIDE, format: ExchangeFormat.PPTX });
   const reopened: ISlideData = await importBuffer(bytes, { type: UniverInstanceType.UNIVER_SLIDE, fileName: "Quarterly plan.pptx" });
   const slide = reopened.slides[reopened.slideOrder[0]];
-  const elements = slide.elementOrder.map((id) => slide.elements[id]);
+  const reopenedElements = slide.elementOrder.map((id) => slide.elements[id]);
+  const elements = reopenedElements.slice(0, ordered.length);
+  // The SDK may append its own notice when Exchange runs on the free tier.
+  const notices = reopenedElements.slice(ordered.length).map((element) => slideDocumentDataToPlainText(resolveSlideElementTextDocument(element)!));
+  assert.deepEqual(notices, notices.length ? ["Univer Office License Required\nContact Us: sales@univer.ai"] : []);
   assert.deepEqual(elements.map((e) => slideDocumentDataToPlainText(resolveSlideElementTextDocument(e)!)), ["Quarterly plan", "Shape label", "First line\nSecond line", "Free text"]);
   assert.deepEqual(elements.map((e) => "placeholder" in e ? e.placeholder?.type : undefined), ["title", undefined, "body", undefined]);
   assert.equal(elements[1].transform.left, shape.transform.left);

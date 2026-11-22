@@ -51,6 +51,10 @@ test(`${database}: a Site is made, changed from a version over HTTP and MCP, pre
   const alan = await person("alan", "member");
   const hedy = await person("hedy", "admin");
 
+  const invalid = await capability("sites.project.create", { name: "Invalid draft", files: [{ path: "../outside", content: "invalid" }] }, ada);
+  assert.equal(invalid.status, 400);
+  const afterFailure = await capability("drive.file.list", {}, ada);
+  assert.ok(afterFailure.body.every((file: { name: string }) => file.name !== "Invalid draft"));
   // A Site without any sheet: Office is not involved (SAT-06).
   const made = await capability("sites.project.create", { name: "Equipment Borrowing", template: "project" }, ada);
   assert.equal(made.status, 200, JSON.stringify(made.body));

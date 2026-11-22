@@ -30,7 +30,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (stored && stored.kind !== "snapshot") throw new CatalogError(`${file.name} has not been converted yet. Open it in its editor once.`);
       return { snapshot: stored ? JSON.parse(stored.body ?? "null") ?? undefined : undefined, revision: contentRevision(file) };
     },
-    create: async (caller, file, content) => {
+    create: async (caller, file, content, initialize) => {
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       return repository.atomically(async (store) => {
         const { workspace } = caller;
@@ -39,6 +39,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
+        await initialize?.();
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });

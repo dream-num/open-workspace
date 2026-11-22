@@ -241,11 +241,13 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       const title = name.trim();
       if (!title) throw new WorkspaceError("invalid_input", "A Site needs a name.");
       const id = randomUUID();
-      await documents.create(callerOf(context), { id, kind: SITE_KIND, name: title, parentId: folder ?? null });
-      await drafts.project(context, id);
-      await announce(context, "sites.project.created", { site: id, template: files ? "files" : template ?? "blank" }, id);
       const start = files ? { files, navigation: undefined } : templateFiles(template ?? "blank", title);
-      await drafts.change(context, id, 0, { files: start.files, ...(start.navigation?.length ? { settings: { navigation: start.navigation } } : {}) }, await options.limits(context));
+      const limits = await options.limits(context);
+      await documents.create(callerOf(context), { id, kind: SITE_KIND, name: title, parentId: folder ?? null }, undefined, async () => {
+        await drafts.project(context, id);
+        await announce(context, "sites.project.created", { site: id, template: files ? "files" : template ?? "blank" }, id);
+        await drafts.change(context, id, 0, { files: start.files, ...(start.navigation?.length ? { settings: { navigation: start.navigation } } : {}) }, limits);
+      });
       return view(context, id);
     }),
     capability<Record<string, never>>({

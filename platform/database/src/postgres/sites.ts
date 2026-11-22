@@ -70,5 +70,5 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
         ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, content = excluded.content, note = excluded.note, state = excluded.state,
           decided_at = excluded.decided_at, decided_by = excluded.decided_by`, proposalValues(entry));
     },
-  });
+  }, { joins: true });
 }

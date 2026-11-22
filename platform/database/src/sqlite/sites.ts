@@ -56,5 +56,5 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     proposal: (workspace, id) => { const row = proposal.get(workspace, id) as ProposalRow | undefined; return row && proposalRow(row); },
     proposals: (workspace, site) => (proposals.all(workspace, site) as ProposalRow[]).map(proposalRow),
     putProposal: (entry) => void putProposal.run(...proposalValues(entry)),
-  });
+  }, { joins: true });
 }

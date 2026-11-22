@@ -25,8 +25,8 @@ export interface Documents {
    * has opened since it was made.
    */
   read(caller: Caller, id: string): Promise<{ snapshot: unknown; revision: number }>;
-  /** Adds an editor's file under an id the caller made, with its first content when there is some. */
-  create(caller: Caller, file: { id: string; kind: string; name: string; parentId: string | null }, content?: SavedContent): Promise<WorkspaceFile>;
+  /** Adds the catalog file and its optional module-owned initial content in one transaction. */
+  create(caller: Caller, file: { id: string; kind: string; name: string; parentId: string | null }, content?: SavedContent, initialize?: () => Promise<void>): Promise<WorkspaceFile>;
   /**
    * Stores new content for a file, the way an editor's save does. `base` is the revision the content was
    * made from: when the file has been saved by someone else since, this fails with a CatalogError whose

@@ -10,6 +10,8 @@ export const flowDslVersion = "1.0.0";
 export const templateGoals = ["email", "files", "meetings", "reports", "approvals", "team"] as const;
 export type TemplateGoal = (typeof templateGoals)[number];
 export interface FlowTemplate { id: string; name: string; description: string; goal: TemplateGoal; definition: FlowDocument; available: boolean }
+/** An event a flow may start on, as the starter list shows it. */
+export interface FlowStarter { type: string; module: string; description: string; resource?: string; data: JsonSchema }
 export interface FlowRevisionEntry { revision: number; savedAt: number; by?: { id: string; name: string }; active: boolean; verified: boolean }
 export interface AdminFlow {
   id: string; name: string; owner: { id: string; name: string }; enabled: boolean; enabledBy?: { id: string; name: string };
@@ -222,6 +224,9 @@ const summaryRequired = ["id", "flow", "revision", "mode", "state", "at"];
 const runSummary = shape(summaryFields, summaryRequired);
 const runHandle = shape({ run: id, task: id, state: taskState, position: integer }, ["run", "task", "state"]);
 
+const starterEntry = shape({
+  type: id, module: id, description: text, resource: text, data: { type: "object", description: "The JSON Schema of the event's data." },
+}, ["type", "module", "description", "data"]);
 const revisionEntry = shape({
   revision, savedAt: time, by: person, active: { type: "boolean" }, verified: { type: "boolean" },
 }, ["revision", "savedAt", "active", "verified"]);
@@ -337,6 +342,7 @@ export const flowOperations = {
   resumeRun: { id: "automation.run.resume", input: byId, output: runHandle },
   cancelRun: { id: "automation.run.cancel", input: byId, output: runHandle },
   listFunctions: { id: "automation.function.list", input: shape({}, []), output: list(flowFunction) },
+  listStarters: { id: "automation.starter.list", input: shape({}, []), output: list(starterEntry) },
   draft: {
     id: "automation.flow.draft",
     input: shape({ description: { type: "string", minLength: 1, maxLength: 4000 }, name: text }, ["description"]),

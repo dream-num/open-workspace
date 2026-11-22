@@ -83,6 +83,9 @@ test("an agent drafts and checks a flow over MCP, which is saved off; turning it
   const functions = (await mcp("automation_function_list", {})).body as FlowFunction[];
   assert.ok(functions.some((entry) => entry.name === "flowsfixture.table.row.add:1@default" && entry.preview === true));
   assert.ok(!functions.some((entry) => entry.id.startsWith("automation.flow.")), "managing flows is not a step of flows");
+  const starters = (await mcp("automation_starter_list", {})).body as { type: string; data: { properties: object } }[];
+  assert.deepEqual(Object.keys(starters.find((entry) => entry.type === "flowsfixture.mail.received")!.data.properties), ["id", "from", "subject", "text"]);
+  assert.ok(starters.some((entry) => entry.type === "files.file.created") && !starters.some((entry) => entry.type.startsWith("automation.")));
   const table = await ok<{ id: string }>("flowsfixture.table.create", { name: "Invoices", columns: ["From", "Amount"] });
   const made = (await mcp("automation_flow_create", { definition: invoiceFlow(functions, table.id) })).body as FlowView;
   assert.equal(made.enabled, false);

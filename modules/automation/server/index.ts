@@ -206,7 +206,7 @@ export const automation: ServerModule = {
     return {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, documents ? withRemove : undefined),
-        ...(documents ? [...flowCapabilities(flows, { repository, runner, tasks }), draftCapability(flows, models, events), templateCapability(flows, events)] : []),
+        ...(documents ? [...flowCapabilities(flows, { repository, runner, tasks, events, settings }), draftCapability(flows, models, events), templateCapability(flows, events)] : []),
         ...aiCapabilities(models),
       ],
     };

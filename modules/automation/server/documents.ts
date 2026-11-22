@@ -326,7 +326,7 @@ const command = { ...base, kind: "command", effect: "write", requires: { scopes:
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 
 /** The F1 capabilities beside W7's: reading, checking, turning on and off, running and following flows kept as files. */
-export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOptions, "repository" | "runner" | "tasks">): Capability[] {
+export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOptions, "repository" | "runner" | "tasks" | "events" | "settings">): Capability[] {
   const { repository, runner, tasks } = options;
   const ops = flowOperations;
   return [
@@ -402,6 +402,14 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       ...query, id: ops.listFunctions.id, input: ops.listFunctions.input, output: ops.listFunctions.output,
       description: "The functions a flow's steps may call, for the caller: one per capability offered to flows, named as a call names it (office.document.create:1@default), with its input and output schemas, its effect, whether it can preview, and whether it can run now and why not.",
     }, (_input, context) => flows.functions(context)),
+    capability<Record<string, never>>({
+      ...query, id: ops.listStarters.id, input: ops.listStarters.input, output: ops.listStarters.output,
+      description: "The events a flow may start on, for the caller: each kind of event an installed module publishes, with what it means and the JSON Schema of its data, whose fields a starter filters on and the steps after it read. The organization's blocked modules are left out.",
+    }, async (_input, context) => {
+      const blocked = new Set(await options.settings.blocked(context.workspace));
+      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && !event.type.startsWith("automation.") && !blocked.has(event.type.split(".")[0]))
+        .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
+    }),
     capability<Record<string, never>>({
       ...query, ...administrativeBase, id: ops.adminList.id, input: ops.adminList.input, output: ops.adminList.output, audited: true,
       description: "Every flow kept as a file in the organization, for its administrators: its owner, whether it is on and whom it runs as, why it was paused, its starter, the capabilities it is built from, how many steps it has and its last runs. Nothing its runs read is shown.",

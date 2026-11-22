@@ -1,4 +1,4 @@
-name: X7 reviewed protocols and durable receipts
+name: X7 V1 X5 integrated agent and accessibility acceptance
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 00c733c25437a7a0c7cf0db1e6d284d9432b45bf
+          ref: de4c035f1b341212cb82f7df3369da9d41bebbe5
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 00c733c25437a7a0c7cf0db1e6d284d9432b45bf
+      - run: test "$(git rev-parse HEAD)" = de4c035f1b341212cb82f7df3369da9d41bebbe5
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts
+        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts tests/programs.spec.ts tests/developer-access.spec.ts tests/voice-composer.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

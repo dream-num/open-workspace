@@ -140,6 +140,20 @@ test("a Team Drive retains files when its last manager leaves and an administrat
   await ada.emulateMedia({ media: "screen" });
 
   await manage.getByRole("button", { name: "Close" }).click();
+  await call(grace, "drive.access.grant", { id: folder, subject: { kind: "user", id: adaId }, role: "editor" });
+  await grace.getByRole("gridcell", { name: folderName, exact: true }).click({ button: "right" });
+  await menuItem(grace, "Share").hover();
+  await grace.getByRole("menu", { name: "Share" }).getByRole("menuitem", { name: "Share", exact: true }).click();
+  const share = grace.getByRole("dialog", { name: `Share “${folderName}”` });
+  await expect(share.getByText("People with project access keep it when you remove direct access here.")).toBeVisible();
+  await expect(share.getByText("Grace Hopper", { exact: true })).toHaveCount(0);
+  const directRole = share.getByRole("combobox", { name: "Role of Ada Lovelace" });
+  await expect(directRole).toHaveValue("editor");
+  await directRole.selectOption({ label: "Remove direct access" });
+  await expect(directRole).toHaveCount(0);
+  expect(await file(ada, folder)).toMatchObject({ driveId: drive.id, role: "viewer" });
+  await share.getByRole("button", { name: "Done" }).click();
+
   await moveFolder(grace, folderName, "My files");
   const outside = await file(grace, document);
   expect(outside.driveId).toBeUndefined();

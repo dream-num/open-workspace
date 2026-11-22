@@ -133,7 +133,13 @@ test("removal keeps team files in place and Admin can appoint a new manager with
   assert.equal(added.status, 200, JSON.stringify(added.body));
   const withViewer = JSON.parse(added.body.result.content[0].text) as TeamDrive;
   assert.equal(withViewer.members?.find((member) => member.userId === "eve")?.role, "viewer");
-  const grant = await capability("drive.access.grant", { id: child.id, subject: { kind: "user", id: "eve" }, role: "viewer" }, ada);
+  const viewer = { id: child.id, subject: { kind: "user", id: "eve" } };
+  const editorGrant = await capability("drive.access.grant", { ...viewer, role: "editor" }, ada);
+  assert.equal(editorGrant.status, 200, JSON.stringify(editorGrant.body));
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).body.role, "editor");
+  assert.equal((await capability("drive.access.revoke", viewer, ada)).status, 200);
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).body.role, "viewer");
+  const grant = await capability("drive.access.grant", { ...viewer, role: "viewer" }, ada);
   assert.equal(grant.status, 200, JSON.stringify(grant.body));
   assert.equal((await call("GET", routes.file(child.id), undefined, eve)).status, 200);
 

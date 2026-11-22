@@ -322,7 +322,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let callback: string | undefined;
     if (definition.execution === "task" && typeof (given as { callback?: unknown }).callback === "string") {
       ({ callback, ...given } = given as { callback: string });
-      if (context.taskId || !options.defer) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
+      if (!context.preview && (context.taskId || !options.defer)) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
     }
     await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
     return { entry, capability, definition, given, callback, context };

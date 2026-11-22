@@ -297,15 +297,19 @@ test("a preview is asked only of a capability that declares one, and keeps no id
 test("a flow previews a task without queuing work or sending a callback (FLW-021)", async () => {
   const queued: unknown[] = [];
   const registry = createRegistry({ defer: async (...args) => { queued.push(args); return { task: "t1" }; } });
-  registry.register([note({
+  const task = note({
     definition: definition({ execution: "task", preview: true }),
     run(input, context) {
       assert.equal(context.preview, true);
       assert.deepEqual(input, { text: "x" });
       return { id: "would-be" };
     },
-  })]);
+  });
+  registry.register([task]);
   const input = { text: "x", callback: "https://hooks.example.com/done" };
   assert.deepEqual(await registry.execute("notes.note.add", input, { ...person(), preview: true }), { id: "would-be" });
   assert.deepEqual(queued, []);
+  const noQueue = createRegistry();
+  noQueue.register([task]);
+  assert.deepEqual(await noQueue.execute("notes.note.add", input, { ...person(), preview: true }), { id: "would-be" });
 });

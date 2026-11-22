@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorCode, type ErrorDetail } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
@@ -146,6 +146,30 @@ function described(errors: ErrorObject[] | null | undefined) {
   }).join(" ");
 }
 
+/**
+ * What is wrong with an input, for a program (AGF-019): the fields at fault by their path, and the values a field may
+ * take where its schema lists them.
+ */
+function faults(errors: ErrorObject[] | null | undefined): ErrorDetail {
+  const fields = new Set<string>();
+  const allowed: Record<string, unknown[]> = {};
+  for (const error of errors ?? []) {
+    const path = error.instancePath ? error.instancePath.slice(1).replaceAll("/", ".") : "";
+    const field = error.keyword === "required" ? [path, String(error.params.missingProperty)].filter(Boolean).join(".")
+      : error.keyword === "additionalProperties" ? [path, String(error.params.additionalProperty)].filter(Boolean).join(".") : path;
+    if (field) fields.add(field);
+    if (error.keyword === "enum" && field) allowed[field] = error.params.allowedValues as unknown[];
+  }
+  return { fields: [...fields], ...(Object.keys(allowed).length ? { allowed } : {}) };
+}
+
+/** What to do about a capability that cannot run now, by why (CAP-06). */
+const stateHints: Partial<Record<Availability["state"], string>> = {
+  not_enabled: "Ask an administrator of the organization to turn the service on (`workspace.module.turn`).",
+  not_configured: "Ask the deployment's administrator to set it up; until then use the capabilities the catalog lists as ready.",
+  unavailable: "Wait a moment and send the same call again.",
+};
+
 const known = (state: Availability["state"]): ErrorCode => state === "ready" ? "internal" : state;
 
 /**
@@ -262,18 +286,35 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
   async function run(id: string, input: unknown, caller: ExecutionContext): Promise<unknown> {
     const entry = entries.get(id);
-    if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
+    if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`, { detail: { resource: { type: "workspace.capability", id } }, hint: "The catalog lists the capabilities there are, with their ids." });
     const { capability, definition, input: validInput, output: validOutput } = entry;
     const context = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
-      throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
+      const why = definition.leftOut?.[context.channel as Channel];
+      throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`, {
+        detail: { state: "left_out", channels: [...definition.channels] }, ...(why ? { hint: why } : {}),
+      });
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
+    if (missing.length) {
+      throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, {
+        detail: { scopes: missing },
+        hint: `Sign in again asking for the scope${missing.length > 1 ? "s" : ""} ${missing.join(" and ")}; the access given now does not include ${missing.length > 1 ? "them" : "it"}.`,
+      });
+    }
     const availability = await availabilityOf(capability, await offFor(context), context);
-    if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
+    if (availability.state !== "ready") {
+      const hint = stateHints[availability.state];
+      throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`, {
+        detail: { state: availability.state, resource: { type: "workspace.capability", id } }, ...(hint ? { hint } : {}),
+      });
+    }
     let given = input ?? {};
-    if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
+    if (!validInput(given)) {
+      throw new WorkspaceError("invalid_input", described(validInput.errors), {
+        detail: faults(validInput.errors), hint: `Send it again with the fields fixed; the input's schema is in the catalog entry of \`${id}\`.`,
+      });
+    }
     // The address to tell when a task ends is the pipeline's, not the capability's.
     let callback: string | undefined;
     if (definition.execution === "task" && typeof (given as { callback?: unknown }).callback === "string") {
@@ -288,8 +329,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const at = now();
       const fingerprint = fingerprintOf(id, given);
       const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: context.idempotencyKey!, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
-      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
-      if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) {
+        throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", {
+          detail: { state: "key_used", capability: kept.capability }, hint: "Send it with a new idempotency key: one key stands for one call and its input.",
+        });
+      }
+      if (kept?.state === "pending") {
+        throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.", {
+          detail: { state: "pending" }, hint: "Send the same call with the same key again in a moment: it answers with the first call's result once that has ended.",
+          retryable: true, retryAfter: 1,
+        });
+      }
       if (kept) return kept.output;
     }
     let output: unknown;
@@ -300,7 +350,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (error instanceof WorkspaceError) throw error;
       // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
-      throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
+      throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error), {
+        detail: { requestId: context.requestId },
+        hint: keyed ? "Whether it took effect is unknown: send it again with the same idempotency key, which answers with the first result if there was one."
+          : definition.kind === "command" ? "Whether it took effect is unknown: read back what it was to change before sending it again." : `If it happens again, report it with the request id ${context.requestId}.`,
+      });
     }
     // A picture is drawn again when asked; its bytes are not kept.
     if (keyed && !(output instanceof Picture)) await keyed.complete(context.workspace, context.actor.id, context.idempotencyKey!, output === undefined ? null : JSON.parse(JSON.stringify(output)));

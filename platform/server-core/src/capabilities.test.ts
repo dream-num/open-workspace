@@ -61,6 +61,48 @@ test("each stage refuses with its own code", async () => {
   assert.deepEqual(await refusal(registry.execute("notes.note.add", { text: 3 }, person())), { code: "invalid_input", message: "text must be string." });
 });
 
+test("a refusal says what is at fault, what to do next and whether to send it again (AGF-019)", async () => {
+  const registry = createRegistry({ idempotency: memoryIdempotency() });
+  registry.register([note(), note({ definition: definition({ id: "notes.note.share", channels: ["http"], leftOut: { mcp: "Sharing is the person's to do, never an agent's." } }) }),
+    note({ definition: definition({ id: "notes.note.pin" }), availability: () => ({ state: "not_enabled", reason: "An administrator turned notes off here." }) })]);
+  const advice = async (promise: Promise<unknown>) => {
+    try { await promise; } catch (error) {
+      if (error instanceof WorkspaceError) return { code: error.code, detail: error.detail, hint: error.hint, retryable: error.retryable, retryAfter: error.retryAfter };
+      throw error;
+    }
+    assert.fail("it was not refused");
+  };
+  // The fields at fault, with the values one of them may take.
+  assert.deepEqual(await advice(registry.execute("notes.note.add", { color: "green" }, person())), {
+    code: "invalid_input", detail: { fields: ["text", "color"], allowed: { color: ["red", "blue"] } },
+    hint: "Send it again with the fields fixed; the input's schema is in the catalog entry of `notes.note.add`.", retryable: undefined, retryAfter: undefined,
+  });
+  // The scope missing, and the reason a channel is left out.
+  assert.deepEqual((await advice(registry.execute("notes.note.add", { text: "x" }, person(["read"]))))?.detail, { scopes: ["write"] });
+  assert.equal((await advice(registry.execute("notes.note.share", { text: "x" }, person())))?.hint, "Sharing is the person's to do, never an agent's.");
+  // A service turned off says who can turn it on.
+  assert.deepEqual(await advice(registry.execute("notes.note.pin", { text: "x" }, person())), {
+    code: "not_enabled", detail: { state: "not_enabled", resource: { type: "workspace.capability", id: "notes.note.pin" } },
+    hint: "Ask an administrator of the organization to turn the service on (`workspace.module.turn`).", retryable: undefined, retryAfter: undefined,
+  });
+  // A call still running under a key is worth sending again, in a second.
+  const slow = createRegistry({ idempotency: memoryIdempotency() });
+  let finish: (value: { id: string }) => void = () => undefined;
+  slow.register([note({ run: () => new Promise((resolve) => { finish = resolve; }) })]);
+  const first = slow.execute("notes.note.add", { text: "x" }, { ...person(), idempotencyKey: "k" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(await advice(slow.execute("notes.note.add", { text: "x" }, { ...person(), idempotencyKey: "k" })), {
+    code: "conflict", detail: { state: "pending" }, retryable: true, retryAfter: 1,
+    hint: "Send the same call with the same key again in a moment: it answers with the first call's result once that has ended.",
+  });
+  finish({ id: "n1" });
+  assert.deepEqual(await first, { id: "n1" });
+  // An error of the implementation's own leaves the result of a command unknown, and says how to find out.
+  const failing = createRegistry();
+  failing.register([note({ run: () => { throw new Error("disk full"); } })]);
+  assert.match((await advice(failing.execute("notes.note.add", { text: "x" }, person())))?.hint ?? "", /read back what it was to change/);
+});
+
 test("a capability that cannot run now is in the catalog with its reason, and refuses with its state", async () => {
   const registry = createRegistry();
   registry.register([note({ availability: () => ({ state: "not_configured", reason: "Set NOTES_FOLDER to the folder for notes." }) })]);

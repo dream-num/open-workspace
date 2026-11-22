@@ -35,6 +35,7 @@
     "./ui/menu": "./src/ui/menu.ts",
     "./uploads": "./src/uploads.ts",
     "./thumbnails": "./src/thumbnails.ts",
+    "./voice": "./src/voice/VoiceInput.tsx",
     "./workspace": "./src/workspace.tsx",
     "./panels": "./src/panels.tsx"
   },

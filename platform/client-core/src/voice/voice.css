@@ -1,0 +1,20 @@
+.ow-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; color: var(--ow-color-on-surface); }
+.ow-voice button { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.ow-voice button:hover { background: var(--ow-color-primary-hover); }
+.ow-voice button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ow-voice button:disabled, .ow-voice button[aria-disabled=true] { color: var(--ow-color-on-surface-muted); cursor: default; }
+.ow-voice .ow-voice-mic { touch-action: none; }
+.ow-voice-mic[aria-pressed=true] { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
+.ow-voice .ow-voice-send { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+.ow-voice-time { font-variant-numeric: tabular-nums; }
+.ow-voice-words { flex: 1; min-width: 3em; overflow-wrap: anywhere; }
+.ow-voice-meter { display: flex; align-items: center; height: 22px; }
+.ow-voice-meter i { display: block; width: 5px; height: 100%; border-radius: 4px; background: var(--ow-color-primary); }
+.ow-voice-status { flex-basis: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ow-voice-status:empty { display: none; }
+
+.ow-voice-settings { position: relative; }
+.ow-voice-settings summary { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; }
+.ow-voice-settings summary::-webkit-details-marker { display: none; }
+.ow-voice-settings > div { position: absolute; z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: 12px; background: var(--ow-color-surface); }
+.ow-voice-settings label { display: grid; gap: 3px; }

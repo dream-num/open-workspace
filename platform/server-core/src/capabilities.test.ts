@@ -255,3 +255,61 @@ test("long work takes a callback address besides its own input, which the pipeli
   noQueue.register([note({ definition: definition({ execution: "task" }) })]);
   assert.equal((await refusal(noQueue.execute("notes.note.add", { text: "x", callback: "https://hooks.example.com/done" }, person()))).code, "unsupported");
 });
+
+test("a check takes a call through the pipeline without running it or recording it, and asks the capability's own check (FLW-020)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({
+    audit,
+    authorize(_context, _definition, uses) { if (uses.some((use) => use.resource.id === "locked")) throw new WorkspaceError("forbidden", "Ada can no longer edit Locked."); },
+  });
+  let ran = 0;
+  registry.register([note({
+    run: () => { ran += 1; return { id: "n1" }; },
+    resources: (input) => [{ resource: { workspace: "default", type: "notes.note", id: String(input.text) }, action: "edit" }],
+    check: (input) => input.color === "blue" ? [{ code: "column_missing", message: "There is no column Blue.", fix: "Choose another column.", path: "/color" }] : [],
+  })]);
+  assert.deepEqual(await registry.check("notes.note.add", { text: "hello" }, person()), { findings: [] });
+  assert.deepEqual(await registry.check("notes.note.add", { text: "hello", color: "blue" }, person()), {
+    findings: [{ code: "column_missing", message: "There is no column Blue.", fix: "Choose another column.", path: "/color" }],
+  });
+  assert.deepEqual((await registry.check("notes.note.add", {}, person())).refusal, { code: "invalid_input", message: "text is needed." });
+  assert.deepEqual((await registry.check("notes.note.add", { text: "locked" }, person())).refusal, { code: "forbidden", message: "Ada can no longer edit Locked." });
+  assert.deepEqual((await registry.check("notes.note.add", { text: "x" }, person(["read"]))).refusal?.code, "forbidden");
+  assert.deepEqual((await registry.check("notes.none.add", { text: "x" }, person())).refusal?.code, "not_found");
+  assert.equal(ran, 0);
+  assert.deepEqual(await audit.list({ workspace: "default", limit: 10 }), []);
+});
+
+test("a preview is asked only of a capability that declares one, and keeps no idempotent answer (FLW-021)", async () => {
+  const registry = createRegistry({ idempotency: memoryIdempotency() });
+  const previews: boolean[] = [];
+  registry.register([
+    note({ definition: definition({ preview: true }), run: (_input, context) => { previews.push(Boolean(context.preview)); return { id: context.preview ? "would-be" : "n1" }; } }),
+    note({ definition: definition({ id: "notes.note.send", effect: "external" }) }),
+  ]);
+  const previewing = { ...person(), preview: true as const, idempotencyKey: "k1" };
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "a" }, previewing), { id: "would-be" });
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "a" }, { ...person(), idempotencyKey: "k1" }), { id: "n1" });
+  assert.deepEqual(previews, [true, false]);
+  assert.deepEqual(await refusal(registry.execute("notes.note.send", { text: "a" }, previewing)), { code: "unsupported", message: "notes.note.send cannot show what it would do without doing it." });
+});
+
+test("a flow previews a task without queuing work or sending a callback (FLW-021)", async () => {
+  const queued: unknown[] = [];
+  const registry = createRegistry({ defer: async (...args) => { queued.push(args); return { task: "t1" }; } });
+  const task = note({
+    definition: definition({ execution: "task", preview: true }),
+    run(input, context) {
+      assert.equal(context.preview, true);
+      assert.deepEqual(input, { text: "x" });
+      return { id: "would-be" };
+    },
+  });
+  registry.register([task]);
+  const input = { text: "x", callback: "https://hooks.example.com/done" };
+  assert.deepEqual(await registry.execute("notes.note.add", input, { ...person(), preview: true }), { id: "would-be" });
+  assert.deepEqual(queued, []);
+  const noQueue = createRegistry();
+  noQueue.register([task]);
+  assert.deepEqual(await noQueue.execute("notes.note.add", input, { ...person(), preview: true }), { id: "would-be" });
+});

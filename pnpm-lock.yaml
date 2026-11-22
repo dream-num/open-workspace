@@ -657,6 +657,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/protocol-ag-ui':
+        specifier: workspace:*
+        version: link:../../protocols/ag-ui
       '@open-workspace/protocol-http':
         specifier: workspace:*
         version: link:../../protocols/http

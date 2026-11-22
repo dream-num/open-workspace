@@ -32,18 +32,25 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   // Admin, with every module's settings and the server's own.
   for (const address of ["/#/admin", "/#/admin/files", "/#/admin/exchange", "/#/admin/workspace", "/#/admin/p/console.apps", "/#/admin/p/organization.users",
     "/#/admin/p/organization.groups", "/#/admin/p/organization.account", "/#/admin/p/console.roles", "/#/admin/p/organization.domains", "/#/admin/p/organization.organizations",
-    "/#/admin/p/console.audit", "/#/admin/p/console.tasks"]) {
+    "/#/admin/p/console.audit", "/#/admin/p/console.tasks", "/#/admin/p/sites.home"]) {
     await page.goto(address);
     await expect(page.locator(".ad-main h1")).toBeVisible();
     await expect(page.locator(".ad-main [role=status]")).toHaveCount(0);
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
   // The apps that are planned: the launcher's names and what each page says is coming.
-  for (const app of ["mail", "meet", "chat", "contacts", "calendar", "sites"]) {
+  for (const app of ["mail", "meet", "chat", "contacts", "calendar"]) {
     await page.goto(`/#/${app}`);
     await expect(page.locator(".ph-planned h1")).toContainText("即将推出");
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
+  // Sites: its home, and the company home's page without one.
+  await page.goto("/#/sites");
+  await expect(page.locator(".ph-template").first()).toBeVisible();
+  for (const entry of await missing(page)) found.set(entry.id, entry);
+  await page.goto("/#/company");
+  await expect(page.locator(".ss-company-message h1")).toBeVisible();
+  for (const entry of await missing(page)) found.set(entry.id, entry);
   for (const [kind, cards] of kinds) {
     for (let card = 0; card < cards; card++) {
       await page.goto(`/#/${kind}`);

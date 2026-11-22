@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/agent.spec.ts
+        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

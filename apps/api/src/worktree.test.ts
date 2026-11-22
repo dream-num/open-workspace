@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { TaskView } from "@open-workspace/core/task";
-import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { SettingError } from "@open-workspace/server-core/module";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -29,21 +29,30 @@ async function toolNames(mcp: Mcp, headers: Headers) {
 }
 const BRANCH = /worktree|branch/i;
 
-async function deployment(context: TestContext, kind: "sqlite" | "postgres") {
-  const directory = await mkdtemp(join(tmpdir(), "worktree-settings-"));
-  context.after(() => rm(directory, { recursive: true, force: true }));
-  const variables: Record<string, string> = { WORKSPACE_DATABASE: kind, WORKSPACE_DATA: directory };
-  if (kind === "postgres") {
-    const postgres = await startTestPostgres();
-    context.after(() => postgres.stop());
-    variables.WORKSPACE_DATABASE_URL = await postgres.database();
-  }
-  return variables;
+function scenario(kind: "sqlite" | "postgres", title: string,
+  exercise: (context: TestContext, variables: Record<string, string>) => Promise<void>) {
+  test(`${title} (${kind})`, async (context) => {
+    const directory = await mkdtemp(join(tmpdir(), "worktree-settings-"));
+    const variables: Record<string, string> = { WORKSPACE_DATABASE: kind, WORKSPACE_DATA: directory };
+    let postgres: TestPostgres | undefined;
+    try {
+      if (kind === "postgres") {
+        postgres = await startTestPostgres();
+        variables.WORKSPACE_DATABASE_URL = await postgres.database();
+      }
+      await exercise(context, variables);
+    } finally {
+      // Hooks run in registration order. Stop the API instances and their workers before tearing down their data.
+      context.after(async () => {
+        try { await postgres?.stop(); } finally { await rm(directory, { recursive: true, force: true }); }
+      });
+    }
+  });
 }
 
 for (const kind of ["sqlite", "postgres"] as const) {
-  test(`AT-10 (${kind}): Worktree is off by default, nothing discovers it, and the server refuses it`, async (context) => {
-    const { call, capability, mcp, person, app } = await accountsServer(context, await deployment(context, kind));
+  scenario(kind, "AT-10: Worktree is off by default, nothing discovers it, and the server refuses it", async (context, variables) => {
+    const { call, capability, mcp, person, app } = await accountsServer(context, variables);
     const ada = await person("ada", "admin");
     const assistant = await app("Ada's assistant", ada);
 
@@ -74,8 +83,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("office.doc.write", { id: file.id, text: "Plan" }, ada)).status, 200);
   });
 
-  test(`AT-47 (${kind}): instances report the live version and queued work cannot merge a branch`, async (context) => {
-    const variables = await deployment(context, kind);
+  scenario(kind, "AT-47: instances report the live version and queued work cannot merge a branch", async (context, variables) => {
     const { capability, database, person } = await accountsServer(context, variables);
     const ada = await person("ada", "admin");
     const peer = await accountsServer(context, variables);

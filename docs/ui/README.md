@@ -13,7 +13,8 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [sign-in.md](sign-in.md) | The sign-in page against Google's |
 | [admin.md](admin.md) | The Admin console against Google's, not measured yet |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
-| [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
+| [meet.md](meet.md) | Meet against Google Meet: the home page measured, the green room and the call to be measured against a live call |
+| [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
 
 ## What it follows
 

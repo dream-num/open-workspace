@@ -189,3 +189,69 @@ test("RAT-36: a deployment without recording has no recording capabilities, and 
   const ids = ((await alone.call("GET", "/workspace-api/capabilities", undefined, bob)).body as Body[]).map((entry) => entry.id);
   assert.ok(ids.includes("rtc.call.list") && !ids.some((id) => id.startsWith("meet.")));
 });
+
+test("every capability of calls, Meet and recording is served over MCP as over HTTP, and the channels left out say why", async (context) => {
+  const recorder = await recorderStub();
+  context.after(recorder.close);
+  const { capability, mcp, person, app, call } = await accountsServer(context, { WORKSPACE_RECORDING_URL: recorder.url, WORKSPACE_RECORDING_SECRET: "a-secret-for-tests" });
+  const ada = await person("ada", "owner"), grace = await person("grace", "member");
+  const adaApp = (await app("Ada's assistant", ada)).headers, graceApp = (await app("Grace's assistant", grace)).headers;
+  const tool = async (name: string, args: object, headers = adaApp) => {
+    const result = (await mcp("tools/call", { name, arguments: args }, headers)).body.result;
+    assert.ok(!result.isError, `${name}: ${result.content?.[0]?.text}`);
+    return JSON.parse(result.content[0].text);
+  };
+  const meeting = (await tool("meet_meeting_create", { title: "Planning", access: "open" })).meeting;
+  assert.equal((await tool("meet_meeting_get", { code: meeting.code }, graceApp)).meeting.id, meeting.id);
+  assert.deepEqual((await tool("meet_meeting_list", {})).meetings.map((entry: Body) => entry.id), [meeting.id]);
+  assert.equal((await tool("meet_meeting_update", { meeting: meeting.id, title: "Planning 2027", cohosts: ["grace"] })).meeting.title, "Planning 2027");
+  const session = (await tool("meet_session_create", { meeting: meeting.id })).call;
+  const joined = (await tool("meet_session_join", { code: meeting.code }, graceApp)).join;
+  assert.deepEqual([joined.call.id, joined.admission.role], [session.id, "cohost"]);
+  await tool("rtc_call_join", { call: session.id });
+  assert.equal((await tool("meet_session_list", { meeting: meeting.id })).calls[0].id, session.id);
+  await tool("meet_message_post", { call: session.id, text: "Agenda first" });
+  assert.equal((await tool("meet_message_list", { call: session.id }, graceApp)).messages[0].text, "Agenda first");
+  assert.equal((await tool("rtc_participant_hand", { call: session.id, raised: true }, graceApp)).participant.hand > 0, true);
+  assert.equal((await tool("rtc_call_update", { call: session.id, locked: true, publish: { screen: "hosts" } })).call.policy.locked, true);
+  const alan = await person("alan", "member");
+  assert.equal((await tool("rtc_call_invite", { call: session.id, users: ["alan"] })).invitations[0].invitee.id, "alan");
+  assert.equal(((await capability("rtc.call.answer", { call: session.id, accept: true }, alan)).body as JoinAnswer).admission.outcome, "admit", "an invitee comes into a locked call");
+  const graceInCall = (await tool("rtc_call_get", { call: session.id })).participants.find((entry: Body) => entry.user.id === "grace");
+  assert.deepEqual((await tool("rtc_participant_restrict", { call: session.id, participant: graceInCall.id, stop: ["video"] })).participant.stopped, { audio: false, video: true, screen: false });
+  const recording = (await tool("recording_recording_start", { call: session.id })).recording;
+  assert.equal((await tool("recording_recording_list", { call: session.id }, graceApp)).recordings[0].id, recording.id);
+  assert.equal((await tool("recording_recording_get", { recording: recording.id })).recording.allowed.share, true);
+  assert.equal((await tool("recording_recording_share", { recording: recording.id, user: "grace", role: "editor" })).recording.id, recording.id);
+  const exported = (await mcp("tools/call", { name: "recording_recording_export", arguments: { recording: recording.id } }, graceApp)).body.result;
+  assert.match(exported.content[0].text, /exported once it is ready/, "an editor may export; it is not ready yet");
+  assert.equal((await tool("recording_recording_stop", { recording: recording.id })).recording.state, "finalizing");
+  assert.equal((await tool("rtc_participant_remove", { call: session.id, participant: graceInCall.id })).participant.admission, "removed");
+  assert.equal((await tool("rtc_call_list", {})).calls[0].id, session.id);
+  assert.equal((await tool("meet_call_start", { users: ["alan"] })).call.mode, "direct");
+  assert.equal((await tool("rtc_call_leave", { call: session.id })).call.id, session.id);
+
+  // The catalog says why each channel a capability leaves out is left out.
+  const catalog = (await call("GET", "/workspace-api/capabilities", undefined, ada)).body as { id: string; channels: string[]; leftOut?: Record<string, string> }[];
+  for (const entry of catalog.filter((item) => /^(rtc|meet|recording)\./.test(item.id))) {
+    for (const channel of ["http", "mcp", "cli", "automation"].filter((name) => !entry.channels.includes(name))) {
+      assert.ok((entry.leftOut?.[channel] ?? "").length >= 30, `${entry.id} says why it leaves out ${channel}`);
+    }
+  }
+  // The deployment's check is administration: Ada administers the organization, and the deployment is not hers.
+  assert.equal((await capability("rtc.deployment.check", {}, ada)).status, 403);
+});
+
+test("the deployment's check says what calls need: no media service and no TURN server here, each with what to set", async (context) => {
+  const { capability, person, database } = await accountsServer(context, { WORKSPACE_RTC_TURN_URLS: "stun:127.0.0.1:9" });
+  const hedy = await person("hedy", "owner");
+  await database.accounts.addAdministrator("hedy@example.com", Date.now());
+  await database.accounts.claimAdministrator("hedy@example.com", "hedy");
+  const checked = await capability("rtc.deployment.check", {}, hedy);
+  assert.equal(checked.status, 200, JSON.stringify(checked.body));
+  const byId = Object.fromEntries((checked.body.checks as Body[]).map((entry) => [entry.id, entry]));
+  assert.equal(byId.media.state, "not_configured");
+  assert.match(byId.media.message, /WORKSPACE_RTC_MEDIA_URL/);
+  assert.equal(byId["turn.tcp"].state, "warning", "no TURN over TCP or TLS: networks that allow only web traffic carry no media");
+  assert.equal(byId["ice:stun:127.0.0.1:9"].state, "failed");
+});

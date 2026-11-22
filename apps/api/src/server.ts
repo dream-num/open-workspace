@@ -8,6 +8,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
+import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
@@ -214,6 +215,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);

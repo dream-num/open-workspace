@@ -92,3 +92,7 @@ node measure.mts
 The browser should fetch a single entry script initially and a separate SDK chunk when Chat opens. The probe prints gzip byte counts. It measures the isolated fixture. The production Workspace entry-size measurement remains a separate integration check.
 
 The scratch directory holds generated keys, session state and build output. Keep those files local.
+
+## Recover a limited room timeline
+
+From the repository root, start the pinned Tuwunel in a disposable test directory using `WORKSPACE_TEST_MATRIX=tuwunel MATRIX_DATA=<temporary-directory> node tests/support/matrix.mjs`. Then run `node --experimental-strip-types tests/verification/chat/probe-provider-gap.mts` against that process. Set the same `PORT` and `MATRIX_JWT_KEY` in both terminals if overriding the fixture defaults. The production provider creates a private room, records a sync checkpoint, sends 425 messages and an edit without consuming updates, and verifies the next sync returns every event in order. Stop the fixture and remove its temporary data after the run.

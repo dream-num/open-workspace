@@ -199,7 +199,9 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
   async function powerLevels(workspace: string, roomId: string, members: ProviderMember[]) {
     const serviceId = await matrixId(workspace, service(workspace));
     const current = await call<{ users?: Record<string, number> }>(workspace, service(workspace), "GET", `${room(roomId)}/state/m.room.power_levels/`);
-    const users: Record<string, number> = { [serviceId]: 100 };
+    // Earlier room versions list the creator explicitly. Newer rooms give the creator power implicitly.
+    const users: Record<string, number> = {};
+    if (current.users && Object.hasOwn(current.users, serviceId)) users[serviceId] = current.users[serviceId];
     for (const member of members) {
       const level = levelOf(member.role);
       if (level) users[await matrixId(workspace, person(workspace, member.user))] = level;

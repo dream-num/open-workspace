@@ -20,8 +20,8 @@ import { createHomeserver } from "./matrix-homeserver.mjs";
 const RELEASE = { repository: "matrix-construct/tuwunel", tag: "v2.0.0-assets" };
 /** The release's build for each system and processor it has one for, by process.platform and process.arch. */
 const ASSETS = {
-  "linux x64": /release-all-x86_64-v1-linux-gnu-tuwunel\.zst$/,
-  "linux arm64": /release-all-aarch64-v8-linux-gnu-tuwunel\.zst$/,
+  "linux x64": /-release-(?:default|all)-x86_64-v1-linux-gnu-tuwunel\.zst$/,
+  "linux arm64": /-release-(?:default|all)-aarch64-v8-linux-gnu-tuwunel\.zst$/,
 };
 const port = Number(process.env.PORT ?? 3013);
 const key = process.env.MATRIX_JWT_KEY ?? "only-for-tests-chat-key";

@@ -22,7 +22,7 @@ An ingress in front of the homeserver has to allow exactly the SDK operations M1
 
 ## Consequences
 
-- The workspace server carries every message a page reads. The load test of CHAT-122 and CHAT-128 (CAT-27, `tests/perf`) has to measure it before release; it is not written yet.
+- The workspace server carries every message a page reads. The load test of CHAT-122 and CHAT-128 (CAT-27, `tests/perf`) has to measure it before release; the SQLite paging probe covers the conversation size, and the deployed concurrent workload remains to be measured.
 - Sending offline, retrying and showing a message before the server confirms it are the page's own work (`modules/chat/client/local.ts`), keyed by the message id a client chooses, which the service accepts once.
 - Read receipts are not written to Matrix, so another Matrix client does not see what was read in the workspace. Matrix clients are not supported for conversations of the workspace.
 - Revoking a member needs no ingress cutoff: the page has no homeserver session, and the provider's own sessions for that person are logged out when they are suspended (CHAT-005).

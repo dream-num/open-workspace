@@ -1087,6 +1087,12 @@ importers:
       '@open-workspace/automation-server':
         specifier: workspace:*
         version: link:../../modules/automation/server
+      '@open-workspace/copilot-contracts':
+        specifier: workspace:*
+        version: link:../../modules/copilot/contracts
+      '@open-workspace/copilot-server':
+        specifier: workspace:*
+        version: link:../../modules/copilot/server
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../core

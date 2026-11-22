@@ -12,6 +12,8 @@ import { automationRepositoryContract } from "@open-workspace/automation-server/
 import { sqliteAutomation } from "./automation.ts";
 import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
 import { sqliteModels } from "./models.ts";
+import { copilotRepositoryContract } from "@open-workspace/copilot-server/testing";
+import { sqliteCopilot } from "./copilot.ts";
 
 /* The platform's stores in SQLite keep the contracts their memory stores keep. */
 const directories: string[] = [];
@@ -31,3 +33,4 @@ auditContract("sqlite", () => sqliteAudit(database()));
 idempotencyContract("sqlite", () => sqliteIdempotency(database()));
 automationRepositoryContract("sqlite", () => sqliteAutomation(database()));
 modelsRepositoryContract("sqlite", () => sqliteModels(database()));
+copilotRepositoryContract("sqlite", () => sqliteCopilot(database()));

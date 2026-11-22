@@ -26,6 +26,8 @@ import { postgresSubscriptions } from "./subscriptions.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./work.ts";
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { postgresAutomation } from "./automation.ts";
+import { copilotRepositoryContract } from "@open-workspace/copilot-server/testing";
+import { postgresCopilot } from "./copilot.ts";
 import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
 import { postgresModels } from "./models.ts";
 
@@ -90,6 +92,11 @@ modelsRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresModels(database);
+});
+copilotRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresCopilot(database);
 });
 auditContract("postgres", async () => {
   const database = await fresh();

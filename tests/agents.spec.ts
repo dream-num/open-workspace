@@ -1,0 +1,123 @@
+import { createHash, randomBytes } from "node:crypto";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * "Connect an AI assistant" (X7, AGF-016, AGT-12): the page in the account menu gives the address an assistant
+ * without a shell is given, the scopes it asks for, the command line, and the apps that have access. The address
+ * lists the core tools; the assistant signs in once and makes a document.
+ */
+
+type Tool = { name: string };
+const mcp = async (request: APIRequestContext, address: string, method: string, params: object, headers: Record<string, string> = {}) =>
+  (await request.post(address, { headers: { Accept: "application/json, text/event-stream", ...headers }, data: { jsonrpc: "2.0", id: 1, method, params } })).json();
+
+async function openConnect(page: Page) {
+  await page.getByRole("button", { name: /^Account:/ }).click();
+  await page.getByRole("link", { name: "Connect an AI assistant", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Connect an AI assistant", level: 1 })).toBeVisible();
+}
+
+test.describe("a workspace of one's own", () => {
+  test.beforeEach(startEmpty);
+
+  test("the page gives the address, the tools it lists and the command line; the address lists the core tools and makes a document (AGT-12)", async ({ page, request }) => {
+    await page.goto("/");
+    await openConnect(page);
+    const address = page.getByLabel("Address", { exact: true });
+    await expect(address).toHaveText(/^http:\/\/127\.0\.0\.1:\d+\/workspace-api\/mcp$/);
+    await expect(page.getByText("assistants on this computer connect without signing in", { exact: false })).toBeVisible();
+    await page.getByLabel("Every tool").check();
+    await expect(address).toHaveText(/\/workspace-api\/mcp\?toolsets=all$/);
+    await page.getByLabel("The core tools: files, documents and sheets (recommended)").check();
+    // The published command line is not there yet: shown, greyed, with the reason, and the way that works today.
+    await expect(page.locator(".ca-disabled")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByText("The command line is not on the public registry yet.", { exact: false })).toBeVisible();
+    await expect(page.getByLabel("Sign in from a copy of the repository", { exact: true })).toContainText("pnpm cli login --server http://127.0.0.1:");
+    await expect(page.getByText("This workspace has no accounts, so no app holds a token for it.")).toBeVisible();
+
+    // The address as copied, reached on the server itself: the core tools, and a document made.
+    for (const dimensions of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(dimensions);
+      const box = await page.locator(".ca-page").evaluate((panel) => {
+        const card = panel.querySelector(".ca-card")!;
+        const title = panel.querySelector("h1")!;
+        const style = getComputedStyle(card);
+        const heading = getComputedStyle(title);
+        const row = getComputedStyle(panel.querySelector(".ca-row")!);
+        return { width: innerWidth, content: document.documentElement.scrollWidth, card: Math.round(card.getBoundingClientRect().width),
+          rowPadding: row.padding, radius: style.borderRadius, border: style.borderTopColor, type: heading.fontFamily, size: heading.fontSize, lineHeight: heading.lineHeight };
+      });
+      expect(box.content).toBeLessThanOrEqual(box.width + 1);
+      await test.info().attach(`connection-${dimensions.width}.json`, { body: JSON.stringify(box), contentType: "application/json" });
+    }
+    await page.getByText("Client configuration examples", { exact: true }).click();
+    const example = page.getByLabel("VS Code · .vscode/mcp.json", { exact: true });
+    await expect(example).toBeVisible();
+    const selectedAddress = await address.textContent();
+    const vscode = JSON.parse(await example.innerText());
+    expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
+    await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);
+    const path = new URL(await address.textContent() ?? "").pathname;
+    const tools = (await mcp(request, `${SERVER}${path}`, "tools/list", {})).result.tools as Tool[];
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create", "office_sheet_write", "workspace_skills_get"]));
+    expect(tools.some((tool) => tool.name.startsWith("automation_"))).toBe(false);
+    const made = await mcp(request, `${SERVER}${path}`, "tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Made by an assistant" } });
+    expect(made.result.isError, made.result.content[0].text).toBeFalsy();
+    await page.goto("/#/files");
+    await expect(page.getByText("Made by an assistant", { exact: true }).first()).toBeVisible();
+  });
+});
+
+test.describe("a workspace with accounts", () => {
+  let accounts: Page[];
+  test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
+  test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+  test("Grace copies the address into a chat app, signs in once, and it lists the core tools and makes her a document (AGT-12)", async () => {
+    test.setTimeout(120_000);
+    const [, grace] = accounts;
+    await visit(grace, "#/files");
+    await openConnect(grace);
+    const address = await grace.getByLabel("Address", { exact: true }).textContent();
+    expect(address).toBe(`${PAGE}/workspace-api/mcp`);
+    await expect(grace.getByRole("list", { name: "What it asks for" })).toContainText("read");
+
+    // The chat app has no shell: it registers, and sends Grace to sign in once and allow it.
+    const callback = "http://127.0.0.1:53998/callback";
+    const registered = await (await grace.request.post(api("oauth/register"), { data: { client_name: `Chat app ${Date.now()}`, redirect_uris: [callback] } })).json() as { client_id: string; client_name: string };
+    const verifier = randomBytes(32).toString("base64url");
+    const query = new URLSearchParams({
+      response_type: "code", client_id: registered.client_id, redirect_uri: callback, scope: "read write", state: "s",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+    });
+    await grace.route(`${callback}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "Connected." }));
+    await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
+    await grace.getByRole("button", { name: "Allow", exact: true }).click();
+    await grace.waitForURL(`${callback}**`);
+    const code = new URL(grace.url()).searchParams.get("code")!;
+    const tokens = await (await grace.request.post(api("oauth/token"), {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      data: new URLSearchParams({ grant_type: "authorization_code", client_id: registered.client_id, code, redirect_uri: callback, code_verifier: verifier }).toString(),
+    })).json() as { access_token: string };
+    const as = { Authorization: `Bearer ${tokens.access_token}` };
+
+    const tools = (await mcp(grace.request, address!, "tools/list", {}, as)).result.tools as Tool[];
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create"]));
+    expect(tools.some((tool) => tool.name.startsWith("automation_"))).toBe(false);
+    const made = await mcp(grace.request, address!, "tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Notes from the chat app" } }, as);
+    expect(made.result.isError, made.result.content[0].text).toBeFalsy();
+    const document = JSON.parse(made.result.content[0].text) as { id: string };
+
+    // The page lists the app among those with access, and takes it back.
+    await visit(grace, "#/files");
+    await openConnect(grace);
+    const list = grace.getByRole("list", { name: "Apps with access to your account" });
+    await expect(list.getByText(registered.client_name, { exact: true })).toBeVisible();
+    await list.getByRole("button", { name: `Remove the access of ${registered.client_name}` }).click();
+    await expect(list.getByText(registered.client_name, { exact: true })).toHaveCount(0);
+    expect((await grace.request.post(address!, { headers: { Accept: "application/json, text/event-stream", ...as }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } })).status()).toBe(401);
+    await remove(grace, document.id);
+  });
+});

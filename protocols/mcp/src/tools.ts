@@ -1,4 +1,5 @@
 import { toolName, type CapabilityDefinition, type CatalogEntry } from "@open-workspace/core/capability";
+import { errorForChannel, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import { Picture } from "@open-workspace/server-core/capabilities";
 
 /*
@@ -25,9 +26,27 @@ export const annotationsOf = (definition: CapabilityDefinition): ToolAnnotations
   openWorldHint: definition.effect === "external" || (definition.openWorld ?? true),
 });
 
+/**
+ * The argument a command's tool takes besides its capability's input (AGF-019, AGT-16): an agent whose call timed out
+ * sends it again with the same key, and it answers with the first answer instead of doing it twice. MCP has no headers
+ * per call, so the key is an argument; the endpoint takes it out before the capability sees the input.
+ */
+export const IDEMPOTENCY_ARGUMENT = "idempotencyKey";
+const idempotencyArgument = {
+  type: "string", pattern: "^[A-Za-z0-9._:/-]{1,200}$",
+  description: "Names this change: sent again with the same key and arguments within a day, it answers with the first answer and does nothing twice. Give one when you may have to send it again.",
+};
+
+/** A tool's arguments: its capability's input, and for a command the idempotency key. */
+export function inputSchemaOf(entry: CapabilityDefinition): CatalogEntry["input"] {
+  const properties = (entry.input.properties ?? {}) as Record<string, unknown>;
+  if (entry.kind !== "command" || IDEMPOTENCY_ARGUMENT in properties) return entry.input;
+  return { ...entry.input, properties: { ...properties, [IDEMPOTENCY_ARGUMENT]: idempotencyArgument } };
+}
+
 export const toolsOf = (catalog: CatalogEntry[]): OfferedTool[] => catalog
   .filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready")
-  .map((entry) => ({ name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: entry.input, annotations: annotationsOf(entry) }));
+  .map((entry) => ({ name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: inputSchemaOf(entry), annotations: annotationsOf(entry) }));
 
 /** How many tools one answer to tools/list carries. */
 export const TOOLS_PAGE = 50;
@@ -60,8 +79,20 @@ export function pageOf(tools: OfferedTool[], cursor?: string, size = TOOLS_PAGE)
 
 const text = (value: string) => ({ type: "text" as const, text: value });
 
+/** The largest picture a tool result carries itself; a larger one is refused with what to ask for instead (AGF-020). */
+export const PICTURE_LIMIT = 1024 * 1024;
+
 /** A capability's output as the content of a tool result: a picture as an image, text as it is, the rest as JSON. */
 export function contentOf(output: unknown) {
   if (output instanceof Picture) return [{ type: "image" as const, data: Buffer.from(output.bytes).toString("base64"), mimeType: output.mimeType }];
   return [text(typeof output === "string" ? output : JSON.stringify(output))];
+}
+
+/**
+ * A refusal as a tool result (AGF-019): `isError`, the message and the hint as text for a client that shows only text,
+ * and the whole error, its hint naming tools, as structured content.
+ */
+export function refusalOf(error: ErrorBody | WorkspaceError) {
+  const body = errorForChannel(error instanceof WorkspaceError ? error : new WorkspaceError(error.code, error.message, error), "mcp");
+  return { isError: true, content: [text(body.hint ? `${body.message}\n\nHint: ${body.hint}` : body.message)], structuredContent: body as unknown as Record<string, unknown> };
 }

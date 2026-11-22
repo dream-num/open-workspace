@@ -40,17 +40,28 @@ async function server(context: TestContext) {
     assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
     return answer.body as T;
   };
-  const mcp = async (name: string, input: object) => {
+  const callTool = async (name: string, input: object) => {
     const response = await composed.app.inject({
       method: "POST", url: "/workspace-api/mcp", headers: { accept: "application/json, text/event-stream", host },
       payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
     });
-    const { result, error } = response.json() as { result?: { isError?: boolean; content: { text: string }[] }; error?: { message: string } };
+    return response.json() as { result?: { isError?: boolean; content: { text: string }[]; structuredContent?: { cursor?: string } }; error?: { message: string } };
+  };
+  const mcp = async (name: string, input: object) => {
+    const { result, error } = await callTool(name, input);
     if (!result) return { error: true, text: error?.message ?? "", body: undefined };
-    return { error: Boolean(result.isError), text: result.content[0].text, body: result.isError ? undefined : JSON.parse(result.content[0].text) };
+    let text = result.content[0].text;
+    let cursor = result.structuredContent?.cursor;
+    while (cursor && !result.isError) {
+      const page = (await callTool("workspace_result_continue", { cursor })).result;
+      assert.ok(page && !page.isError, page?.content[0].text);
+      text += page.content[0].text;
+      cursor = page.structuredContent?.cursor;
+    }
+    return { error: Boolean(result.isError), text, body: result.isError ? undefined : JSON.parse(text) };
   };
   const tools = async () => ((await composed.app.inject({
-    method: "POST", url: "/workspace-api/mcp", headers: { accept: "application/json, text/event-stream", host }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+    method: "POST", url: "/workspace-api/mcp/flows", headers: { accept: "application/json, text/event-stream", host }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
   })).json() as { result: { tools: { name: string }[] } }).result.tools.map((tool) => tool.name);
   const run = (id: string) => ok<FlowRunView>("automation.run.get", { id });
   const events = async (type: string) => (await ok<{ events: { id: string; data: Record<string, unknown> }[] }>("workspace.event.list", { types: [type], limit: 200 })).events;
@@ -91,7 +102,9 @@ test("an agent drafts and checks a flow over MCP, which is saved off; turning it
   assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), []);
   assert.deepEqual(checked.findings.map((finding) => `${finding.code} ${finding.pointer}`), ["acts_outside /do/2/checkIf/do/1/checkIfYes/do/0/tell"]);
   // The person sees it among their flows and turns it on; the agent cannot.
-  assert.ok(!(await tools()).includes("automation_flow_turnon"));
+  const flowTools = await tools();
+  assert.ok(flowTools.includes("automation_flow_create"));
+  assert.ok(!flowTools.includes("automation_flow_turnon"));
   assert.match((await mcp("automation_flow_turnon", { id: made.id, revision: made.draftRevision })).text, /is not offered to MCP clients here\. Turning a flow on is a person's decision/);
   const mine = await ok<FlowView[]>("automation.flow.list", { format: "document" });
   assert.deepEqual(mine.map((flow) => [flow.name, flow.enabled]), [["Invoices", false]]);

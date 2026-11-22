@@ -3,12 +3,17 @@ import type { SitesRepository, StoredProject, StoredProposal, StoredRelease, Sto
 /* The Sites in memory: the repository's second implementation, for tests. */
 export function memorySites(): SitesRepository {
   let state = {
-    projects: new Map<string, StoredProject>(), versions: new Map<string, StoredVersion>(), blobs: new Map<string, string>(),
+    retained: new Map<string, string>(), projects: new Map<string, StoredProject>(), versions: new Map<string, StoredVersion>(), blobs: new Map<string, string>(),
     releases: new Map<string, StoredRelease>(), proposals: new Map<string, StoredProposal>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const key = (...parts: (string | number)[]) => parts.join("\u0000");
   const store: SitesRepository = {
+    async retainFile(workspace, holder, pin) {
+      state.retained.set(key(workspace, holder, pin.source, pin.hash), pin.key);
+      return true;
+    },
+    async retainedFile(workspace, holder, source, hash) { return state.retained.get(key(workspace, holder, source, hash)); },
     async project(workspace, id) { const found = state.projects.get(key(workspace, id)); return found && copy(found); },
     async projects(workspace, ids) {
       return [...state.projects.values()].filter((project) => project.workspace === workspace && (!ids || ids.includes(project.id)))

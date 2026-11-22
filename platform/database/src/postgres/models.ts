@@ -43,7 +43,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     async addUsage(on, entry) {
       await on.query(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
-        duration_ms, outcome, detail, request_id, attempt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, usageValues(entry));
+        duration_ms, outcome, detail, request_id, attempt, audio_seconds) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`, usageValues(entry));
     },
     usage: async (on, workspace, { use: useId, outcome, before, limit }) => {
       const where = ["workspace_id = $1"];
@@ -59,5 +59,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       values.push(limit);
       return (await on.query<UsageRow>(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(usageRow);
     },
+    audioSeconds: async (on, workspace, since) =>
+      Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
   });
 }

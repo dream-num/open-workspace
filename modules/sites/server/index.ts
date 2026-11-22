@@ -1,3 +1,5 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -8,8 +10,10 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { siteAssets } from "./assets.ts";
 import { siteAccess } from "./access.ts";
-import { siteCapabilities, siteEvents } from "./capabilities.ts";
+import { fromProgram, siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
 import { originOf, serveOrigin } from "./origin.ts";
 import { SITES_REPOSITORY } from "./repository.ts";
@@ -44,7 +48,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS],
     configuration: settings, events: siteEvents,
   },
   async start(context, services) {
@@ -65,18 +69,35 @@ export const sites: ServerModule = {
     const tickets = async () => tokens;
 
     const access = siteAccess(documents, authorization, repository);
-    const drafts = makeDrafts({ repository, events });
-    serveOrigin({ context, repository, drafts, access, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
+    const assets = siteAssets(documents, authorization, services.get(BLOB_STORAGE).area("blobs"), repository);
+    async function publishing(caller: ExecutionContext, site: string) {
+      await access.publish(caller, site);
+      if (!origin) throw new WorkspaceError("not_configured", "Set a separate Sites origin before publishing.");
+      if (fromProgram(caller) && !await configuration.value<boolean>("sites.programsPublish", placesOf(caller.workspace))) {
+        throw new WorkspaceError("forbidden", "Your organization lets programs submit drafts and ask for previews, not publish. Publish from the Sites page, or ask an administrator to let programs publish (Admin › Apps › Sites).");
+      }
+    }
+    const drafts = makeDrafts({ repository, events, assets, async beforeWrite(caller, site, action, sources) {
+      const check = async () => {
+        if (action === "publish") await publishing(caller, site);
+        else await access.edit(caller, site);
+        for (const id of new Set(sources)) await assets.checkReadable(caller, id);
+      };
+      if (authorization.withTransactionReads) await authorization.withTransactionReads(check);
+      else await check();
+    } });
+    serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
     const capabilities = siteCapabilities({
-      repository, drafts, access, documents, authorization, events, origin, workspaceUrl: context.config.url,
+      repository, drafts, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
       async limits(caller) {
         const at = placesOf(caller.workspace);
         return {
+          uploadBytes: (await configuration.value<number>("files.maxUploadMegabytes", at) ?? 1024) * 1024 * 1024,
           bytes: (await configuration.value<number>("sites.draftMegabytes", at) ?? 10) * 1024 * 1024,
           files: await configuration.value<number>("sites.draftFiles", at) ?? 500,
         };
       },
-      programsPublish: async (caller) => await configuration.value<boolean>("sites.programsPublish", placesOf(caller.workspace)) ?? false,
+      publishing,
     });
     return {
       capabilities,

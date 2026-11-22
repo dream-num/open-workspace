@@ -33,6 +33,13 @@ export interface AuditRecord {
     resource?: ResourceRef;
     resourceRevision?: number;
     model?: string;
+    /** Identifiers of the declared use and the resolved engine and connection. */
+    use?: string;
+    engine?: string;
+    connection?: string;
+    /** Duration and terminal state of a measured operation. */
+    seconds?: number;
+    ending?: string;
   };
 }
 

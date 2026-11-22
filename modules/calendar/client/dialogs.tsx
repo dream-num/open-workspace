@@ -52,11 +52,19 @@ function usePlacement(anchor: DOMRect, width: number) {
   const card = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 });
   useLayoutEffect(() => {
-    const height = card.current?.offsetHeight ?? 400;
-    const right = anchor.right + 8 + width <= window.innerWidth - 8;
-    const left = right ? anchor.right + 8 : Math.max(8, anchor.left - 8 - width);
-    const top = Math.min(Math.max(8, anchor.top), Math.max(8, window.innerHeight - height - 8));
-    setPlace({ left, top });
+    const place = () => {
+      const height = card.current?.offsetHeight ?? 400;
+      const right = anchor.right + 8 + width <= window.innerWidth - 8;
+      const left = right ? anchor.right + 8 : Math.max(8, anchor.left - 8 - width);
+      const top = Math.min(Math.max(8, anchor.top), Math.max(8, window.innerHeight - height - 8));
+      setPlace((before) => before.left === left && before.top === top ? before : { left, top });
+    };
+    place();
+    // A card that grows, as the dialog does when its time opens, moves up to stay inside the window.
+    const watcher = new ResizeObserver(place);
+    if (card.current) watcher.observe(card.current);
+    window.addEventListener("resize", place);
+    return () => { watcher.disconnect(); window.removeEventListener("resize", place); };
   }, [anchor, width]);
   return { card, style: { left: place.left, top: place.top, width } };
 }

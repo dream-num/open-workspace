@@ -22,6 +22,12 @@ export interface EditorSurface {
   contentRefs?: Omit<ContentRef, "resource">[];
 }
 
+/** A provider's id, `<module>.<surface>`, from its two parts. */
+export const providerId = (module: string, surface: string) => `${module}.${surface}`;
+
+/** Content a reader may read with its own permission: the capability that reads it, its input, and what it is. */
+export const capability = (id: string, input: Record<string, unknown>, description: string): Omit<ContentRef, "resource"> => ({ capability: id, input, description });
+
 type Provider = () => SurfaceDescription;
 const levels = { page: 0, editor: 1 } as const;
 const providers: { provider: Provider; level: number }[] = [];

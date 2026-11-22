@@ -8,6 +8,7 @@ import { Plus, RotateCw, Trash2, Users } from "@open-workspace/client-core/ui/ic
 import { administers } from "@open-workspace/core/organization";
 import type { InstanceView, MailboxEntry, SendView } from "@open-workspace/mail-contracts";
 import { capability, fullDate } from "./api";
+import { ImportTab } from "./ImportTab";
 import { ProvidersTab } from "./ProvidersTab";
 import "./mail.css";
 
@@ -23,7 +24,7 @@ import "./mail.css";
 const tabs = ["setup", "mailboxes", "delivery", "providers", "import"] as const;
 type Tab = (typeof tabs)[number];
 /** Tabs whose package has not come yet, shown greyed with it named. */
-const planned = new Set<Tab>(["import"]);
+const planned = new Set<Tab>([]);
 
 function useReader() {
   const principal = useSession()?.principal;
@@ -99,6 +100,7 @@ export default function MailAdmin({ route }: AdminPageProps) {
     {reader.administers && tab === "mailboxes" && <MailboxesTab/>}
     {reader.administers && tab === "delivery" && <DeliveryTab/>}
     {reader.administers && tab === "providers" && <ProvidersTab/>}
+    {reader.administers && tab === "import" && <ImportTab/>}
     {reader.administers && planned.has(tab) && <p className="ad-message">{t(`mail.admin.comesWith.${tab}`)}</p>}
   </>;
 }

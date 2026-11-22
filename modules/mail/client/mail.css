@@ -236,3 +236,12 @@
 .ml-pair { display: grid; grid-template-columns: 2fr 1fr 1.2fr; gap: 0 12px; }
 .ml-check-row { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: #1f1f1f; font-size: 14px; }
 .ml-actions.centered { justify-content: center; }
+
+/* Bringing mail in. */
+.ml-import { max-width: 1040px; margin: 0 0 24px; padding: 16px 24px; border: 1px solid #dadce0; border-radius: 8px; background: #fff; }
+.ml-import h2, .ml-switch h2 { margin: 0 0 4px; font: 500 16px/24px var(--ph-heading); color: #1f1f1f; }
+.ml-import .ad-table { max-width: none; }
+.ml-total td { font-weight: 500; }
+.ml-failures { margin: 12px 0 0; padding-left: 20px; color: #b3261e; font-size: 13px; }
+.ml-switch { max-width: 1040px; margin-top: 24px; color: #444746; }
+.ml-switch ol { margin: 8px 0 0; padding-left: 20px; line-height: 24px; }

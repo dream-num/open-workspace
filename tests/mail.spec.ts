@@ -260,6 +260,44 @@ test("MAT-08: a person adds a mailbox on an allowed IMAP server from the menu of
   }
 });
 
+test("MAT-11 to MAT-13 in Admin: old mail is brought in from Admin › Apps › Mail, with counts per folder, and runs again without copying twice", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const server = await startMailStandin();
+  try {
+    const raw = (subject: string) => `From: Grace <grace@old.example>\r\nTo: ada@old.example\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replace(/\W/g, "")}-${run}@old.example>\r\n\r\n${subject}.`;
+    await server.stub("account", { address: `ada-${run}@old.example`, password: "old-password", folders: [
+      { name: "INBOX", messages: [{ raw: raw(`First ${run}`), flags: ["\\Seen"] }, { raw: raw(`Second ${run}`) }] }, { name: "Projects", messages: [{ raw: raw(`Plan ${run}`) }] },
+    ] });
+    const before = await server.stub(`state?address=ada-${run}@old.example`);
+    const { bob } = await localTest(request);
+    await page.goto("/#/admin/p/mail.admin/import");
+    await page.getByRole("button", { name: "Bring mail in" }).click();
+    const dialog = page.getByRole("dialog", { name: "Bring mail in" });
+    await dialog.getByLabel("Old mailbox's address").fill(`ada-${run}@old.example`);
+    await dialog.getByLabel("IMAP server").fill("127.0.0.1");
+    await dialog.getByLabel("Port").fill(String(server.imap));
+    await dialog.getByLabel("Security").selectOption("none");
+    await dialog.getByLabel(/^Password for applications/).fill("old-password");
+    await dialog.getByLabel("Target mailbox").selectOption({ label: "bob@openworkspace.test" });
+    await dialog.getByRole("button", { name: "Test and keep" }).click();
+    const section = page.getByRole("region", { name: `ada-${run}@old.example into bob@openworkspace.test` });
+    await expect(section.getByRole("row", { name: /^INBOX/ })).toContainText("2");
+    await section.getByRole("button", { name: "Start" }).click();
+    await expect(section.getByText("Copied", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(section.getByRole("row", { name: /^Total/ })).toHaveText(/Total\s*3\s*3\s*0\s*0/);
+    await section.getByRole("button", { name: "Run again" }).click();
+    await expect(section.locator('[data-state="done"]')).toBeVisible({ timeout: 30_000 });
+    await expect(section.getByRole("row", { name: /^Total/ })).toHaveText(/Total\s*3\s*3\s*0\s*0/);
+    expect(await server.stub(`state?address=ada-${run}@old.example`)).toEqual(before);
+    await section.getByRole("button", { name: "End and erase its credential" }).click();
+    await expect(section.getByText("Its credential is erased")).toBeVisible();
+    await page.goto(`/#/mail/${bob.id}/inbox`);
+    await expect(row(page, `Second ${run}`)).toBeVisible();
+  } finally {
+    await server.close();
+  }
+});
+
 test("MAT-02: a shared mailbox opens from the menu in one step; one member sends as it, the other only reads, and losing access ends it", async ({ browser }) => {
   test.setTimeout(150_000);
   const [hedy, ada, grace] = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");

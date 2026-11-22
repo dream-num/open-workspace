@@ -45,3 +45,9 @@ Needs: A1, N0.
 2. `services/llm`: node-llama-cpp behind `/v1/chat/completions`, `/v1/embeddings` and `/v1/models`, its own package.json, lockfile and image; `open-workspace add llm`; a catalog of models whose license allows commercial use, fetched with their source, version and license recorded
 
 Proves: AI-08.
+
+## V1 server recognition
+
+The voice session endpoints use authentication and check the transcription use, its selected engine, budget and organization policy. A person can open two concurrent sessions across their workspaces. Server recognition supports both OpenAI realtime events and compatible whole-file transcription. `models.voice.get` and `models.voice.set` expose the effective state and permitted preferences. The test-only `modelsfixture.voice` use exercises this public contract.
+
+Usage records store fractional audio seconds. The terminal audit records the actor, use, engine, duration and outcome. Speech content stays out of the audit. The server checks in `apps/api/src/voice.test.ts` exercise normal and interrupted requests against a local provider. SQLite and PostgreSQL tests also cover persistence and migration of older rows. See the [voice design](../../docs/design/voice-input.md) and [V1 qualification](https://github.com/dream-num/open-workspace/issues/36).

@@ -6,8 +6,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | C1, G8, V2, WA1 to WA4, in the [roadmap](../../docs/roadmap.md) |
-| Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023; [WSA-001 to WSA-053](../../docs/requirements-workspace-agent.md) |
+| Work packages | C1, G8, V2, WA1 to WA5, in the [roadmap](../../docs/roadmap.md) |
+| Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023; [WSA-001 to WSA-066](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
 | Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Outside assistants use the MCP endpoint. |
@@ -17,12 +17,13 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - `ContextEnvelope`, `ContextProvider`, `AgentProfile`, `AgentProvider`
 - Sessions, runs, background tasks and their records
 - The global entry and the entries inside applications
-- The Workspace Agent: its name, persona, picture and memory; its autonomy and routines; proactive runs, proposals and the activity list ([decision 0032](../../docs/decisions/0032-workspace-agent.md))
+- The Workspace Agent: its name, persona, picture and memory; its rules at four levels, the strictest winning ([decision 0042](../../docs/decisions/0042-agent-permissions.md)), and its routines; proactive runs, proposals and the activity list ([decision 0032](../../docs/decisions/0032-workspace-agent.md))
+- The agent provider `pi`, the one place that imports pi-agent-core ([decision 0041](../../docs/decisions/0041-agent-runtime-pi.md))
 
 ## Offers to others
 
 - `copilot.context.resolve`, `copilot.profile.*`; the context provider contribution
-- `copilot.agent.*`, `copilot.proposal.*`, `copilot.activity.*`, and the events `copilot.agent.acted` and `copilot.proposal.created`
+- `copilot.agent.*`, `copilot.proposal.*`, `copilot.activity.*`, `copilot.policy.*`, and the events `copilot.agent.acted` and `copilot.proposal.created`
 
 ## Plan
 
@@ -30,13 +31,14 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | C1.1 | Contracts and the module; the profile kept by the configuration service (SAT-03) | planned |
 | C1.2 | The context protocol with a provider for sheets; acting as the person (SAT-02, SAT-04) | planned |
-| C1.3 | One agent provider, chosen by the experience table of the design; the interaction adapter (SAT-01, SAT-05) | planned |
+| C1.3 | The agent provider `pi` on pi-agent-core, its `streamFn` over the models module and capabilities as its tools ([design](../../docs/design/copilot.md#9-the-runtime-pi-agent-core-inside-the-copilot-module)); the interaction adapter (SAT-01, SAT-05) | planned |
 | G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |
 | V2 | Voice input in the composer through the use `copilot.voice`: spoken prompts marked, speaking during a run (VAT-01, VAT-02) | planned |
-| WA1 | The agent's account, name, persona, picture and memory; the autonomy levels with the organization's override (WAT-01, WAT-05, WAT-09) | planned |
+| WA1 | The agent's account, name, persona, picture (CC0 robots and creatures, decision 0043) and memory; its rules at four levels with their explanation, after W16 (WAT-01, WAT-05, WAT-09, WAT-22 to WAT-27) | planned |
 | WA2 | Proactive runs: wakes by schedule and event, proposals, the activity list and undo, the budget, the stop (WAT-02, WAT-10 to WAT-13) | planned |
 | WA3 | The routines: reminders, the calendar, preparing, after meetings, reports, following up (WAT-03, WAT-04, WAT-06 to WAT-08) | planned |
 | WA4 | With flows: deciding when a flow runs, a flow's step, proposing flows, answering approvals by rule (WAT-14 to WAT-16), with `modules/automation` | planned |
+| WA5 | The organization's own agent (WAT-28) | later |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -83,3 +83,11 @@ export interface Authorization {
 }
 
 export const AUTHORIZATION = token<Authorization>("workspace.authorization", "who may do what to which resource");
+
+/**
+ * The authorization service, asked when a call comes rather than when a module starts. The authorization module
+ * needs the organization's groups to decide, so the organization module cannot name AUTHORIZATION without the two
+ * needing each other; its directory (PE1) asks this instead, at the time of a call, whom a guest shares a document
+ * with and whether a person mentioned can open the place. The server binds it.
+ */
+export const AUTHORIZATION_LATER = token<() => Authorization | undefined>("workspace.authorization.later", "the authorization service, once the modules have started");

@@ -1,0 +1,31 @@
+name: X7 settings comparison in Chromium
+on:
+  push:
+    branches: [verify/x7-client-screens]
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 518cd92c24e8ee332bc62c2d84e18379e673ac69
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm build:render
+      - run: pnpm test:e2e tests/agents.spec.ts --retries=0
+      - name: Preserve generated settings comparisons from the test organizations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x7-chromium-settings-and-connection
+          path: playwright-report
+          if-no-files-found: error
+          retention-days: 14

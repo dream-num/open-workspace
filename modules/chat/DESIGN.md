@@ -4,7 +4,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 The owner of the project proposed the Matrix provider on 2026-11-20. Verification determines whether Chat uses Matrix or a provider on the workspace database behind the same contract. The first release focuses on threads, unread state and Drive file cards, with the organization's guests. App notifications and agent tasks follow as optional integrations (COM-01, COM-03, COM-08, SUP-01). The requirements are [requirements-chat.md](../../docs/requirements-chat.md) (CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66); the choices on files and guests are [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md).
 
-The Matrix-specific sections below describe the candidate evaluated in [M1.0](VERIFICATION.md). The result recommends the workspace-database provider. M1.1 settles its contract and persistence design after review.
+The Matrix-specific sections below describe the candidate evaluated in [M1.0](VERIFICATION.md). The result recommends the workspace-database provider. The owner decides the provider before M1.1 settles its contract and persistence design.
 
 ## Layers
 

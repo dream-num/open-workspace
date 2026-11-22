@@ -29,7 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the workspace-database fallback recommendation | done |
+| M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the workspace-database fallback recommendation | in review |
 | M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
 | M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | planned |
 | M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | planned |
@@ -39,7 +39,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Later | Encrypted conversations as an option; federation and bridges, where an organization wants them | planned |
 | G7 | Messages ordered by server instants, each reader's own times and day groups; notifications per recipient (GAT-27) | planned |
 
-Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+Set a step's state to `in review` while its decision is pending and `done` when the step is merged. Keep the "Today" line true.
 
 ## Rules here
 

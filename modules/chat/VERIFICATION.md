@@ -2,9 +2,20 @@
 
 ## Recommendation
 
-**No to the direct-client Tuwunel provider.** A new member with zero earlier history received a search count for all 25 pre-join messages. The result list and the timeline correctly withheld the messages. The count crossed the same history boundary that Chat must enforce under CHAT-004 and CAT-06. The candidate gives the browser a homeserver session that can make this request directly.
+**Recommend the workspace-database provider for M1.1. The owner decision is pending.** A new member with zero earlier history received a search count for all 25 pre-join messages. The result list and the timeline correctly withheld those messages. The count crossed the history boundary in CHAT-004 and CAT-06 because the browser's Matrix session could call search directly. The two mitigations below could address that failure. The other open criteria still apply to the Matrix candidate under [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md).
 
-The Chat service could own search and expose a restricted set of Matrix operations through a gateway. That would change the session and deployment design and require a new authorization test of every client path. Under [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), the recommendation for M1.1 is the provider on the workspace database behind the Chat contract, subject to review. The protocol and SDK features that passed are useful evidence for a future provider evaluation.
+- **Install (1).** Verify a one-command Workspace Compose profile on each supported platform. The probe started the Linux binary in WSL2.
+- **Sign-in and suspension (2, 3).** Connect the session broker to Workspace membership. Verify the five-second cutoff across all rooms and devices while sessions are being renewed, including partial failures and retries.
+- **Features and disconnects (4, 5).** Verify the product UI and its load targets, automatic resend on reconnect, and a durable outgoing queue across browser restarts.
+- **Event delivery (6).** Verify the Workspace outbox, audit and notification effects across a consumer restart.
+- **Search and history (7, 10).** Enforce earlier-history grants for results and counts across all client paths. Verify the Workspace guest and history implementation.
+- **Backup and storage (8).** Decide whether to accept a separate RocksDB store and coordinated Workspace, RocksDB and media recovery as an exception to [decision 0004](../../docs/decisions/0004-postgresql.md) on PostgreSQL deployments. A joint production restore and a qualified PostgreSQL homeserver are open.
+- **Bundle size (9).** Check the production entry budget after Chat is integrated.
+
+### Search mitigations considered
+
+1. **Deny Matrix search at the reverse proxy and make search a Chat capability.** This is the smaller deployment change if the Workspace controls ingress. The Chat service already needs to apply conversation, earlier-history and Drive permissions before returning results and counts. It could use a private homeserver connection for source events. A deployment would have to block all client search routes at ingress and keep the homeserver origin inaccessible to browser sessions, including when an existing homeserver is used. This option remains viable for a controlled deployment. The recommendation reserves it for a separately verified design because the current candidate exposes a directly reachable homeserver session and the install, suspension and backup gates remain open. [Matrix search API](https://spec.matrix.org/latest/client-server-api/#post_matrixclientv3search) · [Tuwunel reverse proxy guidance](https://matrix-construct.github.io/tuwunel/deploying/generic.html#setting-up-the-reverse-proxy)
+2. **Report the history-count behavior to Tuwunel.** The pinned implementation computes the count before applying event visibility to the result list. The maintainers could evaluate making the count respect the same visibility rule. An upstream release with that behavior would be a candidate to retest. The project would still need the other gates above, and the currently evaluated release supplies no such fix. The owner can decide whether to pursue a private report. [Tuwunel search source](https://github.com/matrix-construct/tuwunel/blob/v2.0.0-assets/src/service/rooms/search/mod.rs#L92-L127)
 
 ## Setup
 
@@ -31,6 +42,6 @@ Synapse documents a mature PostgreSQL deployment. Its AGPLv3 or commercial licen
 
 ## Repeating the probes
 
-Use the versions above and a private fixture deployment. Run the SDK probes with two accounts and a second device, and interrupt both the network before a send and the response after a send. Then run the policy probes with 25 pre-join messages, three history grants and a nonmember. Compare the timeline, the grant-scoped reader and the search metadata. To test replay, persist event IDs and synthetic effects before advancing the sync checkpoint, then restart the consumer. To verify backup, archive the stopped data directory and the matching fixture, restore to a new directory and compare the fixture, a message and the downloaded media.
+The [verification harness](verification/README.md) contains the fixture scripts, pinned setup instructions and expected outcomes. Run it on a private loopback deployment. The recorded durations describe the original machine and can vary across repeats.
 
-The Windows review machine keeps the scripts under `%TEMP%/open-workspace-m1-probe/sdk`. The SDK, policy, stream and restore trials use `probe-sdk.mjs`, `probe-policy.mjs`, `probe-search-stream.mjs` and `probe-restore.mjs`. The bundle and browser probe is in `lazy/`.
+A fresh run from the retained sources reproduced zero restricted search results and a count of 25. The SDK, replay, cold restore and browser-loading probes also completed successfully.

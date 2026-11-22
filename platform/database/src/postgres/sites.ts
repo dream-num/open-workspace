@@ -18,13 +18,13 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
       const row = (await on.query<ProjectRow>("SELECT * FROM site_projects WHERE workspace_id = $1 AND address = $2", [workspace, address])).rows[0];
       return row && projectRow(row);
     },
-    addProject: async (on, entry) => ((await on.query(`INSERT INTO site_projects (workspace_id, id, version, address, theme, navigation, logo, editors_publish, release_id,
-      created_at, created_by, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (workspace_id, id) DO NOTHING`,
+    addProject: async (on, entry) => ((await on.query(`INSERT INTO site_projects (workspace_id, id, version, address, editors_publish, release_id,
+      created_at, created_by, updated_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (workspace_id, id) DO NOTHING`,
     projectValues(entry))).rowCount ?? 0) > 0,
     putProject: async (on, entry, expected) => {
       const [workspace, id, ...rest] = projectValues(entry);
-      return ((await on.query(`UPDATE site_projects SET version = $1, address = $2, theme = $3, navigation = $4, logo = $5, editors_publish = $6, release_id = $7,
-        created_at = $8, created_by = $9, updated_at = $10, updated_by = $11 WHERE workspace_id = $12 AND id = $13 AND version = $14`,
+      return ((await on.query(`UPDATE site_projects SET version = $1, address = $2, editors_publish = $3, release_id = $4,
+        created_at = $5, created_by = $6, updated_at = $7, updated_by = $8 WHERE workspace_id = $9 AND id = $10 AND version = $11`,
       [...rest, workspace, id, expected])).rowCount ?? 0) > 0;
     },
     async removeProject(on, workspace, id) {
@@ -38,7 +38,7 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
     versions: async (on, workspace, site, limit) => (await on.query<VersionRow>(
       "SELECT * FROM site_versions WHERE workspace_id = $1 AND site_id = $2 ORDER BY version DESC LIMIT $3", [workspace, site, limit])).rows.map(versionRow),
     async addVersion(on, entry) {
-      await on.query("INSERT INTO site_versions (workspace_id, site_id, version, files, created_at, created_by, via) VALUES ($1, $2, $3, $4, $5, $6, $7)", versionValues(entry));
+      await on.query("INSERT INTO site_versions (workspace_id, site_id, version, files, settings, created_at, created_by, via) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", versionValues(entry));
     },
     blobs: async (on, workspace, hashes) => {
       if (!hashes.length) return new Map();

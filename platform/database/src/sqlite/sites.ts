@@ -10,15 +10,15 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
   const project = sql("SELECT * FROM site_projects WHERE workspace_id = ? AND id = ?");
   const projects = sql("SELECT * FROM site_projects WHERE workspace_id = ? ORDER BY created_at, id");
   const projectAt = sql("SELECT * FROM site_projects WHERE workspace_id = ? AND address = ?");
-  const addProject = sql(`INSERT INTO site_projects (workspace_id, id, version, address, theme, navigation, logo, editors_publish, release_id, created_at, created_by, updated_at, updated_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
-  const putProject = sql(`UPDATE site_projects SET version = ?, address = ?, theme = ?, navigation = ?, logo = ?, editors_publish = ?, release_id = ?,
+  const addProject = sql(`INSERT INTO site_projects (workspace_id, id, version, address, editors_publish, release_id, created_at, created_by, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
+  const putProject = sql(`UPDATE site_projects SET version = ?, address = ?, editors_publish = ?, release_id = ?,
     created_at = ?, created_by = ?, updated_at = ?, updated_by = ? WHERE workspace_id = ? AND id = ? AND version = ?`);
   const removals = ["site_projects WHERE workspace_id = ? AND id = ?", "site_versions WHERE workspace_id = ? AND site_id = ?",
     "site_releases WHERE workspace_id = ? AND site_id = ?", "site_proposals WHERE workspace_id = ? AND site_id = ?"].map((where) => sql(`DELETE FROM ${where}`));
   const version = sql("SELECT * FROM site_versions WHERE workspace_id = ? AND site_id = ? AND version = ?");
   const versions = sql("SELECT * FROM site_versions WHERE workspace_id = ? AND site_id = ? ORDER BY version DESC LIMIT ?");
-  const addVersion = sql("INSERT INTO site_versions (workspace_id, site_id, version, files, created_at, created_by, via) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const addVersion = sql("INSERT INTO site_versions (workspace_id, site_id, version, files, settings, created_at, created_by, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const putBlob = sql("INSERT INTO site_blobs (workspace_id, hash, body, size) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, hash) DO NOTHING");
   const release = sql("SELECT * FROM site_releases WHERE workspace_id = ? AND id = ?");
   const releases = sql("SELECT * FROM site_releases WHERE workspace_id = ? AND site_id = ? ORDER BY number DESC");

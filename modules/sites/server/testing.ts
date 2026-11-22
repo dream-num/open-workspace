@@ -6,12 +6,12 @@ import type { SitesRepository, StoredProject, StoredProposal, StoredRelease, Sto
 
 const ada = { id: "ada", name: "Ada" };
 const project = (id: string, change: Partial<StoredProject> = {}): StoredProject => ({
-  workspace: "default", id, version: 0, address: null, theme: null, navigation: [], logo: null, editorsPublish: false, release: null,
+  workspace: "default", id, version: 0, address: null, editorsPublish: false, release: null,
   createdAt: 100, createdBy: ada, updatedAt: 100, updatedBy: ada, ...change,
 });
 const version = (site: string, number: number, change: Partial<StoredVersion> = {}): StoredVersion => ({
   workspace: "default", site, version: number, files: [{ path: "index.html", size: 5, type: "text/html; charset=utf-8", hash: "h1" }],
-  createdAt: 100 + number, createdBy: ada, via: null, ...change,
+  settings: { theme: null, navigation: [], logo: null }, createdAt: 100 + number, createdBy: ada, via: null, ...change,
 });
 const release = (site: string, number: number, change: Partial<StoredRelease> = {}): StoredRelease => ({
   workspace: "default", id: `${site}-r${number}`, site, number, version: number, publishedAt: 200 + number, publishedBy: ada, via: null, restoredFrom: null, ...change,
@@ -28,11 +28,7 @@ export function sitesRepositoryContract(name: string, make: () => SitesRepositor
     assert.equal(await store.addProject(project("s1", { version: 9 })), false, "a second add keeps the first");
     assert.deepEqual(await store.project("default", "s1"), project("s1"));
     assert.equal(await store.project("other", "s1"), undefined, "another organization has no such Site");
-    const themed = project("s1", {
-      version: 1, address: "equipment", theme: { name: "Level", primary: "#e37400", surface: "#fff", text: "#000", font: "serif" },
-      navigation: [{ label: "Catalog", target: { page: "catalog.html" } }, { label: "Help", target: { url: "https://example.com" } }],
-      logo: "logo.png", editorsPublish: true, release: "s1-r1", updatedAt: 150, updatedBy: { id: "grace", name: "Grace" },
-    });
+    const themed = project("s1", { version: 1, address: "equipment", editorsPublish: true, release: "s1-r1", updatedAt: 150, updatedBy: { id: "grace", name: "Grace" } });
     assert.equal(await store.putProject(themed, 3), false, "a stale version changes nothing");
     assert.equal(await store.putProject(themed, 0), true);
     assert.deepEqual(await store.project("default", "s1"), themed);
@@ -48,9 +44,13 @@ export function sitesRepositoryContract(name: string, make: () => SitesRepositor
     const store = await make();
     await store.addProject(project("s1"));
     await store.addVersion(version("s1", 1));
-    await store.addVersion(version("s1", 2, { via: "Open Workspace CLI", files: [] }));
+    const settings = {
+      theme: { name: "Level", primary: "#e37400", surface: "#fff", text: "#000", font: "serif" },
+      navigation: [{ label: "Catalog", target: { page: "catalog.html" } }, { label: "Help", target: { url: "https://example.com" } }], logo: "logo.png",
+    };
+    await store.addVersion(version("s1", 2, { via: "Open Workspace CLI", files: [], settings }));
     await assert.rejects(store.addVersion(version("s1", 2)), "a version is made once");
-    assert.deepEqual(await store.version("default", "s1", 2), version("s1", 2, { via: "Open Workspace CLI", files: [] }));
+    assert.deepEqual(await store.version("default", "s1", 2), version("s1", 2, { via: "Open Workspace CLI", files: [], settings }));
     assert.deepEqual((await store.versions("default", "s1", 10)).map((entry) => entry.version), [2, 1]);
     assert.deepEqual((await store.versions("default", "s1", 1)).map((entry) => entry.version), [2]);
 

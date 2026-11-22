@@ -1,5 +1,5 @@
-import type { SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
-import type { StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
+import type { SiteFile, SitePerson } from "@open-workspace/sites-contracts";
+import type { SiteSettings, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -14,9 +14,6 @@ const tables = (big: string) => `
     id TEXT NOT NULL,
     version INTEGER NOT NULL,
     address TEXT,
-    theme TEXT,
-    navigation TEXT NOT NULL,
-    logo TEXT,
     editors_publish INTEGER NOT NULL,
     release_id TEXT,
     created_at ${big} NOT NULL,
@@ -31,6 +28,7 @@ const tables = (big: string) => `
     site_id TEXT NOT NULL,
     version INTEGER NOT NULL,
     files TEXT NOT NULL,
+    settings TEXT NOT NULL,
     created_at ${big} NOT NULL,
     created_by TEXT NOT NULL,
     via TEXT,
@@ -80,26 +78,25 @@ const json = (value: unknown) => value === null || value === undefined ? null : 
 const parsed = <T>(value: string | null): T | null => value === null ? null : JSON.parse(value) as T;
 
 export interface ProjectRow {
-  workspace_id: string; id: string; version: number; address: string | null; theme: string | null; navigation: string; logo: string | null;
+  workspace_id: string; id: string; version: number; address: string | null;
   editors_publish: number | boolean; release_id: string | null; created_at: number | string; created_by: string; updated_at: number | string; updated_by: string;
 }
 /** In the order of the table's columns. */
 export const projectValues = (entry: StoredProject) => [
-  entry.workspace, entry.id, entry.version, entry.address, json(entry.theme), JSON.stringify(entry.navigation), entry.logo, entry.editorsPublish ? 1 : 0,
+  entry.workspace, entry.id, entry.version, entry.address, entry.editorsPublish ? 1 : 0,
   entry.release, entry.createdAt, JSON.stringify(entry.createdBy), entry.updatedAt, JSON.stringify(entry.updatedBy),
 ];
 export const projectRow = (row: ProjectRow): StoredProject => ({
-  workspace: row.workspace_id, id: row.id, version: Number(row.version), address: row.address, theme: parsed<SiteTheme>(row.theme),
-  navigation: JSON.parse(row.navigation) as SiteNavigationItem[], logo: row.logo, editorsPublish: Boolean(Number(row.editors_publish)), release: row.release_id,
+  workspace: row.workspace_id, id: row.id, version: Number(row.version), address: row.address, editorsPublish: Boolean(Number(row.editors_publish)), release: row.release_id,
   createdAt: Number(row.created_at), createdBy: JSON.parse(row.created_by) as SitePerson, updatedAt: Number(row.updated_at), updatedBy: JSON.parse(row.updated_by) as SitePerson,
 });
 
-export interface VersionRow { workspace_id: string; site_id: string; version: number; files: string; created_at: number | string; created_by: string; via: string | null }
+export interface VersionRow { workspace_id: string; site_id: string; version: number; files: string; settings: string; created_at: number | string; created_by: string; via: string | null }
 export const versionValues = (entry: StoredVersion) => [
-  entry.workspace, entry.site, entry.version, JSON.stringify(entry.files), entry.createdAt, JSON.stringify(entry.createdBy), entry.via,
+  entry.workspace, entry.site, entry.version, JSON.stringify(entry.files), JSON.stringify(entry.settings), entry.createdAt, JSON.stringify(entry.createdBy), entry.via,
 ];
 export const versionRow = (row: VersionRow): StoredVersion => ({
-  workspace: row.workspace_id, site: row.site_id, version: Number(row.version), files: JSON.parse(row.files) as SiteFile[],
+  workspace: row.workspace_id, site: row.site_id, version: Number(row.version), files: JSON.parse(row.files) as SiteFile[], settings: JSON.parse(row.settings) as SiteSettings,
   createdAt: Number(row.created_at), createdBy: JSON.parse(row.created_by) as SitePerson, via: row.via,
 });
 

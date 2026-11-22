@@ -1,4 +1,7 @@
 import type { SiteFile, SiteNavigationItem, SitePerson, SiteTheme } from "@open-workspace/sites-contracts";
+
+/** A version's theme, navigation and logo: `null` theme is the default one. */
+export interface SiteSettings { theme: SiteTheme | null; navigation: SiteNavigationItem[]; logo: string | null }
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -15,9 +18,6 @@ export interface StoredProject {
   /** The draft's version: 0 before anything was written, then one more for each change. */
   version: number;
   address: string | null;
-  theme: SiteTheme | null;
-  navigation: SiteNavigationItem[];
-  logo: string | null;
   editorsPublish: boolean;
   /** The release its address serves. */
   release: string | null;
@@ -32,6 +32,8 @@ export interface StoredVersion {
   site: string;
   version: number;
   files: SiteFile[];
+  /** How the Workspace draws it, part of the source a release fixes. */
+  settings: SiteSettings;
   createdAt: number;
   createdBy: SitePerson;
   /** The app that sent it, by name, when an app did. */

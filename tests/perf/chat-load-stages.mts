@@ -1,7 +1,7 @@
 import { channel } from "node:diagnostics_channel";
 import type { ClientRequest, IncomingMessage } from "node:http";
 
-interface Timing { received: number; put?: number; wire?: number; response?: number; }
+export interface Timing { received: number; put?: number; wire?: number; response?: number; }
 type RequestTrace = { request: { origin: string; path: string; method: string } };
 const send = "/workspace-api/capabilities/chat.message.send";
 const transaction = /\/send\/m\.room\.message\/([a-f0-9-]{36})(?:\?|$)/;

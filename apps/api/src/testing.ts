@@ -23,10 +23,11 @@ export const bearer = (value: string): Headers => ({ authorization: `Bearer ${va
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1]) {
   const temporary = variables.WORKSPACE_DATA === undefined;
   const data = variables.WORKSPACE_DATA ?? mkdtempSync(join(tmpdir(), "workspace-accounts-"));
-  const config = readConfig({
+  const environment = {
     WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
-  });
+  };
+  const config = readConfig(environment);
   const server = await compose(config, available);
   const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
     directory: data, url: config.databaseUrl,
@@ -66,5 +67,5 @@ export async function accountsServer(context: TestContext, variables: Record<str
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };
   }
-  return { server, database, call, token, form, capability, mcp, person, organization, app };
+  return { server, database, environment, call, token, form, capability, mcp, person, organization, app };
 }

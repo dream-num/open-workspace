@@ -21,7 +21,7 @@ function capability(user, id, input, onFlushed) {
       response.on("data", chunk => { body += chunk; });
       response.on("error", reject);
       response.on("end", () => {
-        if (response.statusCode !== 200) reject(new Error(id + " returned " + response.statusCode));
+        if (response.statusCode !== 200) reject(new Error(id + " returned " + response.statusCode + " " + body.slice(0, 350)));
         else {
           try { resolve(JSON.parse(body)); } catch (error) { reject(error); }
         }

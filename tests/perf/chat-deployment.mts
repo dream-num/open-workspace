@@ -20,9 +20,13 @@
  * CHAT_LOAD_HISTORY_DIR to the workspace copy. The burst extends both copies.
  * CHAT_LOAD_TRACE=1 separately times workspace ingress and outbound Matrix
  * requests through Node diagnostics channels; ordinary runs omit that option.
+ * CHAT_LOAD_RELEASE_API=1 runs the normal application server in a separate Node
+ * process. CHAT_LOAD_WEB_ROOT can point to the built client for an A/B run.
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { traceChatPage } from "./chat-page-stages.mts";
+import { tmpdir } from "node:os";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -70,13 +74,15 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_CHROME });
   context.after(() => browser.close());
   if (historyDirectory) assert.equal(await readFile(join(historyDirectory, "chat-history-fixture.txt"), "utf8"), "CAT-27 deep history v1\n");
+  const separate = process.env.CHAT_LOAD_RELEASE_API === "1";
+  const temporary = separate && !historyDirectory ? await mkdtemp(join(tmpdir(), "workspace-cat27-api-")) : undefined;
   const setup = await accountsServer(context, {
+    ...(temporary ? { WORKSPACE_DATA: temporary } : {}),
     ...(historyDirectory ? { WORKSPACE_DATA: historyDirectory } : {}),
-    WORKSPACE_WEB_ROOT: resolve("dist"), WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "200",
+    WORKSPACE_WEB_ROOT: resolve(process.env.CHAT_LOAD_WEB_ROOT ?? "dist"), WORKSPACE_WORKER: separate ? "off" : "embedded", WORKSPACE_WORKER_INTERVAL: "200",
     WORKSPACE_MODULES: "files,drive,organization,authorization,admin,chat",
     WORKSPACE_CHAT_MATRIX_URL: homeserver.origin, WORKSPACE_CHAT_MATRIX_JWT_KEY: "only-for-tests-chat-key",
   });
-  await setup.server.app.listen({ port: Number(new URL(PAGE).port), host: "127.0.0.1" });
   async function cap(headers: Headers, name: string, input: object, timeout = 120_000) {
     const response = await fetch(`${PAGE}/workspace-api/capabilities/${name}`, {
       method: "POST", headers: { ...headers, "content-type": "application/json" },
@@ -96,6 +102,16 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   for (const id of users) {
     const headers = await setup.person(id, "member", "default", 60 * 60_000);
     sessions.push(headers);
+  }
+  // Create every session before a separately launched API opens the fixture database.
+  const pageDevice = process.env.CHAT_LOAD_DEVICE_PROBE === "1" ? await setup.person(users[1], "member", "default", 3_600_000) : undefined;
+  const otherDevice = await setup.person(users[2], "member", "default", 3_600_000);
+  let releaseProcess: Awaited<ReturnType<typeof import("./chat-load-process.mts").startReleaseApi>> | undefined;
+  if (separate) {
+    const { startReleaseApi } = await import("./chat-load-process.mts");
+    releaseProcess = await startReleaseApi(context, { ...setup.environment, WORKSPACE_WORKER: "embedded", HOST: "127.0.0.1", PORT: new URL(PAGE).port }, temporary);
+  } else {
+    await setup.server.app.listen({ port: Number(new URL(PAGE).port), host: "127.0.0.1" });
   }
   const status = await cap(sessions[0], "chat.status.get", {});
   assert.ok(status.configured && status.ready, "Chat must be configured and ready");
@@ -121,6 +137,7 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const reader = await browser.newContext();
   await reader.addCookies([{ name: "ow_session", value: sessions[1].cookie.slice("ow_session=".length), url: PAGE }]);
   const page = await reader.newPage();
+  const pageStages = process.env.CHAT_LOAD_STAGE_PROBE === "1" ? await traceChatPage(page) : undefined;
   await page.goto(`${PAGE}/#/chat/c/${rooms[0]}`);
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor({ timeout: 45_000 });
   const seen: Record<string, number> = {};
@@ -149,8 +166,8 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
       if (rows.length) void page.workspaceLoadObserved(rows);
     }).observe(document.body, { childList: true, subtree: true });
   });
-  const devices = process.env.CHAT_LOAD_DEVICE_PROBE === "1" ? await prepareDeviceProbe(
-    browser, cap, sessions, users, await setup.person(users[1], "member", "default", 3_600_000),
+  const devices = pageDevice ? await prepareDeviceProbe(
+    browser, cap, sessions, users, pageDevice,
   ) : undefined;
   if (existing) {
     const deadline = Date.now() + 120_000;
@@ -159,7 +176,7 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
       await sleep(100);
     }
   }
-  const trace = process.env.CHAT_LOAD_TRACE === "1" ? (await import("./chat-load-stages.mts")).traceProviderSends(homeserver) : undefined;
+  const trace = !separate && process.env.CHAT_LOAD_TRACE === "1" ? (await import("./chat-load-stages.mts")).traceProviderSends(homeserver) : undefined;
   if (trace) context.after(() => trace.stop());
   const worker = new Worker(new URL("./chat-load-worker.mjs", import.meta.url), {
     workerData: { page: PAGE, sessions, users, rooms, rate, duration, device: devices && { room: devices.room, message: devices.message } },
@@ -174,7 +191,7 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const flushSpan = Math.max(...flushed) - Math.min(...flushed);
   const sentSpanMs = samples.at(-1)!.launched - samples[0].launched;
   console.log("CHAT_GENERATOR_REPORT", JSON.stringify({
-    users: count, membersPerSpace: half, initialHistory: existing ? 100_000 : 0, targetRate: rate, scheduled: samples.length,
+    users: count, membersPerSpace: half, releaseApiProcess: separate, initialHistory: existing ? 100_000 : 0, targetRate: rate, scheduled: samples.length,
     socketFlushed: flushed.length, socketFlushRate: observedRate(flushed.length, flushSpan),
     launchedSpanMs: sentSpanMs, measuredLaunchRate: observedRate(samples.length, sentSpanMs),
     launchLagP95Ms: p95(samples.map(sample => sample.launched - sample.due)),
@@ -205,9 +222,11 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
     sentAtToAck: distribution(confirmed.map(sample => sample.acknowledged - sample.sentAt)),
     sentAtToPage: distribution(inserted.map(sample => seen[sample.id] - sample.sentAt)),
   }));
-  if (trace) {
+  await pageStages?.(confirmed.filter(sample => sample.group === 0), seen);
+  const times = releaseProcess ? await releaseProcess.timings() : trace?.times;
+  if (times) {
     const measured = confirmed.flatMap(sample => {
-      const timing = trace.times.get(sample.id);
+      const timing = times.get(sample.id);
       return timing && timing.put !== undefined && timing.wire !== undefined && timing.response !== undefined ?
         [{ launched: sample.launched, received: timing.received, put: timing.put, wire: timing.wire, response: timing.response }] : [];
     });
@@ -238,7 +257,7 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
     await sleep(100);
   }
   const notificationMs = performance.now() - started;
-  const secondDevice = await setup.person(users[recipient], "member", "default", 3_600_000);
+  const secondDevice = otherDevice;
   const readAt = performance.now();
   await cap(sessions[recipient], "chat.read.mark", { conversation: rooms[0], message: marker });
   const other = await cap(secondDevice, "chat.conversation.get", { conversation: rooms[0] });

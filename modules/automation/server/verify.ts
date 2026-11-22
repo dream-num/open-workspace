@@ -1,3 +1,4 @@
+import { workflowSchemaError } from "./schema.ts";
 import { Ajv, type ValidateFunction } from "ajv";
 import { flowDslVersion, type FlowDocument, type FlowFinding, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, references, type Node } from "@open-workspace/automation-contracts/expression";
@@ -119,6 +120,13 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   }
   if (!Array.isArray(definition?.do)) {
     error("no_steps", "The flow has no list of steps.", "Add a step after the starter.", "/do");
+    return { findings, functions };
+  }
+
+  const schemaError = workflowSchemaError(definition);
+  if (schemaError) {
+    const pointer = schemaError.instancePath;
+    error("document_schema", `Open Workflow ${flowDslVersion}: ${pointer || "/"} ${schemaError.message}.`, "Correct this part of the draft to match the Open Workflow document format.", pointer);
     return { findings, functions };
   }
 

@@ -104,6 +104,20 @@ test("an agent drafts and checks a flow over MCP, which is saved off; turning it
   assert.deepEqual(revisions.map((entry) => [entry.active, entry.verified]), [[true, true]]);
 });
 
+test("a draft outside the pinned Open Workflow schema can be repaired, but cannot run or become active", async (context) => {
+  const { ok, call } = await server(context);
+  const definition = { document: { ...head, version: "next release" }, do: [{ example: { set: { count: 1 } } }] };
+  const draft = await ok<FlowView>("automation.flow.create", { definition });
+  const target = { id: draft.id, revision: draft.draftRevision };
+  const checked = await ok<{ findings: { code: string; pointer?: string }[] }>("automation.flow.verify", target);
+  assert.ok(checked.findings.some((finding) => finding.code === "document_schema" && finding.pointer === "/document/version"));
+  assert.notEqual((await call("automation.flow.turnon", target)).status, 200);
+  assert.notEqual((await call("automation.flow.run", { ...target, mode: "test" })).status, 200);
+  assert.equal((await ok<FlowView>("automation.flow.get", { id: draft.id })).enabled, false);
+  const repaired = await ok<FlowView>("automation.flow.update", { id: draft.id, expectedRevision: draft.draftRevision, definition: { ...definition, document: head } });
+  assert.equal((await ok<FlowView>("automation.flow.turnon", { id: draft.id, revision: repaired.draftRevision })).enabled, true);
+});
+
 test("a removed column fails the checks on its card and the flow stays off; a test run previews and asks before sending (FAT-03, FAT-05)", async (context) => {
   const { ok, call, run, events } = await server(context);
   const functions = await ok<FlowFunction[]>("automation.function.list");

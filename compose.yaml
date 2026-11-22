@@ -21,6 +21,11 @@ services:
       # A deployment's own Univer license pair, if it has one: both or neither (docs/guides/installation.md).
       UNIVER_LICENSE: ${UNIVER_LICENSE:-}
       UNIVER_LICENSE_KEY: ${UNIVER_LICENSE_KEY:-}
+      # The optional media service of calls, with `--profile media` below: http://media:3020 and the same secret.
+      WORKSPACE_RTC_MEDIA_URL: ${WORKSPACE_RTC_MEDIA_URL:-}
+      WORKSPACE_RTC_MEDIA_SECRET: ${WORKSPACE_RTC_MEDIA_SECRET:-}
+      WORKSPACE_RTC_TURN_URLS: ${WORKSPACE_RTC_TURN_URLS:-}
+      WORKSPACE_RTC_TURN_SECRET: ${WORKSPACE_RTC_TURN_SECRET:-}
     volumes:
       - workspace-data:/data
     depends_on:
@@ -42,6 +47,25 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+  # The optional media service of calls (services/media; decision 0016), started with `docker compose --profile media up -d`
+  # and named to the workspace as WORKSPACE_RTC_MEDIA_URL=http://media:3020 with the same WORKSPACE_RTC_MEDIA_SECRET.
+  # Media goes through one UDP and one TCP port; set WORKSPACE_RTC_ANNOUNCED_ADDRESS to the address browsers reach.
+  media:
+    profiles: [media]
+    build: services/media
+    image: open-workspace-media
+    init: true
+    restart: unless-stopped
+    environment:
+      WORKSPACE_RTC_MEDIA_SECRET: ${WORKSPACE_RTC_MEDIA_SECRET:-}
+      WORKSPACE_RTC_ANNOUNCED_ADDRESS: ${WORKSPACE_RTC_ANNOUNCED_ADDRESS:-127.0.0.1}
+      WORKSPACE_RTC_WEBRTC_SERVER: "true"
+      WORKSPACE_RTC_PORTS: "44444"
+      WORKSPACE_RTC_WORKERS: "1"
+    ports:
+      - "44444:44444/udp"
+      - "44444:44444/tcp"
 
 volumes:
   workspace-data:

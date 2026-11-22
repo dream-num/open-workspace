@@ -101,8 +101,10 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
   /** Administrators can revoke dormant memberships without restoring the person's access first. */
   async function withMembers(context: ExecutionContext, drives: StoredTeamDrive[], fromAdmin = false) {
     const members = await Promise.all(drives.map(({ id }) => repository.teamDriveMembers(context.workspace, id)));
-    const users = new Set(members.flatMap((list) => list.map(({ userId }) => userId)));
-    const roles = new Map(await Promise.all([...users].map(async (userId) => [userId, await workspaceRole(context.workspace, userId)] as const)));
+    const users = [...new Set(members.flatMap((list) => list.map(({ userId }) => userId)))];
+    const roles = memberships?.roles
+      ? await memberships.roles(context.workspace, users)
+      : new Map(await Promise.all(users.map(async (userId) => [userId, await workspaceRole(context.workspace, userId)] as const)));
     const active = (member: TeamDriveMember, drive: StoredTeamDrive) => {
       if (!memberships) return true;
       const role = roles.get(member.userId);

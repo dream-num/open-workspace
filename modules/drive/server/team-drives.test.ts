@@ -16,6 +16,9 @@ function setup() {
   const repository = memoryFiles();
   const directory: Memberships = {
     async of(userId) { return people[userId] ? [{ ...workspace, role: people[userId] }] : []; },
+    async roles(_workspace, userIds) {
+      return new Map(userIds.filter((id) => people[id]).map((id) => [id, people[id]]));
+    },
     async admit() {},
     async invitations() { return []; },
     async answer() { return undefined; },

@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { after, before, beforeEach, test, type TestContext } from "node:test";
+import { after, before, beforeEach, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { readConfig } from "@open-workspace/server-core/config";
+import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
 import { accountsServer } from "./testing.ts";
 
@@ -37,9 +38,9 @@ const asked = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/st
 
 const MODULES = "files,drive,office,admin,organization,authorization,models,modelsfixture,copilot";
 
-async function localServer(context: TestContext, modules = MODULES) {
+async function localServer(context: TestContext, database: Record<string, string>, modules = MODULES) {
   const data = mkdtempSync(join(tmpdir(), "workspace-copilot-"));
-  const server = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }));
+  const server = await compose(readConfig({ ...database, WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }));
   context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
@@ -99,8 +100,8 @@ const sheetContext = (id: string, range = "A1:B3") => envelope("office", "office
   contentRefs: [{ resource: fileRef(id), capability: "office.sheet.read", input: { id, range }, description: "The selected cells" }],
 });
 
-test("an app without a context provider still gets the general Copilot, which says it does not see the app's content (SAT-04)", async (context) => {
-  const server = await localServer(context);
+copilotScenario("an app without a context provider still gets the general Copilot, which says it does not see the app's content (SAT-04)", async (context, db) => {
+  const server = await localServer(context, db);
   // Without a model for conversations, Copilot says so and is not offered.
   const catalog = (await server.call("GET", "/workspace-api/capabilities")).body as { id: string; availability: { state: string; reason?: string } }[];
   assert.equal(catalog.find((entry) => entry.id === "copilot.run.start")?.availability.state, "not_configured");
@@ -142,8 +143,8 @@ test("an app without a context provider still gets the general Copilot, which sa
   assert.deepEqual(history, ["system", "user", "assistant", "user"]);
 });
 
-test("from a sheet, Copilot reads and writes the cells as the person, through the pipeline, and shows every call (COP-09, COP-10)", async (context) => {
-  const server = await localServer(context);
+copilotScenario("from a sheet, Copilot reads and writes the cells as the person, through the pipeline, and shows every call (COP-09, COP-10)", async (context, db) => {
+  const server = await localServer(context, db);
   await connect(server);
   const id = await budget(server);
   const resolved = await server.capability("copilot.context.resolve", { context: sheetContext(id) });
@@ -192,8 +193,8 @@ test("from a sheet, Copilot reads and writes the cells as the person, through th
   assert.equal((await server.call("GET", "/workspace-api/copilot/runs/nobodys-run/events")).status, 404);
 });
 
-test("a call that leaves the workspace waits for the person: declined it is not made, allowed it runs; a run can be stopped", async (context) => {
-  const server = await localServer(context);
+copilotScenario("a call that leaves the workspace waits for the person: declined it is not made, allowed it runs; a run can be stopped", async (context, db) => {
+  const server = await localServer(context, db);
   await connect(server);
   await script([
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "The team ships on Friday." } }] },
@@ -230,8 +231,27 @@ test("a call that leaves the workspace waits for the person: declined it is not 
   assert.equal((await server.capability("copilot.run.read", { id: "not-a-run" })).status, 404);
 });
 
-test("an outside assistant answers a run's question, speaks up while it works, stops it and deletes the conversation over MCP", async (context) => {
-  const server = await localServer(context);
+copilotScenario("the external-action ceiling is rechecked when a pending tool is confirmed", async (context, db) => {
+  const server = await localServer(context, db);
+  await connect(server);
+  await script([
+    { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Draft." } }] },
+    { text: "The policy changed." },
+  ]);
+  const started = await server.capability("copilot.run.start", { prompt: "Summarize this draft." });
+  const waiting = await until(server, started.body.id, (view) => view.state === "waiting");
+  assert.ok(waiting.ask);
+  assert.equal((await server.capability("admin.setting.change", {
+    key: "copilot.agentExternalActions", value: "forbidden", expectedVersion: 0,
+  })).status, 200);
+  assert.equal((await server.capability("copilot.run.answer", { id: started.body.id, ask: waiting.ask.id, allow: true })).status, 200);
+  const finished = await until(server, started.body.id, ended);
+  assert.equal(finished.steps[0].outcome, "refused");
+  assert.equal((await asked()).length, 2);
+});
+
+copilotScenario("an outside assistant answers a run's question, speaks up while it works, stops it and deletes the conversation over MCP", async (context, db) => {
+  const server = await localServer(context, db);
   await connect(server);
   const call = async (name: string, args: object) => {
     const answer = await server.mcp("tools/call", { name, arguments: args });
@@ -261,8 +281,8 @@ test("an outside assistant answers a run's question, speaks up while it works, s
   assert.deepEqual(events.map((event) => event.subject), [run.session]);
 });
 
-test("switching from Sheets to Sites gives Copilot the new context, and a running task keeps its target; a change made meanwhile is a conflict, not overwritten (SAT-02)", async (context) => {
-  const server = await localServer(context);
+copilotScenario("switching from Sheets to Sites gives Copilot the new context, and a running task keeps its target; a change made meanwhile is a conflict, not overwritten (SAT-02)", async (context, db) => {
+  const server = await localServer(context, db);
   await connect(server);
   const id = await budget(server);
   await script([
@@ -291,8 +311,8 @@ test("switching from Sheets to Sites gives Copilot the new context, and a runnin
   assert.equal(run.answer, "Budget changed while I worked, so I wrote nothing.");
 });
 
-test("a person changes their agent.md: allowed items take effect with their source, a locked one does not, and nothing raises privileges or overrides the policy (SAT-03)", async (context) => {
-  const server = await localServer(context);
+copilotScenario("a person changes their agent.md: allowed items take effect with their source, a locked one does not, and nothing raises privileges or overrides the policy (SAT-03)", async (context, db) => {
+  const server = await localServer(context, db);
   await connect(server);
   const initial = (await server.capability("copilot.profile.read")).body.profile;
   assert.deepEqual([initial.items.name, initial.items.style], [{ source: "default" }, { value: "balanced", source: "default" }]);
@@ -340,8 +360,8 @@ test("a person changes their agent.md: allowed items take effect with their sour
   assert.ok(refused.error || refused.result?.isError, JSON.stringify(refused));
 });
 
-test("with Copilot and AG-UI not installed the workspace works as before: its capabilities, MCP and the modules that do not depend on Copilot (SAT-01)", async (context) => {
-  const server = await localServer(context, "files,drive,office,admin,organization,authorization,models");
+copilotScenario("with Copilot and AG-UI not installed the workspace works as before: its capabilities, MCP and the modules that do not depend on Copilot (SAT-01)", async (context, db) => {
+  const server = await localServer(context, db, "files,drive,office,admin,organization,authorization,models,sites");
   const catalog = (await server.call("GET", "/workspace-api/capabilities")).body as { id: string; channels: string[]; availability: { state: string } }[];
   assert.ok(!catalog.some((entry) => entry.id.startsWith("copilot.")));
   assert.ok(catalog.some((entry) => entry.id === "drive.file.list"));
@@ -351,9 +371,13 @@ test("with Copilot and AG-UI not installed the workspace works as before: its ca
   assert.ok(tools.includes("office_document_create") && !tools.some((name) => name.startsWith("copilot_")));
   const made = await server.mcp("tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Notes", text: "Agenda" } });
   assert.ok(!made.result?.isError, JSON.stringify(made));
-  // Chat and Sites are served whatever Copilot's state: where they are built, an outside agent reaches them here.
-  const theirs = catalog.filter((each) => (each.id.startsWith("chat.") || each.id.startsWith("sites.")) && each.channels.includes("mcp") && each.availability.state === "ready");
-  for (const entry of theirs) assert.ok(tools.includes(entry.id.replaceAll(".", "_")), entry.id);
+  assert.ok(tools.includes("sites_project_create") && tools.includes("sites_project_get"));
+  const site = await server.mcp("tools/call", { name: "sites_project_create", arguments: { name: "Agent handbook" } });
+  assert.ok(site.result && !site.result.isError, JSON.stringify(site));
+  const { id } = JSON.parse(site.result.content![0].text);
+  const view = await server.mcp("tools/call", { name: "sites_project_get", arguments: { site: id } });
+  assert.ok(view.result && !view.result.isError, JSON.stringify(view));
+  assert.equal(JSON.parse(view.result.content![0].text).name, "Agent handbook");
 
   // No module but Copilot itself, and no protocol adapter but AG-UI's, depends on Copilot, pi or the AG-UI SDK.
   const sources = (directory: string): string[] => readdirSync(join(root, directory)).flatMap((name) => {
@@ -367,8 +391,8 @@ test("with Copilot and AG-UI not installed the workspace works as before: its ca
   assert.deepEqual(dependents, []);
 });
 
-test("Copilot holds no more than its person: a viewer's Copilot cannot change a shared sheet, and nobody reads another person's runs (COP-10)", async (context) => {
-  const { capability, call, person, database } = await accountsServer(context, {
+copilotScenario("Copilot holds no more than its person: a viewer's Copilot cannot change a shared sheet, and nobody reads another person's runs (COP-10)", async (context, db) => {
+  const { capability, call, person, database } = await accountsServer(context, { ...db,
     WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,models,copilot",
   });
   await database.accounts.addAdministrator("ada@example.com", Date.now());

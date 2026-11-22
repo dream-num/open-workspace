@@ -110,7 +110,7 @@ test("in a sheet Copilot sees the file and the selection, and its reads and writ
 });
 
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {
-  await budget(request, page);
+  const sheet = await budget(request, page);
   const side = await openPanel(page);
   await script([
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Rent 1000, food 300." } }] },
@@ -126,12 +126,17 @@ test("a call that leaves the workspace waits for Allow; moving to another app ke
 
   // The person moves to Sites meanwhile: the panel stays, sees the new app, and the task still works on the sheet.
   await page.evaluate(() => { location.hash = "#/sites"; });
+  await expect(page.getByRole("button", { name: "Blank site", exact: true })).toBeVisible();
   await expect(panel(page).getByRole("status").filter({ hasText: "This app doesn't share what's on screen with Copilot" })).toBeVisible();
   await expect(panel(page).locator(".cp-target")).toHaveText("Still working on Budget");
   await panel(page).getByRole("button", { name: "Allow", exact: true }).click();
   await expect(step(page, "modelsfixture.text.summarize")).toContainText("Done");
   await expect(panel(page).locator(".cp-turn").last()).toHaveAttribute("data-state", "done");
   await expect(panel(page).locator(".cp-target")).toHaveCount(0);
+  const id = await panel(page).locator(".cp-turn").last().getAttribute("data-run");
+  const finished = await capability(request, "copilot.run.read", { id });
+  expect(finished.status).toBe(200);
+  expect(finished.body.run.target.resource.id).toBe(sheet);
 
   await script([{ text: "Once upon a time there was a budget that kept growing and growing and growing.", delayMs: 300 }]);
   await composer(page).fill("Tell me a long story.");

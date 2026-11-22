@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { after, before, beforeEach, test, type TestContext } from "node:test";
+import { after, before, beforeEach, type TestContext } from "node:test";
 import { EventSchema } from "@ag-ui/core/schemas";
 import { readConfig } from "@open-workspace/server-core/config";
+import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
 
 /*
@@ -31,9 +32,9 @@ beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "PO
 const script = (responses: object[]) =>
   fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
 
-async function localServer(context: TestContext, modules: string) {
+async function localServer(context: TestContext, database: Record<string, string>, modules: string) {
   const data = mkdtempSync(join(tmpdir(), "workspace-agui-"));
-  const server = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }));
+  const server = await compose(readConfig({ ...database, WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }));
   context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
   const inject = (method: "GET" | "POST", url: string, payload?: object) =>
     server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" } });
@@ -57,8 +58,8 @@ async function localServer(context: TestContext, modules: string) {
 const MODULES = "files,drive,office,admin,organization,authorization,models,modelsfixture,copilot";
 const user = (content: string) => ({ id: randomUUID(), role: "user", content });
 
-test("an AG-UI client runs Copilot, answers its question by resuming, and continues the thread, with every event valid AG-UI 1.0", async (context) => {
-  const { agui, capability } = await localServer(context, `${MODULES},agui`);
+copilotScenario("an AG-UI client runs Copilot, answers its question by resuming, and continues the thread, with every event valid AG-UI 1.0", async (context, db) => {
+  const { agui, capability } = await localServer(context, db, `${MODULES},agui`);
   const threadId = randomUUID();
   await script([
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Ship on Friday." } }] },
@@ -98,9 +99,9 @@ test("an AG-UI client runs Copilot, answers its question by resuming, and contin
   assert.equal((await agui({ threadId, runId: "agui-4", messages: [], resume: [{ interruptId: outcome.interrupts[0].id, status: "resolved", payload: { allow: true } }] })).status, 409);
 });
 
-test("with the AG-UI adapter left out or turned off, Copilot's own stream, the business API and MCP are not dragged down by it (SAT-05)", async (context) => {
+copilotScenario("with the AG-UI adapter left out or turned off, Copilot's own stream, the business API and MCP are not dragged down by it (SAT-05)", async (context, db) => {
   for (const setup of ["left out", "turned off"] as const) {
-    const { inject, capability, agui } = await localServer(context, setup === "left out" ? MODULES : `${MODULES},agui`);
+    const { inject, capability, agui } = await localServer(context, db, setup === "left out" ? MODULES : `${MODULES},agui`);
     if (setup === "turned off") assert.equal((await capability("workspace.module.turn", { module: "agui", on: false })).status, 200);
     const refused = await agui({ threadId: randomUUID(), runId: "r", messages: [user("Hi")], tools: [] });
     assert.equal(refused.status, setup === "left out" ? 404 : 403, `${setup}: ${refused.body}`);

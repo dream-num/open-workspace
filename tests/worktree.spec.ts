@@ -69,3 +69,25 @@ test("the CLI lists document commands and refuses an old branch command (AT-10)"
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("Admin saves the disabled value live and refuses activation (AT-47)", async ({ page, request }) => {
+  await page.goto("/#/admin/features");
+  const setting = page.getByRole("region", { name: "Document branches" });
+  await expect(setting.locator(".ad-value")).toHaveText("Off");
+  await setting.getByRole("button", { name: "Change" }).click();
+  await setting.getByRole("button", { name: "Save" }).click();
+  await expect(setting.locator(".ad-source")).toContainText("Set for this organization");
+  try {
+    await page.reload();
+    await expect(setting.locator(".ad-value")).toHaveText("Off");
+    await setting.getByRole("button", { name: "Change" }).click();
+    await setting.getByRole("checkbox").check();
+    await setting.getByRole("button", { name: "Save" }).click();
+    await expect(setting.getByRole("alert")).toContainText("Worktree is off");
+    expect((await request.post("/workspace-api/worktrees/older/merge", { data: {} })).status()).toBe(503);
+  } finally {
+    await page.reload();
+    await setting.getByRole("button", { name: "Use the inherited value" }).click();
+    await expect(setting.locator(".ad-source")).toContainText("Default");
+  }
+});

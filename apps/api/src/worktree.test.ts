@@ -78,9 +78,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const variables = await deployment(context, kind);
     const { capability, database, person } = await accountsServer(context, variables);
     const ada = await person("ada", "admin");
-    const listed = async () => ((await capability("admin.setting.list", { scope: "organization" }, ada)).body as { key: string; own?: { version: number }; effective: { value: unknown; source: string } }[])
-      .find((setting) => setting.key === "features.worktree.enabled")!;
-
+    const peer = await accountsServer(context, variables);
+    const listed = async (endpoint = capability) => {
+      const answer = await endpoint("admin.setting.list", { scope: "organization" }, ada);
+      assert.equal(answer.status, 200);
+      return (answer.body as { key: string; own?: { version: number }; effective: { value: unknown; source: string; pending?: boolean } }[])
+        .find((setting) => setting.key === "features.worktree.enabled")!;
+    };
+    assert.equal((await listed(peer.capability)).own?.version, 0);
     // Model a previous client leaving a branch merge in the queue before the administrator saves the setting.
     const taskId = randomUUID();
     const now = Date.now();
@@ -102,11 +107,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const history = (await capability("admin.setting.history", { key: "features.worktree.enabled" }, ada)).body as { value?: unknown; version: number; changedBy?: string }[];
     assert.deepEqual(history.map(({ value, version, changedBy }) => ({ value, version, changedBy })), [{ value: false, version: 1, changedBy: "ada" }]);
 
-    const second = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
-    const observed = (await second.capability("admin.setting.list", { scope: "organization" }, ada)).body as
-      { key: string; own?: { version: number }; effective: { value: unknown; pending?: boolean } }[];
-    const onWorker = observed.find(({ key }) => key === "features.worktree.enabled")!;
-    assert.deepEqual([onWorker.own?.version, onWorker.effective.value, !!onWorker.effective.pending], [1, false, false]);
+    const observed = await listed(peer.capability);
+    assert.deepEqual([observed.own?.version, observed.effective.value, !!observed.effective.pending], [1, false, false]);
+    // Starting the worker after the change ensures the previously queued task sees today's catalog.
+    await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
     let task: TaskView;
     for (let tries = 0; ; tries++) {
       task = (await capability("workspace.task.get", { id: taskId }, ada)).body as TaskView;

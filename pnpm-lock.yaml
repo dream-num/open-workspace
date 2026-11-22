@@ -694,6 +694,8 @@ importers:
         specifier: workspace:*
         version: link:../../platform/core
 
+  apps/sdk: {}
+
   apps/web:
     dependencies:
       '@open-workspace/admin-client':

@@ -28,6 +28,12 @@ export interface Documents {
   /** Adds an editor's file under an id the caller made, with its first content when there is some. */
   create(caller: Caller, file: { id: string; kind: string; name: string; parentId: string | null }, content?: SavedContent): Promise<WorkspaceFile>;
   /**
+   * Adds an uploaded file under an id the caller made, holding `bytes`: a file a module made for the caller, such as
+   * a document exported to an Office or PDF file. It goes by an upload's rules: the caller adds to the folder, and the
+   * file is no larger than the organization lets an upload be.
+   */
+  upload(caller: Caller, file: { id: string; name: string; parentId: string | null; mediaType: string }, bytes: Uint8Array): Promise<WorkspaceFile>;
+  /**
    * Stores new content for a file, the way an editor's save does. `base` is the revision the content was
    * made from: when the file has been saved by someone else since, this fails with a CatalogError whose
    * message is CHANGED_ELSEWHERE (platform/core/src/files.ts) and stores nothing.

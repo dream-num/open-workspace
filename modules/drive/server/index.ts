@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, readFile, rename, rm } from "node:fs/promises";
+import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -111,7 +111,11 @@ export const files: ServerModule = {
     const memberships = services.find(MEMBERSHIPS);
     const access = filesAccess(repository, authorization, memberships);
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
-    services.provide(DOCUMENTS, documentsOf(repository, announce, access));
+    services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
+      write: (id, bytes) => writeFile(blob(id), bytes),
+      remove: (id) => rm(blob(id), { force: true }),
+      largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
+    }));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);

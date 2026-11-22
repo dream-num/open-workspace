@@ -7,6 +7,10 @@ import { useLiveEvents } from "./live";
 import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
+import { PanelHost } from "./panels";
+import { provideSurface } from "./surface";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { FILE_RESOURCE, GENERAL_CONTEXT } from "@open-workspace/core/surface";
 import { listFiles, subscribe } from "./storage";
 
 // The editor shell loads with the first file that needs it, and the sign-in page only where people sign in.
@@ -85,6 +89,15 @@ export function Workspace() {
   const app = opening ? file && appOfKind(file.kind) : appById(first) ?? homeApp();
   // The tab names the app, and before it what the app shows: the open file, or the page the app says it is on.
   const subject = opening ? file?.name ?? t("workspace.fileUnavailable") : app?.title?.(route, all, t);
+  // What is open, for a reader such as Copilot: the app and the page, or the file, and nothing of what is inside them.
+  // An editor that can say what is selected in it describes its surface over this one (surface.ts).
+  const organization = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const openModule = (app && (app.service ?? app.id)) ?? "workspace";
+  const openFile = file?.id;
+  useEffect(() => provideSurface(() => ({
+    moduleId: openModule, surfaceId: openFile ? `file:${openFile}` : `#${route}`,
+    resources: openFile ? [{ workspace: organization, type: FILE_RESOURCE, id: openFile }] : [], providerId: GENERAL_CONTEXT,
+  })), [openModule, openFile, route, organization]);
   const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
@@ -118,15 +131,15 @@ export function Workspace() {
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
     const View = viewFor(kind, form) ?? EditorShell;
-    return <Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
+    return <><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
       <View key={`${file.id}:${form}`} file={file} files={all} back={back}/>
-    </Suspense>;
+    </Suspense><PanelHost/></>;
   }
   const shown = app ?? homeApp();
   const refused = off(shown);
   if (refused) return refused;
   const Page = pageFor(shown, form);
-  return <Suspense fallback={<main className="message" role="status"/>}>
+  return <><Suspense fallback={<main className="message" role="status"/>}>
     <Page key={`${shown.id}:${form}`} app={shown} route={route} files={all}/>
-  </Suspense>;
+  </Suspense><PanelHost/></>;
 }

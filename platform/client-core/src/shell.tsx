@@ -5,6 +5,7 @@ import { useSession } from "./account";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
 import { useT } from "./i18n";
+import { PanelButtons } from "./panels";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
 
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
@@ -100,14 +101,15 @@ export function AppsLauncher({ current }: { current: string }) {
   const principal = who?.principal;
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && administers(principal?.workspace?.role))));
-  return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  // The buttons of the side panels sit just before the launcher, where Google puts Gemini's, in every header that has one.
+  return <><PanelButtons/><Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}
         className={app.state === "planned" ? "planned" : undefined} title={app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
         <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
       </a>)}
     </div>
-  </Popover>;
+  </Popover></>;
 }
 
 export type Action = { type: "name"; file: WorkspaceFile } | { type: "move"; files: WorkspaceFile[] } | { type: "purge"; files: WorkspaceFile[] }

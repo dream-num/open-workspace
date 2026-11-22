@@ -1,0 +1,19 @@
+/* The side panels apps contribute (panels.tsx). Gemini's panel in the editors is not measured yet (docs/ui/copilot.md):
+   the width is a setting of the pack until it is. The page keeps its own layout and narrows beside the panel. */
+:root { --side-panel-width: 360px; }
+.panel-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
+  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.panel-button:hover { background: var(--ow-color-state-hover-variant); }
+.panel-button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.panel-button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+body.panel-open #root { margin-right: var(--side-panel-width); }
+body.panel-open .ph-fab { right: calc(var(--side-panel-width) + 24px); }
+.side-panel { position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; width: var(--side-panel-width);
+  border-left: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
+  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.side-panel-loading { flex: 1; }
+@media (max-width: 599px) {
+  /* On a phone the panel takes the screen, as Gemini's does in the Workspace apps. */
+  :root { --side-panel-width: 100vw; }
+  body.panel-open #root { margin-right: 0; }
+}

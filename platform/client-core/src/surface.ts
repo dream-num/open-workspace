@@ -1,0 +1,66 @@
+import { GENERAL_CONTEXT, type ContentRef, type ContextEnvelope } from "@open-workspace/core/surface";
+
+/*
+ * What the person has open, for a reader such as Copilot's panel (context protocol, platform/core/src/surface.ts). The
+ * frame says which app or file is open; an editor whose session describes its surface (`EditorSession.surface`) says
+ * what is selected in it. An app never depends on its reader: it describes, and whoever reads takes the description.
+ *
+ * The frame provides a surface for every page (`page`), and an open editor one over it (`editor`): the editor's is in
+ * front while it is there, whichever was provided last.
+ */
+
+/** A surface as the page describes it, without what the reader adds when it captures it. */
+export type SurfaceDescription = Omit<ContextEnvelope, "schemaVersion" | "contextId" | "workspaceId" | "capturedAt">;
+
+/** What an editor adds about its own content: what is selected and how to read it. */
+export interface EditorSurface {
+  /** The provider's id, <module>.<surface>, such as the sheets editor's office.sheet. */
+  providerId: string;
+  selection?: unknown;
+  viewState?: unknown;
+  /** Content a reader may ask for, read from the open file through a capability. */
+  contentRefs?: Omit<ContentRef, "resource">[];
+}
+
+type Provider = () => SurfaceDescription;
+const levels = { page: 0, editor: 1 } as const;
+const providers: { provider: Provider; level: number }[] = [];
+const listeners = new Set<() => void>();
+let generation = 0;
+const changed = () => { generation += 1; for (const listener of listeners) listener(); };
+
+/** Makes `provider` the surface in front until the function it answers is called. */
+export function provideSurface(provider: Provider, level: keyof typeof levels = "page"): () => void {
+  const entry = { provider, level: levels[level] };
+  // Kept in order of level, the latest last among equals, so the one in front is the last.
+  const at = providers.findIndex((other) => other.level > entry.level);
+  providers.splice(at < 0 ? providers.length : at, 0, entry);
+  changed();
+  return () => {
+    const at = providers.indexOf(entry);
+    if (at >= 0) providers.splice(at, 1);
+    changed();
+  };
+}
+
+/** The surface in front, as it is now. Without any, the general one of a page nobody described. */
+export function describeSurface(): SurfaceDescription {
+  const top = providers.at(-1);
+  if (!top) return { moduleId: "workspace", surfaceId: "#/", resources: [], providerId: GENERAL_CONTEXT };
+  try {
+    return top.provider();
+  } catch {
+    // A provider that cannot answer, as an editor still loading, leaves the general description of the same page.
+    const below = providers.at(-2)?.provider;
+    return below ? below() : { moduleId: "workspace", surfaceId: "#/", resources: [], providerId: GENERAL_CONTEXT };
+  }
+}
+
+/** Called whenever the surface in front changes: another page, another file. Answers the function that stops it. */
+export function watchSurface(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** A number that changes with the surface in front, for a component to follow. */
+export const surfaceGeneration = () => generation;

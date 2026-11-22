@@ -25,6 +25,16 @@ export interface EmbedGrant {
   audience: string;
 }
 
+/** A resource the session holder still has permission to see. */
+export interface EmbedResource { id: string; name: string; kind: string }
+export interface EmbedSessionView { entry: EmbedEntry; access: "read" | "edit"; workspace: string; resources: EmbedResource[] }
+export interface EmbedContent { snapshot: unknown; revision: number; writeMode: "snapshot" | "mutations" }
+export interface EmbedMutation { id: string; params: { unitId: string; [key: string]: unknown } }
+/** The content response selects the write path. A changed base is never silently overwritten. */
+export type EmbedWrite =
+  | { base: number; snapshot: unknown; preview?: string }
+  | { base: number; mutations: EmbedMutation[] };
+
 export const embedRoutes = {
   page: (entry: EmbedEntry) => `/embed/${entry}`,
   session: "/workspace-api/embed/session",

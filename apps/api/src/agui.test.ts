@@ -118,7 +118,7 @@ copilotScenario("with the AG-UI adapter left out or turned off, Copilot's own st
     const names: string[] = [];
     let cursor: string | undefined;
     do {
-      const page = (await inject("POST", "/workspace-api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} })).json() as { result: { tools: { name: string }[]; nextCursor?: string } };
+      const page = (await inject("POST", "/workspace-api/mcp/copilot", { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} })).json() as { result: { tools: { name: string }[]; nextCursor?: string } };
       names.push(...page.result.tools.map((tool) => tool.name));
       cursor = page.result.nextCursor;
     } while (cursor);

@@ -87,7 +87,7 @@ test("previews uploaded files and groups files in projects", async ({ page }) =>
     { name: "pixel.png", mimeType: "image/png", buffer: png },
     { name: "archive.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) },
   ]);
-  await expect(page.getByRole("status")).toContainText("3 files uploaded");
+  await expect(page.getByRole("region", { name: "Uploads" }).getByRole("heading")).toHaveText("3 uploads complete");
   // The picture is its own thumbnail, and the Type chip narrows the list to pictures.
   await expect(cell(page, "pixel.png").locator(".dr-card-thumb img")).toBeVisible();
   await page.getByRole("button", { name: "Type", exact: true }).click();

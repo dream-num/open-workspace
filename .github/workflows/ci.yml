@@ -253,6 +253,14 @@ jobs:
           curl -fsS http://127.0.0.1:3010/workspace-api/health/ready
           curl -fsS http://127.0.0.1:3010/ | grep -q "<title>Open Workspace</title>"
           curl -fsS -o /dev/null -w "%{http_code} %header{cache-control}\n" http://127.0.0.1:3010/
+      - name: The production workspace contains no browser runtime
+        run: |
+          docker exec workspace sh -ec '
+            test ! -e /workspace/dist-render
+            test -z "$(command -v chromium || command -v google-chrome || true)"
+            unexpected=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer-core@|@puppeteer\+browsers@)" || true)
+            test -z "$unexpected" || { echo "$unexpected"; exit 1; }
+          '
       - name: It stops cleanly
         run: |
           docker stop workspace

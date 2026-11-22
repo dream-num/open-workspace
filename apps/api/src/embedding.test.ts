@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import { test } from "node:test";
 import { embedRoutes, type EmbedRequest } from "@open-workspace/core/embedding";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { installed } from "./server.ts";
+import { compose, installed } from "./server.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
 const audience = "https://portal.example";
@@ -10,7 +12,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
   test(`${kind}: a portal uses current file permissions and a short-lived session for one audience (AT-02)`, async t => {
     const postgres = kind === "postgres" ? await startTestPostgres() : undefined;
     const url = await postgres?.database();
-    const { person, capability, call, app, database } = await accountsServer(t, url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {});
+    const { person, capability, call, app, database, config } = await accountsServer(t, url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {});
     if (postgres) t.after(() => postgres.stop());
     const ada = await person("ada", "owner"), grace = await person("grace", "member");
     const issue = (input: EmbedRequest, headers: Headers = ada) => capability("workspace.embed.issue", input, headers);
@@ -48,15 +50,48 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const content = (await call("GET", embedRoutes.content, undefined, writable)).body;
     assert.equal(content.writeMode, "mutations");
     const sheet = content.snapshot.sheetOrder[0];
-    const changed = await call("PUT", embedRoutes.content, { base: content.revision, mutations: [{
+    const changed = await call("PUT", embedRoutes.content, { changeId: randomUUID(), base: content.revision, mutations: [{
       id: "sheet.mutation.set-range-values", params: { unitId: file.id, subUnitId: sheet, cellValue: { 1: { 0: { v: 12, t: 2 } } } },
     }] }, writable);
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     assert.ok(changed.body.revision > content.revision);
     const reread = (await call("GET", embedRoutes.content, undefined, writable)).body;
     assert.equal(reread.snapshot.sheets[sheet].cellData[1][0].v, 12);
+
+    // A row insertion is visibly non-idempotent. Concurrent requests and a retry after the SDK's commit
+    // must return one revision and move the known cell only once.
+    const insert = { changeId: randomUUID(), base: reread.revision, mutations: [{ id: "sheet.mutation.insert-row", params: {
+      unitId: file.id, subUnitId: sheet, range: { startRow: 1, endRow: 1, startColumn: 0, endColumn: reread.snapshot.sheets[sheet].columnCount - 1 },
+    } }] };
+    const writes = await Promise.all([call("PUT", embedRoutes.content, insert, writable), call("PUT", embedRoutes.content, insert, writable)]);
+    for (const write of writes) assert.equal(write.status, 200, JSON.stringify(write.body));
+    assert.deepEqual(writes[1].body, writes[0].body);
+    const expectedRevision = reread.revision + 1;
+    assert.equal(writes[0].body.revision, expectedRevision);
+
+    // Recreate the durable states left by a process that stopped after SDK commit but before confirming its receipt.
+    const operation = "workspace.embed.save";
+    const sessionHash = createHash("sha256").update(editorGrant.body.token).digest("hex");
+    const receiptKey = "embed:" + fingerprintOf(operation, [sessionHash, file.id, insert.changeId]);
+    await database.work.idempotency.atomically(async receipts => {
+      await receipts.release("default", "ada", receiptKey);
+      await receipts.claim({ workspace: "default", actor: "ada", key: receiptKey, capability: operation,
+        fingerprint: fingerprintOf(operation, insert), createdAt: Date.now(), expiresAt: editorGrant.body.expiresAt });
+    });
+    // A second server has no local state left by the first one's SDK. It uses the same two durable stores.
+    const replica = await compose(config);
+    try {
+      const replay = await replica.app.inject({ method: "PUT", url: embedRoutes.content, payload: insert, headers: writable });
+      assert.equal(replay.statusCode, 200, replay.body);
+      assert.deepEqual(replay.json(), writes[0].body);
+    } finally { await replica.close(); }
+    const inserted = (await call("GET", embedRoutes.content, undefined, writable)).body;
+    assert.equal(inserted.revision, expectedRevision);
+    assert.equal(inserted.snapshot.sheets[sheet].cellData[2][0].v, 12);
+    assert.equal(inserted.snapshot.sheets[sheet].rowCount, reread.snapshot.sheets[sheet].rowCount + 1);
+    assert.equal((await call("PUT", embedRoutes.content, { ...insert, base: expectedRevision }, writable)).status, 409);
     const reader = frame((await issue({ ...editor, access: "read" }, grace)).body.token);
-    assert.equal((await call("PUT", embedRoutes.content, { base: reread.revision, snapshot: {} }, reader)).status, 403);
+    assert.equal((await call("PUT", embedRoutes.content, { changeId: randomUUID(), base: reread.revision, snapshot: {} }, reader)).status, 403);
     assert.equal((await capability("drive.access.revoke", shared, ada)).status, 200);
     assert.deepEqual((await call("GET", embedRoutes.session, undefined, picked)).body.resources, []);
     assert.equal((await call("GET", embedRoutes.content, undefined, reader)).status, 404);
@@ -96,10 +131,15 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(content.writeMode, "snapshot");
     const snapshot = content.snapshot, sheet = snapshot.sheetOrder[0];
     snapshot.sheets[sheet].cellData[0][0].v = "First edit";
-    const saved = await call("PUT", embedRoutes.content, { snapshot, base: content.revision }, headers);
+    const batch = { changeId: randomUUID(), snapshot, base: content.revision };
+    const [saved, repeated] = await Promise.all([call("PUT", embedRoutes.content, batch, headers), call("PUT", embedRoutes.content, batch, headers)]);
     assert.equal(saved.status, 200);
+    assert.equal(repeated.status, 200);
+    assert.deepEqual(repeated.body, saved.body);
+    assert.deepEqual((await call("PUT", embedRoutes.content, batch, headers)).body, saved.body);
     snapshot.sheets[sheet].cellData[0][0].v = "Stale edit";
-    assert.equal((await call("PUT", embedRoutes.content, { snapshot, base: content.revision }, headers)).status, 409);
+    assert.equal((await call("PUT", embedRoutes.content, batch, headers)).status, 409);
+    assert.equal((await call("PUT", embedRoutes.content, { ...batch, changeId: randomUUID() }, headers)).status, 409);
     const current = (await call("GET", embedRoutes.content, undefined, headers)).body;
     assert.equal(current.revision, saved.body.revision);
     assert.equal(current.snapshot.sheets[sheet].cellData[0][0].v, "First edit");

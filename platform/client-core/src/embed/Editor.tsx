@@ -18,6 +18,8 @@ type Props = { connection: EmbedConnection; workspace: string; file: EmbedResour
 export default function EmbeddedEditor({ connection, workspace, file: { id, kind, name }, access }: Props) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
+  const title = useRef(name);
+  title.current = name;
   const [state, setState] = useState<State>("loading");
   const [attempt, setAttempt] = useState(0);
   const save = useRef<() => void>(() => {});
@@ -35,8 +37,9 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
     let paused = false;
     let touched = false;
     let dirty = false;
-    let mutations: EmbedMutation[] = [];
+    const mutations: EmbedMutation[] = [];
     let content: EmbedContent;
+    let awaitingReceipt: EmbedWrite | undefined;
     const touch = () => { touched = true; };
     const inputs = ["pointerdown", "keydown", "paste", "drop", "compositionstart"] as const;
     for (const type of inputs) container.addEventListener(type, touch, true);
@@ -52,24 +55,30 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
     }
     async function flush() {
       if (!session || !editable || saving || paused || signal.aborted) return;
-      const batch = mutations;
-      if (content.writeMode === "snapshot" ? !dirty : !batch.length) return;
-      mutations = [];
-      dirty = false;
+      if (!awaitingReceipt && (content.writeMode === "snapshot" ? !dirty : !mutations.length)) return;
       saving = true;
       setState("saving");
       try {
-        const update: EmbedWrite = content.writeMode === "mutations"
-          ? { base: content.revision, mutations: batch }
-          : { base: content.revision, snapshot: session.save(), preview: session.preview() };
-        const result = await connection.request<{ revision: number }>(embedRoutes.content, update, signal);
+        if (!awaitingReceipt) {
+          const base = content.revision;
+          const changeId = crypto.randomUUID();
+          // Keep a frozen batch until its receipt arrives. Edits made meanwhile belong to the next revision.
+          if (content.writeMode === "mutations") {
+            const batch = structuredClone(mutations.slice(0, 2048));
+            awaitingReceipt = { base, changeId, mutations: batch };
+            mutations.splice(0, batch.length);
+          } else {
+            awaitingReceipt = { base, changeId, snapshot: structuredClone(session.save()), preview: session.preview() };
+          }
+          dirty = false;
+        }
+        const result = await connection.request<{ revision: number }>(embedRoutes.content, awaitingReceipt, signal);
         if (signal.aborted) return;
+        awaitingReceipt = undefined;
         content.revision = result.revision;
         connection.send({ protocol: EMBED_PROTOCOL, type: "saved", resource: fileRef(workspace, id), revision: result.revision });
         setState("saved");
       } catch (error) {
-        dirty = true;
-        mutations = [...batch, ...mutations];
         fail(error);
       } finally {
         saving = false;
@@ -85,12 +94,11 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
     save.current = () => {
       if (!session || !editable || !touched) return;
       session.prepareSave?.();
-      if (content.writeMode === "snapshot") dirty = true;
       paused = false;
       void flush();
     };
     const warn = (event: BeforeUnloadEvent) => {
-      if (dirty || mutations.length || saving) event.preventDefault();
+      if (dirty || mutations.length || awaitingReceipt || saving) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     const load = async () => {
@@ -103,7 +111,7 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
       if (signal.aborted) return;
       content = fetched;
       // Embeds are mounted from the scoped endpoint. The normal workspace session and its recovery cache belong to the main editor.
-      const engine = await module.mount(container, { id, kind, name, parentId: null, createdAt: 0, modifiedAt: 0 }, content.snapshot, { locale: getLocale(), formFactor: form });
+      const engine = await module.mount(container, { id, kind, name: title.current, parentId: null, createdAt: 0, modifiedAt: 0 }, content.snapshot, { locale: getLocale(), formFactor: form });
       if (signal.aborted) { engine.dispose(); return; }
       session = engine;
       if (!editable) {
@@ -129,7 +137,7 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
       session?.dispose();
       container.remove();
     };
-  }, [connection, workspace, id, kind, name, access, attempt]);
+  }, [connection, workspace, id, kind, access, attempt]);
 
   return <main className="emb-editor">
     <header><ProductIcon kind={kind} size={28}/><h1>{name}</h1>

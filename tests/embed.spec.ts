@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
-import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedEntry, type EmbedFrameMessage, type EmbedGrant } from "../platform/core/src/embedding";
+import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedEntry, type EmbedFrameMessage, type EmbedGrant, type EmbedWrite } from "../platform/core/src/embedding";
 import { call, closeAccounts, PAGE, prepareAccounts } from "./support/accounts";
 
 const originsKey = "workspace.embedOrigins";
@@ -45,6 +45,11 @@ test("a portal picks a scoped file and opens its editor without signing in to th
   const accounts = await prepareAccounts(browser);
   const [owner] = accounts;
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.context().addCookies([{ name: "ambient_probe", value: "present", url: PAGE }]);
+  const scopedHeaders: Promise<Record<string, string>>[] = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith(PAGE + "/workspace-api/embed/")) scopedHeaders.push(request.allHeaders());
+  });
   const setting = async () => (await call<{ key: string; own?: { value?: string[]; version: number } }[]>(owner, "admin.setting.list", { scope: "organization" })).find((row) => row.key === originsKey)!.own;
   const original = await setting();
   const allow = (value: string[] | undefined, version: number) => call(owner, "admin.setting.change", { key: originsKey, value, expectedVersion: version });
@@ -55,8 +60,18 @@ test("a portal picks a scoped file and opens its editor without signing in to th
     const issue = (entry: EmbedEntry, access: "edit" | "read") =>
       call<EmbedGrant>(owner, "workspace.embed.issue", { audience, entry, access, resourceIds: [book.id] });
     const picker = await openFrame(page, "picker", await issue("picker", "read"));
-    await page.setViewportSize({ width: 390, height: 844 });
     await expect(picker.getByRole("heading", { name: "Select a file" })).toBeVisible();
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      const geometry = await picker.locator(".emb-picker").evaluate((panel) => {
+        const box = (selector: string) => Math.round(panel.querySelector(selector)!.getBoundingClientRect().height);
+        const style = getComputedStyle(panel);
+        return { viewport: panel.clientWidth, content: panel.scrollWidth, panelPadding: style.paddingInlineStart,
+          searchHeight: box(".emb-search"), rowHeight: box(".emb-file"), textSize: style.fontSize, lineHeight: style.lineHeight };
+      });
+      expect(geometry.content).toBeLessThanOrEqual(geometry.viewport + 1);
+      await test.info().attach(`picker-${viewport.width}.json`, { body: JSON.stringify(geometry), contentType: "application/json" });
+    }
     await expect(picker.getByRole("button", { name: "Another budget" })).toHaveCount(0);
     await picker.getByRole("searchbox").fill("unmatched");
     await expect(picker.getByRole("status")).toHaveText("No matching files.");
@@ -81,11 +96,67 @@ test("a portal picks a scoped file and opens its editor without signing in to th
       return response.json() as Promise<EmbedContent>;
     };
     await expect.poll(async () => JSON.stringify((await content()).snapshot), { timeout: 25_000 }).toContain("Saved from the portal");
-    await expect(page.locator("output")).toContainText('"type":"saved"');
+    await expect(page.locator("output")).toContainText('"type":"saved"', { timeout: 25_000 });
+    // Hold an actual row insertion while the document is renamed. Then discard the successful
+    // server response: re-sending that insert under a new batch ID would move the cell twice.
+    const canvas = editor.locator('canvas[id^="univer-sheet-main-canvas_"]');
+    const sent: EmbedWrite[] = [];
+    const release = Promise.withResolvers<void>();
+    await page.route(PAGE + embedRoutes.content, async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      sent.push(route.request().postDataJSON() as EmbedWrite);
+      if (sent.length !== 1) return route.continue();
+      await release.promise;
+      const result = await route.fetch();
+      expect(result.ok(), await result.text()).toBe(true);
+      await route.abort("failed");
+    });
+    await canvas.evaluate((node) => { node.dataset.beforeRename = "true"; });
+    const beforeInsert = await content();
+    try {
+      await canvas.click({ button: "right", position: { x: 76, y: 35 } });
+      await editor.getByText("Insert", { exact: true }).first().hover();
+      await editor.getByRole("button", { name: /rows above/i }).click({ position: { x: 12, y: 12 } });
+      await expect.poll(() => sent.length).toBe(1);
+      await call(owner, "drive.file.update", { id: book.id, name: "Renamed portal budget" });
+      await expect(editor.getByRole("heading", { name: "Renamed portal budget" })).toBeVisible({ timeout: 15_000 });
+      await expect(canvas).toHaveAttribute("data-before-rename", "true");
+    } finally { release.resolve(); }
+    await expect(editor.getByRole("status")).toContainText("Changes could not be saved.", { timeout: 15_000 });
+    const afterInsert = await content();
+    expect(afterInsert.revision).toBeGreaterThan(beforeInsert.revision);
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor.getByRole("status")).toHaveText("Saved", { timeout: 15_000 });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0].base).toBe(beforeInsert.revision);
+    expect(sent[0].changeId).toMatch(/^[0-9a-f-]{36}$/);
+    expect("mutations" in sent[0] && sent[0].mutations.some((change) => change.id === "sheet.mutation.insert-row")).toBe(true);
+    const confirmed = await content();
+    expect(confirmed.revision).toBe(afterInsert.revision);
+    const workbook = confirmed.snapshot as { sheetOrder: string[]; sheets: Record<string, { cellData: Record<string, Record<string, { v: unknown }>> }> };
+    const cells = workbook.sheets[workbook.sheetOrder[0]].cellData;
+    expect(cells[1]?.[0]?.v).toBe("Saved from the portal");
+    expect(cells[2]?.[0]?.v).toBeUndefined();
+    await page.unroute(PAGE + embedRoutes.content);
     const viewer = await openFrame(page, "editor", reader);
     await expect(viewer.getByRole("status")).toHaveText("View only", { timeout: 40_000 });
     await expect(viewer.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("navigation", { name: "Drive" })).toHaveCount(0);
+    const earlier = await content();
+    await viewer.locator('canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 35 }, force: true });
+    await page.keyboard.type("Read only");
+    await page.keyboard.press("Enter");
+    const refreshed = page.waitForResponse((response) => response.url() === PAGE + embedRoutes.session);
+    await refreshed;
+    expect((await content()).revision).toBe(earlier.revision);
+    await expect(viewer.getByRole("navigation", { name: "Drive" })).toHaveCount(0);
+    const seen = await Promise.all(scopedHeaders);
+    expect(seen.length).toBeGreaterThan(2);
+    for (const headers of seen) {
+      expect(headers.cookie).toBeUndefined();
+      expect(headers.authorization?.startsWith("Bearer ")).toBe(true);
+      expect(headers["x-workspace-embed-audience"]).toBe(audience);
+    }
     await allow(original?.value, (await setting())!.version);
     await expect(viewer.getByRole("alert")).toBeVisible({ timeout: 10_000 });
   } finally {

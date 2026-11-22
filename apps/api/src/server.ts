@@ -376,7 +376,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }];
   try {
     const embed = serveEmbedding(app, {
-      sessions: database.embedding, documents: host.find(DOCUMENTS), collaboration: host.find(COLLABORATION), memberships: host.find(MEMBERSHIPS),
+      sessions: database.embedding, receipts: database.work.idempotency, documents: host.find(DOCUMENTS), collaboration: host.find(COLLABORATION), memberships: host.find(MEMBERSHIPS),
       editorInstalled: host.started.some(({ module }) => module.manifest.id === "office" || module.manifest.id === "exchange"),
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff,
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],

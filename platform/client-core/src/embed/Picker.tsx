@@ -16,7 +16,7 @@ export function Picker({ session, connection }: { session: EmbedSessionView; con
   return <main className="emb-picker">
     <h1>{t("workspace.embedPickFile")}</h1>
     <label className="emb-search"><Search size={20}/><input type="search" aria-label={t("workspace.embedSearch")} placeholder={t("workspace.embedSearch")} value={query} onChange={(event) => setQuery(event.target.value)}/></label>
-    <div className="emb-tabs"><strong>{t("workspace.embedFiles")}</strong><button disabled title={t("workspace.embedUploadUnavailable")}>{t("workspace.embedUpload")}</button></div>
+    <div className="emb-tabs"><strong>{t("workspace.embedFiles")}</strong><button disabled aria-description={t("workspace.embedUploadUnavailable")} title={t("workspace.embedUploadUnavailable")}>{t("workspace.embedUpload")}</button></div>
     <div className="emb-files" role="group" aria-label={t("workspace.embedFiles")}>
       {files.length ? files.map((file) => <button key={file.id} className="emb-file" aria-pressed={selected === file.id}
         onClick={() => setSelected(file.id)} onDoubleClick={() => pick(file)}><ProductIcon kind={file.kind} size={24}/>{file.name}</button>)

@@ -14,7 +14,9 @@ Needs: W5, W6.
 
 1. Two more entries: picker and editor
 
-Proves: AT-02.
+The portal entries use a short-lived session for the selected files. The picker returns a Drive reference to its host. The editor opens the installed product directly and saves against the revision it read.
+
+Acceptance: AT-02 in `tests/embed.spec.ts`. The visual reference comparison is tracked in [the picker measurements](../../docs/ui/drive.md#embedded-picker).
 
 ## Every step
 

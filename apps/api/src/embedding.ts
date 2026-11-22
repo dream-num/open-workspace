@@ -10,11 +10,13 @@ import { statusOf } from "@open-workspace/protocol-http";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { EmbedRepository } from "@open-workspace/server-core/embedding";
+import { fingerprintOf, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { WHOLE_FILE } from "@open-workspace/server-core/module";
 
 interface EmbedServices {
   sessions: EmbedRepository;
+  receipts: IdempotencyRepository;
   documents?: Documents;
   collaboration?: Collaboration;
   editorInstalled: boolean;
@@ -67,7 +69,8 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
 
   async function authorize(request: FastifyRequest) {
     const token = /^Bearer (owe_[A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? "")?.[1];
-    const record = token && await sessions.find(digest(token), Date.now());
+    const sessionId = token && digest(token);
+    const record = sessionId && await sessions.find(sessionId, Date.now());
     if (!record) throw invalid();
     const target = record.request;
     if (target.audience !== request.headers["x-workspace-embed-audience"]) throw denied();
@@ -84,7 +87,7 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
       if (!member) throw denied();
       context.role = member.role;
     }
-    return { target, caller: callerOf(context), context, store };
+    return { target, caller: callerOf(context), context, store, sessionId, expiresAt: record.expiresAt };
   }
 
   // These endpoints authenticate only the embed credential. An ambient cookie or a general OAuth token cannot expand it.
@@ -117,25 +120,49 @@ export function serveEmbedding(app: FastifyInstance, services: EmbedServices): C
     scope.put<{ Body: EmbedWrite }>(embedRoutes.content, {
       bodyLimit: WHOLE_FILE,
       schema: { tags: ["embedding"], summary: "Apply edits to the resource granted to this frame", body: {
-        type: "object", required: ["base"], additionalProperties: false,
-        properties: { base: { type: "integer", minimum: 0 }, preview: { type: "string", maxLength: 2000 }, snapshot: { type: "object" },
+        type: "object", required: ["base", "changeId"], additionalProperties: false,
+        properties: { changeId: { type: "string", minLength: 1, maxLength: 128 }, base: { type: "integer", minimum: 0 }, preview: { type: "string", maxLength: 2000 }, snapshot: { type: "object" },
           mutations: { type: "array", minItems: 1, maxItems: 2048, items: { type: "object", required: ["id", "params"], additionalProperties: false,
             properties: { id: { type: "string", minLength: 1 }, params: { type: "object", required: ["unitId"], properties: { unitId: { type: "string" } } } } } } },
         oneOf: [{ required: ["snapshot"] }, { required: ["mutations"] }],
       } },
     }, async request => {
-      const { target, caller, context, store } = await authorize(request);
+      const { target, caller, context, store, sessionId, expiresAt } = await authorize(request);
       if (target.entry !== "editor" || target.access !== "edit" || !context.scopes.includes("write")) throw denied();
       const [id] = target.resourceIds;
       if (!await store.find(caller, id) || !await store.allowed(caller, id, "edit")) throw denied();
       const body = request.body;
+      const capability = "workspace.embed.save";
+      const key = "embed:" + fingerprintOf(capability, [sessionId, id, body.changeId]);
+      const claim = { workspace: caller.workspace, actor: caller.user, key, capability, fingerprint: fingerprintOf(capability, body), createdAt: Date.now(), expiresAt };
+      const receipt = () => services.receipts.claim(claim);
+      const previous = await receipt();
+      if (previous && (previous.capability !== capability || previous.fingerprint !== claim.fingerprint)) {
+        throw new WorkspaceError("conflict", "That change ID already identifies a different batch of edits.");
+      }
+      if (previous?.state === "done") return previous.output;
+      const confirm = (revision: number) => services.receipts.complete(caller.workspace, caller.user, key, { revision });
       if (collaboration) {
         if (!("mutations" in body) || body.mutations.some(m => m.params.unitId !== id)) throw new WorkspaceError("invalid_input", "Send edits for the open collaborative document.");
-        return { revision: await collaboration.submit(caller, id, body.mutations, body.base) };
+        // SDK deduplication returns the first revision if the SDK committed before the receipt could be completed.
+        const revision = await collaboration.submit(caller, id, body.mutations, body.base, { submissionId: key });
+        await confirm(revision);
+        return { revision };
       }
       if (!("snapshot" in body)) throw new WorkspaceError("invalid_input", "This editor expects a snapshot and its base revision.");
-      const saved = await store.save(caller, id, { snapshot: body.snapshot, preview: body.preview ?? "" }, body.base);
-      return { revision: contentRevision(saved) };
+      try {
+        // The receipt joins the same database transaction as the Drive content and its revision.
+        const saved = await store.save(caller, id, { snapshot: body.snapshot, preview: body.preview ?? "" }, body.base,
+          entry => confirm(contentRevision(entry)));
+        return { revision: contentRevision(saved) };
+      } catch (error) {
+        // A simultaneous retry may have observed the pending receipt just before the first save committed.
+        if (error instanceof CatalogError) {
+          const concurrent = await receipt();
+          if (concurrent?.state === "done") return concurrent.output;
+        }
+        throw error;
+      }
     });
   });
   return issue as Capability;

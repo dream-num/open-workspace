@@ -57,7 +57,7 @@ export interface Collaboration {
    * A change a program made, as the mutations it ran: submitted as one changeset by the caller, as any participant's
    * change is. The service transforms it over what others confirmed since `baseRevision`. Answers the new revision.
    */
-  submit(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number, change?: ToolChange): Promise<number>;
+  submit(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number, change?: ToolChange | { submissionId: string }): Promise<number>;
 }
 
 export const COLLABORATION = token<Collaboration>("office.collaboration", "the documents of the editors, through the collaboration service");
@@ -326,20 +326,22 @@ export function setUpCollaboration(options: CollaborationOptions) {
     async submit(caller, id, mutations, baseRevision, change) {
       if (!mutations.length) return baseRevision;
       const { type } = await collaboration.open(caller, id);
-      const notification = change && caller.context && await options.toolChanges?.prepare(caller.context, id, baseRevision, change);
-      const memberID = notification?.sid ?? `program:${randomUUID()}`;
+      const stable = change && "submissionId" in change ? change.submissionId : undefined;
+      const notification = change && !("submissionId" in change) && caller.context && await options.toolChanges?.prepare(caller.context, id, baseRevision, change);
+      // The SDK treats (unitID, sid, reqId) as one submission, including across process restarts.
+      const memberID = stable ?? (notification ? notification.sid : `program:${randomUUID()}`);
       const changeset = parseChangesetToProtocol({
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,
       });
       const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context } });
       if (result.status === "rejected" || result.status === "retry") {
-        await notification?.cancel().catch(log);
+        if (notification) await notification.cancel().catch(log);
         if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);
         throw new WorkspaceError("conflict", `The change could not be made: ${result.error.message}`);
       }
       // The SDK commitment already succeeded. The durable intent retries an unavailable outbox without editing twice.
-      await notification?.publish(result.changeset.revision).catch(log);
+      if (notification) await notification.publish(result.changeset.revision).catch(log);
       return result.changeset.revision;
     },
   };

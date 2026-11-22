@@ -55,14 +55,13 @@ export const admitsGuests = (conversation: StoredConversation) => conversation.k
 
 /**
  * Why a new message notifies a member, or nothing (CHAT-032): direct and group messages, mentions, and replies in
- * threads they follow, unless they chose None or muted the conversation; with All, every message. A paused person
- * is told nothing until the pause ends.
+ * threads they follow, unless they chose None or muted the conversation; with All, every message. The caller checks a candidate recipient's pause before publishing.
  */
 export function notificationReason(input: {
-  kind: StoredConversation["kind"]; notify: NotifyLevel; muted: boolean; paused: boolean;
+  kind: StoredConversation["kind"]; notify: NotifyLevel; muted: boolean;
   mentioned: boolean; reply: boolean; following: boolean;
 }): NotificationReason | undefined {
-  if (input.muted || input.paused || input.notify === "none") return undefined;
+  if (input.muted || input.notify === "none") return undefined;
   if (input.mentioned) return "mention";
   if (input.kind !== "space") return "direct";
   if (input.reply && input.following) return "thread";

@@ -39,6 +39,23 @@ test("CHAT-005: session revocation can be retried after membership removal witho
   await chatFor("").provider.revoke("acme", "grace");
 });
 
+test("CHAT-032: one mention in a space checks only the recipient's pause", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob", "mei", "lee"]);
+  const lookups: string[] = [];
+  const atomically = setup.repository.atomically.bind(setup.repository);
+  setup.repository.atomically = (change) => atomically((store) => change({
+    ...store,
+    async pausedUntil(workspace, user) {
+      lookups.push(user);
+      return store.pausedUntil(workspace, user);
+    },
+  }));
+  await setup.call("chat.message.send", { conversation: room.id, text: "@Grace hello", mentions: [{ user: "grace", start: 0, length: 6 }] }, as("ada"));
+  assert.deepEqual(lookups, ["grace"]);
+  assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
+});
+
 test("CAT-01: two members exchange messages in a thread, and each reads the other's in order", async () => {
   const setup = chatFor(homeserver.url);
   const { call } = setup;

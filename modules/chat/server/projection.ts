@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { NotificationReason } from "@open-workspace/chat-contracts";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ProviderEvent } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
-import { notificationReason } from "./rules.ts";
+import { admitsGuests, notificationReason } from "./rules.ts";
 
 /*
  * What the provider tells of a room becomes the workspace's: the index of messages, reactions and removals, who
@@ -92,14 +91,14 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const roles = await deps.roles(workspace, members.map((member) => member.user));
     for (const member of members) {
       if (member.user === sender || !roles.has(member.user)) continue;
-      if (roles.get(member.user) === "guest" && !(await guestsMayRead(store, conversation))) continue;
-      const paused = ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now();
-      const reason: NotificationReason | undefined = notificationReason({
-        kind: conversation.kind, notify: member.notify, muted: member.muted, paused, reply: Boolean(thread),
+      if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;
+      const reason = notificationReason({
+        kind: conversation.kind, notify: member.notify, muted: member.muted, reply: Boolean(thread),
         mentioned: mentions.includes(member.user) || message.everyone,
         following: follows.some((follow) => follow.user === member.user && follow.following),
       });
       if (!reason) continue;
+      if (((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
       const id = randomUUID();
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
@@ -141,9 +140,4 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   await store.putMessage(removed);
   await publish("chat.message.removed", { conversation: conversation.id, message: target.id, thread: target.thread || null, by }, conversation.id);
   return removed;
-}
-
-/** A guest reads a conversation only where guests may be, while the organization lets guests use Chat. */
-async function guestsMayRead(_store: ChatRepository, conversation: StoredConversation) {
-  return conversation.kind === "direct" || (conversation.kind === "space" && conversation.allowsGuests);
 }

@@ -112,3 +112,66 @@ test("a page that stops following stops nothing; cancelling does, and declines t
   assert.deepEqual(await asked, { allow: false, outcome: "declined", reason: "The run was stopped." });
   assert.equal((await repository.run("default", started.id))?.steps[0].outcome, "declined");
 });
+
+test("confirming a change validates the current target revision and a failed read keeps its earlier revision", async () => {
+  let revision = 4;
+  const ref = { workspace: ada.workspace, type: "drive.file", id: "budget" };
+  const surface = { schemaVersion: 1 as const, workspaceId: ada.workspace, moduleId: "office", contextId: "budget-view", surfaceId: "sheet", providerId: "office.sheet", resources: [ref], capturedAt: Date.now() };
+  const tool = { name: "archive", capability: "fixture.archive", description: "Archives the resource.", effect: "destructive" as const, input: { type: "object" as const }, execute: async () => ({ text: "", isError: false }) };
+  const read = { ...tool, name: "read", capability: "fixture.read", effect: "none" as const };
+  const args = { id: ref.id };
+  const results: string[] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(), profiles, settings,
+    contexts: {
+      resolve: async () => ({ ...surface, sight: "content", resources: [{ ref, revision, may: { read: true, edit: true } }], refused: [], contentRefs: [], note: "" }),
+      revisionOf: async () => revision,
+    },
+    provider: scripted(async (hooks) => {
+      const answer = await hooks.before({ id: "confirm", tool, input: args });
+      results.push(answer.allow ? "allowed" : answer.outcome);
+      const call = { id: "read", tool: read, input: args };
+      assert.equal((await hooks.before(call)).allow, true);
+      await hooks.after(call, { isError: true, text: "The read failed." });
+      const next = await hooks.before({ id: "retry", tool, input: args });
+      results.push(next.allow ? "allowed" : next.outcome);
+      return { answer: "", state: "done" };
+    }),
+  });
+  const run = await runs.start({ prompt: "Archive the sheet.", context: surface }, ada);
+  for await (const event of runs.follow(run.id, 0, ada, new AbortController().signal)) {
+    if (event.type === "ask") {
+      revision++;
+      await runs.answer(run.id, event.ask.id, true, ada);
+    }
+  }
+  assert.deepEqual(results, ["conflict", "conflict"]);
+});
+
+test("a delegated tool uses its current grant role and scopes", async () => {
+  let observed: ExecutionContext | undefined;
+  const scoped = registry([{ id: "fixture.read", module: "fixture", channels: ["mcp"], effect: "none", availability: { state: "ready" } }]);
+  scoped.execute = async (_id, _input, context) => { observed = context; return {}; };
+  const via = { grant: "grant", client: "client", name: "Writing companion" };
+  const provider: AgentProvider = {
+    ...scripted(async () => ({ state: "done", answer: "" })),
+    start(_task, tools, hooks) {
+      const done = (async () => {
+        const tool = tools[0];
+        const gate = await hooks.before({ id: "read", tool, input: {} });
+        if (gate.allow) await tool.execute("read", {}, new AbortController().signal);
+        return { state: "done" as const, answer: "" };
+      })();
+      return { done, steer() {}, abort() {} };
+    },
+  };
+  const runs = createRuns({ repository: memoryCopilot(), contexts, profiles, settings, registry: scoped, provider,
+    delegation: async () => ({ kind: "person", user: ada.actor, scopes: ["read"], via, workspace: { id: ada.workspace, name: "Home", role: "member" } }),
+  });
+  const context: ExecutionContext = { ...ada, role: "owner", scopes: ["read", "write"], delegation: via };
+  const run = await runs.start({ prompt: "Read the draft." }, context);
+  for await (const event of runs.follow(run.id, 0, context, new AbortController().signal)) if (event.type === "run.finished") break;
+  assert.equal(observed?.role, "member");
+  assert.deepEqual(observed?.scopes, ["read"]);
+  assert.equal(observed?.delegation?.grant, via.grant);
+});

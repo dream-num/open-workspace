@@ -38,11 +38,11 @@ export interface CopilotRepository {
   /** A person's conversations in an organization, the latest first. */
   sessions(workspace: string, user: string, limit: number): Promise<StoredSession[]>;
   /** Removes a conversation with its runs. */
-  removeSession(workspace: string, id: string): Promise<boolean>;
+  removeSession(workspace: string, id: string, user: string): Promise<boolean>;
   putRun(run: StoredRun): Promise<void>;
   run(workspace: string, id: string): Promise<StoredRun | undefined>;
   /** A conversation's runs, the first first. */
-  runs(workspace: string, session: string): Promise<StoredRun[]>;
+  runs(workspace: string, session: string, user: string): Promise<StoredRun[]>;
   /** Runs left running or waiting, in every organization: after a restart nothing runs them any more. */
   unfinished(): Promise<StoredRun[]>;
   /** Removes an organization's conversations not touched since `before`, with their runs. Answers how many. */

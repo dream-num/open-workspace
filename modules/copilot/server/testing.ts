@@ -16,6 +16,18 @@ const run = (id: string, change: Partial<StoredRun> = {}): StoredRun => ({
 });
 
 export function copilotRepositoryContract(name: string, make: () => CopilotRepository | Promise<CopilotRepository>) {
+  test(`${name}: a conversation retains its owner across changes, turns and removal`, async () => {
+    const store = await make();
+    await store.putSession(session("s1"));
+    await store.putRun(run("r1"));
+    await assert.rejects(store.putSession(session("s1", { user: "grace", title: "Other draft" })), /no such conversation/);
+    await assert.rejects(store.putRun(run("r2", { user: "grace" })), /no such conversation/);
+    assert.deepEqual(await store.runs("default", "s1", "grace"), []);
+    assert.equal(await store.removeSession("default", "s1", "grace"), false);
+    assert.deepEqual(await store.session("default", "s1"), session("s1"));
+    assert.deepEqual(await store.runs("default", "s1", "ada"), [run("r1")]);
+  });
+
   test(`${name}: conversations are kept per person and organization, the latest first, and removed with their runs`, async () => {
     const store = await make();
     await store.putSession(session("s1"));
@@ -30,8 +42,8 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.deepEqual((await store.sessions("default", "ada", 10)).map((entry) => [entry.id, entry.title]), [["s1", "Budget questions"], ["s2", "Conversation s2"]]);
     await store.putRun(run("r1"));
     await store.putRun(run("r2", { session: "s2" }));
-    assert.equal(await store.removeSession("default", "s1"), true);
-    assert.equal(await store.removeSession("default", "s1"), false);
+    assert.equal(await store.removeSession("default", "s1", "ada"), true);
+    assert.equal(await store.removeSession("default", "s1", "ada"), false);
     assert.equal(await store.run("default", "r1"), undefined);
     assert.deepEqual((await store.run("default", "r2"))?.id, "r2");
   });
@@ -51,7 +63,7 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.deepEqual((await store.unfinished()).map((entry) => entry.id).sort(), ["r1", "r2"]);
     await store.putRun(run("r1", { error: "The server restarted while this ran.", state: "failed" }));
     assert.deepEqual(await store.run("default", "r1"), run("r1", { error: "The server restarted while this ran.", state: "failed" }));
-    assert.deepEqual((await store.runs("default", "s1")).map((entry) => entry.id), ["r1", "r2"]);
+    assert.deepEqual((await store.runs("default", "s1", "ada")).map((entry) => entry.id), ["r1", "r2"]);
     assert.deepEqual((await store.unfinished()).map((entry) => entry.id), ["r2"]);
   });
 

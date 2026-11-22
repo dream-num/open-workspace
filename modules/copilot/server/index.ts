@@ -7,6 +7,7 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -78,14 +79,14 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS], provides: [COPILOT_RUNS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY], provides: [COPILOT_RUNS],
     configuration: settings, events: copilotEvents,
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations",
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
     }],
   },
-  async start({ app, allow }, services) {
+  async start({ app, allow, config, isOn }, services) {
     const repository = services.get(COPILOT_REPOSITORY);
     const registry = services.get(CAPABILITIES);
     const models = services.get(MODELS);
@@ -122,7 +123,7 @@ export const copilot: ServerModule = {
     });
     const profiles = createProfiles(configuration);
     const runs = createRuns({
-      repository, registry, provider: piProvider(models), contexts, profiles, events, memberships: services.find(MEMBERSHIPS),
+      repository, registry, provider: piProvider(models), contexts, profiles, events, memberships: services.find(MEMBERSHIPS), delegation: services.find(IDENTITY)?.delegation, isOn,
       externalActions: (context) => configuration.value<"forbidden" | "ask" | "allowed">("copilot.agentExternalActions", placesOf(context.workspace, context.actor.id)),
     async settings(context) {
         const at = placesOf(context.workspace, context.actor.id);
@@ -134,7 +135,7 @@ export const copilot: ServerModule = {
     });
     services.provide(COPILOT_RUNS, runs);
     // Runs live in the process that started them: what a stopped process left running has ended.
-    await runs.recover();
+    if (config.worker !== "only") await runs.recover();
 
     // The panel follows a run as server-sent events, from the last one it had: a page that went away and comes back
     // picks it up again (COP-12). The run is the caller's or it is not found.

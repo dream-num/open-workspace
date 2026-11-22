@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
@@ -61,7 +62,7 @@ async function localServer(context: TestContext, database: Record<string, string
     } while (cursor);
     return names;
   };
-  return { server, call, capability, mcp, tools };
+  return { server, call, capability, mcp, tools, data };
 }
 type Server = Awaited<ReturnType<typeof localServer>>;
 
@@ -290,6 +291,8 @@ copilotScenario("switching from Sheets to Sites gives Copilot the new context, a
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Budget lines." } }] },
     { text: "A summary." },
     { toolCalls: [{ name: "office_sheet_write", arguments: { id, cell: "D1", rows: [["Checked"]] } }] },
+    { toolCalls: [{ name: "office_sheet_read", arguments: { id, range: "not-a-cell-range" } }] },
+    { toolCalls: [{ name: "office_sheet_write", arguments: { id, cell: "D1", rows: [["Checked"]] } }] },
     { text: "Budget changed while I worked, so I wrote nothing." },
   ]);
   const started = await server.capability("copilot.run.start", { prompt: "Check the budget and mark it checked.", context: sheetContext(id) });
@@ -305,7 +308,7 @@ copilotScenario("switching from Sheets to Sites gives Copilot the new context, a
   assert.equal((await server.capability("office.sheet.write", { id, cell: "A5", rows: [["Travel"]] })).status, 200);
   await server.capability("copilot.run.answer", { id: started.body.id, ask: paused.ask.id, allow: true });
   const run = await until(server, started.body.id, ended) as unknown as { steps: { capability: string; outcome: string; reason?: string }[]; answer: string };
-  assert.deepEqual(run.steps.map((step) => [step.capability, step.outcome]), [["office.sheet.read", "done"], ["modelsfixture.text.summarize", "done"], ["office.sheet.write", "conflict"]]);
+  assert.deepEqual(run.steps.map((step) => [step.capability, step.outcome]), [["office.sheet.read", "done"], ["modelsfixture.text.summarize", "done"], ["office.sheet.write", "conflict"], ["office.sheet.read", "failed"], ["office.sheet.write", "conflict"]]);
   assert.match(run.steps[2].reason ?? "", /changed after Copilot read it/);
   assert.deepEqual((await server.capability("office.sheet.read", { id, range: "D1" })).body.values, [[null]]);
   assert.equal(run.answer, "Budget changed while I worked, so I wrote nothing.");
@@ -427,4 +430,94 @@ copilotScenario("Copilot holds no more than its person: a viewer's Copilot canno
   assert.equal((await capability("copilot.run.read", { id: started.body.id }, ada)).status, 404);
   assert.equal((await call("GET", `/workspace-api/copilot/runs/${started.body.id}/events`, undefined, ada)).status, 404);
   assert.deepEqual((await capability("copilot.session.list", {}, ada)).body, []);
+});
+
+copilotScenario("a named conversation has one owner and active turn in each organization", async (context, db) => {
+  const { capability, call, person, database, organization } = await accountsServer(context, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  await organization("second", "Second organization");
+  const ada = await person("ada", "owner");
+  const grace = await person("grace", "owner");
+  const lin = await person("lin", "owner", "second");
+  for (const [id, who] of [["ada", ada], ["lin", lin]] as const) {
+    await database.accounts.addAdministrator(id + "@example.com", Date.now());
+    await database.accounts.claimAdministrator(id + "@example.com", id);
+    const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Local chat model", address: stub.url, key: KEY }, who);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    await capability("models.connection.test", { id: made.body.id }, who);
+    await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, who);
+  }
+  const session = "quarterly-plan";
+  const start = (who: typeof ada, prompt: string) => capability("copilot.run.start", { session, prompt }, who);
+  const take = { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "A draft." } }] };
+  await script([take, take, { text: "Finished." }]);
+  const initial = await Promise.all([start(ada, "Ada's draft"), start(grace, "Grace's draft")]);
+  assert.deepEqual(initial.map(x => x.status).sort(), [200, 404]);
+  const winner = initial[0].status === 200 ? 0 : 1;
+  const who = [ada, grace][winner];
+  const first = initial[winner].body.id;
+  assert.equal((await start(who, "Another turn")).status, 409);
+  const other = await start(lin, "Second organization's draft");
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  const readOther = () => capability("copilot.run.read", { id: other.body.id }, lin);
+  let reading = await readOther();
+  for (let i = 0; !reading.body.run?.ask && i < 150; i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    reading = await readOther();
+  }
+  assert.equal(reading.body.run.state, "waiting");
+  const original = await capability("copilot.session.read", { id: session }, who);
+  assert.equal(original.body.title, ["Ada's draft", "Grace's draft"][winner]);
+  assert.deepEqual(original.body.turns.map((turn: { id: string }) => turn.id), [first]);
+  assert.equal((await capability("copilot.session.remove", { id: session }, who)).status, 200);
+  assert.equal((await capability("copilot.run.read", { id: first }, who)).status, 404);
+  assert.equal((await call("GET", `/workspace-api/copilot/runs/${first}/events`, undefined, who)).status, 404);
+  assert.equal((await readOther()).body.run.state, "waiting");
+  assert.equal((await capability("copilot.run.answer", { id: other.body.id, ask: reading.body.run.ask.id, allow: false }, lin)).status, 200);
+});
+
+copilotScenario("a confirmed tool still needs the originating application's live grant", async (context, db) => {
+  const { capability, person, app, database } = await accountsServer(context, {
+    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  await database.accounts.addAdministrator("ada@example.com", Date.now());
+  const ada = await person("ada", "owner");
+  await database.accounts.claimAdministrator("ada@example.com", "ada");
+  const browser = await app("Writing companion", ada, "read write");
+  const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Local test", address: stub.url, key: KEY }, ada);
+  await capability("models.connection.test", { id: made.body.id }, ada);
+  await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);
+  await script([{ toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Draft." } }] }, { text: "Stopped." }]);
+  const start = await capability("copilot.run.start", { prompt: "Summarize the draft." }, browser.headers);
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  const read = async () => (await capability("copilot.run.read", { id: start.body.id }, ada)).body.run;
+  let run = await read();
+  for (let i = 0; !run.ask && i < 150; i++) { await new Promise(resolve => setTimeout(resolve, 20)); run = await read(); }
+  assert.equal(run.state, "waiting");
+  const apps = (await capability("identity.app.list", {}, ada)).body as { grant: string; name: string }[];
+  const grant = apps.find(entry => entry.name === "Writing companion")!.grant;
+  assert.equal((await capability("identity.app.revoke", { grant }, ada)).status, 200);
+  assert.equal((await capability("copilot.run.answer", { id: start.body.id, ask: run.ask.id, allow: true }, ada)).status, 200);
+  for (let i = 0; !ended(run) && i < 150; i++) { await new Promise(resolve => setTimeout(resolve, 20)); run = await read(); }
+  assert.equal(run.steps[0].outcome, "refused");
+  assert.equal((await asked()).length, 1, "the revoked grant cannot make a tool call or a further model call");
+});
+
+copilotScenario("a worker-only process leaves an API's waiting conversation active", async (context, db) => {
+  const api = await localServer(context, db);
+  await connect(api);
+  await script([{ toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Draft." } }] }, { text: "Done." }]);
+  const start = await api.capability("copilot.run.start", { prompt: "Summarize the draft." });
+  const waiting = await until(api, start.body.id, run => run.state === "waiting");
+  const workerConfig = readConfig({ ...db, WORKSPACE_DATA: api.data, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "only" });
+  const worker = await compose(workerConfig);
+  try {
+    const store = await openWorkspaceDatabase(db.WORKSPACE_DATABASE === "postgres" ? "postgres" : "sqlite", { directory: api.data, url: db.WORKSPACE_DATABASE_URL });
+    try {
+      assert.equal((await store.copilot.run("default", start.body.id))?.state, "waiting");
+    } finally { await store.close(); }
+  } finally { await worker.close(); }
+  assert.equal((await api.capability("copilot.run.answer", { id: start.body.id, ask: waiting.ask!.id, allow: false })).status, 200);
+  assert.equal((await until(api, start.body.id, ended)).state, "done");
 });

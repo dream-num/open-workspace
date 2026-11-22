@@ -133,3 +133,12 @@ copilotScenario("with the AG-UI adapter left out or turned off, Copilot's own st
   const importers = ["modules", "platform", "protocols"].flatMap(sources).filter((path) => /from "@ag-ui\//.test(readFileSync(join(root, path), "utf8")));
   assert.deepEqual(importers.filter((path) => !path.startsWith("protocols/ag-ui/")), []);
 });
+
+
+copilotScenario("an enabled AG-UI adapter honors its organization's Copilot switch", async (context, db) => {
+  const { capability, agui } = await localServer(context, db, `${MODULES},agui`);
+  assert.equal((await capability("workspace.module.turn", { module: "copilot", on: false })).status, 200);
+  const refused = await agui({ threadId: randomUUID(), runId: "r", messages: [user("Hello")], tools: [] });
+  assert.equal(refused.status, 403, refused.body);
+  assert.deepEqual(refused.events, []);
+});

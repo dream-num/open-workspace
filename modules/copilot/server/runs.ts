@@ -9,6 +9,7 @@ import {
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
@@ -44,6 +45,7 @@ interface Live {
   record: StoredRun;
   base: ExecutionContext;
   role: ExecutionContext["role"];
+  scopes: ExecutionContext["scopes"];
   events: RunEvent[];
   listeners: Set<() => void>;
   agent?: AgentRun;
@@ -52,6 +54,7 @@ interface Live {
   texts: Map<string, string>;
   stopping: boolean;
   ended: boolean;
+  removed?: boolean;
 }
 
 export interface RunsOptions {
@@ -62,6 +65,8 @@ export interface RunsOptions {
   profiles: Profiles;
   events?: Events;
   memberships?: Memberships;
+  delegation?: Identity["delegation"];
+  isOn?(workspace: string): Promise<boolean>;
   /** The organization's limits: model calls per run, and how many days conversations are kept. */
   externalActions?(context: ExecutionContext): Promise<"forbidden" | "ask" | "allowed" | undefined>;
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
@@ -92,6 +97,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 } {
   const { repository, registry, provider, contexts, profiles, events, memberships } = options;
   const now = options.now ?? Date.now;
+  async function requireEnabled(workspace: string) {
+    if (options.isOn && !await options.isOn(workspace)) throw new WorkspaceError("not_enabled", "Copilot is turned off in this organization.");
+  }
   const lives = new Map<string, Live>();
   const purged = new Map<string, number>();
 
@@ -106,7 +114,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     live.events.push({ ...event, seq: live.events.length + 1, run: live.record.id, at: now() } as RunEvent);
     for (const listener of live.listeners) listener();
   }
-  const save = (live: Live) => repository.putRun(live.record).catch(() => undefined);
+  const save = (live: Live) => repository.atomically(async (store) => {
+    const { record } = live;
+    const existing = await store.run(record.workspace, record.id);
+    if (existing?.user === record.user && existing.session === record.session && !endedStates.includes(existing.state)) await store.putRun(record);
+  }).catch(() => undefined);
   function setState(live: Live, state: RunState) {
     if (live.record.state === state) return;
     live.record.state = state;
@@ -115,10 +127,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   /** A run of the caller's, live or kept. Someone else's is not found, as if it did not exist. */
   async function own(run: string, context: ExecutionContext): Promise<{ record: StoredRun; live?: Live }> {
+    await requireEnabled(context.workspace);
     const live = lives.get(run);
-    const record = live?.record ?? await repository.run(context.workspace, run);
+    const record = await repository.run(context.workspace, run);
     if (!record || record.workspace !== context.workspace || record.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such run of yours.");
-    return { record, ...(live ? { live } : {}) };
+    return { record: live?.record ?? record, ...(live ? { live } : {}) };
   }
 
   /**
@@ -129,7 +142,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   function acting(live: Live): ExecutionContext {
     const { base } = live;
     return {
-      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: base.actor, scopes: base.scopes, channel: "mcp", requestId: randomUUID(),
+      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
       correlationId: `copilot.run:${live.record.id}`, causationId: base.requestId,
       ...(base.delegation ? { delegation: base.delegation } : {}), ...(base.localization ? { localization: base.localization } : {}),
     };
@@ -183,29 +196,43 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     });
   }
 
+  async function checkAction(live: Live, tool: AgentTool, input: unknown): Promise<GateAnswer | undefined> {
+    if (live.stopping) return { allow: false, outcome: "refused", reason: "The run was stopped." };
+    const { base } = live;
+    // The assistant never holds more than its person does at this moment.
+    if (options.isOn && !await options.isOn(base.workspace)) return { allow: false, outcome: "refused", reason: "Copilot is turned off in this organization." };
+    if (base.delegation) {
+      const principal = await options.delegation?.(base.delegation.grant, base.actor);
+      if (!principal?.workspace || principal.workspace.id !== base.workspace || principal.user.id !== base.actor.id || principal.via?.grant !== base.delegation.grant) {
+        return { allow: false, outcome: "refused", reason: "The application no longer has permission to act for you." };
+      }
+      live.role = principal.workspace.role;
+      live.scopes = base.scopes.filter(scope => principal.scopes.includes(scope));
+    } else if (memberships && base.actor.kind === "person") {
+      const there = (await memberships.of(base.actor.id)).find((workspace) => workspace.id === base.workspace);
+      if (!there) {
+        queueMicrotask(() => stop(live));
+        return { allow: false, outcome: "refused", reason: "You no longer belong to this organization, so Copilot cannot act in it for you." };
+      }
+      live.role = there.role;
+    }
+    const { target } = live.record;
+    if (target && tool.effect !== "none" && namesTarget(target, input)) {
+      const current = await contexts.revisionOf(target, acting(live));
+      if (current === null) return { allow: false, outcome: "refused", reason: `You may no longer read ${target.name ?? target.resource.id}.` };
+      if (current !== undefined && target.revision !== undefined && current !== target.revision) {
+        return { allow: false, outcome: "conflict", reason: `${target.name ?? "The target"} changed after Copilot read it (revision ${target.revision}, now ${current}). Nothing was written: read it again before changing it.` };
+      }
+    }
+    return undefined;
+  }
+
   function hooks(live: Live): AgentHooks {
     const decide = (call: string, answer: GateAnswer) => { live.gates.set(call, answer); return answer; };
     return {
       async before({ id, tool, input }, signal) {
-        if (live.stopping) return decide(id, { allow: false, outcome: "refused", reason: "The run was stopped." });
-        const { base } = live;
-        // The assistant never holds more than its person does at this moment.
-        if (memberships && base.actor.kind === "person") {
-          const there = (await memberships.of(base.actor.id)).find((workspace) => workspace.id === base.workspace);
-          if (!there) {
-            queueMicrotask(() => stop(live));
-            return decide(id, { allow: false, outcome: "refused", reason: "You no longer belong to this organization, so Copilot cannot act in it for you." });
-          }
-          live.role = there.role;
-        }
-        const { target } = live.record;
-        if (target && tool.effect !== "none" && namesTarget(target, input)) {
-          const current = await contexts.revisionOf(target, acting(live));
-          if (current === null) return decide(id, { allow: false, outcome: "refused", reason: `You may no longer read ${target.name ?? target.resource.id}.` });
-          if (current !== undefined && target.revision !== undefined && current !== target.revision) {
-            return decide(id, { allow: false, outcome: "conflict", reason: `${target.name ?? "The target"} changed after Copilot read it (revision ${target.revision}, now ${current}). Nothing was written: read it again before changing it.` });
-          }
-        }
+        const refusal = await checkAction(live, tool, input);
+        if (refusal) return decide(id, refusal);
         const external = tool.effect === "external";
         const externalRule = external ? await options.externalActions?.(acting(live)) ?? "ask" : undefined;
         const forbidden = () => decide(id, { allow: false, outcome: "refused", reason: "Organization policy forbids this external action." });
@@ -213,11 +240,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (externalRule === "ask" || tool.effect === "destructive") {
           const allowed = await ask(live, id, tool, signal);
           if (!allowed) return decide(id, { allow: false, outcome: "declined", reason: live.stopping ? "The run was stopped." : "The person declined this step. Do not try it again." });
+          const current = await checkAction(live, tool, input);
+          if (current) return decide(id, current);
         }
         if (external && await options.externalActions?.(acting(live)) === "forbidden") return forbidden();
         return decide(id, { allow: true });
       },
-      async after({ tool, input }) {
+      async after({ id, tool, input }, result) {
+        if (result.isError || !live.gates.get(id)?.allow) return;
         const { target } = live.record;
         // A call that read or changed the target is the revision the task has now read (COP-05).
         if (!target || !namesTarget(target, input) || tool.effect === "external") return;
@@ -268,10 +298,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     record.endedAt = now();
     if (result.error) record.error = result.error;
     for (const step of record.steps) if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
-    const session = await repository.session(record.workspace, record.session).catch(() => undefined);
     await repository.atomically(async (store) => {
+      const existing = await store.run(record.workspace, record.id);
+      if (existing?.user !== record.user || existing.session !== record.session) return;
+      const session = await store.session(record.workspace, record.session);
+      if (session?.user !== record.user) return;
       await store.putRun(record);
-      if (session) await store.putSession({ ...session, updatedAt: record.endedAt! });
+      await store.putSession({ ...session, updatedAt: record.endedAt! });
       await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
     }).catch(() => save(live));
     live.ended = true;
@@ -291,48 +324,48 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     supports: () => provider.supports,
 
     async start(input: StartRun, context: ExecutionContext): Promise<RunView> {
+      await requireEnabled(context.workspace);
       const prompt = input.prompt.trim();
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
       await purge(context.workspace, context);
       const at = now();
-      let session: StoredSession;
-      const found = input.session ? await repository.session(context.workspace, input.session) : undefined;
-      if (found) {
-        if (found.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
-        if ([...lives.values()].some((live) => live.record.session === found.id && !live.ended)) {
-          throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
-        }
-        session = found;
-      } else {
-        // A conversation the caller names and does not have yet starts under that name, as an AG-UI thread does.
-        if (input.session && !/^[A-Za-z0-9_-]{8,100}$/.test(input.session)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
-        session = { id: input.session ?? randomUUID(), workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
-      }
+      if (input.session && !/^[A-Za-z0-9_-]{8,100}$/.test(input.session)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
+      const sessionId = input.session ?? randomUUID();
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(input.context, context) : undefined;
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
-      const earlier = found ? (await repository.runs(context.workspace, session.id)).filter((run) => endedStates.includes(run.state) && run.answer) : [];
       const record: StoredRun = {
-        id: randomUUID(), session: session.id, workspace: context.workspace, user: context.actor.id, state: "running", prompt, answer: "",
+        id: randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, answer: "",
         ...(target ? { target } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
-      await repository.atomically(async (store) => {
+      const earlier = await repository.atomically(async (store) => {
+        // Both database adapters serialize these transactions across processes. Claim the name and admit a turn together.
+        const found = await store.session(context.workspace, sessionId);
+        if (found && found.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+        const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];
+        if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
+        const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
         await store.putRun(record);
         await events?.publish(context, "copilot.run.started", { run: record.id, session: session.id, ...(target ? { target: target.resource } : {}) }, { subject: session.id });
+        return turns.filter((turn) => turn.answer);
       });
       const live: Live = {
-        record, base: context, role: context.role, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
       };
       lives.set(record.id, live);
-      emit(live, { type: "run.started", session: session.id, prompt, ...(target ? { target } : {}) });
+      emit(live, { type: "run.started", session: sessionId, prompt, ...(target ? { target } : {}) });
       try {
         const { maxTurns } = await options.settings(context);
         const tools = await toolsFor(live, resolved?.moduleId);
         const system = `${instructions(profile, context)}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
+        if (live.stopping || !(await repository.run(record.workspace, record.id))) {
+          await finish(live, { answer: "", state: "cancelled" });
+          return view(record, live);
+        }
         live.agent = provider.start({ system, history: earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
         void live.agent.done.then((result) => finish(live, result)).catch(() => undefined);
       } catch (error) {
@@ -357,9 +390,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const { live } = await own(run, context);
       if (!live) return;
       let seen = after;
-      while (!signal.aborted) {
+      while (!signal.aborted && !live.removed) {
         const fresh = live.events.filter((event) => event.seq > seen);
         for (const event of fresh) {
+          if (live.removed) return;
           seen = event.seq;
           yield event;
         }
@@ -406,26 +440,34 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await purge(context.workspace, context);
       const found = await repository.sessions(context.workspace, context.actor.id, limit);
       return Promise.all(found.map(async (session) => ({
-        id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: (await repository.runs(context.workspace, session.id)).length,
+        id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: (await repository.runs(context.workspace, session.id, context.actor.id)).length,
       })));
     },
 
     async session(id: string, context: ExecutionContext): Promise<SessionView> {
       const session = await repository.session(context.workspace, id);
       if (!session || session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
-      const turns = (await repository.runs(context.workspace, id)).map((run) => view(lives.get(run.id)?.record ?? run, lives.get(run.id)));
+      const turns = (await repository.runs(context.workspace, id, context.actor.id)).map((run) => view(lives.get(run.id)?.record ?? run, lives.get(run.id)));
       return { id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
     },
 
     async removeSession(id: string, context: ExecutionContext) {
-      const session = await repository.session(context.workspace, id);
-      if (!session || session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
-      for (const live of lives.values()) if (live.record.session === id) stop(live);
-      return repository.atomically(async (store) => {
-        const removed = await store.removeSession(context.workspace, id);
-        if (removed) await events?.publish(context, "copilot.session.removed", { session: id }, { subject: id });
-        return removed;
+      const removed = await repository.atomically(async (store) => {
+        const turns = await store.runs(context.workspace, id, context.actor.id);
+        if (!await store.removeSession(context.workspace, id, context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+        await events?.publish(context, "copilot.session.removed", { session: id }, { subject: id });
+        return turns;
       });
+      for (const turn of removed) {
+        const live = lives.get(turn.id);
+        if (live && live.record.workspace === context.workspace && live.record.user === context.actor.id) {
+          live.removed = true;
+          stop(live);
+          for (const wake of live.listeners) wake();
+          lives.delete(turn.id);
+        }
+      }
+      return true;
     },
 
     async recover() {

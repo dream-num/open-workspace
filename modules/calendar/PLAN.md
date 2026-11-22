@@ -6,12 +6,12 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 Needs: W5, W7, G4.
 
-1. Calendars and events in the workspace database, in both of its forms, behind the calendar contract
-2. The grid following Google Calendar: day, week and month, the small month, the event dialog
-3. Creating and changing events, free and busy, details visible apart from busy
-4. The `calendar.*` capabilities and events, over HTTP, MCP, the command line and flows
+1. Calendars and events in the workspace database, in both of its forms, behind the calendar contract. Done: `server/repository.ts`, migration 60
+2. The grid following Google Calendar: day, week and month, the small month, the event dialog. Done, with the schedule view, the event card and More options
+3. Creating and changing events, free and busy, details visible apart from busy. Done: repeating events by local intent, guests with free and busy, sharing at Google Calendar's four levels through the authorization service
+4. The `calendar.*` capabilities and events, over HTTP, MCP, the command line and flows. Done: 27 capabilities, 10 events; iCalendar in and out; business calendars; the zone rules applied at start
 
-Proves: AT-36, GAT-14 to GAT-17.
+Proves: AT-36, GAT-14 to GAT-17, in `server/index.test.ts`, `apps/api/src/calendar.test.ts` and `tests/calendar.spec.ts`; GAT-13 and GAT-18 with `platform/intl`.
 
 ## L2: To-dos in the calendar
 

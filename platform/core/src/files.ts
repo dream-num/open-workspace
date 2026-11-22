@@ -220,3 +220,6 @@ export const fileEntrySchema = {
   },
   required: ["id", "name", "kind", "parentId", "createdAt", "modifiedAt"],
 } as const;
+
+/** The resource type of a file of the catalog, as the authorization service and the directory name it (W5, PE1). */
+export const FILE_RESOURCE = "drive.file";

@@ -14,7 +14,7 @@ import { openFrame, type Frame } from "./api";
  */
 
 /** What the frame shows: the published site, or a version of the draft. */
-export interface FrameTarget { site: string; version?: number; page?: string }
+export interface FrameTarget { site?: string; home?: boolean; version?: number; page?: string }
 
 export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
   target: FrameTarget; title: string; className?: string; onOpened?: (frame: Frame) => void; reload?: number;
@@ -36,7 +36,7 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0 }: {
       opened.current?.(answer);
     }, (error: unknown) => { if (live) { setFrame(undefined); setFailure(errorText(error)); } });
     return () => { live = false; };
-  }, [target.site, target.version, target.page, reload, renewal]);
+  }, [target.site, target.home, target.version, target.page, reload, renewal]);
 
   // A frame's address opens the Site for a while; a new one is asked for before it runs out.
   useEffect(() => {

@@ -1,7 +1,8 @@
 import { lazy } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { AppWindow } from "@open-workspace/client-core/ui/icons";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { AppWindow, Building } from "@open-workspace/client-core/ui/icons";
 import { SITE_KIND } from "@open-workspace/sites-contracts";
 
 registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -47,3 +48,28 @@ export const sites: AppManifest = {
     ],
   }],
 };
+
+/**
+ * The company home (S4; SITE-12): the organization's official Site at the workspace's own address, /company, and a
+ * place in the launcher. Its page says so when there is none, or when the person is not in its audience.
+ */
+export const company: AppManifest = {
+  id: "company",
+  name: "Company home",
+  messages: "sites",
+  service: "sites",
+  color: "#0b8043",
+  icon: Building,
+  Page: lazy(() => import("./Company")),
+};
+
+/*
+ * Landing after signing in (SITE-12): a page opened at the workspace's start, as signing in leaves it, goes to the
+ * company home for the people in its audience while the organization lets them land there. Other addresses are left
+ * as they are. The platform has no place for this yet, so the app that owns the company home does it as it loads.
+ */
+const atStart = () => location.hash === "" || location.hash === "#" || location.hash === "#/";
+if (typeof window !== "undefined" && atStart()) {
+  void callCapability<{ canView?: boolean; landing?: boolean; published?: boolean }>("sites.home.get")
+    .then((home) => { if (home.canView && home.landing && home.published && atStart()) location.replace("#/company"); }, () => undefined);
+}

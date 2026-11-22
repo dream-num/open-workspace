@@ -40,8 +40,14 @@ function useDirectory() {
   return { name, email, find };
 }
 
+/** Who the subjects of grants are, by name, for a list of them. */
+export function usePeople() {
+  const directory = useDirectory();
+  return { name: directory.name, keyOf };
+}
+
 /** A field that finds people and groups of the organization to add. */
-function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
+export function AddPeople({ placeholder, except, disabled, roles, onAdd }: {
   placeholder: string; except: Set<string>; disabled: boolean; roles: { value: Role; label: string }[]; onAdd: (people: Person[], role: Role) => Promise<boolean>;
 }) {
   const t = useT();

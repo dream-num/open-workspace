@@ -147,3 +147,20 @@
 .ss-fields th, .ss-fields td { padding: 6px 8px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: left; font-size: 13px; }
 .ss-fields select { height: 32px; }
 .ss-choices { display: block; width: 100%; margin-top: 4px; padding: 4px 6px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); }
+
+/* The company home (S4): the workspace's header in the home's theme over a frame of the published release. */
+.ss-company { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--ss-home-surface, #fff); }
+.ss-company-bar { display: flex; align-items: center; gap: 24px; height: 64px; padding: 0 12px 0 16px; background: var(--ss-home-primary); color: #fff; }
+.ss-company-brand { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/28px var(--ow-font-family-display); }
+.ss-company-brand img { border-radius: var(--ow-radius-4); object-fit: contain; background: #fff; }
+.ss-company-bar nav { display: flex; gap: 4px; overflow-x: auto; }
+.ss-company-bar nav a, .ss-company-bar nav button { padding: 8px 12px; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: inherit; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/20px var(--ow-font-family-display); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.ss-company-bar nav a:hover, .ss-company-bar nav button:hover, .ss-company-bar nav button[aria-current="true"] { background: rgba(255, 255, 255, .18); }
+.ss-company-edit { color: inherit; padding: 8px 12px; border: 1px solid rgba(255, 255, 255, .6); border-radius: var(--ow-radius-20); text-decoration: none; white-space: nowrap; }
+.ss-company-tools { display: flex; align-items: center; gap: 4px; padding: 0 4px; border-radius: 24px; background: var(--ow-color-surface); }
+.ss-company-frame { flex: 1; width: 100%; border: 0; }
+.ss-company-message main { display: grid; justify-items: center; gap: 12px; }
+.ss-admin-section { margin-bottom: 24px; }
+.ss-admin-section h2 { display: flex; align-items: center; gap: 8px; }
+.ss-admin-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ss-admin-row select, .ss-admin-row .ss-input { width: auto; min-width: 280px; height: 40px; margin: 0; }

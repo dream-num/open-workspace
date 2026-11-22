@@ -17,12 +17,19 @@ export const readFile = (site: string, path: string) => callCapability<{ content
 export const updateDraft = (input: object) => callCapability<{ version: number; preview: string }>("sites.draft.update", input);
 export const publish = (input: { site: string; version?: number; address?: string; acknowledgeRepairs?: boolean }) =>
   callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.publish", input);
+/** The company home as the caller sees it (S4). */
+export interface Home {
+  designated: boolean; canView: boolean; site?: string; name?: string; logo?: string | null; theme?: { primary: string; surface?: string } | null;
+  navigation?: import("@open-workspace/sites-contracts").SiteNavigationItem[]; address?: string | null; published?: boolean; canPublish?: boolean;
+  landing?: boolean; drive?: string | null; version?: number;
+}
+export const getHome = () => callCapability<Home>("sites.home.get", {});
 export const restore = (site: string, release: string) => callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.restore", { site, release });
 
 /** What the server answers for a frame: its address on the Site's origin, until when, and what the page may learn of the Site. */
 export interface Frame { url: string; origin: string; expiresAt: number; info: SiteInfo; address: string | null }
 
-export async function openFrame(input: { site: string; version?: number; page?: string }): Promise<Frame> {
+export async function openFrame(input: { site?: string; home?: boolean; version?: number; page?: string }): Promise<Frame> {
   const response = await fetch(`${API}/sites/frame`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store" });
   const body = await response.json().catch(() => ({ code: "internal" }));
   if (!response.ok) throw new CapabilityRefusal(body.code ?? "internal", body.message ?? response.statusText);

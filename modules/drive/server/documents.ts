@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
@@ -52,22 +53,25 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       });
     },
     // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
-    upload: async (caller, file, bytes) => {
+    upload: async (caller, source, file, bytes) => {
+      const id = randomUUID();
+      await access.check(caller, source, "export");
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       const largest = await uploads.largest(caller);
       if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
-      await uploads.write(file.id, bytes);
+      await uploads.write(id, bytes);
       try {
         return await repository.atomically(async (store) => {
           const { workspace } = caller;
-          const entry = planCreate(await store.catalog(workspace), { ...file, kind: "upload", size: bytes.byteLength }, Date.now());
+          await access.checkMove(store, caller, source, file.parentId, ["export"]);
+          const entry = planCreate(await store.catalog(workspace), { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
           await putNewFile(store, caller, entry);
           await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType });
           await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
           return entry;
         });
       } catch (error) {
-        await uploads.remove(file.id);
+        await uploads.remove(id);
         throw error;
       }
     },

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, open, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -113,7 +113,18 @@ export const files: ServerModule = {
     const access = filesAccess(repository, authorization, memberships);
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
     services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
-      write: (id, bytes) => writeFile(blob(id), bytes),
+      async write(id, bytes) {
+        const path = blob(id);
+        const handle = await open(path, "wx");
+        try {
+          await handle.writeFile(bytes);
+        } catch (error) {
+          await rm(path, { force: true });
+          throw error;
+        } finally {
+          await handle.close();
+        }
+      },
       remove: (id) => rm(blob(id), { force: true }),
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     }));

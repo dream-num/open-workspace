@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
@@ -49,7 +48,7 @@ export function exportTools(options: ExportOptions): Capability[] {
     const parentId = folder !== undefined ? folder : file.parentId && await documents.allowed(caller, file.parentId, "create_child") ? file.parentId : null;
     const title = present(name)?.trim() ?? file.name;
     const fileName = title.toLowerCase().endsWith(`.${format}`) ? title : `${title}.${format}`;
-    const made = await documents.upload(caller, { id: randomUUID(), name: fileName, parentId, mediaType: mediaTypes[format] }, bytes);
+    const made = await documents.upload(caller, file.id, { name: fileName, parentId, mediaType: mediaTypes[format] }, bytes);
     await options.exported?.(context, file, made, format);
     return made;
   });

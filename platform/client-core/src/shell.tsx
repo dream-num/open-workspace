@@ -96,10 +96,11 @@ export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
   const who = useSession();
   // An app for those the server lets do more, such as Admin, is offered to them alone. Administering is also what
-  // an organization's owners and administrators do, for their organization.
+  // an organization's owners and administrators do, for their organization, and a group's administrators for their
+  // groups (W16): Admin shows them those groups' pages alone.
   const principal = who?.principal;
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
-    || (app.scope === "admin" && administers(principal?.workspace?.role))));
+    || (app.scope === "admin" && (administers(principal?.workspace?.role) || Boolean(principal?.workspace?.administers?.length)))));
   return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}

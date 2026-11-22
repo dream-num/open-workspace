@@ -7,6 +7,7 @@
   "exports": {
     "./access": "./src/access.ts",
     "./api": "./src/api.ts",
+    "./call": "./src/call.ts",
     "./capability": "./src/capability.ts",
     "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",

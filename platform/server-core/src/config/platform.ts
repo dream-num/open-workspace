@@ -47,6 +47,10 @@ export const platformSettings: ConfigDefinition[] = [
  * administer it (ADM-06).
  */
 export const organizationSettings: ConfigDefinition[] = [{
+  key: "workspace.embedOrigins", version: 1, type: "list", label: "Embedded portal origins",
+  description: "Exact HTTPS origins that may host this organization's embedded picker and editor. A local development server may use a loopback HTTP origin.",
+  default: [], scopes: ["organization"], effect: "live",
+}, {
   key: "workspace.servicesOff", version: 1, type: "list", label: "Services turned off",
   description: "The services the organization's people do not have, by module id, such as chat. Their capabilities are refused, their apps leave the launcher and their tasks stop. The services every other one stands on cannot be turned off; Admin's overview shows which.",
   default: [], scopes: ["organization"], effect: "live",

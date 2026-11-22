@@ -1,0 +1,142 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Principal } from "@open-workspace/core/api";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { EMBED_LIMITS, embedRoutes, isEmbedOrigin, issueEmbedSession, type EmbedContent, type EmbedGrant, type EmbedRequest, type EmbedSessionView, type EmbedWrite } from "@open-workspace/core/embedding";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { CatalogError, contentRevision } from "@open-workspace/core/files";
+import { type Collaboration, unitTypes } from "@open-workspace/office-server/collaboration";
+import { statusOf } from "@open-workspace/protocol-http";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { EmbedRepository } from "@open-workspace/server-core/embedding";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import { WHOLE_FILE } from "@open-workspace/server-core/module";
+
+interface EmbedServices {
+  sessions: EmbedRepository;
+  documents?: Documents;
+  collaboration?: Collaboration;
+  editorInstalled: boolean;
+  memberships?: Memberships;
+  delegation(grant: string, user: { id: string; name: string }): Promise<Principal | null>;
+  modulesOff(workspace: string): Promise<ReadonlySet<string>>;
+  enabledOrigins(workspace: string): Promise<string[]>;
+}
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+const invalid = () => new WorkspaceError("unauthenticated", "The embedded session is missing or has expired.");
+const denied = () => new WorkspaceError("forbidden", "This embedded session does not permit that operation.");
+const hidden = () => new WorkspaceError("not_found", "The requested resource is unavailable.");
+
+export function serveEmbedding(app: FastifyInstance, services: EmbedServices): Capability {
+  const { sessions, documents, collaboration } = services;
+  async function available(workspace: string, target: EmbedRequest) {
+    if (!documents) throw new WorkspaceError("not_enabled", "The file service is not installed.");
+    if (!isEmbedOrigin(target.audience)) throw new WorkspaceError("invalid_input", "Supply an exact HTTPS portal origin or a local development origin.");
+    if (!(await services.enabledOrigins(workspace)).includes(target.audience)) throw new WorkspaceError("forbidden", "This organization has not enabled the portal origin.");
+    const off = await services.modulesOff(workspace);
+    if (off.has("files") || (target.entry === "editor" && (!services.editorInstalled || off.has("office") || (collaboration && off.has("exchange"))))) {
+      throw new WorkspaceError("not_enabled", "The organization has turned off a service this entry uses.");
+    }
+    return documents;
+  }
+  const issue: Capability<EmbedRequest, EmbedGrant> = {
+    definition: issueEmbedSession,
+    availability: () => documents ? { state: "ready" } : { state: "not_enabled", reason: "The file service is not installed." },
+    async run(input, context) {
+      if (context.actor.kind !== "person" || (input.access === "edit" && !context.scopes.includes("write"))) throw denied();
+      // Idempotency results are persisted and cannot carry plaintext session credentials.
+      if (context.idempotencyKey) throw new WorkspaceError("invalid_input", "Issue a fresh frame credential without an idempotency key.");
+      const store = await available(context.workspace, input);
+      const caller = callerOf(context);
+      for (const id of input.resourceIds) {
+        const file = await store.find(caller, id);
+        if (!file) throw hidden();
+        if (input.entry === "editor" && !Object.hasOwn(unitTypes, file.kind)) throw new WorkspaceError("unsupported", "This resource has no embedded Office editor.");
+        if (input.access === "edit" && !await store.allowed(caller, id, "edit")) throw denied();
+      }
+      const now = Date.now(), expiresAt = now + (input.lifetimeSeconds ?? EMBED_LIMITS.lifetimeSeconds) * 1000;
+      const token = "owe_" + randomBytes(32).toString("base64url");
+      await sessions.atomically(async store => {
+        await store.expire(now);
+        await store.issue(digest(token), { workspace: context.workspace, actor: context.actor, grantId: context.delegation?.grant, request: input, expiresAt });
+      });
+      return { token, expiresAt, entry: input.entry, audience: input.audience };
+    },
+  };
+
+  async function authorize(request: FastifyRequest) {
+    const token = /^Bearer (owe_[A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? "")?.[1];
+    const record = token && await sessions.find(digest(token), Date.now());
+    if (!record) throw invalid();
+    const target = record.request;
+    if (target.audience !== request.headers["x-workspace-embed-audience"]) throw denied();
+    const store = await available(record.workspace, target);
+    const context: ExecutionContext = { workspace: record.workspace, actor: record.actor, channel: "http", requestId: request.id, scopes: target.access === "edit" ? ["read", "write"] : ["read"] };
+    if (record.grantId) {
+      const granted = await services.delegation(record.grantId, record.actor);
+      if (!granted?.via || granted.workspace?.id !== record.workspace || granted.user.id !== record.actor.id || !granted.scopes.includes("read")) throw denied();
+      context.scopes = context.scopes.filter(scope => granted.scopes.includes(scope));
+      context.role = granted.workspace.role;
+      context.delegation = granted.via;
+    } else if (services.memberships) {
+      const member = (await services.memberships.of(record.actor.id)).find(member => member.id === record.workspace);
+      if (!member) throw denied();
+      context.role = member.role;
+    }
+    return { target, caller: callerOf(context), context, store };
+  }
+
+  // These endpoints authenticate only the embed credential. An ambient cookie or a general OAuth token cannot expand it.
+  app.register(async scope => {
+    scope.addHook("onRequest", async (_request, reply) => { reply.header("Cache-Control", "no-store"); });
+    scope.setErrorHandler((err: Error, _request, reply) => {
+      if (err instanceof WorkspaceError) return reply.code(statusOf[err.code]).send(err.toBody());
+      if (err instanceof CatalogError) return reply.code(409).send(new WorkspaceError("conflict", err.message).toBody());
+      return reply.send(err);
+    });
+    scope.get(embedRoutes.session, { schema: { summary: "Resources of the current embedded session", tags: ["embedding"] } }, async (request): Promise<EmbedSessionView> => {
+      const { target, caller, context, store } = await authorize(request);
+      const resources = [];
+      for (const id of target.resourceIds) {
+        const file = await store.find(caller, id);
+        if (file) resources.push({ id: file.id, name: file.name, kind: file.kind });
+      }
+      if (target.entry === "editor" && resources.length === 0) throw hidden();
+      const editable = target.access === "edit" && context.scopes.includes("write") && await store.allowed(caller, target.resourceIds[0], "edit");
+      return { entry: target.entry, access: editable ? "edit" : "read", workspace: context.workspace, resources };
+    });
+    scope.get(embedRoutes.content, { schema: { summary: "Read the embedded editor's current document revision", tags: ["embedding"] } }, async (request): Promise<EmbedContent> => {
+      const { target, caller, store } = await authorize(request);
+      if (target.entry !== "editor") throw denied();
+      const [id] = target.resourceIds;
+      if (!await store.find(caller, id)) throw hidden();
+      const content = collaboration ? await collaboration.read(caller, id) : await store.read(caller, id);
+      return { snapshot: content.snapshot ?? null, revision: content.revision, writeMode: collaboration ? "mutations" : "snapshot" };
+    });
+    scope.put<{ Body: EmbedWrite }>(embedRoutes.content, {
+      bodyLimit: WHOLE_FILE,
+      schema: { tags: ["embedding"], summary: "Apply edits to the resource granted to this frame", body: {
+        type: "object", required: ["base"], additionalProperties: false,
+        properties: { base: { type: "integer", minimum: 0 }, preview: { type: "string", maxLength: 2000 }, snapshot: { type: "object" },
+          mutations: { type: "array", minItems: 1, maxItems: 2048, items: { type: "object", required: ["id", "params"], additionalProperties: false,
+            properties: { id: { type: "string", minLength: 1 }, params: { type: "object", required: ["unitId"], properties: { unitId: { type: "string" } } } } } } },
+        oneOf: [{ required: ["snapshot"] }, { required: ["mutations"] }],
+      } },
+    }, async request => {
+      const { target, caller, context, store } = await authorize(request);
+      if (target.entry !== "editor" || target.access !== "edit" || !context.scopes.includes("write")) throw denied();
+      const [id] = target.resourceIds;
+      if (!await store.find(caller, id) || !await store.allowed(caller, id, "edit")) throw denied();
+      const body = request.body;
+      if (collaboration) {
+        if (!("mutations" in body) || body.mutations.some(m => m.params.unitId !== id)) throw new WorkspaceError("invalid_input", "Send edits for the open collaborative document.");
+        return { revision: await collaboration.submit(caller, id, body.mutations, body.base) };
+      }
+      if (!("snapshot" in body)) throw new WorkspaceError("invalid_input", "This editor expects a snapshot and its base revision.");
+      const saved = await store.save(caller, id, { snapshot: body.snapshot, preview: body.preview ?? "" }, body.base);
+      return { revision: contentRevision(saved) };
+    });
+  });
+  return issue as Capability;
+}

@@ -88,5 +88,5 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       if (!owned.get(workspace, id)) return;
       putContent.run(workspace, id, stored.kind, stored.body ?? null, stored.mediaType ?? null);
     },
-  });
+  }, { readJoins: ["catalog", "teamDrives"] });
 }

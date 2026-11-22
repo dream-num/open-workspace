@@ -38,13 +38,19 @@ Built 2026-11-22 with A1 from the console's structure and its pages already reco
 | Policies | Who may use Gemini, by unit | Greyed: policies and budgets come with A2 |
 | Usage | Reports › Apps usage, with Gemini's own counts | Every call newest first: when, use, who, model and connection, tokens in and out, the estimated cost, the time and the outcome with its reason; a filter by outcome and Show more |
 
-## Manage Team Drives (W15)
+## Manage shared drives (W15)
 
 The [Google Workspace administrator guide](https://knowledge.workspace.google.com/admin/drive/manage-shared-drives-as-an-admin) documents the path through Apps › Google Workspace › Drive and Docs › Manage shared drives. The list filters by name and can find Drives with no managers. Each Drive has a members view with role changes and removal, and a settings view with sharing restrictions and an option to lock them against Drive managers.
 
-Open Workspace's Apps › Manage Team Drives page uses the Admin console's existing table and settings controls. The list can show archived Drives alongside active ones, with the same recovery workflow. The recovery scenario starts with the filter for Drives without managers, opens the members view, and appoints a manager without opening a file. Administrators can remove inactive memberships while guest policy or organization membership blocks access. The settings view covers the ceilings and locks listed in [Drive's design](../../modules/drive/DESIGN.md#team-drive-roles-w15).
+Open Workspace's Apps › Manage shared drives page uses the Admin console's existing table and settings controls. The list can show archived Drives alongside active ones, with the same recovery workflow. The recovery scenario starts with the filter for Drives without managers, opens the members view, and appoints a manager without opening a file. Administrators can remove inactive memberships while guest policy or organization membership blocks access. The settings view covers the ceilings and locks listed in [Drive's design](../../modules/drive/DESIGN.md#team-drive-roles-w15).
 
-The interactions follow the public guide. The signed-in Google Admin console was unavailable for direct measurement. The workspace implementation was checked on 2026-11-22 in the light theme at 1440×900 and 390×844. At the narrower width, the Settings rows stack the lock controls below each label and checkbox, fitting within their 241px container. The members table scrolls within its container when needed.
+The owner chose the existing Open Workspace Admin pages as the visual reference for this screen. The interactions follow the public Google guide. The workspace implementation was checked on 2026-11-22 in the light theme at 1440×900 and 390×844. At the narrower width, the Settings rows stack the lock controls below each label and checkbox, fitting within their 241px container. The members table scrolls within its container when needed.
+
+## Developer tools (X5)
+
+Admin › Security › Developer tools uses the existing Admin navigation and tables. The capability catalog shows the server's descriptions, schemas, channel availability and reasons a capability is unavailable. Administrators can inspect the organization's subscriptions and their delivery attempts, pause or resume a subscription, and send a test delivery.
+
+The comparison references are Google Admin console › Security › API controls and the Google Cloud API library. Direct comparison and measurements at 1440×900 and 390×844 are pending ([references.md](references.md)).
 
 ## What differs
 

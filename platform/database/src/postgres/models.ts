@@ -50,7 +50,12 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       const values: unknown[] = [workspace];
       if (useId) { values.push(useId); where.push(`use_id = $${values.length}`); }
       if (outcome) { values.push(outcome); where.push(`outcome = $${values.length}`); }
-      if (before !== undefined) { values.push(before); where.push(`at < $${values.length}`); }
+      if (typeof before === "number") where.push(`at < $${values.push(before)}`);
+      else if (before) {
+        const time = values.push(before.at);
+        const id = values.push(before.id);
+        where.push(`(at, id) < ($${time}, $${id})`);
+      }
       values.push(limit);
       return (await on.query<UsageRow>(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(usageRow);
     },

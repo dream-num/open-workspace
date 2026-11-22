@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { LIVE_PROTOCOL, LIVE_ROUTE, typeMatches, type LiveClientMessage, type LiveServerMessage } from "@open-workspace/core/live";
+import { LIVE_LIMITS, LIVE_PING_SECONDS, LIVE_PROTOCOL, LIVE_ROUTE, LIVE_TYPE_PATTERN, typeMatches, type LiveClientMessage, type LiveServerMessage } from "@open-workspace/core/live";
 
 /*
  * The live channel in the page (K2; platform/core/src/live.ts): one WebSocket to the workspace server, on which the
@@ -26,10 +26,14 @@ export interface LiveChannel {
 export interface LiveOptions {
   /** Where the channel is: by default the page's own server. */
   url?: string;
+  /** The workspace whose events this page is listening to. */
+  workspace?: string;
   /** Waits before reconnecting, in milliseconds: the first, and the longest. */
   backoff?: { first: number; longest: number };
   /** Told when the server refuses who is calling: their session ended, or they no longer belong. */
   onRefused?(code: ErrorCode, message: string): void;
+  /** Confirms that the page still works in this workspace before readers reload after a new subscription or reset. */
+  onReset?(): boolean | Promise<boolean>;
 }
 
 /** How many ids of events received are remembered, to drop one received twice. */
@@ -41,6 +45,7 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
   const listeners = new Set<Listener>();
   let socket: WebSocket | undefined;
   let open = false;
+  let retiring = false;
   /** The types the server was asked for on this connection. */
   let subscribed = new Set<string>();
   /** The last event received: where a new connection resumes from. */
@@ -63,43 +68,75 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
     const all = wanted();
     const added = [...all].filter((type) => !subscribed.has(type));
     const removed = [...subscribed].filter((type) => !all.has(type));
-    if (added.length) send({ type: "subscribe", types: added, ...(after ? { after } : {}) });
     if (removed.length) send({ type: "unsubscribe", types: removed });
+    if (added.length) send({ type: "subscribe", types: added, ...(after ? { after } : {}) });
     subscribed = all;
   }
 
+  function scheduleReconnect() {
+    if (closed || !listeners.size) return;
+    const pause = Math.min(longest, first * 2 ** Math.min(failures, 16));
+    failures++;
+    // Spread out, so that clients a restart cut off do not all come back at once.
+    timer = window.setTimeout(connect, pause / 2 + Math.random() * pause / 2);
+  }
+
   function connect() {
+    if (closed || socket || !listeners.size) return;
     window.clearTimeout(timer);
     timer = undefined;
-    if (closed || socket || !listeners.size) return;
-    const current = new WebSocket(url, LIVE_PROTOCOL);
+    let current: WebSocket;
+    try { current = new WebSocket(url, LIVE_PROTOCOL); } catch { scheduleReconnect(); return; }
     socket = current;
+    let openedAt: number | undefined;
+    let refused = false;
+    const active = () => !closed && socket === current && !retiring;
+    const refresh = (affected: Listener[], reason: string) => {
+      const notify = () => {
+        if (!active()) return;
+        for (const listener of affected) if (listeners.has(listener)) reset(listener, reason);
+      };
+      const currentScope = options.onReset?.();
+      if (currentScope === undefined) notify();
+      else void Promise.resolve(currentScope).then((agrees) => { if (agrees) notify(); }, () => {});
+    };
     current.onopen = () => {
+      if (!active()) return;
       open = true;
-      failures = 0;
+      openedAt = Date.now();
       subscribed = new Set();
       const resuming = cursor;
       sync(resuming);
       // What a listener missed is sent when there is an event to resume after; otherwise it reads again.
-      for (const listener of listeners) if (!resuming || !listener.covered) reset(listener, "connected");
+      const affected = [...listeners].filter((listener) => !resuming || !listener.covered);
+      if (affected.length) refresh(affected, "connected");
     };
     current.onmessage = ({ data }) => {
+      if (!active() || !open || typeof data !== "string") return;
       let message: LiveServerMessage;
-      try { message = JSON.parse(String(data)); } catch { return; }
+      try { message = JSON.parse(data); } catch { return; }
+      if (!message || typeof message !== "object") return;
       if (message.type === "event") {
         const { event } = message;
+        if (event?.specversion !== "1.0" || typeof event.id !== "string" || !event.id || typeof event.type !== "string" ||
+          typeof event.workspace !== "string" || (options.workspace !== undefined && options.workspace !== event.workspace)) return;
         if (seen.has(event.id)) return;
+        failures = 0;
         seen.add(event.id);
         if (seen.size > REMEMBERED) seen.delete(seen.values().next().value!);
         cursor = event.id;
         for (const listener of [...listeners]) if (typeMatches(listener.types, event.type)) listener.onEvent(event);
-      } else if (message.type === "reset") {
+      } else if (message.type === "reset" && typeof message.reason === "string") {
         // Read again from here; there is nothing left to resume after.
         cursor = undefined;
-        for (const listener of [...listeners]) reset(listener, message.reason);
+        seen.clear();
+        refresh([...listeners], message.reason);
       } else if (message.type === "error" && (message.code === "unauthenticated" || message.code === "forbidden")) {
         // Asking again at once would be refused again: the longest pause, and whoever shows the session is told.
         failures = Number.MAX_SAFE_INTEGER;
+        cursor = undefined;
+        seen.clear();
+        refused = true;
         options.onRefused?.(message.code, message.message);
       }
       // Anything else is a message of a later version, or a mistake of this client: neither stops the channel.
@@ -108,11 +145,13 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
       if (socket !== current) return;
       socket = undefined;
       open = false;
-      if (closed || !listeners.size) return;
-      const pause = Math.min(longest, first * 2 ** Math.min(failures, 16));
-      failures++;
-      // Spread out, so that clients a restart cut off do not all come back at once.
-      timer = window.setTimeout(connect, pause / 2 + Math.random() * pause / 2);
+      if (retiring) {
+        retiring = false;
+        return connect();
+      }
+      // A successful upgrade can still be followed by a refusal or an immediate server outage.
+      if (!refused && openedAt !== undefined && Date.now() - openedAt >= LIVE_PING_SECONDS * 1000) failures = 0;
+      scheduleReconnect();
     };
   }
 
@@ -123,22 +162,34 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
 
   return {
     listen(types, onEvent, onReset) {
-      const listener: Listener = { types, onEvent, onReset, covered: false };
+      if (closed) return () => {};
+      const requested = [...new Set(types)];
+      if (!requested.length || requested.some((type) => !LIVE_TYPE_PATTERN.test(type)) ||
+        new Set([...wanted(), ...requested]).size > LIVE_LIMITS.types) {
+        throw new Error("The live event types are invalid or exceed the subscription limit.");
+      }
+      const listener: Listener = { types: requested, onEvent, onReset, covered: false };
       listeners.add(listener);
       if (open) {
         sync();
         reset(listener, "subscribed");
-      } else connect();
+      } else if (timer === undefined) connect();
       return () => {
         listeners.delete(listener);
         if (listeners.size) return sync();
         // Nobody listens: the connection goes, and the place to resume from with it.
         cursor = undefined;
-        socket?.close(1000);
+        seen.clear();
+        failures = 0;
+        open = false;
+        window.clearTimeout(timer);
+        timer = undefined;
+        if (socket && !retiring) { retiring = true; socket.close(1000); }
       };
     },
     close() {
       closed = true;
+      listeners.clear();
       window.clearTimeout(timer);
       window.removeEventListener("online", now);
       document.removeEventListener("visibilitychange", now);

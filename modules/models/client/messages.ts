@@ -1,5 +1,6 @@
 // The AI models pages' messages in English, their source (ICU MessageFormat).
 export default {
+  "models.connections.reload": "Reload connection",
   "models.actions": "Actions",
   "models.cancel": "Cancel",
   "models.capability.chat": "Chat",

@@ -1,3 +1,4 @@
+import type { Action } from "@open-workspace/core/access";
 import { CatalogError, planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller } from "@open-workspace/server-core/documents";
@@ -14,7 +15,7 @@ export function planChange(catalog: OwnedFile[], id: string, patch: FilePatch, n
   const sourceDrive = driveIdOf(catalog, id);
   if (!sourceDrive) return entry;
   // Restoring from a trashed folder must not accidentally take the file out of its Drive.
-  if (catalog.find((file) => file.id === sourceDrive)?.trashedAt) throw new CatalogError("Restore the project first.");
+  if (catalog.find((file) => file.id === sourceDrive)?.trashedAt) throw new CatalogError("Restore the shared drive first.");
   return { ...entry, parentId: sourceDrive, modifiedAt: now };
 }
 
@@ -45,7 +46,7 @@ function descendants(catalog: OwnedFile[], id: string) {
   return ids;
 }
 
-/** Check the source and destination before moving, then make sure neither changed before the write. */
+/** Check the planned placement, then recheck permissions and placement in the write transaction. */
 export async function prepareMove(repository: FilesRepository, access: FilesAccess, caller: Caller, id: string, patch: FilePatch) {
   const { workspace, user } = caller;
   const catalog = await repository.catalog(workspace);
@@ -68,7 +69,7 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   if (source && source !== target) {
     const role = drives.find((drive) => drive.id === source)?.role;
     if (role !== "manager" && role !== "contentManager") {
-      throw new WorkspaceError("forbidden", "Only a manager or content manager can move files out of a project.");
+      throw new WorkspaceError("forbidden", "Only a manager or content manager can move files out of a shared drive.");
     }
   }
   if (entry.parentId && entry.parentId !== patch.parentId) await access.check(caller, entry.parentId, "create_child");
@@ -76,10 +77,13 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   const ids = [id, entry.parentId];
   const expectedPath = JSON.stringify(pathOf(catalog, ids));
   const expectedDrives = JSON.stringify(teamState(drives));
-  return async (store: FilesRepository, current: OwnedFile[], next: WorkspaceFile) => {
+  return async (store: FilesRepository, current: OwnedFile[], next: WorkspaceFile, actions: Action[]) => {
+    if (next.parentId !== entry.parentId || JSON.stringify(pathOf(current, ids)) !== expectedPath) {
+      throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
+    }
+    await access.checkMove(store, caller, id, next.parentId, "parentId" in patch ? [...actions, "move"] : actions);
     const currentDrives = source || target ? await store.teamDrives(workspace, user) : [];
-    if (next.parentId !== entry.parentId || JSON.stringify(pathOf(current, ids)) !== expectedPath
-      || JSON.stringify(teamState(currentDrives)) !== expectedDrives) {
+    if (JSON.stringify(teamState(currentDrives)) !== expectedDrives) {
       throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
     }
     if (source && !target) {

@@ -1,6 +1,6 @@
 # Chat: technical design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). M1 built it with one change of course, [decision 0047](../../docs/decisions/0047-chat-page-reads-through-the-service.md): the page reads and writes through the Chat service, and `matrix-js-sdk` runs in the provider only.
+How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). M1 built it with one change of course, [decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md): the page reads and writes through the Chat service, and `matrix-js-sdk` runs in the provider only.
 
 The owner of the project proposed the Matrix provider on 2026-11-20. Verification determines whether Chat uses Matrix or a provider on the workspace database behind the same contract. The first release focuses on threads, unread state and Drive file cards, with the organization's guests. App notifications and agent tasks follow as optional integrations (COM-01, COM-03, COM-08, SUP-01). The requirements are [requirements-chat.md](../../docs/requirements-chat.md) (CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66); the choices on files and guests are [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md).
 
@@ -10,12 +10,12 @@ The [M1.0 verification](VERIFICATION.md) led to [decision 0039](../../docs/decis
 
 | Layer | Does |
 | --- | --- |
-| The Chat client | Direct and group conversations, spaces, threads, file cards, and behavior that matches the rest of the workspace. It calls the Chat capabilities and hears of changes over K2 (decision 0047) |
+| The Chat client | Direct and group conversations, spaces, threads, file cards, and behavior that matches the rest of the workspace. It calls the Chat capabilities and hears of changes over K2 (decision 0049) |
 | The Chat service | The workspace's own model of conversations, isolation between organizations, the rules, the link to files, notifications, and the capabilities for the API, MCP and flows |
 | The Matrix provider | Carries accounts, sessions, members and operations over to Matrix, and hides which homeserver is used |
 | `matrix-js-sdk` and Tuwunel | Sending and receiving, storing, history, relations for threads, edits and reactions, the room stream; the SDK runs in the provider |
 
-The SDK does the homeserver's protocol: logging in, rooms, membership, sending with transaction ids, relations and the sync stream. Queueing what is sent offline and showing it before the server confirms it are the page's (decision 0047).
+The SDK does the homeserver's protocol: logging in, rooms, membership, sending with transaction ids, relations and the sync stream. Queueing what is sent offline and showing it before the server confirms it are the page's (decision 0049).
 
 ## Shape
 
@@ -57,7 +57,7 @@ In the workspace database, in both of its forms, every row with its workspace (m
 
 ## How it works
 
-- **One way in, one set of rules.** The page, the API, MCP, the command line and flows use the Chat capabilities and the execution pipeline; the homeserver has no public origin and no session is handed to a browser ([decision 0047](../../docs/decisions/0047-chat-page-reads-through-the-service.md)). The provider projects the room stream into the index once, by event id, and publishes the `chat.*` events the page hears over K2.
+- **One way in, one set of rules.** The page, the API, MCP, the command line and flows use the Chat capabilities and the execution pipeline; the homeserver has no public origin and no session is handed to a browser ([decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md)). The provider projects the room stream into the index once, by event id, and publishes the `chat.*` events the page hears over K2.
 - **Rules go one way: from the workspace to the homeserver.** Who is in a conversation and with which role is decided in the workspace and carried over as room membership and power levels. Rooms are by invitation only, registration on the homeserver is closed, its user directory shows nobody outside the organization, and federation is off.
 - **Leaving ends access there too.** The Workspace denies new sessions and cuts off active ingress requests on suspension or removal. A durable membership event drives retryable removal from rooms and revocation of provider devices. M1.1 checks the cutoff while the user renews a session and while the homeserver is unavailable.
 - **Files are cards.** A message carries a reference to a file in Drive. Drive checks the reader's permission when resolving the card and opening the file (AUTH-13, COM-03). A reader without access sees a restricted card. When conversation members lack access, a sender with sharing rights can grant access explicitly through Drive: to the conversation, so that access follows its membership, or to its present members one by one (CHAT-041). A grant to the conversation is a Drive grant whose subject is the conversation; the authorization service asks Chat for its members ([decision 0026](../../docs/decisions/0026-chat-files-and-guests.md)).
@@ -127,7 +127,7 @@ At the agent pilot, verify which runtime or connector can run the scoped task, r
 
 Left open by M1, each reversible, for the owner:
 
-- **Where the page reads.** [Decision 0047](../../docs/decisions/0047-chat-page-reads-through-the-service.md) puts the page behind the Chat service instead of an SDK ingress. If the owner wants the SDK in the page, the timeline can move to it behind the same capabilities.
+- **Where the page reads.** [Decision 0049](../../docs/decisions/0049-chat-page-reads-through-the-service.md) puts the page behind the Chat service instead of an SDK ingress. If the owner wants the SDK in the page, the timeline can move to it behind the same capabilities.
 - **Tested against a stand-in.** The end-to-end tests start the pinned Tuwunel release (`tests/support/matrix.mjs`) where it can be fetched from GitHub; where it cannot, as on the machine M1 was built on, they use the Matrix stand-in of `tests/support/matrix-homeserver.mjs`, which answers the client-server calls the provider makes. The provider has not yet been run against Tuwunel itself: JWT login, `/search` and relations are the calls to check first.
 - **Positions.** The order of messages is the order the projection sees them from the room stream and from the sender's own posts, by a counter per organization. The homeserver's own order (its stream ordering) is not used; two messages sent at the same instant from two servers of a cluster may be numbered in either order.
 - **The people picker.** Choosing people is a plain picker over `organization.member.list` (`modules/chat/client/people.ts`), one function to swap for the shared PeoplePicker PE1 is building in `platform/client-core`.

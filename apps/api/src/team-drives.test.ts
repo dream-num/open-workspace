@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { UnitAction } from "@univerjs/protocol";
 import { routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
 import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { FILES_REPOSITORY, type FilesRepository } from "@open-workspace/drive-server/repository";
+import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
+import { Bindings } from "@open-workspace/server-core/host";
+import type { ServerModule, Token } from "@open-workspace/server-core/module";
+import { installed } from "./server.ts";
 import { accountsServer } from "./testing.ts";
 
 test("a team's members can only move, change, and take files according to their roles and settings (W15)", async (context) => {
@@ -24,7 +30,7 @@ test("a team's members can only move, change, and take files according to their 
   const folder = (await call("POST", routes.files, { kind: "folder", name: "Working files", parentId: null }, ada)).body as FileView;
   const nestedDrive = await call("PATCH", routes.file(id), { parentId: folder.id }, ada);
   assert.equal(nestedDrive.status, 409);
-  assert.equal(nestedDrive.body.message, "A project stays at the top level.");
+  assert.equal(nestedDrive.body.message, "A shared drive stays at the top level.");
   assert.equal((await call("PATCH", routes.file(id), { parentId: folder.id }, eve)).status, 403);
   assert.equal((await call("PATCH", routes.file(id), { parentId: folder.id }, hedy)).status, 404);
   const renamedDrive = await call("PATCH", routes.file(id), { parentId: null, name: "New research" }, ada);
@@ -105,10 +111,13 @@ test("a team's members can only move, change, and take files according to their 
 });
 
 test("removal keeps team files in place and Admin can appoint a new manager without reading them (W15)", async (context) => {
-  const { app, call, capability, database, mcp, person } = await accountsServer(context, { WORKSPACE_TESTING: "1" });
+  const { app, call, capability, database, mcp, person } = await accountsServer(context, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,organization,authorization,admin",
+  });
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const hedy = await person("hedy", "admin");
+  const eve = await person("eve", "member");
   const drive = (await capability(teamDriveOperations.create.id, { name: "Reports" }, ada)).body as TeamDrive;
   const id = drive.id;
   const child = (await call("POST", routes.files, { kind: "folder", name: "2027", parentId: id }, ada)).body as FileView;
@@ -124,6 +133,31 @@ test("removal keeps team files in place and Admin can appoint a new manager with
   assert.equal(policy.status, 200, JSON.stringify(policy.body));
   assert.equal(JSON.parse(policy.body.result.content[0].text).settings.allowViewerCopies, false);
 
+  const added = await mcp("tools/call", {
+    name: "drive_drive_member_add", arguments: { id, userId: "eve", role: "viewer" },
+  }, program.headers);
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  const withViewer = JSON.parse(added.body.result.content[0].text) as TeamDrive;
+  assert.equal(withViewer.members?.find((member) => member.userId === "eve")?.role, "viewer");
+  const viewer = { id: child.id, subject: { kind: "user", id: "eve" } };
+  const editorGrant = await capability("drive.access.grant", { ...viewer, role: "editor" }, ada);
+  assert.equal(editorGrant.status, 200, JSON.stringify(editorGrant.body));
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).body.role, "editor");
+  assert.equal((await capability("drive.access.revoke", viewer, ada)).status, 200);
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).body.role, "viewer");
+  const grant = await capability("drive.access.grant", { ...viewer, role: "viewer" }, ada);
+  assert.equal(grant.status, 200, JSON.stringify(grant.body));
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).status, 200);
+
+  const removed = await mcp("tools/call", {
+    name: "drive_drive_member_remove", arguments: { id, userId: "eve" },
+  }, program.headers);
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.deepEqual(JSON.parse(removed.body.result.content[0].text), { id });
+  const grants = await database.access.grants("default", "drive.file", [child.id]);
+  assert.ok(grants.some(({ subject, role }) => subject.kind === "user" && subject.id === "eve" && role === "viewer"));
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).status, 404);
+
   assert.equal((await capability(teamDriveOperations.removeMember.id, { id, userId: "ada" }, ada)).status, 200);
   assert.equal((await call("GET", routes.file(child.id), undefined, ada)).status, 404);
   const listed = await capability("drive.admin.drive.list", {}, hedy);
@@ -138,5 +172,236 @@ test("removal keeps team files in place and Admin can appoint a new manager with
   for (const [type, actor] of [[teamDriveEvents.memberRemoved.type, "ada"], [teamDriveEvents.memberAdded.type, "hedy"]]) {
     const events = await database.work.outbox.list({ workspace: "default", type, limit: 100 });
     assert.ok(events.some((event) => event.subject === id && event.actorid === actor));
+  }
+});
+
+function latch() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { open, wait };
+}
+
+function withRepository<Store>(module: ServerModule, bound: Token<Store>, wrap: (repository: Store) => Store): ServerModule {
+  return {
+    ...module,
+    start(server, services) {
+      const repositories = new Bindings().bind(bound, wrap(services.get(bound)));
+      return module.start(server, {
+        ...services,
+        get: (token) => repositories.get(token) ?? services.get(token),
+      });
+    },
+  };
+}
+
+async function moveTransactionContract(context: TestContext, databaseUrl?: string) {
+  let beforeFileTransaction: (() => Promise<void>) | undefined;
+  let insideFileTransaction: (() => Promise<void>) | undefined;
+  let nextOrganizationTransaction: {
+    ready: ReturnType<typeof latch>;
+    mayQueue: ReturnType<typeof latch>;
+    queued: ReturnType<typeof latch>;
+    started: boolean;
+  } | undefined;
+  const available = installed.map((module) => {
+    if (module.manifest.id === "files") {
+      return withRepository(module, FILES_REPOSITORY, (repository): FilesRepository => ({
+        ...repository,
+        async atomically(change) {
+          // Arrange changes before the real transaction without changing the repository's locking.
+          const before = beforeFileTransaction;
+          const inside = insideFileTransaction;
+          beforeFileTransaction = undefined;
+          insideFileTransaction = undefined;
+          await before?.();
+          return repository.atomically(async (store) => {
+            await inside?.();
+            return change(store);
+          });
+        },
+      }));
+    }
+    if (module.manifest.id === "organization") {
+      return withRepository(module, ORGANIZATION_REPOSITORY, (repository) => ({
+        ...repository,
+        async atomically(change) {
+          const next = nextOrganizationTransaction;
+          nextOrganizationTransaction = undefined;
+          if (!next) return repository.atomically(change);
+          next.ready.open();
+          await next.mayQueue.wait;
+          const write = repository.atomically((store) => {
+            next.started = true;
+            return change(store);
+          });
+          next.queued.open();
+          return write;
+        },
+      }));
+    }
+    return module;
+  });
+  const { call, capability, database, mcp, person, app } = await accountsServer(context, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,organization,authorization,admin",
+    ...(databaseUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl } : {}),
+  }, available);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const hedy = await person("hedy", "admin");
+  const workspace = "default";
+  const made = await capability(teamDriveOperations.create.id, { name: "Research" }, ada);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const { id: drive } = made.body as TeamDrive;
+  async function create(kind: string, name: string, parentId: string | null, actor: typeof ada) {
+    const result = await call("POST", routes.files, { kind, name, parentId }, actor);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    return result.body as FileView;
+  }
+  const source = await create("folder", "Notes", drive, ada);
+  const report = await create("sheet", "Budget", source.id, ada);
+  const parent = await create("folder", "Projects", null, grace);
+  const target = await create("folder", "Archive", parent.id, grace);
+  const content = { kind: "snapshot", body: "{}" } as const;
+  await database.files.putContent(workspace, report.id, content);
+
+  const events = async () => (await database.work.outbox.list({ workspace, type: "files.file.changed", limit: 100 }))
+    .filter(({ subject }) => subject === source.id);
+  const state = async () => ({
+    entries: (await database.files.catalog(workspace)).filter(({ id }) => id === source.id || id === report.id),
+    content: await database.files.content(workspace, report.id),
+    events: await events(),
+  });
+  const direct = { id: target.id, subject: { kind: "user", id: "ada" } };
+  assert.equal((await capability("drive.access.grant", { ...direct, role: "editor" }, grace)).status, 200);
+  assert.equal((await call("PATCH", routes.file(source.id), { trashedAt: Date.now() }, ada)).status, 200);
+  const inTrash = await state();
+  beforeFileTransaction = async () => {
+    assert.equal((await capability("drive.access.revoke", direct, grace)).status, 200);
+  };
+  const restore = await call("PATCH", routes.file(source.id), { trashedAt: null, parentId: target.id, name: "Restored notes" }, ada);
+  assert.equal(restore.status, 404, JSON.stringify(restore.body));
+  assert.deepEqual(await state(), inTrash);
+  assert.equal((await call("PATCH", routes.file(source.id), { trashedAt: null }, ada)).status, 200);
+
+  const group = await capability("organization.group.save", { name: "Archives" }, hedy);
+  assert.equal(group.status, 200, JSON.stringify(group.body));
+  const nested = await capability("organization.group.save", { name: "Research" }, hedy);
+  assert.equal(nested.status, 200, JSON.stringify(nested.body));
+  const edge = { id: group.body.id, kind: "group", member: nested.body.id };
+  assert.equal((await capability("organization.group.add", { id: nested.body.id, kind: "user", member: "ada" }, hedy)).status, 200);
+  assert.equal((await capability("organization.group.add", edge, hedy)).status, 200);
+  const inherited = { id: parent.id, subject: { kind: "group", id: group.body.id }, role: "editor" };
+  assert.equal((await capability("drive.access.grant", inherited, grace)).status, 200);
+  const program = await app("Move notes", ada);
+  const move = { name: "drive_file_update", arguments: { id: source.id, folder: target.id } };
+  const beforeMove = await state();
+  beforeFileTransaction = async () => {
+    assert.equal((await capability("organization.group.remove", edge, hedy)).status, 200);
+  };
+  const denied = await mcp("tools/call", move, program.headers);
+  assert.equal(denied.status, 200, JSON.stringify(denied.body));
+  assert.equal(denied.body.result.isError, true);
+  assert.deepEqual(await state(), beforeMove);
+
+  assert.equal((await capability("organization.group.add", edge, hedy)).status, 200);
+  beforeFileTransaction = async () => {
+    assert.equal((await capability("organization.member.update", { userId: "ada", state: "suspended" }, hedy)).status, 200);
+  };
+  const suspended = await call("PATCH", routes.file(source.id), { parentId: target.id }, ada);
+  assert.equal(suspended.status, 404, JSON.stringify(suspended.body));
+  assert.deepEqual(await state(), beforeMove);
+  assert.equal((await capability("organization.member.update", { userId: "ada", state: "active" }, hedy)).status, 200);
+
+  // Keeping a direct viewer lets Ada read the result even if the later group change has already finished.
+  assert.equal((await capability("drive.access.grant", { ...direct, role: "viewer" }, grace)).status, 200);
+  const revoke = { ready: latch(), mayQueue: latch(), queued: latch(), started: false };
+  nextOrganizationTransaction = revoke;
+  const removing = capability("organization.group.remove", edge, hedy);
+  const locked = latch();
+  const mayMove = latch();
+  let accepted: Awaited<ReturnType<typeof mcp>>;
+  try {
+    await Promise.race([revoke.ready.wait, removing.then(() => assert.fail("The group command did not reach its transaction."))]);
+    insideFileTransaction = async () => { locked.open(); await mayMove.wait; };
+    const moving = mcp("tools/call", move, program.headers);
+    await Promise.race([locked.wait, moving.then(() => assert.fail("The move did not take the transaction lock."))]);
+    revoke.mayQueue.open();
+    await revoke.queued.wait;
+    assert.equal(revoke.started, false, "The group change waits until the move releases the transaction lock.");
+    mayMove.open();
+    accepted = await moving;
+    assert.equal((await removing).status, 200);
+  } finally {
+    revoke.mayQueue.open();
+    mayMove.open();
+  }
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.ok(!accepted.body.result.isError, JSON.stringify(accepted.body));
+  assert.equal(JSON.parse(accepted.body.result.content[0].text).parentId, target.id);
+  assert.equal((await call("GET", routes.file(target.id), undefined, ada)).body.role, "viewer");
+  const after = await state();
+  assert.equal(after.entries.find(({ id }) => id === source.id)?.parentId, target.id);
+  assert.deepEqual(after.entries.map(({ owner }) => owner), ["grace", "grace"]);
+  assert.deepEqual(after.content, beforeMove.content);
+  assert.equal(after.events.length, beforeMove.events.length + 1);
+}
+
+async function moveWithoutAuthorization(context: TestContext, databaseUrl?: string) {
+  let beforeFileTransaction: (() => Promise<void>) | undefined;
+  const available = installed.map((module) => module.manifest.id !== "files" ? module
+    : withRepository(module, FILES_REPOSITORY, (repository): FilesRepository => ({
+      ...repository,
+      async atomically(change) {
+        const before = beforeFileTransaction;
+        beforeFileTransaction = undefined;
+        await before?.();
+        return repository.atomically(change);
+      },
+    })));
+  const { call, capability, database, person } = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,organization",
+    ...(databaseUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl } : {}),
+  }, available);
+  const ada = await person("ada", "member");
+  const hedy = await person("hedy", "admin");
+  const create = async (name: string) => {
+    const answer = await call("POST", routes.files, { kind: "folder", name, parentId: null }, ada);
+    assert.equal(answer.status, 201, JSON.stringify(answer.body));
+    return answer.body as FileView;
+  };
+  const source = await create("Notes");
+  const target = await create("Archive");
+
+  const move = (parentId: string | null) => call("PATCH", routes.file(source.id), { parentId }, ada);
+  const allowed = await move(target.id);
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  const catalog = await database.files.catalog("default");
+  const events = await database.work.outbox.list({ workspace: "default", type: "files.file.changed", limit: 100 });
+  beforeFileTransaction = async () => {
+    const suspend = await capability("organization.member.update", { userId: "ada", state: "suspended" }, hedy);
+    assert.equal(suspend.status, 200, JSON.stringify(suspend.body));
+  };
+  const denied = await move(null);
+  assert.equal(denied.status, 404, JSON.stringify(denied.body));
+  assert.deepEqual(await database.files.catalog("default"), catalog);
+  assert.deepEqual(await database.work.outbox.list({ workspace: "default", type: "files.file.changed", limit: 100 }), events);
+}
+
+test("sqlite: a move uses the permissions held when its file transaction starts (W15)", { timeout: 15_000 }, (context) =>
+  moveTransactionContract(context));
+
+test("sqlite: files check current membership in a reduced module set (W15)", { timeout: 15_000 }, (context) =>
+  moveWithoutAuthorization(context));
+
+test("postgres: a move uses the permissions held when its file transaction starts (W15)", {
+  timeout: 15_000, skip: process.env.WORKSPACE_TEST_DATABASE_URL ? false : "requires the PostgreSQL test service",
+}, async (context) => {
+  const postgres = await startTestPostgres();
+  try {
+    const url = await postgres.database();
+    await context.test("move authorization and membership changes share a transaction lock", (checks) => moveTransactionContract(checks, url));
+    await context.test("files check current membership in a reduced module set", async (checks) => moveWithoutAuthorization(checks, await postgres.database()));
+  } finally {
+    await postgres.stop();
   }
 });

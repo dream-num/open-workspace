@@ -36,30 +36,46 @@ export type SqliteDatabase = ReturnType<typeof openDatabase>;
  * BEGIN to COMMIT, whatever it waits for in between, and nothing else reaches the connection until it ends.
  */
 const turns = new WeakMap<SqliteDatabase, Promise<unknown>>();
-/** The database whose transaction the running code is inside of. */
-const transacting = new AsyncLocalStorage<SqliteDatabase>();
+interface Transaction { database: SqliteDatabase; open: boolean }
+const transacting = new AsyncLocalStorage<Transaction>();
+const reading = new AsyncLocalStorage<{ transaction: Transaction; open: boolean }>();
+
+/** Lets designated repository reads use the current transaction's connection. */
+export async function withTransactionReads<T>(database: SqliteDatabase, work: () => Promise<T>): Promise<T> {
+  const transaction = transacting.getStore();
+  if (transaction?.database !== database || !transaction.open) throw new Error("Transaction reads require an active transaction.");
+  const scope = { transaction, open: true };
+  try {
+    return await reading.run(scope, work);
+  } finally {
+    scope.open = false;
+  }
+}
 
 function inTurn<T>(database: SqliteDatabase, work: () => T | Promise<T>): Promise<T> {
   // A turn asked for inside a transaction would wait for that transaction, which is waiting for this.
-  if (transacting.getStore() === database) return Promise.reject(new Error("Inside `atomically`, use the repository it hands over."));
+  if (transacting.getStore()?.database === database) return Promise.reject(new Error("Inside `atomically`, use the repository it hands over."));
   const result = (turns.get(database) ?? Promise.resolve()).then(work);
   turns.set(database, result.catch(() => undefined));
   return result;
 }
 
-function transaction<T>(database: SqliteDatabase, work: () => Promise<T>): Promise<T> {
+function transaction<T>(database: SqliteDatabase, work: (state: Transaction) => Promise<T>): Promise<T> {
   return inTurn(database, async () => {
     // The write lock is taken at once. Should another process have the file open, what the work reads still
     // holds when it writes.
     database.exec("BEGIN IMMEDIATE");
+    const state = { database, open: true };
     try {
-      const result = await transacting.run(database, work);
+      const result = await transacting.run(state, () => work(state));
       database.exec("COMMIT");
       return result;
     } catch (error) {
       // After some failures SQLite has ended the transaction itself, and there is nothing left to undo.
       try { database.exec("ROLLBACK"); } catch { /* ended already */ }
       throw error;
+    } finally {
+      state.open = false;
     }
   });
 }
@@ -76,24 +92,47 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  * `joins`: the platform's own stores (tasks, the outbox, the audit log) take part in whatever transaction of this
  * database they are called in, whichever repository began it, so a module's change and the event it publishes are
  * kept together. Outside every transaction they work as any repository does.
+ * `readJoins`: only the named reads may also join inside an explicit transaction read scope.
  */
-export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>, options: { joins?: boolean } = {}): R {
-  const methods = (run: (work: () => unknown) => Promise<unknown>) => Object.fromEntries(
+export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>, options: {
+  joins?: boolean;
+  readJoins?: readonly Extract<keyof Statements<R>, string>[];
+} = {}): R {
+  const methods = (run: (name: string, work: () => unknown) => Promise<unknown>) => Object.fromEntries(
     Object.entries(statements as Record<string, (...input: unknown[]) => unknown>)
-      .map(([name, statement]) => [name, (...input: unknown[]) => run(() => statement(...input))]));
+      .map(([name, statement]) => [name, (...input: unknown[]) => run(name, () => statement(...input))]));
   // Inside a transaction the turn is taken already, and a transaction asked for there is part of it. Kept
   // past its transaction, this repository would write in the middle of someone else's turn, so it refuses.
-  const during = async (work: () => unknown) => {
-    if (transacting.getStore() !== database) throw new Error("This repository belongs to a transaction that has ended.");
-    return work();
-  };
-  const inside: R = { ...methods(during), atomically: (change: (store: R) => unknown) => change(inside) } as unknown as R;
+  function insideOf(transaction: Transaction): R {
+    const during = () => {
+      if (!transaction.open || transacting.getStore() !== transaction) throw new Error("This repository belongs to a transaction that has ended.");
+    };
+    const inside: R = {
+      ...methods(async (_name, work) => { during(); return work(); }),
+      async atomically(change: (store: R) => Promise<unknown>) { during(); return change(inside); },
+    } as unknown as R;
+    return inside;
+  }
+  const begin = (change: (store: R) => Promise<unknown>) => transaction(database, (state) => change(insideOf(state)));
   if (options.joins) {
-    const joined = () => transacting.getStore() === database;
+    const current = () => {
+      const state = transacting.getStore();
+      return state?.database === database && state.open ? state : undefined;
+    };
     return {
-      ...methods((work) => joined() ? Promise.resolve().then(work) : inTurn(database, work)),
-      atomically: (change: (store: R) => Promise<unknown>) => joined() ? change(inside) : transaction(database, () => change(inside)),
+      ...methods((_name, work) => current() ? Promise.resolve().then(work) : inTurn(database, work)),
+      atomically: (change: (store: R) => Promise<unknown>) => {
+        const state = current();
+        return state ? change(insideOf(state)) : begin(change);
+      },
     } as unknown as R;
   }
-  return { ...methods((work) => inTurn(database, work)), atomically: (change: (store: R) => Promise<unknown>) => transaction(database, () => change(inside)) } as unknown as R;
+  const reads = new Set<string>(options.readJoins);
+  const outside = methods(async (name, work) => {
+    const scope = reading.getStore();
+    if (reads.has(name) && scope?.open && scope.transaction.open && scope.transaction.database === database
+      && scope.transaction === transacting.getStore()) return work();
+    return inTurn(database, work);
+  });
+  return { ...outside, atomically: begin } as unknown as R;
 }

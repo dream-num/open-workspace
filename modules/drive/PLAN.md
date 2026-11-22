@@ -40,8 +40,8 @@ Needs: W5 and W13.
 
 1. Migrate Projects to Team Drives on both databases, keeping catalog IDs and assigning the recorded owner as the first manager.
 2. Apply Drive roles and ceilings through the file authorization service.
-3. Move subtrees across personal and team storage without changing IDs or content.
-4. Show membership and settings in Projects and let administrators recover managerless Drives.
+3. Move subtrees across personal and team storage without changing IDs or content. Recheck access in the transaction that changes placement, and verify both orderings of a move and a permission change.
+4. Show membership and settings in Shared drives and let administrators recover shared drives without a manager.
 
 Proves: DRV-02, including immediate revocation and retaining files when a member leaves, and ADM-03, including manager recovery without reading the files.
 

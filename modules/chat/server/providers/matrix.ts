@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-timeline.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderState } from "../provider.ts";
 
@@ -337,16 +338,19 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
         presence: { not_types: ["*"] }, account_data: { not_types: ["*"] },
       };
       const query: Record<string, string> = { timeout: String(since ? timeoutMs : 0), filter: JSON.stringify(filter), ...(since ? { since } : {}) };
-      const answer = await call<{ next_batch: string; rooms?: { join?: Record<string, { timeline?: { events?: MatrixEventJson[] } }> } }>(
+      const answer = await call<{ next_batch: string; rooms?: { join?: Record<string, { timeline?: RoomTimeline<MatrixEventJson> }> } }>(
         workspace, service(workspace), "GET", "/sync", undefined, query, { waitMs: timeoutMs + WAIT_MS, ...(signal ? { abortSignal: signal } : {}) });
       const events: ProviderEvent[] = [];
       for (const [roomId, joined] of Object.entries(answer.rooms?.join ?? {})) {
-        for (const event of joined.timeline?.events ?? []) {
+        const timeline = await roomTimeline(since, joined.timeline ?? {}, (from, to) =>
+          call<HistoryPage<MatrixEventJson>>(workspace, service(workspace), "GET", `${room(roomId)}/messages`, undefined,
+            { dir: "b", from, to, limit: "200" }, { abortSignal: signal }));
+        for (const event of timeline) {
           const read = eventOf(workspace, roomId, event);
           if (read) events.push(read);
         }
       }
-      return { events: events.sort((left, right) => left.at - right.at), next: answer.next_batch };
+      return { events, next: answer.next_batch };
     },
     async close() {
       sessions.clear();

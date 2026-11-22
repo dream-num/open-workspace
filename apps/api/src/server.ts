@@ -45,7 +45,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { serveLive } from "./live.ts";
-import { installed } from "./modules.ts";
+import { installed, serviceLabels } from "./modules.ts";
 
 /*
  * The workspace server, put together. This is the one place that binds what is not a module's to offer: the
@@ -287,6 +287,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
           type: "object", required: ["id", "version", "state", "requires", "provides", "events"],
           properties: {
             id: { type: "string" }, version: { type: "string" },
+            name: { type: "string", description: "The service's English display name." },
+            translations: { type: "object", additionalProperties: { type: "string" }, description: "Localized display names by language tag." },
             state: { type: "string", enum: ["running", "not_loaded", "planned"], description: "not_loaded: this deployment left it out (WORKSPACE_MODULES). planned: its plan is written and it is not built yet." },
             requires: { type: "array", items: { type: "string" } }, provides: { type: "array", items: { type: "string" } },
             events: { type: "array", items: { type: "string" }, description: "The types of event it declares." },
@@ -299,7 +301,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     run: async (_input, context) => {
       const off = await modulesOff(context.workspace);
       return [...available, ...(config.auth === "local" ? [] : [accounts])].map(({ manifest }) => ({
-        id: manifest.id, version: manifest.version,
+        id: manifest.id, version: manifest.version, ...serviceLabels[manifest.id],
         state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
         requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
         events: (manifest.events ?? []).map((event) => event.type),

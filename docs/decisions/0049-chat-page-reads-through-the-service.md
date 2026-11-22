@@ -1,4 +1,4 @@
-# 0047 The Chat page reads and writes through the Chat service
+# 0049 The Chat page reads and writes through the Chat service
 
 Date: 2026-11-22. Status: proposed by M1, open for the owner. Changes how the client reaches the homeserver in the [Chat design](../../modules/chat/DESIGN.md#how-it-works); keeps Matrix with Tuwunel ([0006](0006-chat-and-meet-built-here.md)) and the Workspace-controlled search of [0039](0039-controlled-chat-search.md).
 

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
@@ -59,6 +60,8 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const { repository } = options;
   const now = options.now ?? Date.now;
   const resolvers = new Map<string, ResourceResolver>();
+  const transactionReads = new AsyncLocalStorage<true>();
+  const readInTransaction = repository.withTransactionReads?.bind(repository);
   const subjectProviders = new Map<string, SubjectProvider>();
   const unknown = () => new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
 
@@ -75,10 +78,13 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   async function subjectsWithCeilings(context: ExecutionContext): Promise<{ subjects: Subject[]; ceilings: Map<string, Role> }> {
     const ceilings = new Map<string, Role>();
     if (context.actor.kind === "system") return { subjects: [], ceilings };
-    const groups = await options.groupsOf(context.workspace, context.actor.id).catch(() => [] as string[]);
+    const lookup = options.groupsOf(context.workspace, context.actor.id);
+    const groups = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
     const provided: Subject[] = [];
     for (const provider of subjectProviders.values()) {
-      for (const { id, ceiling } of await provider.of(context.workspace, context.actor.id, context).catch(() => [])) {
+      const lookup = provider.of(context.workspace, context.actor.id, context);
+      const memberships = await (transactionReads.getStore() ? lookup : lookup.catch(() => []));
+      for (const { id, ceiling } of memberships) {
         provided.push({ kind: provider.kind, id });
         if (ceiling) ceilings.set(`${provider.kind}:${id}`, ceiling);
       }
@@ -284,6 +290,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
 
   return {
+    withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);

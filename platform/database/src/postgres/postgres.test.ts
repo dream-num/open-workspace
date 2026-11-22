@@ -19,7 +19,7 @@ import { postgresAccounts } from "./accounts.ts";
 import { postgresApps } from "./apps.ts";
 import { postgresCollaboration } from "./collaboration.ts";
 import { postgresConfig } from "./config.ts";
-import { openPostgres, type PostgresDatabase } from "./database.ts";
+import { openPostgres, repositoryOf, type PostgresDatabase } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 import { postgresOrganization } from "./organization.ts";
 import { postgresSubscriptions } from "./subscriptions.ts";
@@ -69,7 +69,10 @@ appsRepositoryContract("postgres", async () => { const database = await fresh();
 configRepositoryContract("postgres", async () => postgresConfig(await fresh()));
 transactionRules("postgres", async () => {
   const database = await fresh();
-  return { files: postgresFiles(database), accounts: postgresAccounts(database), outbox: postgresOutbox(database) };
+  return {
+    files: postgresFiles(database), accounts: postgresAccounts(database), outbox: postgresOutbox(database),
+    access: postgresAccess(database), organization: postgresOrganization(database), config: postgresConfig(database),
+  };
 });
 taskRepositoryContract("postgres", async () => {
   const database = await fresh();
@@ -105,6 +108,21 @@ idempotencyContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresIdempotency(database);
+});
+
+test("postgres: repository transactions use read committed regardless of the session default", async () => {
+  const database = await openPostgres(await server.database(), workspaceMigrations, { max: 1 });
+  opened.push(database);
+  await database.pool.query("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+  interface IsolationRepository {
+    isolation(): Promise<string>;
+    atomically<T>(change: (store: IsolationRepository) => Promise<T>): Promise<T>;
+  }
+  const repository = repositoryOf<IsolationRepository>(database, {
+    isolation: async (on) => (await on.query<{ transaction_isolation: string }>("SHOW transaction_isolation")).rows[0].transaction_isolation,
+  });
+  assert.equal(await repository.isolation(), "repeatable read");
+  assert.equal(await repository.atomically((store) => store.isolation()), "read committed");
 });
 
 test("postgres: the steps run once, also when two servers start on one database at the same moment", async () => {

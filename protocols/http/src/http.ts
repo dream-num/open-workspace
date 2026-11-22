@@ -2,6 +2,7 @@ import { routes } from "@open-workspace/core/api";
 import { isWorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
+import { capabilityDocumentation, catalogDocumentation, errorResponses } from "./openapi.ts";
 
 /*
  * The capabilities over HTTP. Each capability that names the channel `http` gets a route of its own,
@@ -25,9 +26,12 @@ const refusal = (code: ErrorCode, message: string): ErrorBody => ({ code, messag
 /** What an Idempotency-Key may be. */
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
 
-export function serveCapabilities({ app, identify }: ServerContext, registry: CapabilityRegistry) {
+export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" | "identify">, registry: CapabilityRegistry) {
+  const catalog = catalogDocumentation(errorResponses(statusOf, false));
+  const errors = errorResponses(statusOf, true);
   app.get(routes.capabilities, {
     schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
+    config: { swaggerTransform: ({ schema, url }) => ({ schema: { ...schema, ...catalog }, url }) },
   }, async (request, reply) => {
     const principal = await identify(request.raw);
     if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
@@ -43,6 +47,8 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
     app.post<{ Body: unknown }>(routes.capability(definition.id), {
       bodyLimit: WHOLE_FILE,
       schema: { summary: definition.description.split(/(?<=\.)\s/)[0], description: definition.description, tags: [definition.module], body: definition.input },
+      // Response schemas describe the wire without installing Fastify response serializers on these routes.
+      config: { swaggerTransform: ({ schema, url }) => ({ schema: { ...schema, ...capabilityDocumentation(definition, errors, IDEMPOTENCY_KEY) }, url }) },
       // The schema is here for the description of the interface. The pipeline checks the input, the same way for every channel.
       validatorCompiler: () => (data) => ({ value: data }),
     }, async (request, reply) => {

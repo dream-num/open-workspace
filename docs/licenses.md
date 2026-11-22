@@ -6,6 +6,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+The build uses `openapi-typescript` 7.13.0 (MIT) to derive the public client's types from the running server's OpenAPI document. The client uses the platform fetch API at runtime.
+
 Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for one platform: 712 packages, 226 of them Univer's. The lockfile's packages for other platforms are the same packages' native builds under the same licenses.
 
 | License | Packages besides Univer's | Notes |

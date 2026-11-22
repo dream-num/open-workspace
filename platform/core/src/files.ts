@@ -13,11 +13,11 @@ import type { FileCapabilities, Role } from "./access.ts";
  */
 export type Kind = string;
 
-/** Folders and projects hold other files. No app opens them: a file list shows what is inside. */
+/** Folders and shared drives hold other files. No app opens them: a file list shows what is inside. */
 export const containers = {
   folder: { label: "Folder", plural: "Folders", title: "Untitled folder", color: "#826429" },
-  // A project is a top-level container next to My files, like a shared drive in Google Drive.
-  project: { label: "Project", plural: "Projects", title: "Untitled project", color: "#5f6368" },
+  // The project kind is the catalog entry for a shared drive.
+  project: { label: "Shared drive", plural: "Shared drives", title: "Untitled shared drive", color: "#5f6368" },
 } as const;
 
 export interface WorkspaceFile {
@@ -25,7 +25,7 @@ export interface WorkspaceFile {
   name: string;
   kind: Kind;
   parentId: string | null;
-  /** The team Drive that owns this entry, when it is in one. A Drive's root carries its own id. */
+  /** The shared drive that owns this entry, when it is in one. A shared drive root carries its own id. */
   driveId?: string;
   createdAt: number;
   modifiedAt: number;
@@ -113,8 +113,8 @@ function requireFolder(files: WorkspaceFile[], parentId: string | null) {
 }
 
 export function planCreate(files: WorkspaceFile[], input: NewFile, now: number): WorkspaceFile {
-  // Projects sit next to My files; they are never inside a folder or another project.
-  if (input.kind === "project" && input.parentId !== null) throw new CatalogError("A project stays at the top level.");
+  // Shared drives sit next to My files and cannot be nested.
+  if (input.kind === "project" && input.parentId !== null) throw new CatalogError("A shared drive stays at the top level.");
   requireFolder(files, input.parentId);
   return {
     id: input.id, kind: input.kind, parentId: input.parentId, name: input.name,
@@ -129,7 +129,7 @@ export function planUpdate(files: WorkspaceFile[], id: string, patch: FilePatch,
   const file = files.find((candidate) => candidate.id === id);
   if (!file) throw new CatalogError("The file is unavailable.");
   if ("parentId" in patch && patch.parentId !== undefined) {
-    if (file.kind === "project" && patch.parentId !== null) throw new CatalogError("A project stays at the top level.");
+    if (file.kind === "project" && patch.parentId !== null) throw new CatalogError("A shared drive stays at the top level.");
     requireFolder(files, patch.parentId);
     const destination = files.find((candidate) => candidate.id === patch.parentId);
     if (destination && (destination.id === id || ancestry(files, destination).some((parent) => parent.id === id))) {
@@ -194,13 +194,13 @@ export function planRemoval(files: WorkspaceFile[], id: string): string[] {
  */
 export const fileEntrySchema = {
   type: "object",
-  description: "A file, folder or project as Drive keeps it.",
+  description: "A file, folder or shared drive as Drive keeps it.",
   properties: {
     id: { type: "string", description: "The id the other capabilities take." },
     name: { type: "string" },
-    kind: { type: "string", description: "folder, project, upload, or the kind of an editor's file: sheet, doc, smartdoc, slide, base, board, pdf." },
-    parentId: { type: ["string", "null"], description: "The folder or project it is in, or null at the top." },
-    driveId: { type: "string", description: "The team Drive that owns the entry, when it is in one." },
+    kind: { type: "string", description: "folder, project (a shared drive), upload, or the kind of an editor's file: sheet, doc, smartdoc, slide, base, board, pdf." },
+    parentId: { type: ["string", "null"], description: "The folder or shared drive it is in, or null at the top." },
+    driveId: { type: "string", description: "The shared drive that owns the entry, when it is in one." },
     createdAt: { type: "number", description: "Milliseconds since 1970." },
     modifiedAt: { type: "number" },
     openedAt: { type: "number" },

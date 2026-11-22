@@ -48,6 +48,7 @@ Needs: W5 and W13.
 1. Resolve the Team Drive's membership and policy with the file's placement.
 2. Combine Drive roles and ceilings with file and folder settings, honoring explicit member removal.
 3. Make creator management a default that a manager can change or revoke, and expose the result to Office through the existing permission checks.
+4. Recheck the source and destination of a move or placement-changing restore in the file transaction, with the same write ordering for changes to grants, groups and organization membership.
 
 Proves: DRV-02 and AUTH-01 to AUTH-06.
 

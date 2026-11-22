@@ -50,6 +50,38 @@ test("the owner manages; someone without a role is told nothing exists", async (
   assert.equal((await refused(authorization.check({ ...as("ada"), workspace: "other" }, file("budget"), "read"))).code, "not_found");
 });
 
+test("a scoped authorization check requires the group lookup to succeed", async () => {
+  const authorization = createAuthorization({
+    repository: { ...memoryAccess(), withTransactionReads: (work) => work() },
+    groupsOf: async () => { throw new Error("The group directory is unavailable."); },
+    isMember: async () => true,
+    policy: async () => ({ floors: {}, shareWithMembers: true }),
+  });
+  authorization.register({ type: "drive.file", async resolve() { return tree; } });
+  const ownerCheck = () => authorization.check(as("ada"), file("budget"), "move");
+  assert.equal((await ownerCheck()).owner, true);
+  assert.ok(authorization.withTransactionReads);
+  await assert.rejects(authorization.withTransactionReads(ownerCheck), /group directory is unavailable/);
+  assert.equal((await ownerCheck()).owner, true);
+});
+
+test("a scoped authorization check propagates failures from a conversation membership provider", async () => {
+  const authorization = createAuthorization({
+    repository: { ...memoryAccess(), withTransactionReads: (work) => work() },
+    groupsOf: async () => [], isMember: async () => true,
+    policy: async () => ({ floors: {}, shareWithMembers: true }),
+  });
+  authorization.register({ type: "drive.file", async resolve() { return tree; } });
+  authorization.registerSubjects!({
+    kind: "chat.conversation", async of() { throw new Error("Chat membership is unavailable."); }, async exists() { return true; },
+  });
+  const ownerCheck = () => authorization.check(as("ada"), file("budget"), "move");
+  assert.equal((await ownerCheck()).owner, true);
+  assert.ok(authorization.withTransactionReads);
+  await assert.rejects(authorization.withTransactionReads(ownerCheck), /Chat membership is unavailable/);
+  assert.equal((await ownerCheck()).owner, true);
+});
+
 test("a viewer reads and cannot edit or manage, whatever it sends (AT-05)", async () => {
   const authorization = setup();
   await authorization.grant(as("ada"), file("notes"), { kind: "user", id: "grace" }, "viewer");

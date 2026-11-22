@@ -1,6 +1,6 @@
 # Copilot: the workspace's own assistant
 
-Status: design, written on 2026-11-20. Nothing of it is built.
+Status: design, written on 2026-11-20. The agent.md profile contract is implemented. Profile routes and the runtime are planned.
 
 This places the Copilot of the [supplement](../requirements-copilot-sites.md) on the platform. It answers SUP-01 to SUP-03 and COP-01 to COP-12, and the scenarios SAT-01 to SAT-05. The supplement says what Copilot must do; this says where each part sits, what it relies on and in which order it can be built.
 
@@ -58,7 +58,7 @@ An `AgentProfile` is a Markdown body, the instructions a person can read and edi
 
 ## 6. Today, and what it needs
 
-Nothing of Copilot exists. An outside assistant can already use sixteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: an execution context that also names the application and the person acted for (W2 built the context without them), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and the models module, which calls every model by use (A1, [design/models.md](models.md)): Copilot's uses are `copilot.chat`, `copilot.fast` and `copilot.vision`.
+The profile contract and configuration declaration live in [the Copilot contracts package](../../modules/copilot/contracts/index.ts). The server still lists Copilot without starting it. Outside assistants can call the capability registry through MCP. Copilot's planned model uses include `copilot.chat`, `copilot.fast` and `copilot.vision` through [the models module](models.md).
 
 | Step | Delivers | Passes |
 | --- | --- | --- |

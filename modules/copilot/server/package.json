@@ -8,6 +8,7 @@
     ".": "./index.ts"
   },
   "dependencies": {
+    "@open-workspace/copilot-contracts": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },

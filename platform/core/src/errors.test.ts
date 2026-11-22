@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Ajv } from "ajv";
+import { errorBodySchema, errorCodes, isWorkspaceError, WorkspaceError } from "./errors.ts";
+
+const valid = new Ajv().compile(errorBodySchema);
+
+test("every legacy refusal retains its code, message and two-field wire body", () => {
+  for (const code of errorCodes) {
+    const error = new WorkspaceError(code, "The request failed.");
+    assert.ok(error instanceof Error && isWorkspaceError(error));
+    assert.equal(error.code, code);
+    assert.deepEqual(error.toBody(), { code, message: error.message });
+    assert.ok(valid(error.toBody()));
+  }
+});
+
+test("an invalid sheet exposes the field, available values and a lookup hint to an adapter", () => {
+  const detail = { field: "sheet", allowed: ["January", "February"] };
+  const hint = "Look up the workbook's sheets and select one of their names.";
+  const guidance = { detail, hint, retryable: false, debug: "internal note" };
+  const body = new WorkspaceError("invalid_input", "There is no sheet named March.", guidance).toBody();
+  assert.deepEqual(body, { code: "invalid_input", message: "There is no sheet named March.", detail, hint, retryable: false });
+  assert.ok(valid(JSON.parse(JSON.stringify(body))));
+});
+
+test("a retry delay is an optional whole number of seconds, including zero", () => {
+  for (const retryAfter of [0, 15]) {
+    const guidance = { retryable: true, retryAfter };
+    const error = new WorkspaceError("rate_limited", "The queue is full.", guidance);
+    guidance.retryAfter = -1;
+    assert.deepEqual(error.toBody(), { code: "rate_limited", message: error.message, retryable: true, retryAfter });
+    assert.ok(valid(error.toBody()));
+  }
+  for (const retryAfter of [-1, 0.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => new WorkspaceError("rate_limited", "Wait.", { retryAfter }), RangeError);
+  }
+});
+
+test("the wire schema checks standard fields and accepts additive extensions", () => {
+  const base = { code: "invalid_input", message: "Choose a sheet." };
+  assert.ok(valid({ ...base, detail: "The flow step could not finish.", hint: "Read the run log." }));
+  assert.ok(valid({ ...base, futureField: "available to a newer client" }));
+  for (const fields of [{ code: "unknown" }, { message: 1 }, { detail: [] }, { hint: 6 }, { retryable: "no" }, { retryAfter: -1 }, { retryAfter: 0.5 }]) {
+    assert.equal(valid({ ...base, ...fields }), false);
+  }
+  assert.equal(valid({ code: "conflict" }), false);
+});

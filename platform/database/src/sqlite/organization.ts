@@ -3,7 +3,7 @@ import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-
 import {
   domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteOrganization(database: SqliteDatabase): OrganizationRepository {
   const sql = (text: string) => database.prepare(text);
@@ -93,7 +93,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ) SELECT id FROM holding ORDER BY id
   `);
 
-  return repositoryOf<OrganizationRepository>(database, {
+  const store = repositoryOf<OrganizationRepository>(database, {
     organization: (id) => {
       const row = organization.get(id) as OrganizationRow | undefined;
       return row && organizationRow(row);
@@ -141,5 +141,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
-  });
+  }, { readJoins: ["membershipsOf", "groupsOf"] });
+  return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

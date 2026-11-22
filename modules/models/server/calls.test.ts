@@ -42,11 +42,11 @@ const uses = new Map([
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number) {
   const repository = memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });
-  const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: true, waitMs, pollMs: 50 });
+  const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: true, waitMs, pollMs: 50, now });
   const connection: ModelConnection = {
     id: "c1", name: "Stand-in", preset: "openai-compatible", address: stub.url, keyRef: await secrets.write("stub-key-for-tests"), private: false,
     limits: { concurrency: 2, timeoutMs: 10_000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "ada",
@@ -78,30 +78,38 @@ test("a use is answered by its model through the connection's queue, with the se
 });
 
 test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)", async () => {
-  const { service, repository, calls } = await setUp();
+  let frozenAt: number | undefined;
+  const { service, repository, calls } = await setUp(undefined, () => frozenAt ?? Date.now());
+  const generate = (requestId: string) => service.generate(ask(), { ...context, requestId });
   // It fails: the fallback answers.
   await control("script", { model: "gpt-4.1", responses: [{ status: 500 }] });
-  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  assert.equal((await generate("failure")).text, "Answer from gpt-4.1-mini: What did we decide?");
   // It rate-limits for a second, within what the use waits: the same model is asked again once that second is over.
   await control("script", { model: "gpt-4.1", responses: [{ status: 429, retryAfter: 1 }] });
-  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1: What did we decide?");
+  assert.equal((await generate("short-limit")).text, "Answer from gpt-4.1: What did we decide?");
   const [limited, again] = (await asked("gpt-4.1")).slice(-2);
   assert.ok(again.at - limited.at >= 1000, `asked again ${again.at - limited.at} ms after the 429`);
   // It rate-limits for two minutes, past what the use waits: the fallback answers at once, and the model is left alone.
   await control("script", { model: "gpt-4.1", responses: [{ status: 429, retryAfter: 120 }] });
-  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  assert.equal((await generate("long-limit")).text, "Answer from gpt-4.1-mini: What did we decide?");
   assert.ok(calls.resting("c1", "gpt-4.1")! > Date.now() + 100_000);
   const before = (await asked("gpt-4.1")).length;
-  assert.equal((await service.generate(ask(), context)).text, "Answer from gpt-4.1-mini: What did we decide?");
+  // This last request skips the resting primary and starts its fallback in the same millisecond.
+  frozenAt = Date.now();
+  assert.equal((await generate("resting")).text, "Answer from gpt-4.1-mini: What did we decide?");
   assert.equal((await asked("gpt-4.1")).length, before, "a model left alone is not asked");
 
-  const usage = (await repository.usage("default", { limit: 20 })).reverse().map((entry) => `${entry.model} ${entry.outcome} ${entry.attempt}`);
-  assert.deepEqual(usage, [
-    "gpt-4.1 failed 0", "gpt-4.1-mini done 1",
-    "gpt-4.1 rate_limited 0", "gpt-4.1 done 0",
-    "gpt-4.1 rate_limited 0", "gpt-4.1-mini done 1",
-    "gpt-4.1 rate_limited 0", "gpt-4.1-mini done 1",
-  ]);
+  const usage = await repository.usage("default", { limit: 20 });
+  assert.equal(usage.length, 8);
+  assert.deepEqual(usage.filter((entry) => entry.requestId === "resting").map((entry) => entry.at), [frozenAt, frozenAt]);
+  // The usage list breaks timestamp ties by record ID. The attempt number gives the candidate's place in this request.
+  const attempts = (requestId: string) => usage.filter((entry) => entry.requestId === requestId)
+    .sort((left, right) => left.attempt - right.attempt || left.at - right.at)
+    .map(({ model, outcome, attempt }) => [model, outcome, attempt]);
+  assert.deepEqual(attempts("failure"), [["gpt-4.1", "failed", 0], ["gpt-4.1-mini", "done", 1]]);
+  assert.deepEqual(attempts("short-limit"), [["gpt-4.1", "rate_limited", 0], ["gpt-4.1", "done", 0]]);
+  assert.deepEqual(attempts("long-limit"), [["gpt-4.1", "rate_limited", 0], ["gpt-4.1-mini", "done", 1]]);
+  assert.deepEqual(attempts("resting"), [["gpt-4.1", "rate_limited", 0], ["gpt-4.1-mini", "done", 1]]);
   const failed = (await repository.usage("default", { limit: 20, outcome: "failed" }))[0];
   assert.match(failed.detail ?? "", /500/);
 });

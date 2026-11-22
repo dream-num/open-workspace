@@ -15,6 +15,7 @@ export default {
   "admin.organizationLanguages": "组织的语言和地区",
   "admin.settingLockReason": "为成员锁定并注明原因",
   "admin.settingVersion": "版本 {version}",
+  "admin.module.copilot": "智能助手",
   "admin.module.localization": "语言和地区",
   "admin.setting.localization.uiLocale.label": "界面语言",
   "admin.setting.localization.uiLocale.description": "菜单和消息使用的语言。",

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Conversion, covers and the document tools on the server",
   "exports": {
+    "./bindings": "./bindings.ts",
     "./covers": "./covers/index.ts",
     "./exchange": "./exchange.ts",
     "./storage": "./storage.ts",
@@ -30,6 +31,11 @@
         "from": "./tools",
         "export": "office",
         "order": 40
+      },
+      {
+        "from": "./bindings",
+        "export": "bindings",
+        "order": 45
       }
     ]
   }

@@ -317,18 +317,22 @@ test("a flow previews a task without queuing work or sending a callback (FLW-021
 test("receipt keys belong to the OAuth grant and a one-time response is never stored", async () => {
   const store = memoryIdempotency();
   const saved: unknown[] = [];
+  let readable = true;
   const registry = createRegistry({ idempotency: { ...store, async complete(workspace, actor, key, output) {
     saved.push(output);
     await store.complete(workspace, actor, key, output);
   } } });
   let calls = 0;
-  registry.register([note({ run: () => ({ id: String(++calls) }) }), note({ definition: { ...definition(), id: "notes.key.create", oneTimeResult: true }, run: () => ({ id: "example-credential" }) })]);
+  registry.register([note({ authorizeResult() { if (!readable) throw new WorkspaceError("forbidden", "Access was removed."); }, run: () => ({ id: String(++calls) }) }), note({ definition: { ...definition(), id: "notes.key.create", oneTimeResult: true }, run: () => ({ id: "example-credential" }) })]);
   const ctx = (grant: string) => ({ ...person(), idempotencyKey: "the-same-key", delegation: { client: "portal", name: "Portal", grant } });
   const one = await registry.execute("notes.note.add", { text: "one" }, ctx("first"));
   const two = await registry.execute("notes.note.add", { text: "two" }, ctx("second"));
   assert.notDeepEqual(one, two);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "one" }, ctx("first")), one);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "two" }, ctx("second")), two);
+  assert.equal(calls, 2);
+  readable = false;
+  await assert.rejects(registry.execute("notes.note.add", { text: "one" }, ctx("first")), /Access was removed/);
   assert.equal(calls, 2);
   const once = { ...ctx("first"), idempotencyKey: "one-time" };
   assert.deepEqual(await registry.execute("notes.key.create", { text: "test" }, once), { id: "example-credential" });

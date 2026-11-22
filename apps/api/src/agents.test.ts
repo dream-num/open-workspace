@@ -210,3 +210,45 @@ scenario("a large picture downloads through an expiring address and a long comma
   await capability("identity.app.revoke", { grant: grants.find((item) => item.name === "Notes")!.grant }, ada);
   assert.equal((await read(agent.headers)).statusCode, 401);
 });
+
+scenario("separate grants can repeat their own writes while a one-time subscription secret is excluded from receipts", async (context, variables) => {
+  const { person, app, mcp, capability } = await accountsServer(context, { ...variables, WORKSPACE_TESTING: "1" });
+  const ada = await person("ada", "owner");
+  const a = await app("First client", ada, "read write");
+  const b = await app("Second client", ada, "read write");
+  const invoke = async (headers: Headers, name: string, input: object) => (await mcp("tools/call", { name, arguments: input }, headers, ADDRESS)).body.result;
+  const folder = async (headers: Headers, name: string) => {
+    const answer = await invoke(headers, "drive_folder_create", { name, idempotencyKey: "weekly-plans" });
+    assert.ok(!answer.isError);
+    return JSON.parse(answer.content[0].text).id as string;
+  };
+  const first = await folder(a.headers, "First plans");
+  const second = await folder(b.headers, "Second plans");
+  assert.notEqual(first, second);
+  assert.equal(await folder(a.headers, "First plans"), first);
+  assert.equal(await folder(b.headers, "Second plans"), second);
+  const input = { address: "http://127.0.0.1:12345/events", types: ["files.file.created"], resource: { type: "drive.file", id: first } };
+  const noKey = await invoke(a.headers, "workspace_subscription_create", input);
+  assert.ok(!noKey.isError);
+  const initial = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
+  assert.ok(!initial.isError);
+  const subscription = JSON.parse(initial.content[0].text);
+  assert.ok(typeof subscription.secret === "string" && subscription.secret.length > 20);
+  const again = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
+  assert.equal(again.structuredContent.code, "conflict");
+  const sql = "SELECT output FROM idempotency_keys WHERE capability = 'workspace.subscription.create'";
+  if (variables.WORKSPACE_DATABASE === "postgres") {
+    const { Client } = await import("pg");
+    const client = new Client({ connectionString: variables.WORKSPACE_DATABASE_URL });
+    await client.connect();
+    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null"]); }
+    finally { await client.end(); }
+  } else {
+    const { default: Database } = await import("libsql");
+    const db = new Database(join(variables.WORKSPACE_DATA, "workspace.sqlite"), { readonly: true });
+    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null"]); }
+    finally { db.close(); }
+  }
+  const records = (await capability("workspace.subscription.list", {}, a.headers)).body as { id: string }[];
+  assert.equal(records.filter(entry => entry.id === subscription.id).length, 1);
+});

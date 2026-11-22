@@ -22,6 +22,7 @@ test("a tool is in its module's toolset, admin when it administers, core when pe
   assert.deepEqual([...toolsetsOf(definition("chat.room.create", { toolsets: ["core"] }))].sort(), ["chat", "core"]);
   const known = ["drive", "office", "automation", "admin", "workspace"];
   assert.deepEqual(chosenToolsets(undefined, known), new Set(["core"]));
+  assert.deepEqual(chosenToolsets(", ", known), new Set(["core"]));
   assert.deepEqual(chosenToolsets("core, files,FLOWS", known), new Set(["core", "drive", "automation"]));
   assert.equal(chosenToolsets("core,all", known), "all");
   assert.throws(() => chosenToolsets("core,mail", known), (error: UnknownToolset) => {

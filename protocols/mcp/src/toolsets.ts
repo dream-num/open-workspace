@@ -48,7 +48,8 @@ export class UnknownToolset extends Error {}
  */
 export function chosenToolsets(asked: string | undefined, known: Iterable<string>): Set<string> | "all" {
   const names = (asked ?? DEFAULT_TOOLSET).split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
-  if (!names.length || names.includes("all")) return "all";
+  if (!names.length) return new Set([DEFAULT_TOOLSET]);
+  if (names.includes("all")) return "all";
   const there = new Set(["core", "admin", ...known]);
   const unknown = names.filter((name) => !there.has(toolsetAliases[name] ?? name));
   if (unknown.length) {

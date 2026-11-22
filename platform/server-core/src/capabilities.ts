@@ -354,7 +354,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
       if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
       if (kept && definition.oneTimeResult) throw new WorkspaceError("conflict", "This operation completed and its one-time result was not retained.", { hint: "Check the resource before explicitly requesting a replacement credential.", retryable: false });
-      if (kept) return kept.output;
+      if (kept) {
+        await capability.authorizeResult?.(given as Record<string, unknown>, context);
+        return kept.output;
+      }
     }
     let output: unknown;
     try {

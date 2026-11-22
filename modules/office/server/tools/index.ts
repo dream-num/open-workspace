@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { fileEntrySchema } from "@open-workspace/core/files";
+import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
+import { EVENTS } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION } from "../collaboration.ts";
 import { baseTools } from "./base.tools.ts";
 import { boardTools } from "./board.tools.ts";
+import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
@@ -59,23 +61,32 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, EVENTS], events: Object.values(officeEvents) },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
     const collaboration = services.find(COLLABORATION);
     const license = config.browserLicense;
+    const events = services.find(EVENTS);
     const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });
+    /** Tells the workspace that a tool changed a document, once the change is kept. */
+    const changed = async (context: ExecutionContext, capability: string, file: WorkspaceFile, revision: number | undefined) => {
+      if (revision !== undefined) await events?.publish(context, officeEvents.changed.type, { id: file.id, kind: file.kind, capability, revision }, { subject: file.id });
+    };
     const kit: ToolKit = {
       fileOf,
       read: async (context, file, kind, work) => (await onUnit(context, file, kind, false, work)).result,
-      change: async (context, _capability, file, kind, work) => (await onUnit(context, file, kind, true, work)).result,
+      async change(context, capability, file, kind, work) {
+        const { result, revision } = await onUnit(context, file, kind, true, work);
+        await changed(context, capability, file, revision);
+        return result;
+      },
     };
 
-    /** Opens a spreadsheet without a page, lets `work` use it, and keeps what it changed when `saves` says so. */
-    async function inWorkbook<T>(context: ExecutionContext, given: string, saves: boolean, work: (api: Parameters<typeof openWorkbook>[0], workbook: Workbook) => T | Promise<T>) {
+    /** Opens a spreadsheet without a page and lets `work` read it, or change it as the capability named. */
+    async function inWorkbook<T>(context: ExecutionContext, given: string, changing: string | undefined, work: (api: Parameters<typeof openWorkbook>[0], workbook: Workbook) => T | Promise<T>) {
       const file = await fileOf(context, given, "sheet");
-      return (await onUnit(context, file, workbooks, saves, work)).result;
+      return changing ? kit.change(context, changing, file, workbooks, work) : kit.read(context, file, workbooks, work);
     }
 
     const capabilities: Capability[] = [
@@ -117,7 +128,7 @@ export const office: ServerModule = {
         description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell.",
         input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." } } },
         output: sheetView,
-      }, ({ id: given, sheet: name, range }, context) => inWorkbook(context, given, false,
+      }, ({ id: given, sheet: name, range }, context) => inWorkbook(context, given, undefined,
         (_api, workbook) => readSheet(workbook, present(name), present(range)))),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
         ...command, id: "office.sheet.write", idempotent: true,
@@ -131,7 +142,7 @@ export const office: ServerModule = {
           },
         },
         output: sheetView,
-      }, ({ id: given, sheet: name, cell, rows }, context) => inWorkbook(context, given, true,
+      }, ({ id: given, sheet: name, cell, rows }, context) => inWorkbook(context, given, "office.sheet.write",
         (api, workbook) => writeRows(api, workbook, present(name), present(cell) ?? "A1", rows))),
       capability<{ id: string; sheet?: string; change: Change; at?: string | number; count?: number; name?: string }>({
         ...command, id: "office.sheet.reshape", idempotent: false,
@@ -147,7 +158,7 @@ export const office: ServerModule = {
           },
         },
         output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
-      }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, true,
+      }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, "office.sheet.reshape",
         (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
       capability<{ id: string }>({
         ...query, id: "office.doc.read",
@@ -185,7 +196,8 @@ export const office: ServerModule = {
             const next = made.save();
             await replaceContent(api, document, next);
           });
-          await collaboration.submit(owner, file.id, ofUnit(mutations, file.id), revision);
+          const changes = ofUnit(mutations, file.id);
+          if (changes.length) await changed(context, "office.doc.write", file, await collaboration.submit(owner, file.id, changes, revision));
           return textOf(document.save());
         });
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
@@ -202,12 +214,17 @@ export const office: ServerModule = {
           }
           // What is replaced is the text; what else the file carried, such as its comments, stays with it.
           const snapshot = keepResources(document.save(), before);
-          await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
+          const saved = await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
+          await changed(context, "office.doc.write", file, contentRevision(saved));
           return textOf(snapshot);
         }));
       }),
     ];
 
-    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({ documents, collaboration, fileOf })] };
+    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
+      documents, collaboration, fileOf,
+      exported: async (context, source, made, format) => void await events?.publish(context, officeEvents.exported.type,
+        { id: source.id, kind: source.kind, format, file: made.id }, { subject: source.id }),
+    })] };
   },
 };

@@ -606,6 +606,9 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/client':
+        specifier: workspace:*
+        version: link:../../protocols/http-client
       '@open-workspace/contacts-server':
         specifier: workspace:*
         version: link:../../modules/contacts/server
@@ -1111,6 +1114,8 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../platform/server-core
+
+  protocols/http-client: {}
 
   protocols/mcp:
     dependencies:

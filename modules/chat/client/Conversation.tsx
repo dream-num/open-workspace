@@ -3,7 +3,7 @@ import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft, Bell, BellOff, Check, EllipsisVertical, File, MessageCircleReply, Search, Star, StarFilled, UserPlus, Users, X,
@@ -15,7 +15,7 @@ import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { messageId, type ChatStorage, type Pending } from "./local";
-import { Avatar, Card, External, MessageView, timeOf, type MessageActions } from "./Message";
+import { Avatar, Card, External, MessageView, type MessageActions } from "./Message";
 
 /*
  * An open conversation as Google Chat shows one: its name and people at the top, the main timeline grouped by day, the
@@ -38,18 +38,19 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, thread?
   return { pending, refresh };
 }
 
-function Timeline({ messages, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink }: {
-  messages: ChatMessage[]; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
+function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink }: {
+  messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   highlight?: string; unreadFrom?: number; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
 }) {
   const t = useT();
   const locale = useLocale();
+  const formatDay = displayDateFormatter(locale, DAY);
   const shown: React.ReactNode[] = [];
   let day = "";
   let previous: ChatMessage | undefined;
   let marked = false;
   for (const message of messages) {
-    const today = displayDate(message.sentAt, locale, DAY);
+    const today = formatDay(message.sentAt);
     if (today !== day) {
       day = today;
       shown.push(<div key={`day-${today}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
@@ -61,14 +62,14 @@ function Timeline({ messages, pending, conversation, me, people, actions, highli
     }
     const compact = Boolean(previous && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
     const replies = message.replies;
-    shown.push(<MessageView key={message.id} message={message} conversation={conversation} me={me} people={people} actions={actions}
+    shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
       compact={compact} highlighted={message.id === highlight} meetReady={meetReady}>
       {replies && replies.replies > 0 && threadLink && <a className={`ch-thread-summary ${replies.unread ? "unread" : ""}`} href={threadLink(message)}>
         <span className="ch-repliers">{replies.repliers.map((person) => <Avatar key={person.id} person={person} size={20}/>)}</span>
         <span className="ch-replies">{t("chat.replies", { count: replies.replies })}</span>
         {replies.unread > 0 && <span className="ch-badge" aria-label={t("chat.unreadReplies", { count: replies.unread })}>{t("chat.unreadCount", { count: replies.unread })}</span>}
         {replies.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
-        {replies.lastAt && <span className="ch-last">{timeOf(replies.lastAt, locale)}</span>}
+        {replies.lastAt && <span className="ch-last">{formatTime(replies.lastAt)}</span>}
         {replies.following && <span className="ch-following">{t("chat.following")}</span>}
       </a>}
     </MessageView>);
@@ -90,6 +91,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
   storage: ChatStorage; id: string; thread?: string; message?: string; me: string; catalog: WorkspaceFile[]; onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
+  const locale = useLocale();
   const [view, setView] = useState<ConversationView>();
   const [unavailable, setUnavailable] = useState("");
   const [banner, setBanner] = useState("");
@@ -417,6 +419,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
     </section>;
   }
   if (!view) return <section className="ch-panel" aria-label={t("chat.conversation")} role="status">{loading ? t("chat.loading") : error}</section>;
+  const formatTime = displayDateFormatter(locale, { hour: "numeric", minute: "2-digit" });
   const name = nameOf(view, me, t);
   const memberList = view.people;
   const notify = (level: NotifyLevel) => void chatApi.preference({ conversation: id, notify: level }).then(refreshView);
@@ -462,7 +465,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{t("chat.noMessagesYet")}</p>}
-          <Timeline messages={messages} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
+          <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         <Composer drafts={storage.drafts} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing}
@@ -477,11 +480,11 @@ export function Conversation({ storage, id, thread, message, me, catalog, onLeft
             onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => refreshMessage(root.id, null))}>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
         </header>
         <div ref={threadScroller} className="ch-timeline thread" role="log" aria-live="polite" aria-label={t("chat.threadReplies")}>
-          {root ? <MessageView message={root} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady}/>
+          {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady}/>
             : <p className="ch-notice">{t("chat.rootNotShared")}</p>}
           <div className="ch-reply-count">{t("chat.replies", { count: replies.length })}</div>
           {replies.map((reply) => <div key={reply.id} id={`reply-${reply.id}`}>
-            <MessageView message={reply} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady}/>
+            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady}/>
           </div>)}
           {threadPending.pending.map((entry) => <article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
             <div className="ch-gutter"/><div className="ch-body"><div className="ch-text"><p>{entry.text}</p></div>

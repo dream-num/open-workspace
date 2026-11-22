@@ -19,8 +19,13 @@ export function formatDate(time: number) {
   return displayDate(time, "en", { month: "short", day: "numeric", year: "numeric" });
 }
 
+export function displayDateFormatter(locale: string, options: Omit<Intl.DateTimeFormatOptions, "timeZone">): (time: number) => string {
+  const formats = displayFormats();
+  return formats ? (time) => formats.dateTime(time, options) : new Intl.DateTimeFormat(locale, options).format;
+}
+
 export function displayDate(time: number, locale: string, options: Omit<Intl.DateTimeFormatOptions, "timeZone">) {
-  return displayFormats()?.dateTime(time, options) ?? new Intl.DateTimeFormat(locale, options).format(time);
+  return displayDateFormatter(locale, options)(time);
 }
 
 /** The time for something that happened today and the date otherwise, as the Google home screens show activity. */

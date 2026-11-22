@@ -1,8 +1,7 @@
 import { chatRoute, describeHistory, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { displayDate } from "@open-workspace/client-core/model";
+import { useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { File, Link as LinkIcon, Lock, Pencil, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
@@ -24,10 +23,6 @@ export function Avatar({ person, size = 32 }: { person: ChatPerson; size?: numbe
 export function External() {
   const t = useT();
   return <span className="ch-chip external" title={t("chat.externalMeans")}>{t("chat.external")}</span>;
-}
-
-export function timeOf(at: number, locale: string) {
-  return displayDate(at, locale, { hour: "numeric", minute: "2-digit" });
 }
 
 /** The way back from a file to the message that sent it (CHAT-043). */
@@ -86,12 +81,11 @@ export interface MessageActions {
   copyLink(message: ChatMessage): void;
 }
 
-export function MessageView({ message, conversation, me, people, actions, compact, highlighted, meetReady, children }: {
-  message: ChatMessage; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
+export function MessageView({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children }: {
+  message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; children?: ReactNode;
 }) {
   const t = useT();
-  const locale = useLocale();
   const [reacting, setReacting] = useState(false);
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (message.notice) {
@@ -101,13 +95,13 @@ export function MessageView({ message, conversation, me, people, actions, compac
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
   return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time: timeOf(message.sentAt, locale) })}>
-    <div className="ch-gutter">{compact ? <span className="ch-hover-time">{timeOf(message.sentAt, locale)}</span> : <Avatar person={message.sender}/>}</div>
+    data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
+    <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
         <span className="ch-name">{message.sender.name}</span>
         {message.sender.external && <External/>}
-        <time dateTime={new Date(message.sentAt).toISOString()}>{timeOf(message.sentAt, locale)}</time>
+        <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
         {message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>

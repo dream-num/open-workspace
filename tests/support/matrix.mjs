@@ -1,6 +1,7 @@
 // Chat's homeserver for the end-to-end tests (playwright.config.ts). Tuwunel runs apart from the workspace and is never
-// part of its install (decisions 0016 and 0039): this fetches the pinned release, Tuwunel 2.0.0 for Linux x86-64 as the
-// M1.0 verification measured it, from GitHub into .data/cache/tuwunel, which git ignores, checks it against the
+// part of its install (decisions 0016 and 0039): this fetches the pinned release, Tuwunel 2.0.0 as the M1.0
+// verification measured it, built for this machine's system and processor (Tuwunel publishes Linux builds for x86-64
+// and ARM64, none for macOS or Windows), from GitHub into .data/cache/tuwunel, which git ignores, checks it against the
 // SHA-256 GitHub publishes for the asset, and starts it with a configuration of the tests' own: JWT logins with the
 // tests' key, registration closed, federation off, listening on this machine only. Where it cannot be fetched or run
 // here, the Matrix stand-in (matrix-homeserver.mjs) takes its place, and says so.
@@ -16,7 +17,12 @@ import { Readable } from "node:stream";
 import zlib from "node:zlib";
 import { createHomeserver } from "./matrix-homeserver.mjs";
 
-const RELEASE = { repository: "matrix-construct/tuwunel", tag: "v2.0.0-assets", asset: /release-all-x86_64-v1-linux-gnu-tuwunel\.zst$/ };
+const RELEASE = { repository: "matrix-construct/tuwunel", tag: "v2.0.0-assets" };
+/** The release's build for each system and processor it has one for, by process.platform and process.arch. */
+const ASSETS = {
+  "linux x64": /release-all-x86_64-v1-linux-gnu-tuwunel\.zst$/,
+  "linux arm64": /release-all-aarch64-v8-linux-gnu-tuwunel\.zst$/,
+};
 const port = Number(process.env.PORT ?? 3013);
 const key = process.env.MATRIX_JWT_KEY ?? "only-for-tests-chat-key";
 const data = resolve(process.env.MATRIX_DATA ?? ".data/test-matrix");
@@ -27,14 +33,15 @@ const audience = "open-workspace-chat";
 
 /** The pinned release's binary in the cache, fetched and checked when it is not there yet. */
 async function tuwunel() {
-  if (process.platform !== "linux" || process.arch !== "x64") throw new Error(`Tuwunel's release has no build checked for ${process.platform} ${process.arch} here.`);
-  const binary = join(cache, RELEASE.tag, "tuwunel");
+  const pattern = ASSETS[`${process.platform} ${process.arch}`];
+  if (!pattern) throw new Error(`Tuwunel publishes no build for ${process.platform} ${process.arch}.`);
+  const binary = join(cache, RELEASE.tag, `tuwunel-${process.platform}-${process.arch}`);
   if (existsSync(binary)) return binary;
   mkdirSync(join(cache, RELEASE.tag), { recursive: true });
   const release = await fetch(`https://api.github.com/repos/${RELEASE.repository}/releases/tags/${RELEASE.tag}`, { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(10_000) });
   if (!release.ok) throw new Error(`GitHub answered ${release.status} for the release ${RELEASE.tag}.`);
-  const asset = (await release.json()).assets?.find((entry) => RELEASE.asset.test(entry.name));
-  if (!asset?.digest?.startsWith("sha256:")) throw new Error("The release has no Linux x86-64 asset with a published digest.");
+  const asset = (await release.json()).assets?.find((entry) => pattern.test(entry.name));
+  if (!asset?.digest?.startsWith("sha256:")) throw new Error(`The release has no build for ${process.platform} ${process.arch} with a published digest.`);
   const compressed = join(cache, RELEASE.tag, asset.name);
   const download = await fetch(asset.browser_download_url, { signal: AbortSignal.timeout(600_000) });
   if (!download.ok || !download.body) throw new Error(`GitHub answered ${download.status} for ${asset.name}.`);

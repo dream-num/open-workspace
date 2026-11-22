@@ -296,17 +296,17 @@ const runEvent = (verb: string, description: string): EventDefinition => ({
 });
 
 export const flowEvents = {
-  created: flowEvent("created", "A flow document was created."),
+  created: flowEvent("created", "A flow document and its first revision were saved."),
   updated: flowEvent("updated", "A new draft of a flow was saved."),
   enabled: flowEvent("enabled", "A verified revision of a flow was turned on."),
-  disabled: flowEvent("disabled", "A flow was turned off."),
+  disabled: flowEvent("disabled", "A flow was turned off so its starter stops queuing runs."),
   deleted: {
     type: "automation.flow.deleted", version: 1, resource: "automation.flow",
     description: "A flow was deleted. Its runs are still in the history.", data: byId,
   } satisfies EventDefinition,
-  queued: runEvent("queued", "A run of a flow was queued."),
-  started: runEvent("started", "A run of a flow started."),
+  queued: runEvent("queued", "A run of the selected flow revision was queued."),
+  started: runEvent("started", "A queued run began executing its flow revision."),
   completed: runEvent("completed", "A run of a flow finished successfully."),
-  failed: runEvent("failed", "A run of a flow failed."),
+  failed: runEvent("failed", "A flow run ended with a failure recorded in its history."),
   cancelled: runEvent("cancelled", "A run of a flow was cancelled."),
 } as const;

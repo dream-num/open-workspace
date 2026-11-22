@@ -14,6 +14,9 @@ How to extend the code as it is today. The target structure, with per-organizati
 
 ## Registering a module
 
+Admin › Apps › Overview takes a service's name and translations from its feature in `modules/<id>/module.json`. When a feature offers several services with different names, give its `openWorkspace.server` entry a `display` object in the same format (`name` and `translations[language].name`). The HTTP and MCP module catalogs include the names along with each service id.
+
+
 A module says in its own package.json that it is there, and nothing else is edited by hand:
 
 ```jsonc

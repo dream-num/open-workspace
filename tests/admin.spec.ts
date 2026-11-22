@@ -1,5 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
-import { SERVER, startEmpty } from "./support/workspace";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import type { CatalogEntry } from "@open-workspace/core/capability";
+import type { DeliveryView, SubscriptionView } from "@open-workspace/core/subscription";
+import type { TaskView } from "@open-workspace/core/task";
+import { startReceiver } from "./support/receiver";
+import { SERVER, startEmpty, tool } from "./support/workspace";
 
 /*
  * Admin (modules/admin): the settings of every module, drawn from their definitions; the organization's changed
@@ -82,6 +86,146 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) });
   await expect(row("Drive")).toContainText("On");
   await expect(row("Calendar")).toContainText("Coming");
+  await expect(row("AI models test fixture")).toContainText("On");
   // A module's settings are a page under Apps, the server's under Account.
   await expect(nav.locator(".ad-nav-section").filter({ hasText: "Account" }).getByRole("link", { name: "Server", exact: true })).toBeVisible();
+});
+
+test("Developer tools shows the live capability schemas and why a service is unavailable (AGT-01, AGT-08)", async ({ page, request }) => {
+  const admin = page.getByRole("navigation", { name: "Admin", exact: true });
+  await page.goto("/#/admin");
+  await admin.getByRole("link", { name: "Developer tools" }).click();
+  const catalog = page.getByRole("table", { name: "Capabilities" });
+  const search = page.getByRole("searchbox", { name: "Search capabilities" });
+  await search.fill("drive.folder.create");
+  const folder = catalog.getByRole("row").filter({ has: page.getByText("drive.folder.create", { exact: true }) });
+  await folder.getByText("drive.folder.create", { exact: true }).click();
+  await expect(folder.getByRole("heading", { name: "Input schema" })).toBeVisible();
+  const listed: CatalogEntry[] = await (await request.get(`${SERVER}/workspace-api/capabilities`)).json();
+  const definition = listed.find(({ id }) => id === "drive.folder.create")!;
+  await expect(folder.getByLabel("Input schema")).toHaveText(JSON.stringify(definition.input, null, 2));
+  await expect(folder.getByLabel("Output schema")).toHaveText(JSON.stringify(definition.output, null, 2));
+  await expect(folder.getByRole("list", { name: "Channels" })).toContainText("MCP Available");
+
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
+  })).json();
+  type Tool = { name: string; inputSchema: object };
+  async function tools() {
+    const all: Tool[] = [];
+    let cursor: string | undefined;
+    do {
+      const { result } = await mcp("tools/list", cursor ? { cursor } : {});
+      all.push(...result.tools);
+      cursor = result.nextCursor;
+    } while (cursor);
+    return all;
+  }
+  expect((await tools()).find(({ name }) => name === "drive_folder_create")?.inputSchema).toEqual(definition.input);
+  await search.fill("workspace.task.get");
+  await catalog.getByText("workspace.task.get", { exact: true }).click();
+  await expect(catalog.getByRole("list", { name: "Channels" })).toContainText("Not a step of flows");
+
+  // Automation is an installed, optional service. Mail is still a planned module.
+  const turn = (on: boolean) => request.post(`${SERVER}/workspace-api/capabilities/workspace.module.turn`, { data: { module: "automation", on } });
+  try {
+    await admin.getByRole("link", { name: "Overview", exact: true }).click();
+    const flows = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Flows", exact: true }) });
+    await flows.getByRole("switch").click();
+    await expect(flows).toContainText("Off for everyone");
+    await admin.getByRole("link", { name: "Developer tools" }).click();
+    await search.fill("automation.flow.list");
+    const unavailable = catalog.getByRole("row").filter({ has: page.getByText("automation.flow.list", { exact: true }) });
+    await expect(unavailable).toContainText("Turned off");
+    await expect(unavailable).toContainText("turned automation off");
+    expect((await tools()).some(({ name }) => name === "automation_flow_list")).toBe(false);
+    const stale = await mcp("tools/call", { name: "automation_flow_list", arguments: {} });
+    expect(stale.result.isError).toBe(true);
+    expect(stale.result.content[0].text).toContain("turned automation off");
+  } finally {
+    expect((await turn(true)).ok()).toBe(true);
+  }
+});
+
+test("an administrator pauses and resumes a webhook and sees a test delivery reach its destination", async ({ page, request }) => {
+  const receiver = await startReceiver();
+  let subscription: string | undefined;
+  try {
+    const title = "Developer tools webhook";
+    const created = await tool(request, "workspace_subscription_create", {
+      address: receiver.url("/admin-hook"), description: title, types: ["files.file.created"],
+    }) as SubscriptionView;
+    subscription = created.id;
+    await page.goto("/#/admin/p/console.developers");
+    await page.getByRole("navigation", { name: "Developer tools" }).getByRole("link", { name: "Subscriptions" }).click();
+    await page.getByRole("table", { name: "Subscriptions" }).getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByText("There are no delivery attempts for this subscription yet.")).toBeVisible();
+    await page.getByRole("button", { name: "Pause subscription" }).click();
+    await expect(page.getByText("Paused", { exact: true })).toBeVisible();
+    const read = () => tool(request, "workspace_subscription_get", { id: subscription }) as Promise<SubscriptionView>;
+    expect((await read()).state).toBe("paused");
+    await page.getByRole("button", { name: "Resume subscription" }).click();
+    await expect(page.getByText("Active", { exact: true })).toBeVisible();
+    expect((await read()).state).toBe("active");
+    const send = page.getByRole("button", { name: "Send test delivery" });
+    const testing = page.waitForResponse((response) => response.url().endsWith("/workspace.subscription.test"));
+    await send.click();
+    const { id: task } = await (await testing).json() as TaskView;
+    await expect(page.locator(".ad-main").getByRole("status")).toContainText("Test delivery succeeded.", { timeout: 20_000 });
+    const attempt = page.getByRole("table", { name: "Delivery attempts" }).getByRole("row").filter({ hasText: "workspace.subscription.tested" });
+    await expect(attempt).toContainText("Delivered");
+    await expect(attempt).toContainText("204");
+    expect(receiver.at("/admin-hook").map(({ event }) => event.type)).toEqual(["workspace.subscription.tested"]);
+    const log = await tool(request, "workspace_delivery_list", { subscription }) as DeliveryView[];
+    expect(log).toMatchObject([{ test: true, outcome: "delivered", status: 204 }]);
+
+    await page.clock.install();
+    const lookup = "**/workspace-api/capabilities/workspace.task.get";
+    const follow = async () => {
+      await page.route("**/workspace-api/capabilities/workspace.subscription.test", (route) => route.fulfill({
+        json: { id: task, state: "queued" },
+      }), { times: 1 });
+      await send.click();
+      await expect(send).toBeDisabled();
+      await page.clock.runFor(1000);
+    };
+    // A temporary failure should leave this task pending and let its next status check succeed.
+    let lookups = 0;
+    const temporary = (route: Route) => ++lookups === 1
+      ? route.fulfill({ status: 503, json: { code: "unavailable", message: "Temporarily unavailable" } })
+      : route.continue();
+    await page.route(lookup, temporary);
+    await follow();
+    await expect(page.getByRole("alert")).toHaveText("Temporarily unavailable");
+    await expect(send).toBeDisabled();
+    await page.clock.runFor(1500);
+    await expect(page.locator(".ad-main").getByRole("status")).toContainText("Test delivery succeeded.");
+    await expect(send).toBeEnabled();
+    expect(lookups).toBe(2);
+    await page.unroute(lookup, temporary);
+
+    // In contrast, a definitive refusal should release the action and stop asking for that task.
+    for (const [status, code, message] of [
+      [401, "unauthenticated", "Sign in to see this task"],
+      [403, "forbidden", "You cannot see this task"],
+      [404, "not_found", "There is no such task"],
+    ] as const) {
+      lookups = 0;
+      const refuse = (route: Route) => {
+        lookups++;
+        return route.fulfill({ status, json: { code, message } });
+      };
+      await page.route(lookup, refuse);
+      await follow();
+      await expect(page.getByRole("alert")).toHaveText(message);
+      await expect(send).toBeEnabled();
+      await page.clock.runFor(4500);
+      expect(lookups).toBe(1);
+      await page.unroute(lookup, refuse);
+    }
+  } finally {
+    try { if (subscription) await tool(request, "workspace_subscription_delete", { id: subscription }); }
+    finally { await receiver.stop(); }
+  }
 });

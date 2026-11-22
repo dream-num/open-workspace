@@ -146,11 +146,11 @@ export interface ZonedSchedule {
 
 const tag = { type: "string", minLength: 2, maxLength: 64, pattern: "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$" };
 const zone = { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+)*$" };
-const weekDay = { type: "integer", minimum: 1, maximum: 7 };
-const hourCycle = { type: "string", enum: ["h11", "h12", "h23", "h24"] };
+const weekDay = { type: "integer", minimum: 1, maximum: 7, examples: [7] };
+const hourCycle = { type: "string", enum: ["h11", "h12", "h23", "h24"], examples: ["h12"] };
 
-export const localeTagSchema: JsonSchema = { ...tag, description: "A BCP 47 language tag, such as en-US or zh-Hant-HK." };
-export const timeZoneSchema: JsonSchema = { ...zone, description: "An IANA time zone id, such as UTC or Asia/Tokyo." };
+export const localeTagSchema: JsonSchema = { ...tag, examples: ["en-US"], description: "A BCP 47 language tag, such as en-US or zh-Hant-HK." };
+export const timeZoneSchema: JsonSchema = { ...zone, examples: ["UTC"], description: "An IANA time zone id, such as UTC or Asia/Tokyo." };
 export const instantSchema: JsonSchema = {
   type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
   description: "A point in time in UTC, such as 2026-11-20T03:00:00.000Z.",
@@ -180,7 +180,7 @@ export const localizationContextSchema: JsonSchema = {
   required: ["schemaVersion", "uiLocale", "formatLocale", "timeZone", "calendar", "numberingSystem", "hourCycle", "firstDayOfWeek", "minimalDaysInFirstWeek", "direction", "configRevision", "catalogRevision"],
   properties: {
     schemaVersion: { const: 1 }, uiLocale: localeTagSchema, formatLocale: localeTagSchema, timeZone: timeZoneSchema,
-    calendar: { type: "string" }, numberingSystem: { type: "string" }, hourCycle, firstDayOfWeek: weekDay,
+    calendar: { type: "string", examples: ["gregory"] }, numberingSystem: { type: "string", examples: ["latn"] }, hourCycle, firstDayOfWeek: weekDay,
     minimalDaysInFirstWeek: { type: "integer", minimum: 1, maximum: 7 }, direction: { type: "string", enum: ["ltr", "rtl"] },
     configRevision: { type: "string" }, catalogRevision: { type: "string" },
   },
@@ -189,6 +189,7 @@ export const localizationContextSchema: JsonSchema = {
 export const resolutionTraceSchema: JsonSchema = {
   type: "object", additionalProperties: false,
   required: ["field", "effectiveValue", "source", "locked"],
+  examples: [{ field: "uiLocale", effectiveValue: "en-US", source: "product", locked: false }],
   properties: {
     field: { enum: [...Object.keys(preferenceProperties), "direction"] },
     requestedValue: {}, effectiveValue: {}, source: { type: "string" }, locked: { type: "boolean" },

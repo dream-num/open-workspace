@@ -115,8 +115,8 @@ export interface UsageRecord {
 export interface UsageFilter {
   use?: string;
   outcome?: UsageOutcome;
-  /** Records older than this time, for the next page. */
-  before?: number;
+  /** An earlier time, or the row after which the next page starts. */
+  before?: number | { at: number; id: string };
   limit: number;
 }
 

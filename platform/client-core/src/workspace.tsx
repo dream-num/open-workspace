@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useSession } from "./account";
+import { sessionScope, useSession } from "./account";
 import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
+import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { useLiveEvents } from "./live";
@@ -29,14 +30,17 @@ export function Workspace() {
   const t = useT();
   const form = useFormFactor();
   const [route, setRoute] = useState(getRoute);
-  const [files, setFiles] = useState<WorkspaceFile[]>();
-  const [error, setError] = useState("");
+  const [catalog, setCatalog] = useState<{ scope: string; files: WorkspaceFile[] }>();
+  const [failure, setFailure] = useState<{ scope: string; reason: string }>();
   const who = useSession();
   const mustSignIn = Boolean(who && !who.principal);
   // Someone signed in to no organization has nothing of the workspace to see yet.
   const outside = Boolean(who?.principal && !who.principal.workspace);
   // Whose files to list is known once the server has said who this is, or that there is no server.
   const known = who !== undefined && !mustSignIn && !outside;
+  const scope = known ? sessionScope(who) ?? "offline" : undefined;
+  const files = catalog?.scope === scope ? catalog?.files : undefined;
+  const error = failure?.scope === scope ? failure?.reason ?? "" : "";
 
   const reloading = useRef<() => void>(undefined);
   useEffect(() => {
@@ -47,18 +51,14 @@ export function Workspace() {
   }, [localized]);
 
   useEffect(() => {
-    if (!known) return;
-    let pass = 0;
-    function reload() {
-      const version = ++pass;
-      void listFiles().then((current) => { if (pass === version) setFiles(current); })
-        .catch((error: unknown) => { if (pass === version) setError(errorText(error)); });
-    }
+    if (!scope) return;
+    const { reload, stop } = catalogRefresh(listFiles,
+      (files) => setCatalog({ scope, files }), (error) => setFailure({ scope, reason: errorText(error) }));
     reload();
     reloading.current = reload;
     const unsubscribe = subscribe(reload);
-    return () => { pass++; unsubscribe(); reloading.current = undefined; };
-  }, [known]);
+    return () => { stop(); unsubscribe(); reloading.current = undefined; };
+  }, [scope]);
   // On a workspace server, what others change arrives over the live channel (K2): Drive's lists and the editor shell,
   // which show what this frame holds, follow it. Changes that come together are read once.
   const soon = useRef<number>(undefined);
@@ -66,7 +66,7 @@ export function Workspace() {
     if (soon.current !== undefined) return;
     soon.current = window.setTimeout(() => { soon.current = undefined; reloading.current?.(); }, 100);
   };
-  useEffect(() => () => window.clearTimeout(soon.current), []);
+  useEffect(() => () => { window.clearTimeout(soon.current); soon.current = undefined; }, [scope]);
   useLiveEvents(known ? FILE_EVENTS : [], reloadSoon, reloadSoon);
   useEffect(() => {
     const change = () => setRoute(getRoute());

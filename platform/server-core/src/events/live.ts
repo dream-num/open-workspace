@@ -121,12 +121,12 @@ export function createLiveHub(options: {
   const log = options.log ?? (() => {});
   const connections = new Set<Connection>();
   let stopListening: (() => void) | undefined;
-  let pipeline: Promise<void> = Promise.resolve();
+  const idle = Promise.resolve();
 
   // The source is listened to while a connection is open, and not otherwise: confirming events costs a transaction.
   function listenWhileOpen() {
     if (connections.size && !stopListening) {
-      stopListening = options.source.listen((event) => { pipeline = pipeline.then(() => deliver(event)).catch(log); });
+      stopListening = options.source.listen(deliver);
     } else if (!connections.size && stopListening) {
       stopListening();
       stopListening = undefined;
@@ -137,6 +137,17 @@ export function createLiveHub(options: {
   /** Principals that are the same to the authorization service are asked about once. */
   const principalKey = ({ principal }: Connection) =>
     [principal.user.id, principal.workspace?.role ?? "", principal.scopes.join(" "), principal.via?.grant ?? ""].join("\n");
+
+  function grouped<Key>(connections: Connection[], by: (connection: Connection) => Key) {
+    const groups = new Map<Key, Connection[]>();
+    for (const connection of connections) {
+      const key = by(connection);
+      const group = groups.get(key);
+      if (group) group.push(connection);
+      else groups.set(key, [connection]);
+    }
+    return groups.values();
+  }
 
   async function mayRead(authorization: Authorization, context: ExecutionContext, resource: ResourceRef) {
     try {
@@ -149,11 +160,8 @@ export function createLiveHub(options: {
     }
   }
 
-  /**
-   * The connections, among these of the event's organization, that may be sent it. `memo` keeps answers across the
-   * events of one replay, which often name the same resource.
-   */
-  async function readersOf(event: EventEnvelope, candidates: Connection[], memo?: Map<string, boolean>): Promise<Set<Connection>> {
+  /** The connections in this organization that may read this particular event, including during replay. */
+  async function readersOf(event: EventEnvelope, candidates: Connection[]): Promise<Set<Connection>> {
     if ((await options.modulesOff?.(event.workspace))?.has(event.module)) return new Set();
     const resource = definitionOf(event.type)?.resource;
     if (!resource || !event.subject) return new Set(candidates.filter((connection) => administers(connection.principal.workspace?.role)));
@@ -161,15 +169,12 @@ export function createLiveHub(options: {
     // Without the service nobody's access to anyone else's resource can be known: only the one who caused it hears it.
     if (!authorization) return new Set(candidates.filter((connection) => connection.principal.user.id === event.actorid));
     const ref: ResourceRef = { workspace: event.workspace, type: resource, id: event.subject };
-    const groups = new Map<string, Connection[]>();
-    for (const connection of candidates) groups.set(principalKey(connection), [...groups.get(principalKey(connection)) ?? [], connection]);
     const readers = new Set<Connection>();
     // One question per principal, all at once (AUTH-09).
-    await Promise.all([...groups].map(async ([key, group]) => {
-      const asked = `${event.module}\n${resource}\n${event.subject}\n${key}`;
-      const allowed = memo?.get(asked) ?? await mayRead(authorization, group[0].context, ref);
-      memo?.set(asked, allowed);
-      if (allowed) for (const connection of group) readers.add(connection);
+    await Promise.all([...grouped(candidates, principalKey)].map(async (group) => {
+      if (await mayRead(authorization, group[0].context, ref)) {
+        for (const connection of group) readers.add(connection);
+      }
     }));
     return readers;
   }
@@ -194,7 +199,8 @@ export function createLiveHub(options: {
 
   /** Sends an event once: one sent already, live and resumed both, is not sent again. */
   function sendEvent(connection: Connection, event: EventEnvelope) {
-    if (connection.closed || connection.recent.has(event.id)) return;
+    // A subscription may have been removed while history, authorization or a previous send was pending.
+    if (connection.closed || !typeMatches(connection.types, event.type) || connection.recent.has(event.id)) return;
     connection.recent.add(event.id);
     if (connection.recent.size > REMEMBERED) connection.recent.delete(connection.recent.values().next().value!);
     send(connection, { type: "event", event });
@@ -209,12 +215,28 @@ export function createLiveHub(options: {
     listenWhileOpen();
   }
 
-  async function deliver(event: EventEnvelope) {
-    const candidates = [...connections].filter((connection) => !connection.closed && connection.workspace === event.workspace && typeMatches(connection.types, event.type));
-    if (!candidates.length) return;
-    const readers = await readersOf(event, candidates);
-    for (const connection of candidates) {
-      if (readers.has(connection)) connection.queue = connection.queue.then(() => sendEvent(connection, event)).catch(log);
+  // Connections with the same outstanding work can share the next read decision. A connection
+  // busy replaying takes its turn afterwards, without holding up a live reader in another tab.
+  function enqueue(group: Connection[], work: () => Promise<void>) {
+    const next = group[0].queue.then(work).catch(log);
+    for (const connection of group) connection.queue = next;
+    void next.then(() => {
+      for (const connection of group) if (connection.queue === next) connection.queue = idle;
+    });
+  }
+
+  function deliver(event: EventEnvelope) {
+    const interested = [...connections].filter((connection) => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
+    // Each principal progresses as soon as its own read decision is ready.
+    for (const principal of grouped(interested, principalKey)) {
+      for (const group of grouped(principal, (connection) => connection.queue)) {
+        enqueue(group, async () => {
+          const candidates = group.filter((connection) => !connection.closed && typeMatches(connection.types, event.type));
+          if (!candidates.length) return;
+          const readers = await readersOf(event, candidates);
+          for (const connection of readers) sendEvent(connection, event);
+        });
+      }
     }
   }
 
@@ -235,11 +257,10 @@ export function createLiveHub(options: {
     if (!found || missed.length > maxReplay) {
       return send(connection, { type: "reset", reason: found ? "Too much happened since the last event this client received. Reload what it shows." : "The workspace no longer keeps what happened since the last event this client received. Reload what it shows." });
     }
-    const memo = new Map<string, boolean>();
     for (const event of missed.reverse()) {
       if (connection.closed) return;
-      if (!typeMatches(types, event.type)) continue;
-      if ((await readersOf(event, [connection], memo)).has(connection)) sendEvent(connection, event);
+      if (!typeMatches(types, event.type) || !typeMatches(connection.types, event.type)) continue;
+      if ((await readersOf(event, [connection])).has(connection)) sendEvent(connection, event);
     }
   }
 
@@ -257,10 +278,10 @@ export function createLiveHub(options: {
     connection.types = all;
     if (message.after) {
       const { types, after } = message;
-      connection.queue = connection.queue.then(() => resume(connection, types, after)).catch((error: unknown) => {
+      enqueue([connection], () => resume(connection, types, after).catch((error: unknown) => {
         log(error);
         send(connection, { type: "reset", reason: "What this client missed could not be read. Reload what it shows." });
-      });
+      }));
     }
   }
 
@@ -282,7 +303,7 @@ export function createLiveHub(options: {
       }
       const connection: Connection = {
         id: randomUUID(), peer, principal: principal!, context: contextFor(principal!, how.channel), workspace: principal!.workspace!.id,
-        channel: how.channel, credentials: how.credentials, again: how.again, types: new Set(), recent: new Set(), queue: Promise.resolve(), closed: false,
+        channel: how.channel, credentials: how.credentials, again: how.again, types: new Set(), recent: new Set(), queue: idle, closed: false,
         ...(options.record ? { sent: [] } : {}),
       };
       connections.add(connection);

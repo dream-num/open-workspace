@@ -24,6 +24,12 @@ Proves: A round trip through every schema; the kit run against a fake implementa
 
 Can run beside: D1, and W2 of `platform/server-core`.
 
+## X7.1: Errors a caller can act on
+
+The core step for [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md) adds optional structured details, next actions and retry advice to the error body, a JSON Schema, and a public projection from a thrown workspace refusal. `src/errors.test.ts` checks both the original two-field form and the enriched form.
+
+The following X7 steps carry those fields through protocols and the command line and have domains supply actionable guidance. AGT-14 through AGT-16 exercise those paths end to end.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -53,7 +53,8 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       const values: unknown[] = [workspace];
       if (useId) { where.push("use_id = ?"); values.push(useId); }
       if (outcome) { where.push("outcome = ?"); values.push(outcome); }
-      if (before !== undefined) { where.push("at < ?"); values.push(before); }
+      if (typeof before === "number") { where.push("at < ?"); values.push(before); }
+      else if (before) { where.push("(at, id) < (?, ?)"); values.push(before.at, before.id); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);
     },
   });

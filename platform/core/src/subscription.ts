@@ -116,11 +116,11 @@ const resourceSchema: JsonSchema = {
   properties: { type: { type: "string", pattern: "^[a-z][a-z0-9]*\\.[a-z][a-z0-9]*$" }, id: { type: "string", minLength: 1, maxLength: 200 } },
 };
 const typesSchema: JsonSchema = {
-  type: "array", minItems: 1, maxItems: 50, uniqueItems: true, items: { type: "string", pattern: EVENT_PATTERN },
+  type: "array", minItems: 1, maxItems: 50, uniqueItems: true, items: { type: "string", pattern: EVENT_PATTERN, examples: ["workspace.subscription.changed"] },
   description: "The kinds of event to deliver: a type (files.file.created), all of a module's (files.*), or every kind (*). Each must be a kind the workspace declares.",
 };
 const address: JsonSchema = {
-  type: "string", minLength: 8, maxLength: 2000,
+  type: "string", minLength: 8, maxLength: 2000, examples: ["https://hooks.example.test/workspace"],
   description: "Where deliveries go: an https address the workspace server can reach on the public internet, or on a private network where the deployment allows it.",
 };
 const id = { type: "string", minLength: 1, maxLength: 100 } as const;
@@ -179,7 +179,7 @@ export const envelopeSchema: JsonSchema = {
 
 /** The input a capability that runs as a task takes besides its own, added to its schema when it is registered. */
 export const callbackSchema: JsonSchema = {
-  type: "string", minLength: 8, maxLength: 2000,
+  type: "string", minLength: 8, maxLength: 2000, examples: ["https://hooks.example.test/workspace"],
   description: "An https address to send one signed delivery to when the task ends: workspace.task.completed, failed or cancelled, signed like a subscription's deliveries. The answer carries the callback and the secret it is signed with, once.",
 };
 
@@ -200,10 +200,11 @@ export const subscriptionCapabilities = {
   },
   list: {
     ...query, id: "workspace.subscription.list",
-    description: "The subscriptions the caller may see, newest first: an app's own, or every one of the organization for its administrators, each with where it stands. Callbacks are subscriptions of the kind callback.",
+    description: "The subscriptions the caller may see, newest first: an app's own, or every one of the organization for its administrators, each with where it stands. Callbacks are subscriptions of the kind callback. The response is an array. Omit before on the first call, then use the last subscription's id as before.",
     input: {
       type: "object", additionalProperties: false,
       properties: { kind: { enum: ["subscription", "callback"] }, state: { enum: states }, before: { ...id, description: "The last subscription of the page before." }, limit },
+      examples: [{ limit: 2 }, { limit: 2, before: "subscription-2" }],
     },
     output: { type: "array", items: subscriptionSchema },
   },
@@ -246,16 +247,17 @@ export const subscriptionCapabilities = {
   },
   deliveries: {
     ...query, id: "workspace.delivery.list",
-    description: "A subscription's log of delivery attempts, newest first: which event, which attempt, when, the HTTP status, how long it took, and when it is tried again. Kept for 30 days.",
+    description: "A subscription's log of delivery attempts, newest first: which event, which attempt, when, the HTTP status, how long it took, and when it is tried again. Kept for 30 days. The response is an array. Omit before on the first call, then use the last attempt's id as before.",
     input: {
       type: "object", additionalProperties: false, required: ["subscription"],
       properties: { subscription: id, before: { ...id, description: "The last attempt of the page before." }, limit },
+      examples: [{ subscription: "subscription-1", limit: 2 }, { subscription: "subscription-1", limit: 2, before: "delivery-2" }],
     },
     output: { type: "array", items: deliverySchema },
   },
   events: {
     ...query, id: "workspace.event.list",
-    description: "Reads the organization's events from a cursor, oldest first, as the caller may read them: after the event named, or from the start of what the organization keeps (7 days unless its administrators set otherwise, at most 15). Narrow it to a subscription's kinds and resource, or to kinds of event. Answers a page with the cursor to read on from: what a subscriber missed, each event once.",
+    description: "Reads the organization's events from a cursor, oldest first, as the caller may read them: after the event named, or from the start of what the organization keeps (7 days unless its administrators set otherwise, at most 15). Narrow it to a subscription's kinds and resource, or to kinds of event. When more is true, keep the filters and send the response's cursor as after, even if events is empty. An expired cursor returns precondition_failed. Omit after to read again from the beginning of retained events.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
@@ -263,10 +265,20 @@ export const subscriptionCapabilities = {
         subscription: { ...id, description: "Only the events this subscription takes." },
         types: typesSchema, limit,
       },
+      examples: [{ limit: 1 }, { limit: 1, after: "event-1" }],
     },
     output: {
       type: "object", required: ["events", "more"],
       properties: { events: { type: "array", items: envelopeSchema }, cursor: { type: "string" }, more: { type: "boolean" } },
+      examples: [{
+        events: [{
+          specversion: "1.0", id: "event-1", source: "/workspaces/workspace-1/modules/workspace", type: "workspace.subscription.changed",
+          subject: "subscription-1", time: "2026-01-01T00:00:00.000Z", datacontenttype: "application/json", typeversion: 1,
+          data: { id: "subscription-1", fields: ["description"] }, workspace: "workspace-1", module: "workspace", resourcetype: SUBSCRIPTION_RESOURCE,
+          actorid: "user-1", actorkind: "person", requestid: "request-1", correlationid: "request-1", causationid: "request-1",
+        }],
+        cursor: "event-1", more: true,
+      }, { events: [], cursor: "event-2", more: false }],
     },
   },
 } as const satisfies Record<string, CapabilityDefinition>;

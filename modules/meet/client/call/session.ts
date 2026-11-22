@@ -64,6 +64,7 @@ export class CallSession {
   #recv: Transport | undefined;
   #producers = new Map<TrackSource, { producer: Producer; track: string }>();
   #consumers = new Map<string, Consumer>();
+  #consuming = new Set<string>();
   #attempts = 0;
   #closed = false;
   #syncTimer: ReturnType<typeof setTimeout> | undefined;
@@ -251,7 +252,19 @@ export class CallSession {
   #sync() {
     clearTimeout(this.#syncTimer);
     this.#syncTimer = setTimeout(() => {
-      void this.#ask("session.sync").then((snapshot) => this.#set({ snapshot: snapshot as CallSnapshot })).catch(() => undefined);
+      void this.#ask("session.sync").then((snapshot) => {
+        this.#set({ snapshot: snapshot as CallSnapshot });
+        // A track added while this side was setting up is received now: the snapshot is what holds.
+        const producers = (snapshot as CallSnapshot).producers;
+        if (this.#recv) for (const producer of producers) void this.#consume(producer);
+        // And one closed while a notice was missed is let go.
+        for (const [id, consumer] of this.#consumers) {
+          if (producers.some((producer) => producer.id === id)) continue;
+          consumer.close();
+          this.#consumers.delete(id);
+          this.#set({ remote: this.state.remote.filter((entry) => entry.track !== consumer.track) });
+        }
+      }).catch(() => undefined);
     }, 80);
   }
 
@@ -287,6 +300,7 @@ export class CallSession {
       if (this.state.local.audio && stream?.getAudioTracks()[0]) await this.#produce("microphone", stream.getAudioTracks()[0]).catch((error) => this.#options.log?.("The microphone was not published.", error));
       if (this.state.local.video && stream?.getVideoTracks()[0]) await this.#produce("camera", stream.getVideoTracks()[0]).catch((error) => this.#options.log?.("The camera was not published.", error));
       for (const producer of producers) await this.#consume(producer);
+      this.#sync();
     })();
     try { await this.#settingUp; } catch (error) {
       this.#set({ media: { state: "unavailable", reason: error instanceof Error ? error.message : String(error) } });
@@ -332,7 +346,8 @@ export class CallSession {
   }
 
   async #consume(producer: ProducerView) {
-    if (!this.#recv || !this.#device || this.#consumers.has(producer.id) || producer.endpoint === this.state.answer?.endpoint) return;
+    if (!this.#recv || !this.#device || this.#consumers.has(producer.id) || this.#consuming.has(producer.id) || producer.endpoint === this.state.answer?.endpoint) return;
+    this.#consuming.add(producer.id);
     try {
       const made = await this.#ask("consumer.create", { transportId: this.#recv.id, track: producer.id, rtpCapabilities: this.#device.rtpCapabilities }, true) as
         { id: string; track: string; kind: "audio" | "video"; rtpParameters: never; source: TrackSource; participant: string };
@@ -343,12 +358,15 @@ export class CallSession {
       this.#set({ remote: [...this.state.remote, { participant: made.participant, source: made.source, track: consumer.track, paused: producer.paused }] });
     } catch (error) {
       this.#options.log?.("A track could not be received.", error);
+    } finally {
+      this.#consuming.delete(producer.id);
     }
   }
 
   #teardownMedia() {
     for (const consumer of this.#consumers.values()) consumer.close();
     this.#consumers.clear();
+    this.#consuming.clear();
     for (const { producer } of this.#producers.values()) producer.close();
     this.#producers.clear();
     this.#send?.close();

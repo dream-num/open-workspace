@@ -1,6 +1,6 @@
 # File covers
 
-File cards in Drive and on the home pages show a real picture of a file's first page. The workspace server draws it in a headless browser; the page asks for it at the right moment, shrinks it and keeps it. Without the server, or when it cannot draw, a card shows an empty frame for a saved file and nothing else changes.
+File cards in Drive and on the home pages show a real picture of a file's first page. The optional cover service draws it in a headless browser. The page requests it through the workspace, shrinks it and keeps it. Saved files without a picture show their file-kind icon.
 
 ## Why a real browser
 
@@ -97,23 +97,14 @@ A cover is stored 640px wide, more than twice a card's width, so it stays sharp 
 
 | Interface | Note |
 | --- | --- |
-| `GET /workspace-api/server` | Reports `covers: { ready, reason? }` under `modules`. `reason` is `page` when the render page has not been built and `browser` when no browser was found |
+| `GET /workspace-api/server` | Reports `covers: { ready, reason? }` under `modules`. `reason` is `unconfigured` without a provider, `unavailable` when the provider cannot be reached, `page` for a missing render page or `browser` for a missing browser |
 | `POST /workspace-api/cover/:unit` | `unit` is `sheet`, `doc`, `slide`, `board` or `base`. The body is the snapshot as JSON, up to 64 MB. The answer is `image/png`, with the header `X-Cover-Crop: left,top,width,height` when only part of it is the cover. Content that cannot be drawn (an empty board, a size beyond the limit) answers 422, and the page does not ask again until the content changes. A failure of the renderer itself (a timeout, a lost browser) answers 503, and the page tries once more after 5 seconds. An unknown unit answers 404 |
 
-The implementation is [modules/office/server/covers](../../modules/office/server/covers): one shared render runtime, a serial queue, 15 seconds per picture, at most 12 million pixels per picture. A file that cannot be drawn does not affect the next; after a lost browser or a timeout the next picture starts the browser again. Covers do not go through the exchange service and use none of the export allowance. The same renderer is the MCP tool `render_first_page`.
+The [workspace adapter](../../modules/office/server/covers) forwards authorized calls to the [optional service](../../services/covers), which has one shared render runtime, a serial queue, 15 seconds per picture, at most 12 million pixels per picture. A file that cannot be drawn does not affect the next; after a lost browser or a timeout the next picture starts the browser again. Covers do not go through the exchange service and use none of the export allowance. The MCP capability is `office.page.render`.
 
 ## What it needs
 
-```sh
-pnpm install
-pnpm build:render     # builds the render page into dist-render/; once, and again after an SDK upgrade
-pnpm serve            # says at start whether covers can be drawn
-```
-
-- Chrome, Chromium or Edge on the machine. It is looked for in the variable `UNIVER_RENDER_BROWSER`, then the SDK's cache, then the usual install locations.
-- The server hands the render page a Univer browser license, so covers carry no watermark: the one in `VITE_UNIVER_LICENSE` when that is set, and otherwise the development license that comes with the repository. With a license that has run out they carry Univer's watermark.
-- `WORKSPACE_RENDER_PAGE` points the server at another folder for the render page; the default is `dist-render/` in the repository.
-- When something is missing, **Settings › File covers** names it.
+Follow the [service setup](../../services/covers/README.md) to start the optional compose profile or connect a separate provider. **Settings › File covers** shows its readiness. The development browser license is the default. The service can use a deployment's own browser license through `VITE_UNIVER_LICENSE`.
 
 ## Time and resources
 
@@ -131,7 +122,7 @@ Measured on 2026-11-19 on Linux with 8 GB of memory:
 
 ## Limits
 
-- **The runtime starts the browser with `--no-sandbox`.** What it draws are the users' own files and the server listens on `127.0.0.1`, which is acceptable for now. Outside pictures a snapshot refers to are fetched by this browser. Before running on a server with several users, rendering has to move into an isolated container with limited outbound network.
+- The compose renderer runs on a private internal network. Linked external images are unavailable there.
 - **Covers are kept in the browser.** Another device draws them again. The server should draw them itself when a snapshot is saved and keep them next to the file, with the page only fetching the picture, which is what Google Drive does.
 - **The crop for Smart Tables was measured on the render page of SDK 1.5.2** (table list 251px, toolbar 82px) and has to be measured again when the SDK changes that layout.
 - **A long Smart Doc turned into a paged copy shows page corner marks**, a small difference from its pageless look in the editor.

@@ -120,6 +120,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm build:render
+      - name: The optional service draws a spreadsheet with its own dependencies
+        run: |
+          cd services/covers
+          pnpm install --ignore-workspace --frozen-lockfile
+          WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-build

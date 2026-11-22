@@ -66,8 +66,8 @@ Collaboration has a separate database. Before a program submits a changeset, the
 
 ## T5 acceptance scenarios
 
-1. Start the workspace with no cover service on SQLite and PostgreSQL. Create or open an Office file and return to Drive. The ordinary file miniature remains visible. Settings explains that the optional service is off. The workspace and its editors stay ready.
-2. Configure `WORKSPACE_COVERS_URL` for the optional browser service. A cover requested after saving and leaving a file returns a PNG. Base covers retain their crop rectangle. An unreachable service leaves the miniature visible and a later request succeeds after the service returns.
+1. Start the workspace with no cover service on SQLite and PostgreSQL. Create or open an Office file and return to Drive. The file-kind icon remains visible. Settings explains that the optional service is off. The workspace and its editors stay ready.
+2. Configure `WORKSPACE_COVERS_URL` for the optional browser service. A cover requested after saving and leaving a file returns a PNG. Base covers retain their crop rectangle. An unreachable service leaves the file icon visible and a later request succeeds after the service returns.
 3. Submit a conversion and a document tool that needs headless Univer. The client receives a task handle, sees its progression and can cancel queued work. Restart the worker and check that the task runs under its original actor and current file permissions, and that a retry produces one change. Exercise the SQLite and PostgreSQL queues.
 4. Build the main image before and after separating the renderer with the same editor selection and base image. Record both image sizes in bytes. Verify that the new main image starts without a browser or a Playwright runtime and that the optional image can draw a real cover.
 

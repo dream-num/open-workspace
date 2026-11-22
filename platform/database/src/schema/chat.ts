@@ -1,0 +1,484 @@
+import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
+import type {
+  ChatRepository, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
+} from "@open-workspace/chat-server/repository";
+import type { Migration } from "./migration.ts";
+
+/*
+ * Chat's tables (modules/chat, M1): conversations and their members as the workspace decides them, the index of the
+ * messages the provider keeps (who wrote what where and when, threads, mentions, files; never the text), reactions,
+ * each person's read positions, followed threads, notifications and pause, how far the provider's events were read,
+ * and the folders uploads go to. Lists and small records are JSON text in both databases.
+ *
+ * The statements are written once, here, as steps that each ask one query and are handed its rows; SQLite runs them
+ * at once (sqlite/chat.ts) and PostgreSQL in turn (postgres/chat.ts), so the two cannot drift apart. Placeholders are
+ * `?`; PostgreSQL's runner numbers them.
+ */
+
+const tables = (big: string) => `
+  CREATE TABLE chat_conversations (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    room_id TEXT,
+    allows_guests INTEGER NOT NULL,
+    discoverable INTEGER NOT NULL,
+    settings TEXT NOT NULL,
+    direct_key TEXT,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    changed_at ${big} NOT NULL,
+    last_position ${big} NOT NULL,
+    last_activity_at ${big} NOT NULL,
+    deleted_at ${big},
+    version INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX chat_conversations_direct ON chat_conversations (workspace_id, direct_key) WHERE direct_key IS NOT NULL;
+  CREATE TABLE chat_members (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    state TEXT NOT NULL,
+    first_position ${big} NOT NULL,
+    history TEXT NOT NULL,
+    added_by TEXT,
+    added_at ${big} NOT NULL,
+    notify TEXT NOT NULL,
+    muted INTEGER NOT NULL,
+    starred INTEGER NOT NULL,
+    changed_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, user_id),
+    FOREIGN KEY (workspace_id, conversation_id) REFERENCES chat_conversations (workspace_id, id)
+  );
+  CREATE INDEX chat_members_user ON chat_members (workspace_id, user_id, state);
+  CREATE TABLE chat_counters (
+    workspace_id TEXT PRIMARY KEY REFERENCES workspaces (id),
+    value ${big} NOT NULL
+  );
+  CREATE TABLE chat_messages (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    position ${big} NOT NULL,
+    thread_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sent_at ${big} NOT NULL,
+    edited_at ${big},
+    edit_event TEXT,
+    removed_at ${big},
+    removed_by TEXT,
+    mentions TEXT NOT NULL,
+    everyone INTEGER NOT NULL,
+    files TEXT NOT NULL,
+    meeting TEXT,
+    notice TEXT,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX chat_messages_event ON chat_messages (workspace_id, event_id);
+  CREATE INDEX chat_messages_timeline ON chat_messages (workspace_id, conversation_id, thread_id, position);
+  CREATE INDEX chat_messages_sent ON chat_messages (workspace_id, sent_at);
+  CREATE TABLE chat_mentions (
+    workspace_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    position ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, message_id, user_id)
+  );
+  CREATE INDEX chat_mentions_user ON chat_mentions (workspace_id, user_id, position);
+  CREATE TABLE chat_files (
+    workspace_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    position ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, message_id, file_id)
+  );
+  CREATE INDEX chat_files_conversation ON chat_files (workspace_id, conversation_id, position);
+  CREATE TABLE chat_reactions (
+    workspace_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, event_id)
+  );
+  CREATE UNIQUE INDEX chat_reactions_one ON chat_reactions (workspace_id, message_id, user_id, emoji);
+  CREATE TABLE chat_reads (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    position ${big} NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, user_id, thread_id)
+  );
+  CREATE TABLE chat_follows (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    following INTEGER NOT NULL,
+    at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, thread_id, user_id)
+  );
+  CREATE INDEX chat_follows_user ON chat_follows (workspace_id, user_id, following);
+  CREATE TABLE chat_notifications (
+    workspace_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    position ${big} NOT NULL,
+    reason TEXT NOT NULL,
+    at ${big} NOT NULL,
+    read_at ${big},
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX chat_notifications_user ON chat_notifications (workspace_id, user_id, at);
+  CREATE TABLE chat_pauses (
+    workspace_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    until ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id)
+  );
+  CREATE TABLE chat_streams (
+    workspace_id TEXT PRIMARY KEY,
+    since TEXT NOT NULL,
+    at ${big} NOT NULL
+  );
+  CREATE TABLE chat_upload_folders (
+    workspace_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    folder_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, conversation_id)
+  );
+`;
+
+export const chatMigrations: Migration[] = [{ id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+
+/** The tables, in an order that keeps their references, for moving an installation between databases. */
+export const chatTables = ["chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
+  "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders"] as const;
+
+// -----------------------------------------------------------------------------------------------------------------
+// Rows and values.
+
+type Row = Record<string, unknown>;
+const text = (value: unknown) => value === null || value === undefined ? undefined : String(value);
+const number = (value: unknown) => value === null || value === undefined ? undefined : Number(value);
+const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
+const flag = (value: boolean) => value ? 1 : 0;
+
+const conversationRow = (row: Row): StoredConversation => ({
+  workspace: String(row.workspace_id), id: String(row.id), kind: row.kind as StoredConversation["kind"], name: String(row.name),
+  ...(row.description !== null ? { description: String(row.description) } : {}), ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
+  allowsGuests: Boolean(Number(row.allows_guests)), discoverable: Boolean(Number(row.discoverable)), settings: JSON.parse(String(row.settings)) as SpaceSettings,
+  ...(row.direct_key !== null ? { directKey: String(row.direct_key) } : {}), createdBy: String(row.created_by), createdAt: Number(row.created_at),
+  changedAt: Number(row.changed_at), lastPosition: Number(row.last_position), lastActivityAt: Number(row.last_activity_at),
+  ...(row.deleted_at !== null ? { deletedAt: Number(row.deleted_at) } : {}), version: Number(row.version),
+});
+const memberRow = (row: Row): StoredMember => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id), role: row.role as StoredMember["role"],
+  state: row.state as StoredMember["state"], firstPosition: Number(row.first_position), history: JSON.parse(String(row.history)) as HistoryGrant,
+  ...(row.added_by !== null ? { addedBy: String(row.added_by) } : {}), addedAt: Number(row.added_at), notify: row.notify as StoredMember["notify"],
+  muted: Boolean(Number(row.muted)), starred: Boolean(Number(row.starred)), changedAt: Number(row.changed_at),
+});
+const messageRow = (row: Row): StoredMessage => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), id: String(row.id), eventId: String(row.event_id),
+  position: Number(row.position), thread: String(row.thread_id), sender: String(row.sender), sentAt: Number(row.sent_at),
+  ...(row.edited_at !== null ? { editedAt: Number(row.edited_at) } : {}), ...(row.edit_event !== null ? { editEvent: String(row.edit_event) } : {}),
+  ...(row.removed_at !== null ? { removedAt: Number(row.removed_at) } : {}), ...(row.removed_by !== null ? { removedBy: row.removed_by as StoredMessage["removedBy"] } : {}),
+  mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[],
+  ...(row.meeting !== null ? { meeting: JSON.parse(String(row.meeting)) as MeetingCard } : {}), ...(row.notice !== null ? { notice: JSON.parse(String(row.notice)) as Notice } : {}),
+});
+const reactionRow = (row: Row): StoredReaction => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), user: String(row.user_id),
+  emoji: String(row.emoji), eventId: String(row.event_id), at: Number(row.at),
+});
+const readRow = (row: Row): ReadPosition => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id), thread: String(row.thread_id),
+  position: Number(row.position), at: Number(row.at),
+});
+const followRow = (row: Row): Follow => ({
+  workspace: String(row.workspace_id), conversation: String(row.conversation_id), thread: String(row.thread_id), user: String(row.user_id),
+  following: Boolean(Number(row.following)), at: Number(row.at),
+});
+const notificationRow = (row: Row): StoredNotification => ({
+  workspace: String(row.workspace_id), id: String(row.id), user: String(row.user_id), conversation: String(row.conversation_id), thread: String(row.thread_id),
+  message: String(row.message_id), position: Number(row.position), reason: row.reason as StoredNotification["reason"], at: Number(row.at),
+  ...(row.read_at !== null ? { readAt: Number(row.read_at) } : {}),
+});
+
+// -----------------------------------------------------------------------------------------------------------------
+// The statements.
+
+/** One query a step asks, and what it is handed back: the rows. */
+export interface Query { sql: string; params: unknown[] }
+export type Steps<T> = Generator<Query, T, Row[]>;
+const q = (sql: string, ...params: unknown[]): Query => ({ sql, params: params.map((value) => value === undefined ? null : typeof value === "boolean" ? flag(value) : value) });
+const list = (values: unknown[]) => values.map(() => "?").join(", ");
+
+/** Every method of the repository but `atomically`, as steps. */
+export type ChatStatements = { [K in Exclude<keyof ChatRepository, "atomically">]: ChatRepository[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => Steps<O> : never };
+
+const notRemovedNorNotice = "m.removed_at IS NULL AND m.notice IS NULL";
+/** A person's read position on the thread (or main timeline) of `m`. */
+const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r WHERE r.workspace_id = m.workspace_id AND r.conversation_id = m.conversation_id AND r.user_id = ${user} AND r.thread_id = m.thread_id), 0)`;
+const mentionsUser = (user: string) => `(m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user}))`;
+
+export const chatStatements: ChatStatements = {
+  *conversation(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && conversationRow(row);
+  },
+  *direct(workspace, key) {
+    const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND direct_key = ?", workspace, key);
+    return row && conversationRow(row);
+  },
+  *putConversation(entry) {
+    yield q(`INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at,
+        changed_at, last_position, last_activity_at, deleted_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, description = excluded.description, room_id = excluded.room_id,
+        allows_guests = excluded.allows_guests, discoverable = excluded.discoverable, settings = excluded.settings, direct_key = excluded.direct_key,
+        changed_at = excluded.changed_at, last_position = excluded.last_position, last_activity_at = excluded.last_activity_at, deleted_at = excluded.deleted_at,
+        version = excluded.version`,
+    entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
+    entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version);
+  },
+  *discoverable(workspace) {
+    return (yield q(`SELECT * FROM chat_conversations WHERE workspace_id = ? AND kind = 'space' AND discoverable = 1 AND allows_guests = 0 AND deleted_at IS NULL
+      ORDER BY name, id`, workspace)).map(conversationRow);
+  },
+  *allConversations(workspace, limit, after) {
+    return (yield after === undefined
+      ? q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY id LIMIT ?", workspace, limit)
+      : q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?", workspace, after, limit)).map(conversationRow);
+  },
+  *workspaces() {
+    return (yield q("SELECT DISTINCT workspace_id FROM chat_conversations ORDER BY workspace_id")).map((row) => String(row.workspace_id));
+  },
+  *member(workspace, conversation, user) {
+    const [row] = yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?", workspace, conversation, user);
+    return row && memberRow(row);
+  },
+  *members(workspace, conversation) {
+    return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND conversation_id = ? ORDER BY added_at, user_id", workspace, conversation)).map(memberRow);
+  },
+  *memberships(workspace, user) {
+    return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND user_id = ? ORDER BY conversation_id", workspace, user)).map(memberRow);
+  },
+  *putMember(entry) {
+    yield q(`INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, starred, changed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state, first_position = excluded.first_position,
+        history = excluded.history, added_by = excluded.added_by, added_at = excluded.added_at, notify = excluded.notify, muted = excluded.muted,
+        starred = excluded.starred, changed_at = excluded.changed_at`,
+    entry.workspace, entry.conversation, entry.user, entry.role, entry.state, entry.firstPosition, JSON.stringify(entry.history), entry.addedBy, entry.addedAt,
+    entry.notify, entry.muted, entry.starred, entry.changedAt);
+  },
+  *nextPosition(workspace) {
+    const [row] = yield q(`INSERT INTO chat_counters (workspace_id, value) VALUES (?, 1)
+      ON CONFLICT (workspace_id) DO UPDATE SET value = chat_counters.value + 1 RETURNING value`, workspace);
+    return Number(row.value);
+  },
+  *message(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_messages WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && messageRow(row);
+  },
+  *messageByEvent(workspace, eventId) {
+    const [row] = yield q("SELECT * FROM chat_messages WHERE workspace_id = ? AND event_id = ?", workspace, eventId);
+    return row && messageRow(row);
+  },
+  *messagesByEvents(workspace, eventIds) {
+    if (!eventIds.length) return [];
+    return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND event_id IN (${list(eventIds)}) ORDER BY position`, workspace, ...eventIds)).map(messageRow);
+  },
+  *putMessage(entry) {
+    yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
+        mentions, everyone, files, meeting, notice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
+        thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
+        removed_at = excluded.removed_at, removed_by = excluded.removed_by, mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files,
+        meeting = excluded.meeting, notice = excluded.notice`,
+    entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
+    entry.removedAt, entry.removedBy, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.meeting), json(entry.notice));
+    yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
+    for (const user of new Set(entry.mentions)) {
+      yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);
+    }
+    yield q("DELETE FROM chat_files WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
+    for (const file of new Set(entry.files)) {
+      yield q("INSERT INTO chat_files (workspace_id, message_id, file_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, file, entry.conversation, entry.position);
+    }
+  },
+  *deleteMessages(workspace, ids) {
+    if (!ids.length) return;
+    for (const table of ["chat_mentions", "chat_files", "chat_reactions", "chat_notifications"]) {
+      yield q(`DELETE FROM ${table} WHERE workspace_id = ? AND message_id IN (${list(ids)})`, workspace, ...ids);
+    }
+    yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)})`, workspace, ...ids);
+  },
+  *timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
+    const where = ["workspace_id = ?", "conversation_id = ?", "thread_id = ?", "position >= ?"];
+    const values: unknown[] = [workspace, conversation, thread, from];
+    if (before !== undefined) { where.push("position < ?"); values.push(before); }
+    if (after !== undefined) { where.push("position > ?"); values.push(after); }
+    return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`, ...values, limit)).map(messageRow);
+  },
+  *threads(workspace, conversation, roots, from) {
+    if (!roots.length) return [];
+    const scope = `workspace_id = ? AND conversation_id = ? AND thread_id IN (${list(roots)}) AND removed_at IS NULL AND position >= ?`;
+    const totals = yield q(`SELECT thread_id, COUNT(*) AS replies, MAX(position) AS last_position FROM chat_messages WHERE ${scope} GROUP BY thread_id`,
+      workspace, conversation, ...roots, from);
+    if (!totals.length) return [];
+    const senders = yield q(`SELECT thread_id, sender, MAX(position) AS latest FROM chat_messages WHERE ${scope} GROUP BY thread_id, sender`, workspace, conversation, ...roots, from);
+    const last = yield q(`SELECT thread_id, sent_at FROM chat_messages WHERE workspace_id = ? AND conversation_id = ? AND position IN (${list(totals)})`,
+      workspace, conversation, ...totals.map((row) => Number(row.last_position)));
+    return roots.flatMap((root) => {
+      const total = totals.find((row) => row.thread_id === root);
+      if (!total) return [];
+      const repliers = senders.filter((row) => row.thread_id === root).sort((left, right) => Number(right.latest) - Number(left.latest)).slice(0, 3).map((row) => String(row.sender));
+      return [{ root, replies: Number(total.replies), lastAt: Number(last.find((row) => row.thread_id === root)?.sent_at ?? 0), lastPosition: Number(total.last_position), repliers }];
+    });
+  },
+  *unread(workspace, user) {
+    const rows = yield q(`SELECT cm.conversation_id,
+        (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id AND m.thread_id = ''
+          AND m.position >= cm.first_position AND m.sender <> cm.user_id AND ${notRemovedNorNotice} AND m.position > ${readOf("cm.user_id")}) AS unread,
+        (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id
+          AND m.position >= cm.first_position AND m.sender <> cm.user_id AND ${notRemovedNorNotice} AND ${mentionsUser("cm.user_id")}
+          AND m.position > ${readOf("cm.user_id")}) AS mentions,
+        (SELECT COUNT(*) FROM chat_follows f WHERE f.workspace_id = cm.workspace_id AND f.conversation_id = cm.conversation_id AND f.user_id = cm.user_id AND f.following = 1
+          AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id AND m.thread_id = f.thread_id
+            AND m.position >= cm.first_position AND m.sender <> cm.user_id AND ${notRemovedNorNotice} AND m.position > ${readOf("cm.user_id")})) AS thread_unread
+      FROM chat_members cm WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' ORDER BY cm.conversation_id`, workspace, user);
+    return rows.map((row) => ({ conversation: String(row.conversation_id), unread: Number(row.unread), mentions: Number(row.mentions), threadUnread: Number(row.thread_unread) }));
+  },
+  *threadUnread(workspace, user, conversation, roots, from) {
+    if (!roots.length) return [];
+    const rows = yield q(`SELECT m.thread_id, COUNT(*) AS unread, SUM(CASE WHEN ${mentionsUser("?")} THEN 1 ELSE 0 END) AS mentions FROM chat_messages m
+      WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.thread_id IN (${list(roots)}) AND m.position >= ? AND m.sender <> ? AND ${notRemovedNorNotice}
+        AND m.position > ${readOf("?")} GROUP BY m.thread_id`, user, workspace, conversation, ...roots, from, user, user);
+    return roots.map((root) => {
+      const row = rows.find((entry) => entry.thread_id === root);
+      return { root, unread: Number(row?.unread ?? 0), mentions: Number(row?.mentions ?? 0) };
+    });
+  },
+  *reads(workspace, user, conversation) {
+    return (yield q("SELECT * FROM chat_reads WHERE workspace_id = ? AND user_id = ? AND conversation_id = ? ORDER BY thread_id", workspace, user, conversation)).map(readRow);
+  },
+  *putRead(entry) {
+    const [before] = yield q("SELECT position FROM chat_reads WHERE workspace_id = ? AND conversation_id = ? AND user_id = ? AND thread_id = ?",
+      entry.workspace, entry.conversation, entry.user, entry.thread);
+    if (before && Number(before.position) >= entry.position) return false;
+    yield q(`INSERT INTO chat_reads (workspace_id, conversation_id, user_id, thread_id, position, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, user_id, thread_id) DO UPDATE SET position = excluded.position, at = excluded.at`,
+    entry.workspace, entry.conversation, entry.user, entry.thread, entry.position, entry.at);
+    return true;
+  },
+  *follows(workspace, user, conversation) {
+    return (yield q("SELECT * FROM chat_follows WHERE workspace_id = ? AND user_id = ? AND conversation_id = ? ORDER BY thread_id", workspace, user, conversation)).map(followRow);
+  },
+  *followers(workspace, conversation, thread) {
+    return (yield q("SELECT * FROM chat_follows WHERE workspace_id = ? AND conversation_id = ? AND thread_id = ? ORDER BY user_id", workspace, conversation, thread)).map(followRow);
+  },
+  *putFollow(entry) {
+    yield q(`INSERT INTO chat_follows (workspace_id, conversation_id, thread_id, user_id, following, at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, conversation_id, thread_id, user_id) DO UPDATE SET following = excluded.following, at = excluded.at`,
+    entry.workspace, entry.conversation, entry.thread, entry.user, entry.following, entry.at);
+  },
+  *followed(workspace, user, limit) {
+    return (yield q(`SELECT f.* FROM chat_follows f JOIN chat_members cm ON cm.workspace_id = f.workspace_id AND cm.conversation_id = f.conversation_id AND cm.user_id = f.user_id
+      WHERE f.workspace_id = ? AND f.user_id = ? AND f.following = 1 AND cm.state = 'active'
+      ORDER BY COALESCE((SELECT MAX(m.position) FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id AND m.thread_id = f.thread_id), 0) DESC,
+        f.conversation_id, f.thread_id LIMIT ?`, workspace, user, limit)).map(followRow);
+  },
+  *mentioning(workspace, user, { before, limit }) {
+    return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_members cm ON cm.workspace_id = m.workspace_id AND cm.conversation_id = m.conversation_id AND cm.user_id = ?
+      WHERE m.workspace_id = ? AND cm.state = 'active' AND m.position >= cm.first_position AND m.sender <> ? AND m.removed_at IS NULL AND ${mentionsUser("?")}
+        ${before !== undefined ? "AND m.position < ?" : ""} ORDER BY m.position DESC LIMIT ?`,
+    user, workspace, user, user, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
+  },
+  *withFiles(workspace, conversation, { before, from, limit }) {
+    return (yield q(`SELECT * FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ? AND m.removed_at IS NULL
+        AND EXISTS (SELECT 1 FROM chat_files x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id) ${before !== undefined ? "AND m.position < ?" : ""}
+      ORDER BY m.position DESC LIMIT ?`, workspace, conversation, from, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
+  },
+  *reactions(workspace, messages) {
+    if (!messages.length) return [];
+    return (yield q(`SELECT * FROM chat_reactions WHERE workspace_id = ? AND message_id IN (${list(messages)}) ORDER BY at, event_id`, workspace, ...messages)).map(reactionRow);
+  },
+  *reactionByEvent(workspace, eventId) {
+    const [row] = yield q("SELECT * FROM chat_reactions WHERE workspace_id = ? AND event_id = ?", workspace, eventId);
+    return row && reactionRow(row);
+  },
+  *putReaction(entry) {
+    yield q("DELETE FROM chat_reactions WHERE workspace_id = ? AND message_id = ? AND user_id = ? AND emoji = ?", entry.workspace, entry.message, entry.user, entry.emoji);
+    yield q(`INSERT INTO chat_reactions (workspace_id, event_id, conversation_id, message_id, user_id, emoji, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, event_id) DO UPDATE SET at = excluded.at`,
+    entry.workspace, entry.eventId, entry.conversation, entry.message, entry.user, entry.emoji, entry.at);
+  },
+  *removeReaction(workspace, eventId) {
+    yield q("DELETE FROM chat_reactions WHERE workspace_id = ? AND event_id = ?", workspace, eventId);
+  },
+  *putNotification(entry) {
+    yield q(`INSERT INTO chat_notifications (workspace_id, id, user_id, conversation_id, thread_id, message_id, position, reason, at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET read_at = excluded.read_at`,
+    entry.workspace, entry.id, entry.user, entry.conversation, entry.thread, entry.message, entry.position, entry.reason, entry.at, entry.readAt);
+  },
+  *notification(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_notifications WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && notificationRow(row);
+  },
+  *notifications(workspace, user, { before, limit }) {
+    return (yield q(`SELECT * FROM chat_notifications WHERE workspace_id = ? AND user_id = ? ${before !== undefined ? "AND at < ?" : ""} ORDER BY at DESC, id DESC LIMIT ?`,
+      workspace, user, ...(before !== undefined ? [before] : []), limit)).map(notificationRow);
+  },
+  *readNotifications(workspace, user, conversation, thread, upTo, at) {
+    yield q(`UPDATE chat_notifications SET read_at = ? WHERE workspace_id = ? AND user_id = ? AND conversation_id = ? AND thread_id = ? AND position <= ? AND read_at IS NULL`,
+      at, workspace, user, conversation, thread, upTo);
+  },
+  *pausedUntil(workspace, user) {
+    const [row] = yield q("SELECT until FROM chat_pauses WHERE workspace_id = ? AND user_id = ?", workspace, user);
+    return number(row?.until);
+  },
+  *putPause(workspace, user, until) {
+    if (until === undefined) yield q("DELETE FROM chat_pauses WHERE workspace_id = ? AND user_id = ?", workspace, user);
+    else yield q("INSERT INTO chat_pauses (workspace_id, user_id, until) VALUES (?, ?, ?) ON CONFLICT (workspace_id, user_id) DO UPDATE SET until = excluded.until", workspace, user, until);
+  },
+  *stream(workspace) {
+    const [row] = yield q("SELECT since FROM chat_streams WHERE workspace_id = ?", workspace);
+    return text(row?.since);
+  },
+  *putStream(workspace, since, at) {
+    yield q("INSERT INTO chat_streams (workspace_id, since, at) VALUES (?, ?, ?) ON CONFLICT (workspace_id) DO UPDATE SET since = excluded.since, at = excluded.at", workspace, since, at);
+  },
+  *uploadFolder(workspace, user, conversation) {
+    const [row] = yield q("SELECT folder_id FROM chat_upload_folders WHERE workspace_id = ? AND user_id = ? AND conversation_id = ?", workspace, user, conversation);
+    return text(row?.folder_id);
+  },
+  *putUploadFolder(workspace, user, conversation, folder) {
+    yield q(`INSERT INTO chat_upload_folders (workspace_id, user_id, conversation_id, folder_id) VALUES (?, ?, ?, ?)
+      ON CONFLICT (workspace_id, user_id, conversation_id) DO UPDATE SET folder_id = excluded.folder_id`, workspace, user, conversation, folder);
+  },
+  *expired(workspace, kinds, before, limit) {
+    if (!kinds.length) return [];
+    return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
+      WHERE m.workspace_id = ? AND c.kind IN (${list(kinds)}) AND m.sent_at < ? ORDER BY m.position LIMIT ?`, workspace, ...kinds, before, limit)).map(messageRow);
+  },
+  *stats(workspace) {
+    const [conversations] = yield q("SELECT COUNT(*) AS n FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL", workspace);
+    const [messages] = yield q("SELECT COUNT(*) AS n FROM chat_messages WHERE workspace_id = ? AND notice IS NULL AND removed_at IS NULL", workspace);
+    return { conversations: Number(conversations.n), messages: Number(messages.n) };
+  },
+};

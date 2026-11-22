@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Declare a deployment extension for Open Workspace",
   "type": "module",
-  "files": ["dist", "README.md"],
+  "files": ["dist", "example", "README.md"],
   "exports": { ".": { "types": "./dist/extensions.d.ts", "import": "./dist/extensions.js" } },
   "scripts": {
     "build": "tsc ../../platform/core/src/extensions.ts --skipLibCheck --target ES2022 --module ES2022 --declaration --outDir dist",

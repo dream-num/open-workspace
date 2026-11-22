@@ -1,0 +1,115 @@
+import type { Role } from "@open-workspace/core/access";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { WorkspaceFile } from "@open-workspace/core/files";
+import { PUBLISHED_SITE, SITE_KIND, type SiteAccess } from "@open-workspace/sites-contracts";
+import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { SitesRepository } from "./repository.ts";
+
+/*
+ * Who may do what to a Site (docs/design/sites.md, section 6). A Site has three kinds of access, as Google Sites' Share
+ * dialog shows them: who edits the draft, who publishes, who sees the published site.
+ *
+ * - The draft is the Site's Drive file: its editors are the file's editors, shared as any file is (drive.access.*).
+ * - The published site is a resource of its own, `sites.site`, by the Site's id: a viewer sees it, an editor publishes
+ *   and restores, a manager decides who does both (sites.access.*). Whoever has a role on the draft has one here too,
+ *   as from a container: a manager of the draft manages, an editor of the draft sees the published site and publishes
+ *   only where the Site lets its editors publish, a viewer of the draft sees it. Grants here add publishers and
+ *   viewers who have nothing to do with the draft, and give nothing on it.
+ */
+
+export const siteRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: PUBLISHED_SITE, id });
+
+const notFound = () => new WorkspaceError("not_found", "There is no such Site, or it has not been shared with you.");
+
+/** The role a person's access to the draft gives them on the published site. */
+function fromDraft(capabilities: Awaited<ReturnType<Documents["capabilities"]>>, editorsPublish: boolean): Role | undefined {
+  if (!capabilities?.canRead) return undefined;
+  if (capabilities.canManageAccess) return "manager";
+  if (capabilities.canEdit) return editorsPublish ? "editor" : "viewer";
+  return "viewer";
+}
+
+export function siteAccess(documents: Documents, authorization: Authorization, repository: SitesRepository) {
+  /** The Site's Drive file, whoever may see it, when it is a Site that is not in Trash. */
+  async function entryOf(workspace: string, id: string): Promise<WorkspaceFile | undefined> {
+    const entry = await documents.entry(workspace, id);
+    return entry && entry.kind === SITE_KIND && !entry.trashedAt ? entry : undefined;
+  }
+
+  authorization.register({
+    type: PUBLISHED_SITE,
+    async resolve(workspace, ids, context) {
+      const projects = new Map((await repository.projects(workspace, ids)).map((project) => [project.id, project]));
+      const placed = new Map<string, Placement>();
+      for (const id of ids) {
+        const entry = await entryOf(workspace, id);
+        if (!entry) continue;
+        const project = projects.get(id);
+        // The system's own work, such as delivering an event, has no draft to stand on.
+        const draft = context.actor.kind === "system" ? undefined : await documents.capabilities(callerOf(context), id).catch(() => undefined);
+        const role = fromDraft(draft, project?.editorsPublish ?? false);
+        placed.set(id, { owner: project?.createdBy.id ?? "", parents: [], boundary: { id, ...(role ? { role } : {}), actions: { delete: false, trash: false, move: false } } });
+      }
+      return placed;
+    },
+  });
+
+  /** Whether the context may do an action, without saying why not. */
+  const may = (context: ExecutionContext, id: string, action: "read" | "edit" | "share" | "manage_access") =>
+    authorization.check(context, siteRef(context.workspace, id), action).then(() => true, () => false);
+
+  return {
+    entryOf,
+    /** What the caller may do with a Site, or `undefined` when they have no access at all. */
+    async of(context: ExecutionContext, id: string): Promise<SiteAccess | undefined> {
+      const draft = await documents.capabilities(callerOf(context), id).catch(() => undefined);
+      const [canView, canPublish, canShare, canManage] = await Promise.all([may(context, id, "read"), may(context, id, "edit"), may(context, id, "share"), may(context, id, "manage_access")]);
+      const canEdit = Boolean(draft?.canEdit);
+      if (!canView && !canEdit) return undefined;
+      return { canEdit, canPublish, canView, canShare, canManage };
+    },
+    /** Refuses unless the caller may change the draft. */
+    async edit(context: ExecutionContext, id: string) {
+      if (!await entryOf(context.workspace, id)) throw notFound();
+      if (await documents.allowed(callerOf(context), id, "edit")) return;
+      if (await documents.allowed(callerOf(context), id, "read") || await may(context, id, "read")) {
+        throw new WorkspaceError("forbidden", "Changing this Site's draft needs an editor's access. Ask its owner to add you as an editor.");
+      }
+      throw notFound();
+    },
+    /** Refuses unless the caller may see the draft's previews: its editors and its publishers. */
+    async preview(context: ExecutionContext, id: string) {
+      if (!await entryOf(context.workspace, id)) throw notFound();
+      if (await documents.allowed(callerOf(context), id, "edit") || await may(context, id, "edit")) return;
+      if (await may(context, id, "read")) throw new WorkspaceError("forbidden", "Previews of the draft are for the Site's editors and publishers. You can see the published site.");
+      throw notFound();
+    },
+    /** Refuses unless the caller may publish and restore. */
+    async publish(context: ExecutionContext, id: string) {
+      if (!await entryOf(context.workspace, id)) throw notFound();
+      await authorization.check(context, siteRef(context.workspace, id), "edit").catch((error: unknown) => {
+        if (error instanceof WorkspaceError && error.code === "forbidden") {
+          throw new WorkspaceError("forbidden", "Publishing this Site needs its owner's permission: its editors publish only where the Site lets them, and publishers are added in its Share dialog.");
+        }
+        throw error;
+      });
+    },
+    /** Refuses unless the caller may see the published site. */
+    async view(context: ExecutionContext, id: string) {
+      if (!await entryOf(context.workspace, id)) throw notFound();
+      await authorization.check(context, siteRef(context.workspace, id), "read");
+    },
+    /** Refuses unless the caller manages who sees and publishes, and the Site's settings. */
+    async manage(context: ExecutionContext, id: string) {
+      if (!await entryOf(context.workspace, id)) throw notFound();
+      await authorization.check(context, siteRef(context.workspace, id), "manage_access").catch((error: unknown) => {
+        if (error instanceof WorkspaceError && error.code === "forbidden") throw new WorkspaceError("forbidden", "Only the Site's owners change its settings.");
+        throw error;
+      });
+    },
+  };
+}
+export type SiteAccessService = ReturnType<typeof siteAccess>;

@@ -1,0 +1,486 @@
+import { randomUUID } from "node:crypto";
+import { roles, type Role, type Subject } from "@open-workspace/core/access";
+import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  defaultTheme, proposalKinds, SITE_KIND, sitesAddresses, type ProposalKind, type SiteFileInput, type SiteProject, type SiteProposal,
+} from "@open-workspace/sites-contracts";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { Events } from "@open-workspace/server-core/events";
+import { siteRef, type SiteAccessService } from "./access.ts";
+import { checkedNavigation, personOf, releaseOf, versionSummary, viaOf, type DraftChange, type Drafts, type Limits } from "./drafts.ts";
+import type { SitesRepository, StoredProject, StoredProposal } from "./repository.ts";
+import { templateFiles, templateIds, type TemplateId } from "./templates.ts";
+
+/*
+ * What people and programs do with Sites (docs/design/sites.md, section 2), each described once and served by every
+ * channel it names: the Sites app calls them over HTTP, agents over MCP, the command line and flows. A draft changes
+ * through one capability whoever calls it, based on the version the change was made from. Previews are for those who
+ * edit or publish. Publishing and restoring are their own permission, and a program publishes only where the
+ * organization allows it (`sites.programsPublish`), for a person who may, with the audit naming the app (AG-03).
+ * Who sees and who publishes the published site is changed by people, never by agents, as Drive's sharing is.
+ */
+
+const base = { version: 1, module: "sites", execution: "inline", openWorld: false } as const;
+const everywhere = ["http", "mcp", "cli", "automation"] as const;
+const query = { ...base, kind: "query", effect: "none", idempotent: true, channels: everywhere, requires: { scopes: ["read"] } } as const;
+const command = { ...base, kind: "command", effect: "write", channels: everywhere, requires: { scopes: ["write"] } } as const;
+
+const site = { type: "string", description: "The Site's id, as sites.project.list or sites.project.create give it." };
+const person: JsonSchema = { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } };
+const themeSchema: JsonSchema = {
+  type: "object", required: ["name"], additionalProperties: false,
+  description: "A theme by its name (Simple, Aristotle, Diplomat, Vision, Level, Impression), with any of its colors (#rrggbb) or its font changed.",
+  properties: { name: { type: "string" }, primary: { type: "string" }, surface: { type: "string" }, text: { type: "string" }, font: { type: "string" } },
+};
+const navigationSchema: JsonSchema = {
+  type: "array", maxItems: 50,
+  items: {
+    type: "object", required: ["label", "target"],
+    properties: {
+      label: { type: "string" },
+      target: { type: "object", description: "{ page: <path of the Site> }, { url: <https address> } or { resource: { type, id } } of the workspace." },
+    },
+  },
+};
+const fileInput: JsonSchema = {
+  type: "object", required: ["path", "content"], additionalProperties: false,
+  properties: {
+    path: { type: "string", description: "Relative to the Site, such as index.html, css/site.css or images/logo.png." },
+    content: { type: "string", description: "The file's text, or its bytes in base64 when encoding is base64." },
+    encoding: { enum: ["utf8", "base64"], description: "utf8, the default, for text; base64 for pictures and other bytes." },
+  },
+};
+const settingsInput: JsonSchema = {
+  type: "object", additionalProperties: false, description: "How the workspace draws the Site, kept with the version.",
+  properties: { theme: { ...themeSchema, type: ["object", "null"] }, navigation: navigationSchema, logo: { type: ["string", "null"], description: "A path of the Site's files, or an https address." } },
+};
+const fileSchema: JsonSchema = {
+  type: "object", required: ["path", "size", "type", "hash"],
+  properties: { path: { type: "string" }, size: { type: "integer" }, type: { type: "string" }, hash: { type: "string", description: "SHA-256 of its bytes." } },
+};
+const releaseSchema: JsonSchema = {
+  type: "object", required: ["id", "site", "number", "version", "publishedAt", "publishedBy", "mode"],
+  properties: {
+    id: { type: "string" }, site: { type: "string" }, number: { type: "integer" }, version: { type: "integer", description: "The draft version it publishes." },
+    publishedAt: { type: "number" }, publishedBy: person, via: { type: "string", description: "The app that published it, when one did." },
+    restoredFrom: { type: "string", description: "The release it published again." }, mode: { enum: ["live"] },
+  },
+};
+const accessFlags: JsonSchema = {
+  type: "object", required: ["canEdit", "canPublish", "canView", "canShare", "canManage"],
+  properties: { canEdit: { type: "boolean" }, canPublish: { type: "boolean" }, canView: { type: "boolean" }, canShare: { type: "boolean" }, canManage: { type: "boolean" } },
+};
+const projectSchema: JsonSchema = {
+  type: "object", required: ["id", "name", "address", "version", "files", "theme", "navigation", "logo", "editorsPublish", "published", "updatedAt", "updatedBy", "access"],
+  properties: {
+    id: { type: "string" }, name: { type: "string" }, address: { type: ["string", "null"], description: "The name of its published address, /s/<address>." },
+    version: { type: "integer", description: "The draft's version, which a change names as its baseVersion." }, files: { type: "array", items: fileSchema },
+    theme: themeSchema, navigation: navigationSchema, logo: { type: ["string", "null"] }, editorsPublish: { type: "boolean" },
+    published: { anyOf: [releaseSchema, { type: "null" }] }, updatedAt: { type: "number" }, updatedBy: person, access: accessFlags, driveId: { type: "string" },
+    preview: { type: "string", description: "The address of the draft's preview, for its editors and publishers." },
+    publishedUrl: { type: ["string", "null"], description: "The published address, once the Site is published." },
+  },
+};
+const versionSchema: JsonSchema = {
+  type: "object", required: ["version", "createdAt", "createdBy", "files", "size"],
+  properties: { version: { type: "integer" }, createdAt: { type: "number" }, createdBy: person, via: { type: "string" }, files: { type: "integer" }, size: { type: "integer" } },
+};
+const proposalSchema: JsonSchema = {
+  type: "object", required: ["id", "site", "kind", "content", "proposedBy", "state", "createdAt"],
+  properties: {
+    id: { type: "string" }, site: { type: "string" }, kind: { enum: [...proposalKinds] }, content: { type: "object" }, note: { type: "string" },
+    proposedBy: person, via: { type: "string" }, state: { enum: ["open", "accepted", "rejected"] }, createdAt: { type: "number" },
+    decidedAt: { type: "number" }, decidedBy: person, version: { type: "integer", description: "The draft version accepting it made." },
+  },
+};
+const subjectSchema: JsonSchema = {
+  type: "object", required: ["kind"], additionalProperties: false,
+  properties: { kind: { enum: ["user", "group", "members"] }, id: { type: "string", description: "The user's or the group's id; none for members." } },
+};
+const accessListSchema: JsonSchema = {
+  type: "object", required: ["owner", "grants"],
+  properties: {
+    owner: { type: "string" },
+    grants: { type: "array", items: { type: "object", properties: { subject: subjectSchema, role: { enum: [...roles] } } } },
+  },
+};
+
+/** A binding a proposal names: checked against the accepting person's access to its source when accepted (S2). */
+export interface BindingHook {
+  validate(content: Record<string, unknown>): void;
+  accept(context: ExecutionContext, site: string, content: Record<string, unknown>): Promise<unknown>;
+}
+
+export interface CapabilityOptions {
+  repository: SitesRepository;
+  drafts: Drafts;
+  access: SiteAccessService;
+  documents: Documents;
+  authorization: Authorization;
+  events?: Events;
+  /** The workspace's own address, `WORKSPACE_URL`, for links: without it a link is a path of the page. */
+  workspaceUrl?: string;
+  limits(context: ExecutionContext): Promise<Limits>;
+  programsPublish(context: ExecutionContext): Promise<boolean>;
+  bindings?: BindingHook;
+  now?(): number;
+}
+
+/** Whether a call comes from a program: an app acting for the person, or a way in that only programs use. */
+export const fromProgram = (context: ExecutionContext) => Boolean(context.delegation) || context.channel === "mcp" || context.channel === "automation";
+
+export function siteCapabilities(options: CapabilityOptions): Capability[] {
+  const { repository, drafts, access, documents, authorization, events } = options;
+  const now = options.now ?? Date.now;
+  const link = (path: string) => `${options.workspaceUrl?.replace(/\/+$/, "") ?? ""}${path.startsWith("#") ? `/${path}` : path}`;
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, id: string) => {
+    if (events) await events.publish(context, type, data, { subject: id });
+  };
+
+  /** A Site as the caller sees it, or a refusal that says nothing of a Site they cannot see. */
+  async function view(context: ExecutionContext, id: string): Promise<SiteProject & { preview?: string; publishedUrl: string | null }> {
+    const entry = await access.entryOf(context.workspace, id);
+    const rights = entry && await access.of(context, id);
+    if (!entry || !rights) throw new WorkspaceError("not_found", "There is no such Site, or it has not been shared with you.");
+    const project = await drafts.project(context, id);
+    const draft = (await drafts.version(context.workspace, id, project.version))!;
+    const release = project.release ? await repository.release(context.workspace, project.release) : undefined;
+    const settings = draft.settings;
+    // Who only sees the published site sees what was published, not the draft.
+    const shown = rights.canEdit || rights.canPublish ? draft : release ? (await drafts.version(context.workspace, id, release.version)) ?? draft : draft;
+    return {
+      id, name: entry.name, address: project.address, version: project.version, files: rights.canEdit || rights.canPublish ? draft.files : shown.files,
+      theme: (shown.settings ?? settings).theme ?? defaultTheme, navigation: shown.settings.navigation, logo: shown.settings.logo, editorsPublish: project.editorsPublish,
+      published: release ? releaseOf(release) : null, updatedAt: project.updatedAt, updatedBy: project.updatedBy, access: rights,
+      ...(entry.driveId ? { driveId: entry.driveId } : {}),
+      ...(rights.canEdit || rights.canPublish ? { preview: link(sitesAddresses.preview(id, project.version)) } : {}),
+      publishedUrl: release && project.address ? link(sitesAddresses.published(project.address)) : null,
+    };
+  }
+
+  async function write(context: ExecutionContext, id: string, baseVersion: number, change: DraftChange) {
+    await access.edit(context, id);
+    const made = await drafts.change(context, id, baseVersion, change, await options.limits(context));
+    return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)) };
+  }
+
+  async function publishing(context: ExecutionContext, id: string) {
+    await access.publish(context, id);
+    if (fromProgram(context) && !await options.programsPublish(context)) {
+      throw new WorkspaceError("forbidden", "Your organization lets programs submit drafts and ask for previews, not publish. Publish from the Sites page, or ask an administrator to let programs publish (Admin › Apps › Sites).");
+    }
+  }
+
+  const proposalOf = (stored: StoredProposal): SiteProposal => ({
+    id: stored.id, site: stored.site, kind: stored.kind as ProposalKind, content: stored.content, ...(stored.note ? { note: stored.note } : {}),
+    proposedBy: stored.proposedBy, ...(stored.via ? { via: stored.via } : {}), state: stored.state, createdAt: stored.createdAt,
+    ...(stored.decidedAt !== null ? { decidedAt: stored.decidedAt } : {}), ...(stored.decidedBy ? { decidedBy: stored.decidedBy } : {}),
+  });
+
+  function validateProposal(kind: ProposalKind, content: Record<string, unknown>) {
+    if (kind === "navigation") {
+      checkedNavigation(content.items);
+      return;
+    }
+    if (kind === "branding") {
+      const unknown = Object.keys(content).filter((key) => key !== "theme" && key !== "logo");
+      if (unknown.length || !Object.keys(content).length) throw new WorkspaceError("invalid_input", "A branding proposal names a theme, a logo or both.");
+      return;
+    }
+    if (!options.bindings) throw new WorkspaceError("unsupported", "Bindings to sheets are not available on this server.");
+    options.bindings.validate(content);
+  }
+
+  const subjectOf = (value: { kind: string; id?: string }): Subject => {
+    if (value.kind === "members") return { kind: "members" };
+    if (!value.id) throw new WorkspaceError("invalid_input", "A user or a group is named by its id.");
+    return { kind: value.kind as "user" | "group", id: value.id };
+  };
+  const accessList = async (context: ExecutionContext, id: string, list: Promise<{ owner: string; grants: { subject: Subject; role: Role }[] }>) => {
+    await access.view(context, id);
+    const { owner, grants } = await list;
+    return { owner, grants: grants.map(({ subject, role }) => ({ subject, role })) };
+  };
+  const shareLeftOut = {
+    mcp: "Not offered to agents: an assistant led astray by what a page says must not share a Site. Agents read who sees it with sites.access.get.",
+    automation: "Not a step of flows: a flow set off by what a page says must not share a Site. Who sees and publishes a Site is changed by people.",
+  };
+
+  return [
+    capability<{ name: string; template?: TemplateId; folder?: string; files?: SiteFileInput[] }>({
+      ...command, id: "sites.project.create", idempotent: false,
+      description: "Makes a new Site, owned by the caller and listed in Drive, from a template (blank, event, club, project, team, help-center) or from the files given, which become its draft's first version. Answers with the Site, its draft version and the address of its preview. Nothing is published until sites.release.publish.",
+      input: {
+        type: "object", required: ["name"], additionalProperties: false,
+        properties: {
+          name: { type: "string", minLength: 1, maxLength: 200, description: "The Site's name." },
+          template: { enum: [...templateIds], description: "What it starts from when no files are given. Left out, blank." },
+          folder: { type: "string", description: "The Drive folder to make it in. Left out, the top of the caller's files." },
+          files: { type: "array", items: fileInput, description: "Its first files, in place of a template." },
+        },
+      },
+      output: projectSchema,
+    }, async ({ name, template, folder, files }, context) => {
+      const title = name.trim();
+      if (!title) throw new WorkspaceError("invalid_input", "A Site needs a name.");
+      const id = randomUUID();
+      await documents.create(callerOf(context), { id, kind: SITE_KIND, name: title, parentId: folder ?? null });
+      await drafts.project(context, id);
+      await announce(context, "sites.project.created", { site: id, template: files ? "files" : template ?? "blank" }, id);
+      const start = files ? { files, navigation: undefined } : templateFiles(template ?? "blank", title);
+      await drafts.change(context, id, 0, { files: start.files, ...(start.navigation?.length ? { settings: { navigation: start.navigation } } : {}) }, await options.limits(context));
+      return view(context, id);
+    }),
+    capability<Record<string, never>>({
+      ...query, id: "sites.project.list",
+      description: "Lists the Sites the caller can open: those whose draft they edit and those whose published site they see, each with its name, published address, draft version, latest release and what the caller may do with it.",
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: { type: "array", items: { type: "object", required: ["id", "name", "address", "version", "access"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: ["string", "null"] }, version: { type: "integer" }, updatedAt: { type: "number" }, published: { anyOf: [releaseSchema, { type: "null" }] }, access: accessFlags } } },
+    }, async (_input, context) => {
+      const listed = [];
+      for (const project of await repository.projects(context.workspace)) {
+        const entry = await access.entryOf(context.workspace, project.id);
+        const rights = entry && await access.of(context, project.id);
+        if (!entry || !rights) continue;
+        const release = project.release ? await repository.release(context.workspace, project.release) : undefined;
+        listed.push({ id: project.id, name: entry.name, address: project.address, version: project.version, updatedAt: project.updatedAt, published: release ? releaseOf(release) : null, access: rights });
+      }
+      return listed;
+    }),
+    capability<{ site: string }>({
+      ...query, id: "sites.project.get",
+      description: "Reads a Site: its name, published address, the draft's version and files (path, size, type, hash), its theme, navigation and logo, its latest release, and what the caller may do. Someone who only sees the published site gets what was published. The version is what sites.draft.update takes as baseVersion.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
+      output: projectSchema,
+    }, ({ site: id }, context) => view(context, id)),
+    capability<{ site: string; path: string; version?: number }>({
+      ...query, id: "sites.file.read",
+      description: "Reads one file of a Site's draft, as it is now or at a version: its text, or its bytes in base64 for anything that is not text. For the Site's editors and publishers. sites.project.get lists the paths.",
+      input: {
+        type: "object", required: ["site", "path"], additionalProperties: false,
+        properties: { site, path: { type: "string" }, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } },
+      },
+      output: { type: "object", required: ["path", "type", "size", "version", "content", "encoding"], properties: { path: { type: "string" }, type: { type: "string" }, size: { type: "integer" }, version: { type: "integer" }, content: { type: "string" }, encoding: { enum: ["utf8", "base64"] } } },
+    }, async ({ site: id, path, version: asked }, context) => {
+      await access.preview(context, id);
+      const project = await drafts.project(context, id);
+      const number = asked ?? project.version;
+      const version = await drafts.version(context.workspace, id, number);
+      if (!version) throw new WorkspaceError("not_found", `The draft has no version ${number}.`);
+      const found = await drafts.read(context.workspace, version.files, path);
+      if (!found) throw new WorkspaceError("not_found", `Version ${number} of the draft has no file ${path}.`);
+      const text = /^(text\/|application\/(json|xml)|image\/svg)/.test(found.file.type);
+      return { path, type: found.file.type, size: found.file.size, version: number, content: found.bytes.toString(text ? "utf8" : "base64"), encoding: text ? "utf8" : "base64" };
+    }),
+    capability<{ site: string; baseVersion: number; files?: SiteFileInput[]; put?: SiteFileInput[]; remove?: string[]; settings?: DraftChange["settings"] }>({
+      ...command, id: "sites.draft.update", idempotent: false,
+      description: "Changes a Site's draft, based on the version the change was made from (sites.project.get gives it): either files, the whole new set, or put and remove, the files that change; and settings, its theme, navigation and logo. Answers with the new draft version and the address of its preview. A draft that changed since baseVersion is refused as a conflict that names its current version. Nothing is published.",
+      input: {
+        type: "object", required: ["site", "baseVersion"], additionalProperties: false,
+        properties: {
+          site, baseVersion: { type: "integer", minimum: 0, description: "The draft version the change was made from." },
+          files: { type: "array", items: fileInput, description: "Every file of the new draft: what is not here is removed." },
+          put: { type: "array", items: fileInput, description: "Files to add or replace." },
+          remove: { type: "array", items: { type: "string" }, description: "Paths of files to remove." },
+          settings: settingsInput,
+        },
+      },
+      output: { type: "object", required: ["site", "version", "files", "preview"], properties: { site: { type: "string" }, version: { type: "integer" }, files: { type: "integer" }, preview: { type: "string", description: "The preview's address, for the Site's editors and publishers, after signing in." } } },
+    }, ({ site: id, baseVersion, files, put, remove, settings }, context) => write(context, id, baseVersion, { files, put, remove, settings })),
+    capability<{ site: string; limit?: number }>({
+      ...query, id: "sites.draft.versions",
+      description: "Lists the versions of a Site's draft, newest first: each with who made it, through which app, when, and how many files and bytes it holds. For the Site's editors and publishers, to preview or publish one of them.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, limit: { type: "integer", minimum: 1, maximum: 200, description: "At most this many. Left out, 50." } } },
+      output: { type: "array", items: versionSchema },
+    }, async ({ site: id, limit }, context) => {
+      await access.preview(context, id);
+      return (await repository.versions(context.workspace, id, limit ?? 50)).map(versionSummary);
+    }),
+    capability<{ site: string; address?: string; editorsPublish?: boolean }>({
+      ...command, id: "sites.project.update", idempotent: true,
+      description: "Changes a Site's own settings: the name of its published address (publishers), and whether its draft's editors may publish (its owners). Answers with the Site. Its pages, theme and navigation change with sites.draft.update.",
+      input: {
+        type: "object", required: ["site"], additionalProperties: false,
+        properties: {
+          site, address: { type: "string", description: "The name of the published address, /s/<address>: lower-case letters, digits and hyphens." },
+          editorsPublish: { type: "boolean", description: "Whether the draft's editors may publish and restore." },
+        },
+      },
+      output: projectSchema,
+    }, async ({ site: id, address, editorsPublish }, context) => {
+      if (editorsPublish !== undefined) await access.manage(context, id);
+      if (address !== undefined) await access.publish(context, id);
+      if (editorsPublish === undefined && address === undefined) throw new WorkspaceError("invalid_input", "Name what to change: address or editorsPublish.");
+      await drafts.settle(context, id, { ...(address !== undefined ? { address } : {}), ...(editorsPublish !== undefined ? { editorsPublish } : {}) });
+      return view(context, id);
+    }),
+    capability<{ site: string; version?: number }>({
+      ...query, id: "sites.preview.create",
+      description: "Gives the address of a preview of a Site's draft, at its latest version or the one named. The preview opens only for people who edit the draft or publish the Site, after they sign in; someone who only sees the published site is refused.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } } },
+      output: { type: "object", required: ["site", "version", "url"], properties: { site: { type: "string" }, version: { type: "integer" }, url: { type: "string" } } },
+    }, async ({ site: id, version: asked }, context) => {
+      await access.preview(context, id);
+      const project = await drafts.project(context, id);
+      const number = asked ?? project.version;
+      if (number < 1 || !await drafts.version(context.workspace, id, number)) throw new WorkspaceError("not_found", `The draft has no version ${number}.`);
+      return { site: id, version: number, url: link(sitesAddresses.preview(id, number)) };
+    }),
+    capability<{ site: string; version?: number; address?: string }>({
+      ...command, id: "sites.release.publish", idempotent: false,
+      description: "Publishes a version of a Site's draft, the latest unless one is named, as its next release, served at its published address to the people who may see the published site. Needs the Site's publishing permission; from a program, also the organization's permission for programs to publish. Answers with the release and the address.",
+      input: {
+        type: "object", required: ["site"], additionalProperties: false,
+        properties: {
+          site, version: { type: "integer", minimum: 1, description: "The draft version to publish. Left out, the latest." },
+          address: { type: "string", description: "The name of the published address. Left out, the one it has, or one made from its name." },
+        },
+      },
+      output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" } } },
+    }, async ({ site: id, version: asked, address }, context) => {
+      await publishing(context, id);
+      const entry = (await access.entryOf(context.workspace, id))!;
+      const project = await drafts.project(context, id);
+      const { release, address: name } = await drafts.publish(context, id, entry.name, { version: asked ?? project.version }, address);
+      return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)) };
+    }),
+    capability<{ site: string; release: string }>({
+      ...command, id: "sites.release.restore", idempotent: false,
+      description: "Publishes an earlier release of a Site again, as its next release, at the same address. Its bound data is not rolled back and access taken away is not given back. Needs the Site's publishing permission, and from a program the organization's permission for programs to publish. sites.release.list gives the releases.",
+      input: { type: "object", required: ["site", "release"], additionalProperties: false, properties: { site, release: { type: "string", description: "The id of the release to publish again." } } },
+      output: { type: "object", required: ["release", "address", "url"], properties: { release: releaseSchema, address: { type: "string" }, url: { type: "string" } } },
+    }, async ({ site: id, release: earlier }, context) => {
+      await publishing(context, id);
+      const entry = (await access.entryOf(context.workspace, id))!;
+      const { release, address: name } = await drafts.publish(context, id, entry.name, { restore: earlier });
+      return { release: releaseOf(release), address: name, url: link(sitesAddresses.published(name)) };
+    }),
+    capability<{ site: string }>({
+      ...query, id: "sites.release.list",
+      description: "Lists a Site's releases, newest first: which draft version each publishes, who published it, when, through which app, and which earlier release a restore published again. For the Site's editors and publishers.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
+      output: { type: "array", items: releaseSchema },
+    }, async ({ site: id }, context) => {
+      await access.preview(context, id);
+      return (await repository.releases(context.workspace, id)).map(releaseOf);
+    }),
+    capability<{ site: string; kind: ProposalKind; content: Record<string, unknown>; note?: string }>({
+      ...command, id: "sites.proposal.create", idempotent: false,
+      description: "Suggests a change of a Site for someone to accept: branding (theme, logo), navigation (items) or a binding to a sheet (what sites.binding.create takes). It is kept with the draft and changes nothing until a person who may make the change accepts it; a binding carries no data. For the draft's editors.",
+      input: {
+        type: "object", required: ["site", "kind", "content"], additionalProperties: false,
+        properties: {
+          site, kind: { enum: [...proposalKinds] },
+          content: { type: "object", description: "branding: { theme?, logo? }. navigation: { items: [{ label, target }] }. binding: { source, sheet, target, fields, operations, direction }." },
+          note: { type: "string", maxLength: 2000, description: "Why, for the person who decides." },
+        },
+      },
+      output: proposalSchema,
+    }, async ({ site: id, kind, content, note }, context) => {
+      await access.edit(context, id);
+      validateProposal(kind, content);
+      const stored: StoredProposal = {
+        workspace: context.workspace, id: randomUUID(), site: id, kind, content, note: note?.trim() || null, proposedBy: personOf(context), via: viaOf(context),
+        state: "open", createdAt: now(), decidedAt: null, decidedBy: null,
+      };
+      await repository.atomically(async (store) => {
+        await store.putProposal(stored);
+        await announce(context, "sites.proposal.created", { site: id, proposal: stored.id, kind }, id);
+      });
+      return proposalOf(stored);
+    }),
+    capability<{ site: string; state?: "open" | "accepted" | "rejected" }>({
+      ...query, id: "sites.proposal.list",
+      description: "Lists what has been proposed for a Site, newest first, with who proposed it, through which app, and whether it is open, accepted or rejected. For the draft's editors and the Site's publishers.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, state: { enum: ["open", "accepted", "rejected"] } } },
+      output: { type: "array", items: proposalSchema },
+    }, async ({ site: id, state }, context) => {
+      await access.preview(context, id);
+      return (await repository.proposals(context.workspace, id)).filter((entry) => !state || entry.state === state).map(proposalOf);
+    }),
+    capability<{ proposal: string }>({
+      ...command, id: "sites.proposal.accept", idempotent: false,
+      description: "Accepts a proposal: its change is made as the person accepting, checked as if they made it. Branding and navigation become the draft's next version; a binding is made only when the person may read its sheet, and edit it for a binding that writes. Answers with the proposal and the draft version it made.",
+      input: { type: "object", required: ["proposal"], additionalProperties: false, properties: { proposal: { type: "string", description: "The proposal's id, as sites.proposal.list gives it." } } },
+      output: proposalSchema,
+    }, async ({ proposal: id }, context) => {
+      const found = await repository.proposal(context.workspace, id);
+      if (!found) throw new WorkspaceError("not_found", "There is no such proposal.");
+      await access.edit(context, found.site);
+      if (found.state !== "open") throw new WorkspaceError("conflict", `That proposal was ${found.state} already.`);
+      let version: number | undefined;
+      if (found.kind === "binding") {
+        if (!options.bindings) throw new WorkspaceError("unsupported", "Bindings to sheets are not available on this server.");
+        await options.bindings.accept(context, found.site, found.content);
+      } else {
+        const project = await drafts.project(context, found.site);
+        const settings = found.kind === "navigation" ? { navigation: found.content.items as never }
+          : { ...("theme" in found.content ? { theme: found.content.theme as never } : {}), ...("logo" in found.content ? { logo: found.content.logo as never } : {}) };
+        version = (await drafts.change(context, found.site, project.version, { settings }, await options.limits(context))).version;
+      }
+      const decided: StoredProposal = { ...found, state: "accepted", decidedAt: now(), decidedBy: personOf(context) };
+      await repository.atomically(async (store) => {
+        await store.putProposal(decided);
+        await announce(context, "sites.proposal.decided", { site: found.site, proposal: id, state: "accepted" }, found.site);
+      });
+      return { ...proposalOf(decided), ...(version ? { version } : {}) };
+    }),
+    capability<{ proposal: string }>({
+      ...command, id: "sites.proposal.reject", idempotent: true,
+      description: "Rejects a proposal: it stays in the list as rejected and changes nothing. For the draft's editors. sites.proposal.list gives the proposals.",
+      input: { type: "object", required: ["proposal"], additionalProperties: false, properties: { proposal: { type: "string", description: "The proposal's id." } } },
+      output: proposalSchema,
+    }, async ({ proposal: id }, context) => {
+      const found = await repository.proposal(context.workspace, id);
+      if (!found) throw new WorkspaceError("not_found", "There is no such proposal.");
+      await access.edit(context, found.site);
+      if (found.state === "rejected") return proposalOf(found);
+      if (found.state !== "open") throw new WorkspaceError("conflict", `That proposal was ${found.state} already.`);
+      const decided: StoredProposal = { ...found, state: "rejected", decidedAt: now(), decidedBy: personOf(context) };
+      await repository.atomically(async (store) => {
+        await store.putProposal(decided);
+        await announce(context, "sites.proposal.decided", { site: found.site, proposal: id, state: "rejected" }, found.site);
+      });
+      return proposalOf(decided);
+    }),
+    capability<{ site: string }>({
+      ...query, id: "sites.access.get", channels: ["http", "mcp", "cli"],
+      leftOut: { automation: "Not a step of flows: who sees a Site is read to decide what to share, and flows do not share (sites.access.grant says why)." },
+      description: "Who sees a Site's published site and who publishes it: each grant on it with its role (viewer sees, editor publishes and restores, manager decides both). The draft's editors are the Site's Drive file's, which drive.access.get lists.",
+      input: { type: "object", required: ["site"], additionalProperties: false, properties: { site } },
+      output: accessListSchema,
+    }, ({ site: id }, context) => accessList(context, id, authorization.access(context, siteRef(context.workspace, id)))),
+    capability<{ site: string; subject: { kind: string; id?: string }; role: Role }>({
+      ...command, id: "sites.access.grant", idempotent: true, channels: ["http", "cli"], leftOut: shareLeftOut,
+      description: "Lets a person, a group or everyone in the organization see a Site's published site (viewer) or also publish it (editor), or changes what they have. Needs the Site's sharing permission; nobody gives more than they have. The draft's editors are shared in Drive.",
+      input: { type: "object", required: ["site", "subject", "role"], additionalProperties: false, properties: { site, subject: subjectSchema, role: { enum: ["viewer", "editor", "manager"] } } },
+      output: accessListSchema,
+    }, ({ site: id, subject, role }, context) => accessList(context, id, authorization.grant(context, siteRef(context.workspace, id), subjectOf(subject), role))),
+    capability<{ site: string; subject: { kind: string; id?: string } }>({
+      ...command, id: "sites.access.revoke", idempotent: true, channels: ["http", "cli"], leftOut: shareLeftOut,
+      description: "Takes away what a person, a group or everyone in the organization was given on a Site's published site. Their open pages stop at the next request. Needs the Site's managing permission, except for one's own.",
+      input: { type: "object", required: ["site", "subject"], additionalProperties: false, properties: { site, subject: subjectSchema } },
+      output: accessListSchema,
+    }, async ({ site: id, subject }, context) => {
+      const list = await authorization.revoke(context, siteRef(context.workspace, id), subjectOf(subject));
+      return list.owner ? accessList(context, id, Promise.resolve(list)) : { owner: "", grants: [] };
+    }),
+  ];
+}
+
+export const siteEvents = [
+  { type: "sites.project.created", description: "A Site was made, from a template or from files.", template: { type: "string", description: "The template, or files." } },
+  { type: "sites.project.updated", description: "A Site's draft changed, or its settings: `fields` names what, `version` is the draft's version.", version: { type: "integer" }, fields: { type: "array", items: { type: "string" } } },
+  { type: "sites.release.published", description: "A version of a Site's draft was published as its next release.", release: { type: "string" }, number: { type: "integer" }, version: { type: "integer" } },
+  { type: "sites.release.restored", description: "An earlier release of a Site was published again as its next release.", release: { type: "string" }, number: { type: "integer" }, version: { type: "integer" }, restoredFrom: { type: "string" } },
+  { type: "sites.proposal.created", description: "Someone proposed a change of a Site: branding, navigation or a binding.", proposal: { type: "string" }, kind: { type: "string" } },
+  { type: "sites.proposal.decided", description: "A proposal for a Site was accepted or rejected.", proposal: { type: "string" }, state: { type: "string" } },
+].map(({ type, description, ...properties }) => ({
+  type, version: 1, description, resource: "sites.site",
+  data: { type: "object" as const, required: ["site", ...Object.keys(properties).filter((key) => key !== "fields")], properties: { site: { type: "string" }, ...properties } },
+}));

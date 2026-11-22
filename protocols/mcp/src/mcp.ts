@@ -92,7 +92,11 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       if (error instanceof UnknownToolset) return reply.code(400).send(failure(error.message, message.id ?? null, -32602));
       throw error;
     }
-    // The skills extension's methods, which the SDK does not know: answered here, as the extension defines them.
+    // The skills extension's methods, which the SDK does not know: answered here, as the extension defines them, to
+    // the same addresses the SDK's transport answers.
+    if ((message.method === "skills/list" || message.method === "skills/get") && !hosts.includes(String(request.headers.host))) {
+      return reply.code(403).send(failure(`Invalid Host header: ${String(request.headers.host)}`, message.id ?? null));
+    }
     if (message.method === "skills/list") {
       return reply.send({ jsonrpc: "2.0", id: message.id ?? null, result: { skills: skills.map(({ entry }) => entry) } });
     }

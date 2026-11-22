@@ -73,6 +73,9 @@ test("the skills come with the server's version, by the skills extension, as res
   const core = skills[0];
   assert.deepEqual((await ask("skills/get", { uri: core.uri })).result.skill, core);
   assert.equal((await ask("skills/get", { uri: "skill://open-workspace/nope/SKILL.md" })).error.code, -32602);
+  // Only to the addresses the endpoint answers at all, as every other method.
+  const elsewhere = await mcp("skills/list", {}, { ...agent, host: "elsewhere.example" }, ADDRESS);
+  assert.equal(elsewhere.status, 403);
   const listed = (await ask("resources/list")).result.resources as { uri: string; mimeType: string }[];
   assert.deepEqual(listed.map((resource) => resource.uri), skills.map((skill) => skill.uri));
   const read = (await ask("resources/read", { uri: core.uri })).result.contents[0].text as string;

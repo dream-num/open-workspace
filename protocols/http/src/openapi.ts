@@ -54,49 +54,6 @@ export function errorResponses(statusOf: Record<ErrorCode, number>, body: boolea
   }));
 }
 
-const folder = {
-  id: "folder-1", name: "Plans", kind: "folder", parentId: null,
-  createdAt: 1767225600000, modifiedAt: 1767225600000,
-};
-
-interface Examples {
-  request: unknown[];
-  response?: unknown[];
-  paging?: string;
-}
-
-const byId = "Omit the cursor on the first request. For the next request keep the filters and pass the last item's ID.";
-const byTime = "Omit before on the first request. For the next request keep the filters and pass the last item's time as before.";
-
-const examples: Record<string, Examples> = {
-  "drive.folder.create": { request: [{ name: folder.name }], response: [folder] },
-  "drive.admin.file.search": {
-    request: [{ limit: 1 }, { limit: 1, after: folder.id }],
-    response: [[{ ...folder, owner: { id: "user-1" }, path: [], trashed: false }], []],
-    paging: `${byId} Pass it as after. The response is an array. A short or empty page marks the end of a stable results list.`,
-  },
-  "workspace.event.list": {
-    request: [{ limit: 1 }, { limit: 1, after: "event-1" }],
-    response: [{
-      events: [{
-        specversion: "1.0", id: "event-1", source: "/workspaces/workspace-1/modules/drive", type: "files.file.changed",
-        time: "2026-01-01T00:00:00.000Z", data: { id: folder.id, kind: folder.kind, fields: ["name"] },
-        workspace: "workspace-1", module: "drive", actorid: "user-1", correlationid: "request-1",
-      }], cursor: "event-1", more: true,
-    }, { events: [], cursor: "event-2", more: false }],
-    paging: "Omit after on the first request. While more is true, keep the filters and send the response's cursor as after, even if events is empty. An expired cursor returns precondition_failed (HTTP 412). To start again from retained events, omit after.",
-  },
-  "workspace.subscription.list": { request: [{ limit: 2 }, { limit: 2, before: "subscription-2" }], paging: `${byId} Pass it as before.` },
-  "workspace.delivery.list": {
-    request: [{ subscription: "subscription-1", limit: 2 }, { subscription: "subscription-1", limit: 2, before: "delivery-2" }],
-    paging: `${byId} Pass it as before.`,
-  },
-  "admin.audit.list": { request: [{ limit: 2 }, { limit: 2, before: "audit-2" }], paging: `${byId} Pass it as before.` },
-  "admin.event.list": { request: [{ limit: 2 }, { limit: 2, before: "event-2" }], paging: `${byId} Pass it as before.` },
-  "admin.task.list": { request: [{ limit: 2 }, { limit: 2, before: 1767225600000 }], paging: byTime },
-  "models.usage.list": { request: [{ limit: 2 }, { limit: 2, before: 1767225600000 }], paging: byTime },
-};
-
 const queuedTask = {
   ...taskSchema,
   properties: {
@@ -119,6 +76,7 @@ const queuedTask = {
 const validateExamples = new Ajv({ allowUnionTypes: true, addUsedSchema: false });
 
 function sample(schema: JsonSchema, name = "example"): unknown {
+  if (Array.isArray(schema.examples) && schema.examples.length) return schema.examples[0];
   if ("default" in schema) return schema.default;
   if ("const" in schema) return schema.const;
   if (Array.isArray(schema.enum)) return schema.enum[0];
@@ -129,7 +87,9 @@ function sample(schema: JsonSchema, name = "example"): unknown {
     case "object": {
       const properties = (schema.properties ?? {}) as Record<string, JsonSchema>;
       const required = (schema.required ?? []) as string[];
-      return Object.fromEntries(required.map((field) => [field, sample(properties[field] ?? {}, field)]));
+      const extra = Math.max(0, Number(schema.minProperties ?? 0) - required.length);
+      const optional = Object.keys(properties).filter((field) => !required.includes(field)).slice(0, extra);
+      return Object.fromEntries([...required, ...optional].map((field) => [field, sample(properties[field] ?? {}, field)]));
     }
     case "array": {
       const count = schema.maxItems === 0 ? 0 : Number(schema.minItems ?? 1);
@@ -147,21 +107,24 @@ function sample(schema: JsonSchema, name = "example"): unknown {
   }
 }
 
-/** A shape example uses synthetic values and is only shown if it satisfies the capability's JSON Schema. */
-function withExamples(schema: JsonSchema, documented?: unknown[]): JsonSchema {
-  if (documented) return { ...schema, examples: documented };
+/** Generated examples illustrate schema shape. Only their schema constraints are checked. */
+function withExamples(schema: JsonSchema): JsonSchema {
   if (schema.examples) return schema;
   const value = sample(schema);
-  return validateExamples.validate(schema, value) ? { ...schema, examples: [value] } : schema;
+  if (!validateExamples.validate(schema, value)) return schema;
+  return {
+    ...schema,
+    "x-examples": { shape: { summary: "Illustrative JSON shape", value } },
+  };
 }
 
-function successResponse(definition: CapabilityDefinition, example?: Examples): JsonSchema {
-  if (definition.execution === "task") return output("The task as queued. Use workspace.task.get to read its status and result.", queuedTask);
+function successResponse(definition: CapabilityDefinition): JsonSchema {
+  if (definition.execution === "task") return output("The accepted task and its current status. Use workspace.task.get to read its status and result.", queuedTask);
   // The registry describes the PNG, but HTTP sends the picture's bytes instead of JSON text.
   if (definition.id === "office.page.render") {
     return { description: "A PNG picture.", content: { "image/png": { schema: { type: "string", format: "binary" } } } };
   }
-  return output("The capability's result.", withExamples(definition.output, example?.response));
+  return output("The capability's result.", withExamples(definition.output));
 }
 
 export function capabilityDocumentation(
@@ -169,7 +132,6 @@ export function capabilityDocumentation(
   errors: Record<number, JsonSchema>,
   idempotencyKey: RegExp,
 ): OperationDocumentation {
-  const example = examples[definition.id];
   const keyDescription = definition.execution === "task"
     ? "Reuse the same key to retrieve the previously queued task for this capability. Its status may have changed. A callback signing secret is returned once."
     : "Reuse the same key and input to return the saved command result for one day. Use a new key for a different call.";
@@ -177,18 +139,17 @@ export function capabilityDocumentation(
     type: "object",
     properties: {
       "Idempotency-Key": {
-        type: "string", minLength: 1, maxLength: 200, pattern: idempotencyKey.source, description: keyDescription, examples: ["folder-create-1"],
+        type: "string", minLength: 1, maxLength: 200, pattern: idempotencyKey.source, description: keyDescription, examples: ["command-request-1"],
       },
     },
   } : undefined;
   const notes = [`Requires the following scopes: ${definition.requires.scopes.join(", ")}.`];
   if (!(definition.input.required as string[] | undefined)?.length) notes.push("Send an empty object when no arguments are needed.");
-  if (example?.paging) notes.push(example.paging);
   return {
     operationId: definition.id, description: [definition.description, ...notes].join("\n\n"),
-    body: withExamples(definition.input, example?.request),
+    body: withExamples(definition.input),
     ...(headers ? { headers } : {}),
-    response: { 200: successResponse(definition, example), ...errors },
+    response: { 200: successResponse(definition), ...errors },
   };
 }
 

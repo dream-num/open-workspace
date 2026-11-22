@@ -7,6 +7,7 @@ import { routes } from "@open-workspace/core/api";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
+import { localizationPreferencesCapabilities } from "@open-workspace/core/localization-settings";
 import { subscriptionCapabilities } from "@open-workspace/core/subscription";
 import { createRegistry, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { memoryIdempotency } from "@open-workspace/server-core/idempotency";
@@ -16,7 +17,7 @@ import { serveCapabilities } from "./http.ts";
 interface Media {
   schema: JsonSchema;
   example?: unknown;
-  examples?: Record<string, { value: unknown }>;
+  examples?: Record<string, { value: unknown; summary?: string }>;
 }
 interface Operation {
   operationId: string;
@@ -39,8 +40,11 @@ const base = {
 const folder: CapabilityDefinition = {
   ...base, id: "drive.folder.create", module: "drive", kind: "command", effect: "write", idempotent: false,
   requires: { scopes: ["write"] }, description: "Makes a folder.",
-  input: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-  output: fileEntrySchema,
+  input: { type: "object", properties: { name: { type: "string" } }, required: ["name"], examples: [{ name: "Plans" }] },
+  output: {
+    ...fileEntrySchema,
+    examples: [{ id: "folder-1", name: "Plans", kind: "folder", parentId: null, createdAt: 1767225600000, modifiedAt: 1767225600000 }],
+  },
 };
 const ajv = new Ajv({ strict: false });
 
@@ -195,4 +199,21 @@ test("OpenAPI distinguishes PNG bytes and a queued task from JSON capability res
   matches(success.schema, success.example);
   matches(success.schema, answer.json());
   assert.deepEqual(answer.json(), queued);
+});
+
+test("OpenAPI labels generated JSON shapes and uses examples from owning schemas", async (t) => {
+  const registry = createRegistry();
+  const definition = localizationPreferencesCapabilities.update;
+  registry.register([{ definition, run() { assert.fail("This test only describes the capability."); } }]);
+  const server = await fixtures(t, registry);
+  const spec = await server.openapi();
+  const update = spec.paths[routes.capability(definition.id)].post!;
+  const input = update.requestBody.content[json];
+  const example = input.examples!.shape;
+  assert.equal(example.summary, "Illustrative JSON shape");
+  assert.deepEqual(example.value, { changes: { uiLocale: { value: "en-US", expectedVersion: 0 } } });
+  matches(input.schema, example.value);
+  const output = update.responses[200].content[json];
+  assert.equal(output.examples!.shape.summary, "Illustrative JSON shape");
+  matches(output.schema, output.examples!.shape.value);
 });

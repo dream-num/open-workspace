@@ -24,7 +24,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "sites"]);
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "sites", "copilot", "agui"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -61,6 +61,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_release_list", "sites_release_publish", "sites_release_restore",
     "recording_permission_check", "models_voice_get", "models_voice_set",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
+    "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
+    "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
+    "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());
@@ -70,7 +73,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
     .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "organization running", "authorization running",
-      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "sites running", "automation running", "flowsfixture running"]);
+      "localization running", "rtc running", "recording running", "models running", "modelsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "transcription", "minutes"]));

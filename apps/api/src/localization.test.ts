@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { localizationContextSchema } from "@open-workspace/core/localization";
 import { localizationSettingKeys as keys } from "@open-workspace/core/localization-settings";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -115,34 +116,68 @@ async function localServer(context: TestContext, variables: Record<string, strin
   return service;
 }
 
-test("a queued capability retains its request's localization when settings change (GAT-05, GAT-07)", async (context) => {
+for (const database of ["sqlite", "postgres"] as const) test(`${database}: concurrent tasks keep each caller's localization after preferences change (GAT-05, GAT-07)`, async (context) => {
   let tasks: Tasks | undefined;
+  let executing = 0;
+  let release!: () => void;
+  const overlap = new Promise<void>((resolve) => { release = resolve; });
   const probe: ServerModule = {
     manifest: { id: "probe", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS] },
     start(_context, services) {
       tasks = services.get(TASKS);
       return { capabilities: [{
         definition: { id: "probe.context.read", version: 1, module: "probe", kind: "query", description: "Reads the task context.",
-          input: { type: "object" }, output: localizationContextSchema, channels: ["http"], requires: { scopes: ["read"] }, effect: "none", execution: "task", idempotent: true },
-        run: (_input, execution) => execution.localization,
+          input: { type: "object" }, output: { type: "object", properties: {
+            workspace: { type: "string" }, user: { type: "string" }, task: { type: "string" }, localization: localizationContextSchema,
+          }, required: ["workspace", "user", "task", "localization"] },
+          channels: ["http"], requires: { scopes: ["read"] }, effect: "none", execution: "task", idempotent: true },
+        async run(_input, execution) {
+          executing++;
+          await overlap;
+          return { workspace: execution.workspace, user: execution.actor.id, task: execution.taskId, localization: execution.localization };
+        },
       }] };
     },
   };
-  const service = await localServer(context, { WORKSPACE_MODULES: "localization,probe" }, [...installed, probe]);
-  const call = async (id: string, payload: object) => {
-    const response = await service.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload });
-    assert.equal(response.statusCode, 200, response.body);
-    return response.json();
-  };
-  await call(update, { changes: { timeZone: { value: "Asia/Tokyo", expectedVersion: 0 } } });
-  const task = await call("probe.context.read", {});
-  await call(update, { changes: { timeZone: { value: "Europe/Berlin", expectedVersion: 1 } } });
-  await tasks!.tick();
-  await tasks!.idle();
-  const finished = await tasks!.get(task.id);
-  assert.equal(finished?.state, "done");
-  assert.equal((finished.output as { timeZone: string }).timeZone, "Asia/Tokyo");
-  assert.equal((await call(get, {})).context.timeZone, "Europe/Berlin");
+  const pg = database === "postgres" ? await startTestPostgres() : undefined;
+  const { capability, organization, person } = await accountsServer(context, {
+    ...defaults, WORKSPACE_MODULES: "organization,localization,probe",
+    ...(pg ? { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  }, [...installed, probe]).finally(() => { if (pg) context.after(() => pg.stop()); });
+  await organization("other", "Other");
+  const people = [
+    { id: "ada", workspace: "default", uiLocale: "zh-CN", formatLocale: "de-DE", timeZone: "Asia/Tokyo" },
+    { id: "grace", workspace: "other", uiLocale: "en-US", formatLocale: "fr-FR", timeZone: "Europe/Paris" },
+  ];
+  const callers = await Promise.all(people.map(({ id, workspace }) => person(id, "owner", workspace)));
+  const queued = await Promise.all(people.map(async ({ uiLocale, formatLocale, timeZone }, index) => {
+    const saved = await capability(update, { changes: {
+      uiLocale: { value: uiLocale, expectedVersion: 0 }, formatLocale: { value: formatLocale, expectedVersion: 0 }, timeZone: { value: timeZone, expectedVersion: 0 },
+    } }, callers[index]);
+    assert.equal(saved.status, 200);
+    assert.deepEqual([saved.body.context.uiLocale, saved.body.context.formatLocale, saved.body.context.timeZone], [uiLocale, formatLocale, timeZone]);
+    const task = await capability("probe.context.read", {}, callers[index]);
+    assert.equal(task.status, 200);
+    return { id: task.body.id, localization: saved.body.context };
+  }));
+
+  try {
+    for (const caller of callers) {
+      const changed = await capability(update, { changes: { timeZone: { value: "UTC", expectedVersion: 1 } } }, caller);
+      assert.equal(changed.status, 200);
+      assert.equal(changed.body.context.timeZone, "UTC");
+    }
+    await tasks!.tick();
+    await context.waitFor(() => assert.equal(executing, 2), { timeout: 10_000 });
+  } finally {
+    release();
+    await tasks!.idle();
+  }
+  for (const [index, { id, localization }] of queued.entries()) {
+    const finished = await tasks!.get(id);
+    assert.equal(finished?.state, "done", JSON.stringify(finished?.error));
+    assert.deepEqual(finished.output, { workspace: people[index].workspace, user: people[index].id, task: id, localization });
+  }
 });
 
 test("deployment startup refuses invalid settings before they reach a request (GLB-018)", async (context) => {

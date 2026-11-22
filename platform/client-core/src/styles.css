@@ -3,7 +3,7 @@
  * Each page keeps its own layout next to its component: drive/drive.css, home/home.css and ui/ui.css.
  * The colors were read from the Google Drive and Google Sheets interfaces on 2026-11-19.
  */
-/* The editor stylesheet still reads these aliases while its migration waits for the Drive changes. */
+/* Compatibility aliases for module styles, including localization settings. */
 :root {
   --g-page: var(--ow-color-page);
   --g-surface: var(--ow-color-surface);

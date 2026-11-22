@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Compass, History, Plus, Workflow } from "@open-workspace/client-core/ui/icons";
+import { errorText } from "@open-workspace/client-core/shell";
 import { api, useLoaded } from "./api";
 import { FlowEditor } from "./Editor";
 import { Activity, Discover, emptyFlow, MyFlows, open } from "./Home";
@@ -18,6 +19,14 @@ import "./flows.css";
 export default function Flows({ app, route }: AppPageProps) {
   const t = useT();
   const me = useSession()?.principal?.user.id;
+  const [creating, setCreating] = useState(false);
+  const [problem, setProblem] = useState("");
+  const create = async () => {
+    setCreating(true); setProblem("");
+    try { open(`#/flows/f/${(await api.create(emptyFlow(t("flows.discover.untitled")))).id}`); }
+    catch (error) { setProblem(errorText(error)); }
+    finally { setCreating(false); }
+  };
   const [, , place = "", id = ""] = route.split("/");
   if (place === "f" && id) {
     return <div className="ph fl-shell"><ProductBar app={app}/><FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div>;
@@ -28,13 +37,14 @@ export default function Flows({ app, route }: AppPageProps) {
     <ProductBar app={app}/>
     <div className="fl-body">
       <nav className="fl-nav" aria-label={t("flows.nav.label")}>
-        <button type="button" className="fl-create" onClick={() => api.create(emptyFlow(t("flows.discover.untitled"))).then((flow) => open(`#/flows/f/${flow.id}`))}>
+        <button type="button" className="fl-create" disabled={creating} onClick={create}>
           <Plus size={24}/>{t("flows.nav.create")}</button>
         <a href="#/flows" aria-current={page === "discover" ? "page" : undefined}><Compass size={20}/>{t("flows.nav.discover")}</a>
         <a href="#/flows/mine" aria-current={page === "mine" ? "page" : undefined}><Workflow size={20}/>{t("flows.nav.mine")}</a>
         <a href="#/flows/activity" aria-current={page === "activity" ? "page" : undefined}><History size={20}/>{t("flows.nav.activity")}</a>
       </nav>
       <main className="fl-main">
+        {problem && <p role="alert" className="fl-error">{problem}</p>}
         {page === "discover" ? <Discover/> : page === "mine" ? <MyFlows me={me}/> : <Activity/>}
       </main>
     </div>

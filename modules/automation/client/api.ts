@@ -47,7 +47,7 @@ export function useLoaded<T>(load: () => Promise<T>, keys: unknown[]) {
       .catch((problem: unknown) => { if (pass.current === version) setError(problem); return undefined; });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, keys);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void reload(); return () => { pass.current++; }; }, [reload]);
   return { value, error, reload, setValue };
 }
 
@@ -55,8 +55,13 @@ export function useLoaded<T>(load: () => Promise<T>, keys: unknown[]) {
 export function usePolling(active: boolean, reload: () => unknown, ms = 700) {
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => { void reload(); }, ms);
-    return () => clearInterval(timer);
+    let stopped = false;
+    const poll = async () => {
+      await reload();
+      if (!stopped) timer = setTimeout(poll, ms);
+    };
+    let timer = setTimeout(poll, ms);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [active, reload, ms]);
 }
 

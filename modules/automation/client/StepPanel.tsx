@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowStarter, FlowTask } from "@open-workspace/automation-contracts";
 import { expressionBody, isExpression, parse, pathOf, piecesOf, valueOf, writePath, type Piece, type Reference } from "@open-workspace/automation-contracts/expression";
 import {
-  addPath, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Variable,
+  addPath, readFlow, removePath, replaceTask, setPathCondition, slotOf, taskAt, variablesAt, type FlowNode, type FunctionShape, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
@@ -206,12 +206,42 @@ export interface PanelProps {
   onChange(definition: FlowDocument): void;
   onRemove(pointer: string): void;
   onMove(pointer: string, offset: -1 | 1): void;
+  onPlace(pointer: string, destination: Slot): void;
 }
 
 const shapeOf = (functions: Map<string, FlowFunction>) => (name: string): FunctionShape | undefined => {
   const fn = functions.get(name);
   return fn && { name, input: fn.input as Schema, output: fn.output as Schema, title: stepTitle(fn.name) };
 };
+
+/** Every insertion point reachable by dragging, also reachable from a keyboard. */
+function MoveTo({ definition, pointer, onPlace }: { definition: FlowDocument; pointer: string; onPlace(slot: Slot): void }) {
+  const t = useT();
+  const current = slotOf(pointer);
+  const groups: { label: string; choices: { slot: Slot; name: string }[] }[] = [];
+  function visit(nodes: FlowNode[], sequence: string, label: string) {
+    const choices = Array.from({ length: nodes.length + 1 }, (_, index) => ({
+      slot: { sequence, index }, name: nodes[index] ? t("flows.panel.before", { name: nodes[index].name }) : t("flows.panel.atEnd"),
+    })).filter(({ slot }) => sequence !== current.sequence || (slot.index !== current.index && slot.index !== current.index + 1));
+    if (choices.length) groups.push({ label, choices });
+    for (const node of nodes) {
+      if (node.pointer === pointer) continue;
+      if (node.kind === "branch") {
+        for (const path of node.paths) visit(path.steps, path.sequence, `${label} / ${node.name} / ${path.label}`);
+      } else if (node.kind === "loop" || node.kind === "group") visit(node.body, node.sequence, `${label} / ${node.name}`);
+    }
+  }
+  visit(readFlow(definition), "/do", t("flows.chart.steps"));
+  return <select aria-label={t("flows.panel.moveTo")} value="" disabled={!groups.length} onChange={(event) => {
+    const choice = groups.flatMap((group) => group.choices).find(({ slot }) => `${slot.sequence}#${slot.index}` === event.target.value);
+    if (choice) onPlace(choice.slot);
+  }}>
+    <option value="" disabled>{t("flows.panel.moveTo")}</option>
+    {groups.map(({ label, choices }) => <optgroup key={choices[0].slot.sequence} label={label}>
+      {choices.map(({ slot, name }) => <option key={slot.index} value={`${slot.sequence}#${slot.index}`}>{name}</option>)}
+    </optgroup>)}
+  </select>;
+}
 
 export function StepPanel(props: PanelProps) {
   const t = useT();
@@ -224,6 +254,7 @@ export function StepPanel(props: PanelProps) {
   const replace = (task: FlowTask) => onChange(replaceTask(definition, node.pointer, task));
   const problemAt = (path: string) => props.findings.find((finding) => finding.pointer === path || finding.pointer?.startsWith(`${path}/`));
   const actions = editable && <div className="fl-panel-actions">
+    <MoveTo definition={definition} pointer={node.pointer} onPlace={(slot) => props.onPlace(node.pointer, slot)}/>
     <button type="button" className="fl-icon-button" aria-label={t("flows.panel.moveUp")} title={t("flows.panel.moveUp")} onClick={() => props.onMove(node.pointer, -1)}><ArrowUp size={18}/></button>
     <button type="button" className="fl-icon-button" aria-label={t("flows.panel.moveDown")} title={t("flows.panel.moveDown")} onClick={() => props.onMove(node.pointer, 1)}><ArrowDown size={18}/></button>
     <button type="button" className="fl-icon-button" aria-label={t("flows.panel.remove")} title={t("flows.panel.remove")} onClick={() => props.onRemove(node.pointer)}><Trash2 size={18}/></button>

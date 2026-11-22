@@ -74,7 +74,9 @@ test.describe("Flows in a workspace of one's own", () => {
     const panel = page.getByRole("complementary", { name: "Flows" });
     await expect(panel.getByRole("tab", { name: "Discover" })).toHaveAttribute("aria-selected", "true");
     await expect(panel.getByRole("button", { name: "Start from scratch" })).toBeVisible();
-    await panel.getByRole("tab", { name: "My flows" }).click();
+    await panel.getByRole("tab", { name: "Discover" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(panel.getByRole("tab", { name: "My flows" })).toBeFocused();
     await expect(panel.getByText("No flows yet.")).toBeVisible();
     await panel.getByRole("tab", { name: "Activity" }).click();
     await expect(panel.getByRole("combobox", { name: "Flow" })).toHaveValue("");
@@ -126,6 +128,26 @@ test.describe("Flows in a workspace of one's own", () => {
     await page.getByRole("button", { name: "Go to addRow" }).click();
     await expect(page.getByRole("complementary").getByText("Invoices has no column Amount any more", { exact: false })).toBeVisible();
     expect((await capability<Flow>(request, "automation.flow.get", { id: flow.id })).enabled).toBe(false);
+  });
+
+  test("a conflicting draft cannot activate or test the previous revision, and an active flow can still be turned off", async ({ page, request }) => {
+    const table = await capability<{ id: string }>(request, "flowsfixture.table.create", { name: "Invoices", columns: ["From", "Amount"] });
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: invoices(table.id) });
+    await capability(request, "automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    await expect(page.getByText("Checks pass", { exact: true })).toBeVisible();
+    await capability(request, "automation.flow.update", { id: flow.id, expectedRevision: flow.draftRevision, definition: invoices(table.id, "Changed elsewhere") });
+    await page.locator('[data-pointer="/do/0/read"]').click();
+    await page.getByRole("combobox", { name: "Move to…" }).selectOption("/do/2/checkIf/do/2/checkIfNo/do#0");
+    await expect(page.getByRole("region", { name: "Otherwise" })).toContainText("Read mail");
+    await expect(page.getByRole("alert")).toContainText("changed somewhere else");
+    const toggle = page.getByRole("switch");
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toBeDisabled();
+    await page.getByRole("button", { name: "Test run", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start test run" })).toBeDisabled();
   });
 
   test("FAT-05: a test run on a real mail shows each card's input and output, and the Chat step asks before sending", async ({ page, request }) => {
@@ -242,7 +264,9 @@ test.describe("Flows in a workspace of one's own", () => {
     await page.goto(`/#/file/${doc.id}`);
     await page.getByRole("button", { name: "Flows", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Flows" });
-    await panel.getByRole("tab", { name: "My flows" }).click();
+    await panel.getByRole("tab", { name: "Discover" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(panel.getByRole("tab", { name: "My flows" })).toBeFocused();
     await panel.getByRole("button", { name: "Run Add to the ledger" }).click();
     await panel.getByLabel("item *").fill("Pens");
     await panel.getByRole("button", { name: "Run", exact: true }).click();

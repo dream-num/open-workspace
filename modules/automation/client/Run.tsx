@@ -67,9 +67,17 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
 }
 
 /** A run's header: its state, when, whom it ran as, and cancelling it while it goes. */
-export function RunSummary({ run, flow, onChanged }: { run: FlowRunView; flow?: FlowView; onChanged(): void }) {
+export function RunSummary({ run, flow, mine, onChanged }: { run: FlowRunView; flow?: FlowView; mine: boolean; onChanged(): void }) {
   const t = useT();
   const locale = useLocale();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const cancel = async () => {
+    setBusy(true); setFailure("");
+    try { await api.cancel(run.id); onChanged(); }
+    catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(false); }
+  };
   return <div className="fl-run-summary" role="status">
     <span className={`fl-badge ${run.state}`}>{t(`flows.state.${run.state}`)}</span>
     <span>{run.mode === "test" ? t("flows.run.test") : t("flows.run.live")}</span>
@@ -77,7 +85,8 @@ export function RunSummary({ run, flow, onChanged }: { run: FlowRunView; flow?: 
     {run.actor && <span>{t("flows.run.as", { name: run.actor.name })}</span>}
     {flow && <span>{run.revision === flow.activeRevision ? t("flows.run.activeRevision") : t("flows.run.revision", { when: formatWhen(run.revision, locale) })}</span>}
     {run.error && <span className="fl-run-error">{run.error.message}</span>}
-    {!finished(run.state) && run.state !== "waiting" && <button type="button" className="fl-text-button" onClick={() => api.cancel(run.id).then(onChanged, onChanged)}><X size={16}/>{t("flows.run.cancel")}</button>}
+    {!finished(run.state) && (mine || flow?.canEdit) && <button type="button" className="fl-text-button" disabled={busy} onClick={cancel}><X size={16}/>{t("flows.run.cancel")}</button>}
+    {failure && <span className="fl-error" role="alert">{failure}</span>}
   </div>;
 }
 
@@ -94,14 +103,14 @@ export function RunPage({ id, functions, starters, me }: { id: string; functions
   const shown = selected ?? firstFailed;
   if (run.error) return <p className="fl-error" role="alert">{run.error instanceof CapabilityRefusal ? run.error.message : errorText(run.error)}</p>;
   if (!run.value) return <p className="fl-loading" role="status">{t("flows.loading")}</p>;
-  const definition = revision.value ?? flow.value?.definition;
+  const definition = revision.value;
   return <div className="fl-run-page">
     <div className="fl-run-head">
       <a className="fl-back" href="#/flows/activity" aria-label={t("flows.nav.activity")}><ArrowLeft size={20}/></a>
       <h1>{flow.value?.name ?? run.value.name ?? t("flows.run.title")}</h1>
       {flow.value && <a className="fl-text-button" href={`#/flows/f/${flow.value.id}`}>{t("flows.run.openFlow")}</a>}
     </div>
-    <RunSummary run={run.value} flow={flow.value} onChanged={() => void run.reload()}/>
+    <RunSummary run={run.value} flow={flow.value} mine={Boolean(me && run.value.actor?.id === me)} onChanged={() => void run.reload()}/>
     <div className="fl-editor-body">
       <div className="fl-canvas">{definition
         ? <Chart definition={definition} functions={functions} starters={starters} steps={steps} ended={finished(run.value.state)} selected={shown} onSelect={setSelected}/>

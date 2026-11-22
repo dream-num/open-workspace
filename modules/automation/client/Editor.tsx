@@ -38,6 +38,8 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const [name, setName] = useState("");
   const [runId, setRunId] = useState<string>();
   const revision = useRef(0);
+  const generation = useRef(0);
+  const [verified, setVerified] = useState<number>();
   const queue = useRef(Promise.resolve());
   const canvas = useRef<HTMLDivElement>(null);
   const drawn = useRef(false);
@@ -47,14 +49,17 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   usePolling(Boolean(test.value && !finished(test.value.state) && test.value.state !== "waiting"), test.reload);
   const starters = loaded.value?.[2] ?? [];
 
-  const check = useCallback(async (at: number) => {
+  const check = useCallback(async (at: number, edit: number) => {
+    if (generation.current !== edit) return;
     setStatus("checking");
     const started = performance.now();
     try {
       const { findings: found } = await api.verify(id, at);
-      if (revision.current === at) { setFindings(found); setStatus("saved"); }
+      if (generation.current === edit && revision.current === at) { setFindings(found); setVerified(edit); setStatus("saved"); }
       performance.measure("ow-flows-verify", { start: started, end: performance.now() });
-    } catch (error) { setStatus("failed"); setProblem(errorText(error)); }
+    } catch (error) {
+      if (generation.current === edit) { setStatus("failed"); setProblem(errorText(error)); }
+    }
   }, [id]);
 
   useEffect(() => {
@@ -64,7 +69,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     performance.mark("ow-flows-chart-start");
     setFlow(view); setDefinition(view.definition); setName(view.name);
     revision.current = view.draftRevision;
-    void check(view.draftRevision);
+    void check(view.draftRevision, generation.current);
   }, [loaded.value, check]);
   useEffect(() => {
     if (!definition || !performance.getEntriesByName("ow-flows-chart-start").length || performance.getEntriesByName("ow-flows-chart").length) return;
@@ -74,16 +79,19 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
 
   /** Keeps a change as a draft against the revision it was made from, then checks the new revision. */
   const change = (next: FlowDocument) => {
+    const edit = ++generation.current;
     setDefinition(next);
+    setFindings(undefined);
     setStatus("saving");
     queue.current = queue.current.then(async () => {
       try {
         const saved = await api.save(id, revision.current, next);
         revision.current = saved.draftRevision;
         setFlow(saved);
-        setProblem("");
-        await check(saved.draftRevision);
+        if (generation.current === edit) setProblem("");
+        await check(saved.draftRevision, edit);
       } catch (error) {
+        if (generation.current !== edit) return;
         setStatus("failed");
         setProblem(error instanceof CapabilityRefusal && error.code === "conflict" ? t("flows.editor.changedElsewhere") : errorText(error));
       }
@@ -130,14 +138,18 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     if (target < 0) return;
     move(pointer, { sequence: slot.sequence, index: target });
   };
+  const canRun = status === "saved" && verified === generation.current && errors.length === 0;
   const turn = async () => {
+    if (!flow.enabled && !canRun) return;
+    const edit = generation.current;
+    const at = revision.current;
     setProblem("");
     try {
-      const next = flow.enabled ? await api.turnOff(id) : await api.turnOn(id, revision.current);
+      const next = flow.enabled ? await api.turnOff(id) : await api.turnOn(id, at);
       setFlow(next);
     } catch (error) {
       setProblem(errorText(error));
-      await check(revision.current);
+      if (!flow.enabled) await check(at, edit);
       setSide("checks");
     }
   };
@@ -165,7 +177,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
       <button type="button" className={`fl-tab ${side === "checks" ? "on" : ""}`} onClick={() => setSide("checks")}><CircleAlert size={18}/>{t("flows.editor.checks")}</button>
       <button type="button" className={`fl-tab ${side === "versions" ? "on" : ""}`} onClick={() => setSide("versions")}><History size={18}/>{t("flows.editor.versions")}</button>
       <button type="button" className={`fl-tab ${side === "test" ? "on" : ""}`} disabled={!editable} onClick={() => setSide("test")}><FlaskConical size={18}/>{t("flows.editor.test")}</button>
-      <button type="button" role="switch" aria-checked={flow.enabled} className={`fl-switch ${flow.enabled ? "on" : ""}`} disabled={!editable || status === "saving"} onClick={turn}>
+      <button type="button" role="switch" aria-checked={flow.enabled} className={`fl-switch ${flow.enabled ? "on" : ""}`} disabled={!editable || (!flow.enabled && !canRun)} onClick={turn}>
         <span aria-hidden/>{flow.enabled ? t("flows.editor.on") : t("flows.editor.off")}</button>
       {editable && <button type="button" className="fl-icon-button" aria-label={t("flows.editor.trash")} title={t("flows.editor.trash")}
         onClick={() => api.remove(id).then(() => { location.hash = "#/flows/mine"; }, (error: unknown) => setProblem(errorText(error)))}><Trash2 size={20}/></button>}
@@ -190,11 +202,11 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
       </div>
       <aside className="fl-side" aria-label={t(`flows.editor.side.${side}`)}>
         {side === "step" && <StepPanel definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable}
-          onChange={change} onRemove={(pointer) => { change(removeTask(definition, pointer)); setSelected(STARTER); }} onMove={shift}/>}
+          onChange={change} onRemove={(pointer) => { change(removeTask(definition, pointer)); setSelected(STARTER); }} onMove={shift} onPlace={move}/>}
         {side === "checks" && <Checks findings={findings} nodes={all} onPick={(pointer) => { setSelected(pointer); setSide("step"); }}/>}
         {side === "versions" && <Versions id={id} flow={flow} revision={revision.current} locale={locale}/>}
         {side === "test" && <TestRun flow={flow} definition={definition} revision={revision.current} starters={starters} run={test.value} reload={() => void test.reload()}
-          onRun={(started) => { setRunId(started); setSelected(STARTER); }} selected={selected} me={me} canRun={errors.length === 0 && status === "saved"}/>}
+          onRun={(started) => { setRunId(started); setSelected(STARTER); }} selected={selected} me={me} canRun={canRun}/>}
       </aside>
     </div>
     {adding && <AddStep functions={[...functions.values()]} onClose={() => setAdding(undefined)} onChoose={choose}/>}
@@ -305,7 +317,7 @@ function TestRun({ flow, definition, revision, starters, run, reload, onRun, sel
     }
     try { onRun((await api.run({ id: flow.id, mode: "test", revision, input })).run); } catch (error) { setProblem(errorText(error)); }
   };
-  const mine = !me || run?.actor?.id === me;
+  const mine = Boolean(me && run?.actor?.id === me);
   const reached = run && selected !== STARTER && run.steps.some((step) => step.pointer === selected) ? selected
     : run?.steps.find((step) => step.state === "waiting" || step.state === "failed")?.pointer;
   return <div className="fl-panel-form fl-test">
@@ -324,7 +336,7 @@ function TestRun({ flow, definition, revision, starters, run, reload, onRun, sel
     <button type="button" className="fl-button primary" disabled={!canRun} title={canRun ? undefined : t("flows.test.fixFirst")} onClick={start}><FlaskConical size={18}/>{t("flows.test.start")}</button>
     {problem && <p className="fl-error" role="alert">{problem}</p>}
     {run && <>
-      <RunSummary run={run} onChanged={reload}/>
+      <RunSummary run={run} flow={flow} mine={mine} onChanged={reload}/>
       <p className="fl-field-hint">{t("flows.test.pick")}</p>
       {reached && <StepDetail run={run} pointer={reached} mine={mine} onChanged={reload}/>}
     </>}

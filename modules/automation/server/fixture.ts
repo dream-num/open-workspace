@@ -136,7 +136,7 @@ export const flowsFixture: ServerModule = {
       },
       {
         definition: definition("flowsfixture.chat.message.send", "command", "Sends a message to a space of the test chat, a stand-in for Chat: once sent it is read by others, so it reaches outside the flow and cannot be previewed. Answers with the message's id.",
-          shape({ space: { type: "string" }, text: { type: "string", minLength: 1 } }, ["space", "text"]), shape({ id: { type: "string" } }, ["id"]), { effect: "external" }),
+          shape({ space: { type: "string" }, text: { type: "string", minLength: 1 } }, ["space", "text"]), shape({ id: { type: "string" } }, ["id"]), { effect: "external", openWorld: true }),
         run(input, context) {
           const message = { id: randomUUID(), ...(input as { space: string; text: string }), by: context.actor.id };
           place(context).messages.push(message);

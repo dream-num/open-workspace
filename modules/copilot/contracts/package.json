@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/copilot-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Copilot's contracts: profiles and agent.md, sessions, runs and their events, the runs port for interaction adapters",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

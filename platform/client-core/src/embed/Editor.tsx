@@ -1,3 +1,4 @@
+import { fileRef } from "@open-workspace/core/files";
 import { useEffect, useRef, useState } from "react";
 import { EMBED_PROTOCOL, embedRoutes, type EmbedContent, type EmbedMutation, type EmbedResource, type EmbedWrite } from "@open-workspace/core/embedding";
 import { editorFor, kindById } from "../apps";
@@ -64,7 +65,7 @@ export default function EmbeddedEditor({ connection, workspace, file: { id, kind
         const result = await connection.request<{ revision: number }>(embedRoutes.content, update, signal);
         if (signal.aborted) return;
         content.revision = result.revision;
-        connection.send({ protocol: EMBED_PROTOCOL, type: "saved", resource: { workspace, type: "drive.file", id }, revision: result.revision });
+        connection.send({ protocol: EMBED_PROTOCOL, type: "saved", resource: fileRef(workspace, id), revision: result.revision });
         setState("saved");
       } catch (error) {
         dirty = true;

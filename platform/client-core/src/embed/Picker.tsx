@@ -1,16 +1,17 @@
+import { fileRef } from "@open-workspace/core/files";
 import { useState } from "react";
 import { EMBED_PROTOCOL, type EmbedResource, type EmbedSessionView } from "@open-workspace/core/embedding";
 import { useT } from "../i18n";
 import { ProductIcon } from "../shell";
 import { Search } from "../ui/icons";
-import type { EmbedConnection } from "./connection";
+import { type EmbedConnection } from "./connection";
 
 export function Picker({ session, connection }: { session: EmbedSessionView; connection: EmbedConnection }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
   const files = session.resources.filter((file) => file.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const pick = (file: EmbedResource) => connection.send({ protocol: EMBED_PROTOCOL, type: "picked", resource: { workspace: session.workspace, type: "drive.file", id: file.id } });
+  const pick = (file: EmbedResource) => connection.send({ protocol: EMBED_PROTOCOL, type: "picked", resource: fileRef(session.workspace, file.id) });
   const chosen = files.find((file) => file.id === selected);
   return <main className="emb-picker">
     <h1>{t("workspace.embedPickFile")}</h1>

@@ -239,6 +239,8 @@ export default {
   "admin.setting.workspace.s3.secretAccessKey.description": "与访问密钥 ID 配对的密钥。",
   "admin.setting.workspace.events.retentionDays.description": "应用或管理员可以从游标回读组织事件的天数，用于补读订阅错过的内容。",
   "admin.setting.workspace.events.retentionDays.label": "可回读事件的天数",
+  "admin.setting.workspace.embedOrigins.label": "嵌入到门户的来源",
+  "admin.setting.workspace.embedOrigins.description": "允许嵌入本组织的文件选择器和编辑器的 HTTPS 来源。仅在本机开发时可使用环回地址的 HTTP 来源。",
   "admin.setting.workspace.mcpAdministration.description": "被授予管理权限的应用能否通过 MCP 管理组织：更改组织的设置、成员以及应用可以做什么。关闭时，管理功能完全不向 MCP 客户端提供。",
   "admin.setting.workspace.mcpAdministration.label": "通过 MCP 管理",
   "admin.setting.workspace.modules.description": "此服务器加载的模块；不设置则全部加载，none 表示一个都不加载。",

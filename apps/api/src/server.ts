@@ -1,3 +1,6 @@
+import { serveEmbedding } from "./embedding.ts";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { COLLABORATION } from "@open-workspace/office-server/collaboration";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -372,7 +375,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   }];
   try {
-    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
+    const embed = serveEmbedding(app, {
+      sessions: database.embedding, documents: host.find(DOCUMENTS), collaboration: host.find(COLLABORATION), memberships: host.find(MEMBERSHIPS),
+      editorInstalled: host.started.some(({ module }) => module.manifest.id === "office" || module.manifest.id === "exchange"),
+      delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff,
+      enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
+    });
+    registry.register([...own, embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {

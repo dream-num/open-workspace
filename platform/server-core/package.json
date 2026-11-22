@@ -19,6 +19,7 @@
     "./config/testing": "./src/config/testing.ts",
     "./config/values": "./src/config/values.ts",
     "./cookies": "./src/cookies.ts",
+    "./embedding": "./src/embedding.ts",
     "./documents": "./src/documents.ts",
     "./events": "./src/events/bus.ts",
     "./events/live": "./src/events/live.ts",

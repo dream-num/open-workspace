@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/calendar-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Calendars, events, free and busy as page, programs and server say them: access levels, the wire shapes with their time types, and their schemas",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

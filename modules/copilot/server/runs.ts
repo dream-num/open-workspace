@@ -357,7 +357,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           seen = event.seq;
           yield event;
         }
-        if (live.ended && !live.events.some((event) => event.seq > seen)) return;
+        // What came while those were taken is taken first; only a run with nothing new is waited on.
+        if (live.events.some((event) => event.seq > seen)) continue;
+        if (live.ended || signal.aborted) return;
         await new Promise<void>((resolve) => {
           const wake = () => { live.listeners.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
           live.listeners.add(wake);

@@ -26,7 +26,15 @@
       {
         "export": "flowsFixture",
         "from": "./fixture",
-        "order": 156
+        "order": 156,
+        "display": {
+          "name": "Flows test fixture",
+          "translations": {
+            "zh-CN": {
+              "name": "流程测试夹具"
+            }
+          }
+        }
       }
     ]
   }

@@ -1,3 +1,4 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { FilesAccess } from "./access.ts";
@@ -7,11 +8,18 @@ import type { FilesRepository } from "./repository.ts";
 /** Publishes what a change did, in its transaction (index.ts). */
 export type Announce = (caller: Caller, type: string, data: Record<string, unknown>, subject: string) => Promise<void>;
 
+/** Where an upload's bytes are kept, and the largest upload the caller's organization takes, in bytes (index.ts). */
+export interface UploadBytes {
+  write(id: string, bytes: Uint8Array): Promise<void>;
+  remove(id: string): Promise<void>;
+  largest(caller: Caller): Promise<number>;
+}
+
 /**
  * The files as other modules work on them: the same repository, the same rules, the same events and the same
  * access as the module's routes. A tool that works on a document for someone may do what they may do there.
  */
-export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess): Documents {
+export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess, uploads: UploadBytes): Documents {
   async function find(caller: Caller, id: string) {
     if (!await access.may(caller, id, "read")) return undefined;
     const all = await repository.catalog(caller.workspace);
@@ -42,6 +50,26 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
+    },
+    // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
+    upload: async (caller, file, bytes) => {
+      if (file.parentId) await access.check(caller, file.parentId, "create_child");
+      const largest = await uploads.largest(caller);
+      if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
+      await uploads.write(file.id, bytes);
+      try {
+        return await repository.atomically(async (store) => {
+          const { workspace } = caller;
+          const entry = planCreate(await store.catalog(workspace), { ...file, kind: "upload", size: bytes.byteLength }, Date.now());
+          await putNewFile(store, caller, entry);
+          await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType });
+          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
+          return entry;
+        });
+      } catch (error) {
+        await uploads.remove(file.id);
+        throw error;
+      }
     },
     allowed: (caller, id, action) => access.may(caller, id, action),
     capabilities: async (caller, id) => (await access.view(caller, id))?.capabilities,

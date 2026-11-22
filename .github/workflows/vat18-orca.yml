@@ -1,0 +1,31 @@
+name: Qualify VAT-18 with Orca
+on:
+  push:
+    branches: [verify/v1-orca-vat18]
+permissions:
+  contents: read
+jobs:
+  actual-reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sudo apt-get update -qq && sudo apt-get install -qy orca at-spi2-core python3-pyatspi dbus-x11 xvfb xauth openbox xdotool speech-dispatcher-espeak-ng pulseaudio
+      - run: xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash qualification/vat18.sh
+      - if: always()
+        run: |
+          cat "$RUNNER_TEMP/vat18/orca-process.log" || true
+          grep -i 'SPEECH OUTPUT' "$RUNNER_TEMP/vat18/orca.log" | tail -60 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-orca-atspi-evidence
+          path: ${{ runner.temp }}/vat18

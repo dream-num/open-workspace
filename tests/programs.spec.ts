@@ -223,7 +223,9 @@ test("lets a program make documents and change what is in them, and the page sho
   // Rows past the sheet's end make it longer.
   await made("office_sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
   expect((await made("office_sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
-  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  // A sheet that is not there names the sheets there are, and says what to call first (AGF-019).
+  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.\n\n'
+    + "Hint: Read the workbook with `office_sheet_read` and the file's id alone first: it lists the sheets there are. Then use one of those names.");
   expect(await refusal("office_sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
   expect(await refusal("office_sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
   expect(await refusal("office_sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");

@@ -428,7 +428,7 @@ Where each group of requirements stands. "Partly" means some of its P0 items hol
 | RTC calls, Meet, meeting records | No | The requirements and the decision ([section 25](#25-calls-meetings-and-their-records)) | Everything in section 25, in packages R1 to R10 |
 | AGF programs and agents | Partly | One catalog served over HTTP, MCP and flows; events in CloudEvents from the outbox; tasks; apps' delegation; the command line with a command for every capability, made from the catalog (X2); outside subscriptions signed by Standard Webhooks, with access asked before each attempt, retries, a log, a test delivery and a cursor, and callbacks from task events (AGF-004, AGF-005; X1); `pnpm check` refusing a capability without schemas, a description, its effect, idempotency and reach or a reason for each channel it leaves out, and an event without a schema; MCP tools annotated from their capabilities (X4) | The published client, the developer page, outside connections for flows (X3, X5, X6) |
 | MAIL Mail | No | The requirements, the decision on providers and Stalwart, the plan ([modules/mail](../modules/mail/README.md)) | Everything, in packages E1 to E7 |
-| CHAT Chat | No | The requirements, the design and the plan ([modules/chat](../modules/chat/README.md)); organizations with guests, authorization and events, which it builds on | The verification of the provider (M1.0), then everything in M1 |
+| CHAT Chat | No | The requirements, design, [M1.0 verification](../modules/chat/VERIFICATION.md) and the [controlled-search decision](decisions/0039-controlled-chat-search.md); organizations with guests, authorization and events, which it builds on | Provider qualification and implementation in M1.1 to M1.4 |
 | CAL calendar and to-dos | No | The requirements and decision 0029 ([modules/calendar](../modules/calendar/README.md)) | Everything, in packages L1 to L4 |
 | PEO people and mentions | No | Organizations, members, groups and guests, which the directory builds on; Chat's rule that a mention is a reference | The directory as capabilities, `MentionRef`, the picker and the card (PE1) |
 | KNO knowledge | No | The requirements and decision 0031; authorization's batch checks, events and queues, which it builds on | Everything in section 28, in packages KG1 to KG3 |
@@ -499,7 +499,7 @@ Open, with the current proposal. These are the parameters the requirements leave
 | How long a revoked permission may still hold | Per source, published | Steps 5 and 11 |
 | Sharing defaults | Settled: editors add people and do not manage access; links for anyone off. The other defaults are in [design/permissions.md](design/permissions.md) | Review of the design before step 5 |
 | First agent runtime for Copilot, and whether AG-UI is used | Chosen by the experience it gives, in a comparison against [design/copilot.md](design/copilot.md), section 7 | Package C1 |
-| The provider of Chat | Matrix: `matrix-js-sdk` and Tuwunel behind a provider, if the verification passes; otherwise written here on the workspace database | The verification, step M1.0 of [modules/chat](../modules/chat/PLAN.md) |
+| The provider of Chat | Matrix/Tuwunel with a private origin and Workspace-controlled search ([decision 0039](decisions/0039-controlled-chat-search.md)) | Deployment, revocation and backup qualification in M1.1 |
 | The media engine for calls | Settled: mediasoup from npm, in the optional media service `services/media` behind `RtcProvider`; LiveKit or a Rust provider stay possible ([decision 0006](decisions/0006-chat-and-meet-built-here.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md)) | Confirmed against real calls in packages R3 and R9 |
 | The models of the optional local speech service | Among those whose license allows commercial use; the FFmpeg build is settled as an LGPL one ([decision 0019](decisions/0019-licenses.md)) | Package R6 |
 | The project's own license | None chosen; every dependency is permissive, so any choice stays open ([decision 0019](decisions/0019-licenses.md#open)) | The owner, before publishing |
@@ -557,7 +557,7 @@ A callee is reached before joining by the live channel and, on a closed phone, b
 
 Detail: [requirements-rtc-meet.md](requirements-rtc-meet.md), [decision 0015](decisions/0015-calls-meetings-and-minutes.md), [decision 0016](decisions/0016-heavy-work-optional-and-queued.md); packages R1 to R10 in the [roadmap](roadmap.md#calls-meet-and-meeting-records).
 
-**Today.** Nothing of it is built. Meet and Chat have their planned places; `rtc`, `recording`, `transcription` and `minutes` get theirs from R1. Of the platform under them, organizations, events, the queues and the live channel are built (W4, W7, W14, K2); authorization (W5), private storage (W11) and push (K3) are not.
+**Today.** Meet and Chat have their planned places, and the [Chat provider verification](../modules/chat/VERIFICATION.md) is recorded. `rtc`, `recording`, `transcription` and `minutes` get their places from R1. Of the platform under them, organizations, events, the queues and the live channel are built (W4, W7, W14, K2); authorization (W5), private storage (W11) and push (K3) are not.
 
 ## 26. Several machines
 

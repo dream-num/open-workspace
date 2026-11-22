@@ -11,6 +11,16 @@ Needs: W2 of `platform/server-core`.
 
 Proves: Every existing route test; the OpenAPI document validated.
 
+## X3: The published description (done)
+
+Needs: W2, X4.
+
+1. Refusals on the wire with their detail, hint and retry advice, and Retry-After — done
+2. Each capability's operation by its id, with its refusals and examples (`describe.ts`) — done
+3. The release's description and events (`scripts/describe.mjs`), attached by the release workflow with the client — done
+
+Proves: AGT-09 with the client generated from the description (`apps/api/src/client.test.ts`); every operation described with its refusals and examples that fit its schema (the same file); `src/http.test.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

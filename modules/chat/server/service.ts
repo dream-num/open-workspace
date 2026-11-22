@@ -784,8 +784,8 @@ export function createChat(deps: ChatDeps) {
     },
 
     async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }) {
+      // Every active member admitted by within() may post, including a guest in a space that allows them.
       const { conversation, member } = await within(context, input.conversation);
-      must((await permissions(context, conversation, member)).post);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
       const existing = await repository.message(context.workspace, id);

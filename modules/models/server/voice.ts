@@ -182,7 +182,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     throw new VoiceRefused("no_engine", "Your organization allows no speech engine this device can use. An administrator chooses the engines in Admin.");
   }
 
-  async function start(principal: Principal, request: VoiceSessionRequest, channel: ExecutionContext["channel"], requestId: string): Promise<VoiceSessionStart> {
+  async function reserve(principal: Principal, request: VoiceSessionRequest, channel: ExecutionContext["channel"], requestId: string, recording = false) {
     if (principal.kind !== "person") throw new WorkspaceError("forbidden", "Voice input needs a person.");
     const context = contextFor(principal, channel, requestId);
     const use = declared(request.use);
@@ -193,10 +193,16 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     const language = request.language ?? choices.language ?? context.localization?.uiLocale ?? "en-US";
     const session: Session = {
       id: randomUUID(), user: context.actor.id, workspace: context.workspace, use, engine, context, language, purpose: request.purpose, hints: request.hints ?? [], maxSeconds: choices.maxSeconds,
-      open: engine !== "server", startedAt: now(), expiresAt: engine === "server" ? now() + VOICE_LIMITS.ticketSeconds * 1000 : now() + (choices.maxSeconds + 60) * 1000,
+      open: recording || engine !== "server", startedAt: now(), expiresAt: recording ? Number.MAX_SAFE_INTEGER : engine === "server" ? now() + VOICE_LIMITS.ticketSeconds * 1000 : now() + (choices.maxSeconds + 60) * 1000,
     };
     sessions.set(session.id, session);
-    const common = { session: session.id, language, maxSeconds: choices.maxSeconds, silenceSeconds: choices.silenceSeconds, ending: choices.ending };
+    return { session, partials, choices };
+  }
+
+  async function start(principal: Principal, request: VoiceSessionRequest, channel: ExecutionContext["channel"], requestId: string): Promise<VoiceSessionStart> {
+    const { session, partials, choices } = await reserve(principal, request, channel, requestId);
+    const { engine, language, maxSeconds } = session;
+    const common = { session: session.id, language, maxSeconds, silenceSeconds: choices.silenceSeconds, ending: choices.ending };
     if (engine !== "server") return { engine, ...common };
     session.ticket = randomBytes(32).toString("base64url");
     tickets.set(session.ticket, session);
@@ -472,7 +478,16 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     const bodyLimit = VOICE_LIMITS.reportedSeconds * VOICE_AUDIO.bytesPerSecond + 1024;
     scope.addContentTypeParser(/^audio\//, { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
     scope.post(VOICE_TRANSCRIPTIONS_ROUTE, {
-      bodyLimit, onRequest: allow("write"),
+      bodyLimit,
+      onRequest: [allow("write"), async (request, reply) => {
+        // This runs before Fastify parses or buffers the recording. A malformed flag cannot authorize an upload.
+        const { encrypted } = request.query as { encrypted?: string };
+        if (encrypted === undefined || encrypted === "false") return;
+        const error = encrypted === "true" ? new VoiceRefused("device_only", "An end-to-end encrypted conversation may be recognized only on the device.")
+          : new WorkspaceError("invalid_input", "The encrypted flag must be true or false.");
+        const { status, body } = refused(error);
+        return reply.code(status).send(body);
+      }],
       schema: {
         summary: "Turn a whole recording into text", tags,
         querystring: {
@@ -493,14 +508,10 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
       let session: Session | undefined;
       let selected: Pick<SpeechSession, "connection" | "model"> | undefined;
       try {
-        if (query.encrypted) throw new VoiceRefused("device_only", "An end-to-end encrypted conversation may be recognized only on the device.");
         if (!Buffer.isBuffer(request.body) || !request.body.byteLength) throw new WorkspaceError("invalid_input", "The recording is the body, as audio/wav or audio/L16.");
         const hints = (query.hints ?? "").split(",").map((hint) => hint.trim()).filter(Boolean).slice(0, VOICE_LIMITS.hints);
-        const started = await start(request.principal!, { use: query.use, ...(query.language ? { language: query.language } : {}), ...(query.purpose ? { purpose: query.purpose } : {}) }, channelOf(request), request.id);
-        session = sessions.get(started.session)!;
-        if (session.ticket) { tickets.delete(session.ticket); delete session.ticket; }
-        session.open = true;
-        session.expiresAt = Number.MAX_SAFE_INTEGER;
+        const reserved = await reserve(request.principal!, { use: query.use, language: query.language, purpose: query.purpose }, channelOf(request), request.id, true);
+        session = reserved.session;
         const answer = await calls.recording({ use: query.use, audio: { bytes: request.body, mediaType }, language: session.language, ...(hints.length ? { hints } : {}), priority: "interactive" }, session.context, session.maxSeconds, model => { selected = model; });
         const seconds = answer.seconds ?? 0;
         await end(session, query.ending === "review" ? "reviewed" : "sent", seconds, undefined, selected);

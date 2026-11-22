@@ -81,6 +81,8 @@ const frame = (text) => {
 export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
   let says = new Map();
   let scripts = [];
+  let release;
+  let held;
   const requests = [];
   const sockets = new Set();
   const saidIn = (language) => says.get(language?.split("-")[0]) ?? says.get("") ?? DEFAULT_SPEECH;
@@ -90,6 +92,8 @@ export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
       const url = new URL(request.url ?? "/", "http://stub");
       const keyed = request.headers.authorization === `Bearer ${key}`;
       if (url.pathname === "/stub/reset" && request.method === "POST") { says = new Map(); scripts = []; requests.length = 0; return json(response, 200, {}); }
+      if (url.pathname === "/stub/hold") { held = new Promise(resolve => { release = resolve; }); return json(response, 200, {}); }
+      if (url.pathname === "/stub/release") { release?.(); held = undefined; return json(response, 200, {}); }
       if (url.pathname === "/stub/requests") return json(response, 200, requests);
       if (url.pathname === "/stub/say" && request.method === "POST") {
         const { text, language = "" } = JSON.parse((await bytesOf(request)).toString("utf8"));
@@ -113,6 +117,7 @@ export async function startSpeechStub({ port = 0, key = SPEECH_KEY } = {}) {
         const scripted = scripts[0]?.status ? scripts.shift() : undefined;
         if (scripted?.status === 429) return json(response, 429, { error: { message: "Rate limit reached for the stub." } }, scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
         if (scripted?.status) return json(response, scripted.status, { error: { message: "The stub failed on purpose.", type: "server_error" } });
+        if (held) await held;
         if (!SPEECH_MODELS.includes(form.model)) return json(response, 404, { error: { message: `The model ${form.model} does not exist.` } });
         return json(response, 200, { text: saidIn(form.language), duration: seconds });
       }

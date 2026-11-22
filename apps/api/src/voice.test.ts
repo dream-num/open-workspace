@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -446,4 +447,48 @@ test("redeeming a ticket honors a later organization decision to disable the ser
   await socket.ended;
   assert.equal((await audit())[0].operation.ending, "failed");
   assert.equal((await asked()).filter(row => row.path === "/v1/realtime").length, 0);
+});
+
+test("concurrent recordings and a previously issued microphone ticket share one person's two listening places", async context => {
+  const { call, connect, listen, start } = await localServer(context);
+  await connect("openai-compatible", "whisper-1");
+  const ticket = (await start()).body;
+  const route = `${VOICE_TRANSCRIPTIONS_ROUTE}?use=${USE}`;
+  const record = () => call("POST", route, audio(1), { "content-type": "audio/L16" });
+  await post("/stub/hold", {});
+  const requests = Array.from({ length: 5 }, record);
+  try {
+    const refused = await Promise.race(requests);
+    assert.deepEqual([refused.status, refused.body.detail.voice], [429, "too_many"]);
+    const socket = await listen(ticket);
+    assert.equal((await socket.until("error")).voice, "too_many");
+    await socket.ended;
+  } finally {
+    await post("/stub/release", {});
+  }
+  assert.deepEqual((await Promise.all(requests)).map(result => result.status).sort(), [200, 200, 429, 429, 429]);
+  assert.equal((await asked()).filter(entry => entry.path === "/v1/audio/transcriptions").length, 2);
+  const allowed = await listen(ticket);
+  await allowed.until("ready");
+  allowed.send({ type: "cancel" });
+  await allowed.ended;
+});
+
+test("an encrypted whole recording is refused upon headers alone, before the client sends a single audio byte", async context => {
+  const { port } = await localServer(context);
+  const answer = await new Promise<{ status?: number; voice: string }>((resolve, reject) => {
+    const request = httpRequest({
+      hostname: "127.0.0.1", port, method: "POST", path: `${VOICE_TRANSCRIPTIONS_ROUTE}?use=${USE}&encrypted=true`,
+      headers: { "content-type": "audio/L16", "content-length": "1000000" },
+    }, response => {
+      const parts: Buffer[] = [];
+      response.on("data", data => parts.push(data));
+      response.on("end", () => { request.destroy(); resolve({ status: response.statusCode, voice: JSON.parse(Buffer.concat(parts).toString()).detail.voice }); });
+    });
+    request.on("error", reject);
+    request.setTimeout(5000, () => request.destroy(new Error("The server waited for encrypted audio.")));
+    request.flushHeaders();
+  });
+  assert.deepEqual(answer, { status: 403, voice: "device_only" });
+  assert.equal((await asked()).filter(entry => entry.path === "/v1/audio/transcriptions").length, 0);
 });

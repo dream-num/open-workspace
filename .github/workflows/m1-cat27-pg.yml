@@ -1,12 +1,12 @@
-name: M1 PostgreSQL send-path and receipt diagnostic
+name: M1 PostgreSQL post-lookup qualification
 on:
   push:
-    branches: [verify/m1-cat27-pg-stages]
+    branches: [verify/m1-cat27-post-lookup]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-pg-stages
+  group: m1-cat27-post-lookup
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 51728d1f1cd8f7e26ca800a4473fa0a467651c7f
+          ref: 1f82c477a5959b51f1dae640fdbdc3cb642f2169
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 76e4a2882c6eb5446ca4be1e7525bf4019554774
+          test "$(git rev-parse HEAD^{tree})" = 2215ef24c6a0c94ae796020d906f1afbe328f80d
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -157,5 +157,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-send-stages
+          name: cat27-postgres-post-lookup
           path: ${{ runner.temp }}/evidence

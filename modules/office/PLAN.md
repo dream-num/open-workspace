@@ -4,9 +4,9 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## T1: More tools
 
-1. Tools for presentations, smart tables and whiteboards; an export tool that puts its result in Drive
+The presentation, smart table and whiteboard capabilities read and change the current collaborative document. The export capability creates a downloadable file through Drive’s document port. Drive rechecks source and destination permissions before publishing it.
 
-Proves: Tool tests.
+Verification uses the [T1 acceptance scenarios](DESIGN.md#t1-acceptance-scenarios), the two database backends, and the same editors used by people.
 
 Can run beside: Anything.
 

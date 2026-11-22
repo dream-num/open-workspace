@@ -3,9 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Meet on the server",
+  "description": "Meet on the server: meetings, their codes and rules, calls from Meet's Calls, the chat of a call",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

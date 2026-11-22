@@ -34,9 +34,3 @@ To be evaluated when each package starts. What is said of each was checked on th
 - Meet adds a kind of process, the media engine, and what a deployment needs around it: public addresses for media, a relay for networks that block direct media, storage for recordings.
 - The requirements' phases for COM-03 to COM-05 are overtaken for chat and meetings by this record; their content still holds.
 - For Meet, Rust, one install and maturity could not all be had. The owner chose one install and maturity: mediasoup. The exception is recorded here, and package M2 confirms it against a real meeting.
-
-## M1.0 evidence for the owner decision, 2026-11-22
-
-**Recommendation: no to the direct-client Matrix provider with Tuwunel.** Tuwunel 2.0.0 with `matrix-js-sdk` 45.1.0 passed the live thread, read-position and retry probes. An authenticated member with zero pre-join history still received a search count for 25 earlier messages, which fails the history boundary in CHAT-004 and CAT-06. Native suspension also left existing sessions able to sync and required separate membership and device revocation. The [verification report](../../modules/chat/VERIFICATION.md) records the results and their limits.
-
-The proposed next step is the workspace-database fallback already described above. The owner decides the provider before M1.1 freezes the contract. Record that choice in a new decision record.

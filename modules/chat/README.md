@@ -1,6 +1,6 @@
 # Chat
 
-People writing to people: direct conversations, group conversations and spaces. The interface and the module are built here. [M1.0](VERIFICATION.md) recommends the workspace-database provider for M1.1.
+People writing to people: direct conversations, group conversations and spaces. The interface and the module are built here. M1.1 qualifies Matrix/Tuwunel behind the [Workspace search boundary](../../docs/decisions/0039-controlled-chat-search.md).
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 
@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | [Chat](../../docs/requirements-chat.md): CHAT-001 to CHAT-128, scenarios CAT-01 to CAT-66; COM-01, COM-03, COM-08, SUP-01, GLB-049; for voice input VOI-030 to VOI-034; for its calls RTC-001, RTC-005, RTC-007, RTC-008, RTC-013, RTC-014, RTC-022 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
 | Read first | [The Chat requirements](../../docs/requirements-chat.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [decision 0026](../../docs/decisions/0026-chat-files-and-guests.md), [which Google product each part follows](../../docs/ui/references.md), [Google Chat, measured](../../docs/ui/chat.md) |
 | Depends on | `platform/*`, `modules/organization`, `modules/authorization`, `modules/drive`; `modules/rtc` for calls, when it is installed |
-| Today | The provider verification is recorded. The server lists Chat as planned and the launcher opens its placeholder. |
+| Today | The provider verification and controlled-search trial are recorded. The server lists Chat as planned and the launcher opens its placeholder. |
 
 ## Owns
 
@@ -29,7 +29,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the workspace-database fallback recommendation | in review |
+| M1.0 | [Verification of Matrix with Tuwunel](VERIFICATION.md) and the decision to qualify it with Workspace-controlled search | in review |
 | M1.1 | The provider: users, sessions, rooms, members, revocation, the event stream | planned |
 | M1.2 | First release: direct and group conversations, spaces, threads, unread state and notifications that open the source message, guests in direct messages and in spaces that allow them | planned |
 | M1.3 | First release: permission-checked Drive cards, uploads into the sender's Drive, grants to a conversation, opening a file and returning to the original thread | planned |

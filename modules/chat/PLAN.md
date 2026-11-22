@@ -6,7 +6,7 @@ The first release is M1.2 and M1.3 after the provider is ready. Its acceptance p
 
 ## M1.0: Verification
 
-Before any product code. The combination is tried in a throwaway setup and judged against these points. The result is written into [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md) as a yes or a no with the evidence.
+Before any product code. Try the combination in a throwaway setup and judge it against these points. Record the evidence in the [verification report](VERIFICATION.md) and record the provider design in a decision.
 
 1. **Install.** Tuwunel runs as an optional service of its own ([decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md)): a container image, or its released binary, started with the workspace by one command (a compose profile) on every platform the product supports, and reached by URL; a homeserver the company already runs can take its place. Where there is no released binary, build it from the released source
 2. **Signing in.** A person signed in to the workspace has a chat session without signing in again. Choose the mechanism
@@ -21,9 +21,7 @@ Before any product code. The combination is tried in a throwaway setup and judge
 
 The scenarios are CAT-01 to CAT-06 of [the requirements](../../docs/requirements-chat.md#5-order-of-delivery-and-acceptance).
 
-If it is a no, the provider is written on the workspace database behind the same contract, and steps M1.1 to M1.4 stay as they are.
-
-The [M1.0 verification](VERIFICATION.md) recommends the workspace-database provider and awaits the owner's decision. The M1.1 contract review settles which provider-specific steps below apply to that design.
+[Decision 0038](../../docs/decisions/0039-controlled-chat-search.md) continues with Matrix/Tuwunel and Workspace-controlled search. The workspace-database provider remains the fallback if the remaining qualification checks fail.
 
 Can run beside: anything. It needs nothing of the platform.
 
@@ -32,10 +30,11 @@ Can run beside: anything. It needs nothing of the platform.
 Needs: W4, W5, W7.
 
 1. The contracts package: the model, `ChatProvider`, the capability and event definitions
-2. Users and sessions on the homeserver for members; ending them when a member is suspended or removed
+2. Users and sessions on the homeserver for members. Bind issuance and ingress authorization to current Workspace membership, and end access when a member is suspended or removed
 3. Conversations and their members carried over as rooms, membership and power levels
 4. The event stream into audit, flows and notifications. Checkpoint confirmed provider events and deduplicate their publication when replaying after a restart (EVT-01, EVT-02)
-5. Starting and supervising the homeserver; or using one whose address is given
+5. Start the optional homeserver with a supported Compose profile, or use an external one that meets the same origin restriction. Verify the allowlisted SDK ingress and its private origin
+6. Exercise suspension across rooms and devices during session renewal. Test retry after a provider failure and coordinated workspace, homeserver and media recovery before release
 
 Proves: Scenarios of its own for signing in, leaving and isolation between two organizations; AT-20 still passes without the module.
 
@@ -71,7 +70,7 @@ Proves: CAT-10 to CAT-12, CAT-15 to CAT-20 and CAT-32. A teammate mentions a rea
 
 Needs: M1.2.
 
-1. Search authorized conversations by text, conversation, sender and date, with results linked to the message and thread
+1. Search authorized conversations by text, conversation, sender and date through the Workspace capability. Keep upstream search metadata inside the provider boundary. Open the exact message and thread, and restore the query on Back. See the [Google Chat search reference](../../docs/ui/chat.md#search) and [decision 0039](../../docs/decisions/0039-controlled-chat-search.md)
 2. Retention by the organization's policy
 3. The Admin page: whether the homeserver runs, its version and how much it stores; conversations and their members without their messages; the policy for encryption, federation and retention; when the last backup was made
 4. The meeting card, which starts or joins a meeting when `modules/meet` provides that ability

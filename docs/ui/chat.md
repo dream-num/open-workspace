@@ -16,6 +16,14 @@ Read from Google Chat on 2026-11-20 at chat.google.com, in a window 2560×1313 C
 | No conversation open | An illustration and two lines centered in the right panel |
 | Side panel | 56px wide at the right edge |
 
+## Search
+
+Google Chat documents a global search field and a search action scoped to the current conversation. Desktop users can refine results by sender, conversation and date. Opening a result goes to its conversation and browser Back returns to the results. [Google Chat search](https://support.google.com/chat/answer/7655805?hl=en) · [Keyboard and screen-reader navigation](https://support.google.com/chat/answer/7652236?hl=en)
+
+For M1.4, the current conversation action preselects that conversation in the shared search view. The view keeps the query and filters when the reader follows a result to its message or thread and then goes Back. Workspace applies the conversation and history permissions in CHAT-004 and CHAT-070 for every result, and checks them again when a link is opened. A revoked result uses the normal unavailable state. [Search requirements](../requirements-chat.md#37-after-the-first-release-search-retention-admin-meetings) · [Search decision](../decisions/0039-controlled-chat-search.md)
+
+These behaviors come from the published help. Search layout, focus treatment and spacing still need a live comparison at the desktop and narrow widths.
+
 ## Not measured
 
 An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They are measured with the owner when the module is built.

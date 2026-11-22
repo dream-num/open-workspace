@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { routes } from "@open-workspace/core/api";
+import type { ExtensionManifest } from "@open-workspace/core/extensions";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { changeExtension } from "@open-workspace/server-core/extension-installation";
+import { accountsServer } from "./testing.ts";
+
+const manifest: ExtensionManifest = {
+  id: "northstar", apiVersion: 1, version: "1.0.0", name: { "en-US": "Northstar" },
+  fileActions: [{
+    id: "northstar.review.copy", operation: "copy", label: { "en-US": "Review copy" }, copyNamePrefix: { "en-US": "Review" },
+    description: "Creates a copy of an eligible document for review.", allowedKinds: ["doc"],
+  }],
+};
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outside extension shares file authorization and survives upgrade and uninstall (AT-11/12/22/26)", async t => {
+  const data = await mkdtemp(join(tmpdir(), "outside-module-"));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) t.after(() => pg.stop());
+  const variables = {
+    WORKSPACE_DATA: data, WORKSPACE_DATABASE: engine, WORKSPACE_MODULES: "organization,authorization,files,northstar",
+    ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  };
+  await changeExtension(data, { operation: "install", manifest });
+  const action = manifest.fileActions![0].id;
+  let copyId = "", ownerId = "";
+  await t.test("file actions share normal Drive and organization permissions across protocols", async stage => {
+    const { call, capability, person, database, app, mcp, organization } = await accountsServer(stage, variables);
+    const ada = await person("ada", "owner"), bob = await person("bob", "member");
+    await organization("other", "Other organization");
+    const cy = await person("cy", "owner", "other");
+    const make = async (kind: string) => (await call("POST", routes.files, { kind, name: "Quarterly plan", parentId: null }, ada)).body.id as string;
+    ownerId = await make("doc");
+    const sheet = await make("sheet");
+    assert.deepEqual((await call("GET", routes.session, undefined, ada)).body.extensions, [manifest]);
+    assert.equal((await capability(action, { id: sheet }, ada)).status, 403);
+    assert.equal((await capability(action, { id: ownerId }, bob)).status, 404);
+    assert.equal((await capability("drive.file.copy", { id: ownerId, expectedKind: "sheet" }, ada)).status, 409);
+    const made = await capability(action, { id: ownerId }, ada);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    assert.equal(made.body.name, "Review Quarterly plan");
+    copyId = made.body.id;
+
+    const grant = await app("Review client", ada, "read write");
+    const catalog = await mcp("tools/list", {}, grant.headers);
+    assert.ok(catalog.body.result.tools.some((tool: { name: string }) => tool.name === "northstar_review_copy"));
+    const bad = await call("POST", "/workspace-api/extensions/install", { id: "tenantplugin", apiVersion: 1 }, bob);
+    assert.equal(bad.status, 404);
+    const audit = await database.work.audit.list({ workspace: "default", actor: "ada", capability: action, limit: 10 });
+    assert.ok(audit.some(row => row.outcome === "done"));
+
+    assert.equal((await capability("workspace.module.turn", { module: manifest.id, on: false }, ada)).status, 200);
+    assert.equal((await call("GET", routes.session, undefined, ada)).body.extensions, undefined);
+    assert.equal((await capability(action, { id: ownerId }, ada)).body.code, "not_enabled");
+    assert.deepEqual((await call("GET", routes.session, undefined, cy)).body.extensions, [manifest]);
+    assert.equal((await capability("workspace.module.turn", { module: manifest.id, on: true }, ada)).status, 200);
+  });
+
+  const updated = structuredClone(manifest);
+  updated.version = "1.1.0";
+  updated.fileActions![0].copyNamePrefix = { "en-US": "Updated" };
+  await changeExtension(data, { operation: "upgrade", expectedVersion: "1.0.0", manifest: updated });
+  await t.test("upgrade applies new metadata and leaves the previous copy readable", async stage => {
+    const { call, capability, person } = await accountsServer(stage, variables);
+    const ada = await person("ada", "owner");
+    assert.equal((await call("GET", routes.session, undefined, ada)).body.extensions[0].version, "1.1.0");
+    assert.equal((await capability(action, { id: ownerId }, ada)).body.name, "Updated Quarterly plan");
+    assert.ok((await capability("drive.file.list", {}, ada)).body.some((file: { id: string }) => file.id === copyId));
+  });
+
+  await changeExtension(data, { operation: "uninstall", id: manifest.id, expectedVersion: "1.1.0" });
+  await t.test("uninstall preserves files and an explicit deployment selection can still start", async stage => {
+    const { call, capability, person } = await accountsServer(stage, variables);
+    const ada = await person("ada", "owner");
+    assert.equal((await call("GET", routes.session, undefined, ada)).body.extensions, undefined);
+    assert.equal((await capability(action, { id: ownerId }, ada)).status, 404);
+    assert.ok((await capability("drive.file.list", {}, ada)).body.some((file: { id: string }) => file.id === copyId));
+  });
+});

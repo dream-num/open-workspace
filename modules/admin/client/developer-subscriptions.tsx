@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -100,6 +100,10 @@ function SubscriptionDetail({ id }: { id: string }) {
       } catch (error) {
         if (!active) return;
         setPollFailure(errorText(error));
+        if (error instanceof CapabilityRefusal && ["not_found", "forbidden", "unauthenticated"].includes(error.code)) {
+          setTask(undefined);
+          return;
+        }
       }
       timer = window.setTimeout(() => void check(), 1500);
     };
@@ -112,6 +116,7 @@ function SubscriptionDetail({ id }: { id: string }) {
     setFailure(undefined);
     try {
       if (action === "test") {
+        setPollFailure(undefined);
         const asked = await callCapability<TaskView>("workspace.subscription.test", { id });
         setTask(asked);
         if (finished(asked.state)) requestAttempts();
@@ -124,6 +129,9 @@ function SubscriptionDetail({ id }: { id: string }) {
 
   if (!subscription) return failure ? <p className="ad-error" role="alert">{failure}</p> : <p className="ad-message" role="status">{t("admin.loading")}</p>;
   const testDelivered = (task?.output as { delivered?: boolean } | undefined)?.delivered === true;
+  const testMessage = polling ? "admin.developer.testPending"
+    : task?.state === "cancelled" ? "admin.task.state.cancelled"
+      : testDelivered ? "admin.developer.testDelivered" : "admin.developer.testFailed";
   return <>
     <section className="ad-section">
       <h2>{subscription.description || subscription.address}</h2>
@@ -137,7 +145,7 @@ function SubscriptionDetail({ id }: { id: string }) {
       </div>}
       {failure && <p className="ad-error" role="alert">{failure}</p>}
       {pollFailure && <p className="ad-error" role="alert">{pollFailure}</p>}
-      {task && <p className="ad-message" role="status">{t(polling ? "admin.developer.testPending" : testDelivered ? "admin.developer.testDelivered" : "admin.developer.testFailed")}
+      {task && <p className="ad-message" role="status">{t(testMessage)}
         {task.error && <> {task.error.message}</>}</p>}
     </section>
     <section className="ad-section">

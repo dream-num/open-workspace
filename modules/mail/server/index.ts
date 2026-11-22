@@ -4,9 +4,11 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { createBindings } from "./bindings.ts";
 import { mailCapabilities } from "./capabilities.ts";
+import { createImporter } from "./importer.ts";
 import { createInstances, DEFAULT_RELEASES } from "./instance.ts";
 import { stopAllLocal } from "./local.ts";
 import type { MailProvider } from "./providers/provider.ts";
@@ -47,6 +49,10 @@ export const mailEvents: EventDefinition[] = [
   event("mail.binding.changed", "A mailbox at Gmail, Microsoft 365 or an IMAP server was bound, unbound, or its provider stopped accepting the workspace's access and it needs reconnecting.", {
     mailbox: { type: "string" }, provider: { enum: ["stalwart", "gmail", "microsoft", "imap"] }, change: { enum: ["bound", "unbound", "reconnect"] },
   }, ["mailbox", "provider", "change"], "mail.mailbox"),
+  event("mail.import.changed", "An import of old mail was made, started, stopped, finished, failed or ended. `state` says which; the counts are of messages, never what they hold.", {
+    import: { type: "string" }, state: { enum: ["ready", "running", "stopped", "failed", "done", "ended"] }, mailbox: { type: "string", description: "The target mailbox." },
+    copied: { type: "integer" }, failed: { type: "integer" },
+  }, ["import", "state", "mailbox"], "mail.mailbox"),
 ];
 
 const settings: ConfigDefinition[] = [
@@ -72,7 +78,7 @@ const settings: ConfigDefinition[] = [
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MAIL_REPOSITORY, SECRETS], optional: [EVENTS, CONFIGURATION, MEMBERSHIPS], configuration: settings, events: mailEvents,
+    requires: [MAIL_REPOSITORY, SECRETS], optional: [EVENTS, CONFIGURATION, MEMBERSHIPS, TASKS], configuration: settings, events: mailEvents,
   },
   async start(context, services) {
     const repository = services.get(MAIL_REPOSITORY);
@@ -111,11 +117,22 @@ export const mail: ServerModule = {
       sendTimeoutMs: async () => ((await setting<number>("mail.sendTimeoutSeconds")) ?? 30) * 1000,
       retentionDays: async (workspace) => (await setting<number>("mail.deliveryRetentionDays", { organization: workspace })) ?? 90,
     });
+    // Bringing old mail in runs as tasks of a queue of its own, one at a time in a server: each holds a connection to an
+    // outside server for as long as it copies, and one organization's import waits behind another's.
+    const tasks = services.find(TASKS);
+    const importer = createImporter({ repository, secrets, events, tasks, instanceOf: instances.instanceOf, testing: context.config.testing });
+    if (tasks) {
+      tasks.defineQueue({ name: "mail-import", concurrency: 1, timeoutMs: 4 * 60 * 60 * 1000, maxWaiting: 1000, maxWaitingPerOrganization: 20, organizationShare: 1 });
+      tasks.define({
+        kind: "mail.import.run", queue: "mail-import", maxAttempts: 3, description: "Copies an IMAP mailbox's old mail into a mailbox of the organization's mail instance.",
+        run: (input: { id: string }, run) => importer.run(run.context.workspace, input.id, run.signal),
+      });
+    }
     await serveMailRoutes(context, service, bindings, { privateNetworks: async () => (await setting<boolean>("mail.remotePrivateAddresses")) ?? false, testing: context.config.testing });
     // The local tests this deployment set up start again as they were, without holding up the server.
     const resumed = context.config.worker === "only" ? Promise.resolve([]) : instances.resume();
     return {
-      capabilities: mailCapabilities(service, instances, bindings),
+      capabilities: mailCapabilities(service, instances, bindings, importer),
       status: () => ({ providers: Object.keys(providers) }),
       notes: () => resumed,
       close: async () => { await resumed.catch(() => undefined); await stopAllLocal(); },

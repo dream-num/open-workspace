@@ -4,6 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { deliveryStatuses, folderRoles, providerKinds, searchConditions, type MailQuery, type SendInput } from "@open-workspace/mail-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Bindings } from "./bindings.ts";
+import type { Importer } from "./importer.ts";
 import type { Instances } from "./instance.ts";
 import type { MailService } from "./service.ts";
 
@@ -86,6 +87,19 @@ const entrySchema: JsonSchema = {
     members: { type: "array", items: { type: "object", required: ["user", "name", "rights", "owner"], properties: { user: { type: "string" }, name: { type: "string" }, rights: rightsSchema, owner: { type: "boolean" } } } },
   },
 };
+const importSchema: JsonSchema = {
+  type: "object", required: ["id", "source", "target", "state", "folders", "failures", "totals", "indexed", "engine", "createdBy", "createdAt"],
+  properties: {
+    id: { type: "string" }, state: { enum: ["ready", "running", "stopped", "failed", "done", "ended"] }, reason: { type: "string" }, current: { type: "string" },
+    source: { type: "object", properties: { address: { type: "string" }, host: { type: "string" }, port: { type: "integer" }, security: { type: "string" }, credential: { enum: ["binding", "given", "erased"] } } },
+    target: { type: "object", properties: { mailbox: { type: "string" }, address: { type: "string" } } },
+    folders: { type: "array", items: { type: "object", properties: { folder: { type: "string" }, target: { type: "string" }, source: { type: "integer" }, inTarget: { type: "integer" }, copied: { type: "integer" }, skipped: { type: "integer" }, failed: { type: "integer" } } } },
+    failures: { type: "array", items: { type: "object", properties: { folder: { type: "string" }, uid: { type: "integer" }, size: { type: "integer" }, reason: { type: "string" } } } },
+    totals: { type: "object", properties: { source: { type: "integer" }, copied: { type: "integer" }, skipped: { type: "integer" }, failed: { type: "integer" } } },
+    indexed: { type: "boolean", description: "Whether the target's search finds what was copied." }, engine: { enum: ["workspace", "vandelay"] }, task: { type: "string" },
+    createdBy: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } }, createdAt: { type: "number" }, endedAt: { type: "number" },
+  },
+};
 const mailboxField = string("The mailbox's id, from mail.mailbox.list.");
 const queryProperties: Record<string, JsonSchema> = {
   mailbox: mailboxField, folder: string("A folder's id, from mail.folder.list. Without it the whole mailbox but Trash and Spam is searched."),
@@ -115,7 +129,7 @@ const adminChange = { ...admin, kind: "command", effect: "external", idempotent:
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 const base64Of = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-export function mailCapabilities(service: MailService, instances: Instances, bindings: Bindings): Capability[] {
+export function mailCapabilities(service: MailService, instances: Instances, bindings: Bindings, importer: Importer): Capability[] {
   return [
     capability({
       ...look, id: "mail.mailbox.list",
@@ -377,6 +391,54 @@ export function mailCapabilities(service: MailService, instances: Instances, bin
       input: { type: "object", required: ["user"], additionalProperties: false, properties: { user: string("The member's user id.") } },
       output: { type: "object", required: ["user", "ended"], properties: { user: { type: "string" }, ended: { type: "array", items: { type: "string" } } } },
     }, (input, context) => bindings.endAll(context, input.user)),
+
+    capability<{ source: { address: string; host: string; port: number; security: "tls" | "starttls" | "none"; login?: string; password?: string; binding?: string }; target: string }>({
+      ...adminChange, id: "mail.import.create",
+      description: "Prepares bringing a standard IMAP mailbox's old mail into a mailbox of the organization's own instance: tests both ends, reads the source's folders with how many messages each holds, and keeps the source's credential sealed for this import alone. Nothing is copied until mail.import.start. Answers the import.",
+      input: {
+        type: "object", required: ["source", "target"], additionalProperties: false,
+        properties: {
+          source: { type: "object", required: ["address", "host", "port", "security"], additionalProperties: false, properties: {
+            address: string("The old mailbox's address."), host: string("Its IMAP server."), port: { type: "integer", minimum: 1, maximum: 65535 }, security: { enum: ["tls", "starttls", "none"] },
+            login: string("The user name, when it is not the address."), password: string("A password for applications, or the old server's administrative login's. Sealed, used by this import alone, erased when it ends."),
+            binding: string("Instead of a password: a mailbox its person bound by IMAP, whose sealed credential is used."),
+          } },
+          target: string("The target mailbox on the organization's instance, from mail.account.list."),
+        },
+      },
+      output: importSchema,
+    }, (input, context) => importer.create(context, input)),
+
+    capability<{ id: string; onlyFailed?: boolean }>({
+      ...adminChange, id: "mail.import.start",
+      description: "Starts an import, or runs it again: as a task that goes on when the administrator leaves, copying only what is new on the source or failed before, never a message twice; with onlyFailed, only what failed. The source is only read. Answers the import, with the task to follow.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: string("The import's id."), onlyFailed: { type: "boolean" } } },
+      output: importSchema,
+    }, (input, context) => importer.start(context, input)),
+
+    capability<{ id: string }>({
+      ...adminChange, idempotent: true, id: "mail.import.stop",
+      description: "Stops a running import; what it copied stays, and it can be run again later from where it stopped.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: string("The import's id.") } }, output: importSchema,
+    }, (input, context) => importer.stop(context, input.id)),
+
+    capability<{ id: string }>({
+      ...adminChange, effect: "destructive", idempotent: true, id: "mail.import.end",
+      description: "Ends an import once mail is switched over: its credential is erased and it cannot run again. The mail it copied stays in the target.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: string("The import's id.") } }, output: importSchema,
+    }, (input, context) => importer.end(context, input.id)),
+
+    capability<{ id: string }>({
+      ...adminLook, id: "mail.import.get",
+      description: "Reads an import: its source's and target's addresses, its state, the folder being copied, each folder's count on the source and in the target with how many were copied, skipped as already there and failed, and each failure's folder, position, size and reason, never its content.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: string("The import's id.") } }, output: importSchema,
+    }, (input, context) => importer.get(context, input.id)),
+
+    capability({
+      ...adminLook, id: "mail.import.list",
+      description: "Lists the organization's imports of old mail, newest first, each with its addresses, state and counts. For the organization's administrators.",
+      input: { type: "object", additionalProperties: false, properties: {} }, output: { type: "array", items: importSchema },
+    }, (_input, context) => importer.list(context)),
 
     capability<{ sender?: string; recipient?: string; after?: number; before?: number; messageId?: string; limit?: number }>({
       ...adminLook, audited: true, id: "mail.delivery.search",

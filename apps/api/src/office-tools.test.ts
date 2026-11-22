@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { readConfig } from "@open-workspace/server-core/config";
+import { accountsServer } from "./testing.ts";
 import { compose } from "./server.ts";
 
 /*
@@ -227,4 +228,25 @@ test("each change a tool makes is an event that names the file and the tool, and
   assert.deepEqual(export_.data, { id: book, kind: "sheet", format: "xlsx", file: exported.id });
   // The new file is Drive's like any other.
   assert.ok(events.some((event) => event.type === "files.file.created" && event.data.id === exported.id));
+});
+
+test("an export needs the right to take a copy out, which a document's settings may keep from its viewers (T1)", async (context) => {
+  const { capability, mcp, person, app } = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const book = (await capability("office.document.create", { kind: "sheet", name: "Plan", rows: [["Secret", 1]] }, ada)).body;
+  assert.equal((await capability("drive.access.grant", { id: book.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+  // Grace may read it, and take a copy out until Ada keeps that to editors.
+  assert.equal((await capability("office.sheet.read", { id: book.id }, grace)).status, 200);
+  assert.equal((await capability("office.document.export", { id: book.id, folder: null }, grace)).status, 200);
+  assert.equal((await capability("drive.access.settings.update", { id: book.id, key: "take_out", value: "editor", expectedVersion: 0 }, ada)).status, 200);
+  const refused = await capability("office.document.export", { id: book.id, folder: null }, grace);
+  assert.deepEqual([refused.status, refused.body.code], [403, "forbidden"]);
+  assert.match(refused.body.message, /Exporting Plan is not allowed to you by its settings/);
+  // The same refusal reaches her assistant over MCP; Ada still exports.
+  const assistant = await app("Grace's assistant", grace);
+  const tool = (await mcp("tools/call", { name: "office_document_export", arguments: { id: book.id } }, assistant.headers)).body.result;
+  assert.equal(tool.isError, true);
+  assert.match(tool.content[0].text, /not allowed to you by its settings/);
+  assert.equal((await capability("office.document.export", { id: book.id }, ada)).status, 200);
 });

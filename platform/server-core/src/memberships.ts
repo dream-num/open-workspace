@@ -29,6 +29,14 @@ export interface Memberships {
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /**
+   * The groups of an organization a person administers (W16, decision 0042): Admin lets them set, for those groups'
+   * members, what the organization leaves open, and nothing else. An organization's administrators are not listed
+   * here; they administer every group by their role.
+   */
+  groupsAdministered?(workspace: string, userId: string): Promise<string[]>;
+  /** Whether a group of that id is the organization's, before something is kept for it. */
+  hasGroup?(workspace: string, group: string): Promise<boolean>;
+  /**
    * Who these people are, as their organization shows them: name, address and picture. For the names beside a
    * comment, a version and a cursor. Someone who is not a member is left out.
    */

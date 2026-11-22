@@ -86,7 +86,7 @@ test("sorts, filters and charts a spreadsheet through the application menus", as
   await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /Blank spreadsheet/ }).click();
   await saved(page);
-  const grid = page.locator(".univer-host canvas").last();
+  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
   await grid.click({ position: { x: 76, y: 35 } });
   for (const row of [["Name", "Qty"], ["pear", "3"], ["apple", "10"], ["fig", "7"]]) {
     await page.keyboard.type(row[0]);

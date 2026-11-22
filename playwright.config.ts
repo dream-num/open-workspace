@@ -4,7 +4,7 @@ const baseURL = "http://127.0.0.1:4382";
 // With WORKSPACE_DATABASE=postgres and WORKSPACE_DATABASE_URL set, the servers keep their data in PostgreSQL: the
 // first in the database the address names, the second, with accounts, in the one beside it named `<name>_accounts`.
 // `pnpm postgres` starts one with both.
-const accountsDatabase = (() => {
+const accountsDatabase = ((): Record<string, string> => {
   if (process.env.WORKSPACE_DATABASE !== "postgres" || !process.env.WORKSPACE_DATABASE_URL) return {};
   const address = new URL(process.env.WORKSPACE_DATABASE_URL);
   address.pathname = `${address.pathname}_accounts`;
@@ -12,8 +12,7 @@ const accountsDatabase = (() => {
 })();
 export default defineConfig({
   testDir: "./tests",
-  // One worker: every case empties the servers' workspace first, and the cases on the server with accounts rely on
-  // the order of the files (roadmap, T6), so they are not split into shards either.
+  // Tests within one shard share its servers and database, so their workspace changes run in sequence.
   workers: 1,
   // On CI a failure is tried once more and reported as flaky if it then passes, so one slow moment does not fail a
   // run; the report says which.
@@ -30,7 +29,7 @@ export default defineConfig({
     {
       // The tests empty the workspace before each case; only a server started for them lets them.
       command: "pnpm serve",
-      env: { WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200" },
+      env: { WORKSPACE_DATA: ".data/test-workspace", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200" },
       url: "http://127.0.0.1:3010/workspace-api/server",
       reuseExistingServer: !process.env.CI,
     },
@@ -44,7 +43,9 @@ export default defineConfig({
     },
     {
       // Hedy administers this deployment (tests/organizations.spec.ts). Naming her is refused once she is, which is fine.
-      command: "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
+      command: process.platform === "win32"
+        ? "pnpm --silent admin:first hedy@example.com > NUL 2>&1 & pnpm serve"
+        : "pnpm --silent admin:first hedy@example.com > /dev/null 2>&1; pnpm serve",
       env: {
         PORT: "3012", WORKSPACE_DATA: ".data/test-accounts", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4383",
         ...accountsDatabase,

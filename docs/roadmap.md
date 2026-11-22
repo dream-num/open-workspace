@@ -157,7 +157,7 @@ From [the requirements on calls, Meet and meeting records](requirements-rtc-meet
 
 | Id | Package | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- |
-| R1 | Contracts and permissions: the models and their schemas, the actions and roles, the settings, the four modules' places and their features | W4, W5, W6, W14 | RAT-12, RAT-36, and the checks of RAT-10 that need no media | planned |
+| R1 | Contracts and permissions: the models and their schemas, the actions and roles, the settings, the four modules' places and their features | W4, W5, W6, W14 | RAT-12, RAT-36, and the checks of RAT-10 that need no media | In review (#41, #155). Scoped permissions, feature combinations and both database adapters. |
 | R2 | Calls and their interface: direct and group calls, ringing, several devices, Meet, call cards, the state machines; the interface that follows Google Meet; the phone part of the page | R1; M1 for calls in Chat; K2 for ringing | RAT-03 to RAT-05, RAT-07, RAT-08, RAT-33, RAT-34 | planned |
 | R3 | Media and signaling: the optional media service `services/media`, the client, the internal RPC, negotiation, the ownership of media objects, the epoch | R1, with R2 | RAT-09, RAT-10, RAT-13, RAT-14 | planned |
 | R4 | Network and recovery: TURN, the checks of a deployment, devices, disconnects and ICE restarts | R3 | RAT-06, RAT-11, RAT-16, RAT-17 | planned |

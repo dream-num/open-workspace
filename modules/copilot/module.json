@@ -2,6 +2,9 @@
   "name": "Copilot",
   "description": "The workspace's own assistant beside every app.",
   "order": 51,
+  "requires": [
+    "models"
+  ],
   "translations": {
     "zh-CN": {
       "name": "智能助手",

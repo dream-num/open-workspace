@@ -162,6 +162,28 @@ export const meet: AppManifest = {
 
 The page starts with the platform's product bar (`ProductBar` from `@open-workspace/client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
 
+### A side panel, and what the person has open
+
+An app may open a panel beside every page, as Copilot's does and as Gemini's does in Google Workspace: its manifest names it, and the client core draws its button before the apps launcher in every header and in the editor's, and the open panel on the right of the page, which narrows beside it.
+
+```tsx
+// modules/copilot/client/manifest.tsx
+panel: { label: "Ask Copilot", icon: Assistant, Panel: lazy(() => import("./Panel")) },   // Panel receives { app, close }
+```
+
+What a person has open is described in the context protocol (`platform/core/src/surface.ts`), for a reader such as Copilot, and no app depends on its reader. The frame describes every page (which app, page or file); an editor says what is selected in it through its session, as the sheets editor does:
+
+```ts
+// modules/office/client/sheet.ts
+surface: () => ({
+  providerId: providerId("office", "sheet"),                     // from @open-workspace/client-core/surface
+  selection: { sheet: "Sheet1", range: "B2:D9" },
+  contentRefs: [capability("office.sheet.read", { id: file.id, range: "B2:D9" }, "The selected cells")],
+}),
+```
+
+A reader reads the description with `describeSurface()` and is told when it changes with `watchSurface()`. Content is pointed at, never copied: the reader asks for it through the capability, with its own permission.
+
 ## A server module
 
 A module is an object with a manifest and a `start` function ([platform/server-core/src/module.ts](../../platform/server-core/src/module.ts)). The manifest says what the module is and what it needs: its id, its version, the version of the module contract it was built for (`PLATFORM_API`), and the services it requires, uses when they are there, and provides, each named by a token. `start` is handed a context (the settings, the Fastify application, the HTTP server for WebSocket upgrades, who is calling, a guard for routes, and a data folder of its own) and the services its manifest names. It has two kinds of caller, the page through routes and programs through capabilities, and serves both from the same code. Both are told who is calling, as a `Principal`.

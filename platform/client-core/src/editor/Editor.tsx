@@ -10,7 +10,12 @@ import { appName, appOfKind, describe, editorFor, kindById, messagesOf, type Fil
 import { formFactor, type FormFactor } from "../formFactor";
 import { DetailsDialog } from "../FileDetails";
 import { can, type Kind, type WorkspaceFile } from "../model";
-import { session as whoIsHere } from "../account";
+import { session as whoIsHere, useSession } from "../account";
+import { PanelButtons } from "../panels";
+import { provideSurface } from "../surface";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { contentRevision } from "@open-workspace/core/files";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { createFile, duplicateFile, fileAsNow, filesChanged, filesPlace, listFiles, openForCollaboration, readContent, saveContent, sharingHere, updateFile } from "../storage";
 import { isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry } from "../ui/menu";
 import { MenuBar } from "../ui/MenuBar";
@@ -100,6 +105,22 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
   const initial = useRef(file);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const [loaded, setLoaded] = useState<Loaded>();
+  const workspace = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  // What is selected in the open file, for a reader such as Copilot: the editor says it when it can (surface.ts).
+  useEffect(() => {
+    const describe = loaded?.session.surface;
+    if (!describe) return;
+    const app = appOfKind(kind);
+    const ref = { workspace, type: FILE_RESOURCE, id: file.id };
+    return provideSurface(() => {
+      const own = describe();
+      return {
+        moduleId: app?.service ?? app?.id ?? "workspace", surfaceId: `${kind}:${file.id}`, resources: [ref], revision: String(contentRevision(file)),
+        providerId: own.providerId, ...(own.selection === undefined ? {} : { selection: own.selection }), ...(own.viewState === undefined ? {} : { viewState: own.viewState }),
+        ...(own.contentRefs?.length ? { contentRefs: own.contentRefs.map((entry) => ({ ...entry, resource: ref })) } : {}),
+      };
+    }, "editor");
+  }, [loaded, file, kind, workspace]);
   const [stage, setStage] = useState(0);
   const [, setRevision] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -593,6 +614,7 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
           <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
         </Popover>
         <AppPanels current={owner?.id ?? kind}/>
+        <PanelButtons/>
         <AccountMenu/>
       </div>
     </header>

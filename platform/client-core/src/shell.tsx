@@ -1,3 +1,4 @@
+import { PanelButtons } from "./panels";
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
@@ -95,9 +96,9 @@ export function Popover(props: PopoverProps) {
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
-  return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  return <><PanelButtons/><Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <LauncherApps current={current}/>
-  </Popover>;
+  </Popover></>;
 }
 
 function LauncherApps({ current }: { current: string }) {

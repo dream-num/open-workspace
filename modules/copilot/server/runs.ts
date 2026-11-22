@@ -1,0 +1,447 @@
+import { randomUUID } from "node:crypto";
+import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import {
+  endedStates, type CopilotRuns, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  type SessionSummary, type SessionView, type StartRun,
+} from "@open-workspace/copilot-contracts";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
+import type { Contexts } from "./context.ts";
+import type { Profiles } from "./profile.ts";
+import { instructions, situation } from "./prompt.ts";
+import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
+
+/*
+ * Runs (COP-05, COP-09, COP-10, COP-12; docs/design/copilot.md, sections 5 and 9). A run is one turn of a conversation:
+ * the person's prompt, what Copilot saw, the target it works on and the revision it read, the capabilities it called
+ * and its answer. It runs in this process, as the person, through the execution pipeline; a page that goes away does
+ * not stop it, and the page that comes back follows it again from the last event it had.
+ *
+ * Every tool is a capability the person's assistant may call: offered to agents, ready now, in the person's catalog.
+ * Before each call the gate asks again whether the person still belongs to the organization, whether the target
+ * changed since it was read, and, for a call that leaves the workspace or cannot be undone, the person themselves.
+ */
+
+/** The use of a model a conversation asks for (the manifest declares it). */
+export const CHAT_USE = "copilot.chat";
+/** OpenAI's published limit of tools in one request; a catalog larger than it is cut, the open app's first. */
+const MAX_TOOLS = 128;
+/** How much of a tool's answer the model reads, in characters. */
+const TOOL_TEXT = 16_000;
+/** How many earlier turns of the conversation a run is given. */
+const HISTORY = 20;
+/** How long an ended run's events stay in memory, for a page that reconnects. */
+const KEEP_MS = 10 * 60_000;
+const DAY = 24 * 60 * 60_000;
+
+interface Live {
+  record: StoredRun;
+  base: ExecutionContext;
+  role: ExecutionContext["role"];
+  events: RunEvent[];
+  listeners: Set<() => void>;
+  agent?: AgentRun;
+  asks: Map<string, { ask: RunAsk; settle: (allow: boolean) => void }>;
+  gates: Map<string, GateAnswer>;
+  texts: Map<string, string>;
+  stopping: boolean;
+  ended: boolean;
+}
+
+export interface RunsOptions {
+  repository: CopilotRepository;
+  registry: CapabilityRegistry;
+  provider: AgentProvider;
+  contexts: Contexts;
+  profiles: Profiles;
+  events?: Events;
+  memberships?: Memberships;
+  /** The organization's limits: model calls per run, and how many days conversations are kept. */
+  externalActions?(context: ExecutionContext): Promise<"forbidden" | "ask" | "allowed" | undefined>;
+  settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
+  now?: () => number;
+}
+
+const clip = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)}\n[${text.length - limit} more characters not shown]`;
+const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 200);
+/** Whether a call names the target: one of its input's values is the target's id. */
+function namesTarget(target: RunTarget | undefined, input: unknown): boolean {
+  if (!target || !input || typeof input !== "object") return false;
+  return Object.values(input as Record<string, unknown>).some((value) => value === target.resource.id);
+}
+/** A file an answer describes, as `office.document.create` and `drive.file.copy` answer with one. */
+function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
+  const entry = output as { id?: unknown; kind?: unknown; name?: unknown } | null;
+  return entry && typeof entry === "object" && typeof entry.id === "string" && typeof entry.kind === "string" && typeof entry.name === "string" && "parentId" in entry
+    ? { workspace, type: FILE_RESOURCE, id: entry.id } : undefined;
+}
+
+export function createRuns(options: RunsOptions): CopilotRuns & {
+  sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
+  session(id: string, context: ExecutionContext): Promise<SessionView>;
+  removeSession(id: string, context: ExecutionContext): Promise<boolean>;
+  /** Ends what was left running by a process that stopped: nothing runs it any more. */
+  recover(): Promise<number>;
+  close(): void;
+} {
+  const { repository, registry, provider, contexts, profiles, events, memberships } = options;
+  const now = options.now ?? Date.now;
+  const lives = new Map<string, Live>();
+  const purged = new Map<string, number>();
+
+  const view = (record: StoredRun, live?: Live): RunView => {
+    const ask = live && [...live.asks.values()][0]?.ask;
+    const { workspace: _workspace, user: _user, artifacts: _artifacts, ...shown } = record;
+    return { ...structuredClone(shown), ...(ask ? { ask } : {}) };
+  };
+  const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
+
+  function emit(live: Live, event: Record<string, unknown> & { type: RunEvent["type"] }) {
+    live.events.push({ ...event, seq: live.events.length + 1, run: live.record.id, at: now() } as RunEvent);
+    for (const listener of live.listeners) listener();
+  }
+  const save = (live: Live) => repository.putRun(live.record).catch(() => undefined);
+  function setState(live: Live, state: RunState) {
+    if (live.record.state === state) return;
+    live.record.state = state;
+    emit(live, { type: "state", state });
+  }
+
+  /** A run of the caller's, live or kept. Someone else's is not found, as if it did not exist. */
+  async function own(run: string, context: ExecutionContext): Promise<{ record: StoredRun; live?: Live }> {
+    const live = lives.get(run);
+    const record = live?.record ?? await repository.run(context.workspace, run);
+    if (!record || record.workspace !== context.workspace || record.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such run of yours.");
+    return { record, ...(live ? { live } : {}) };
+  }
+
+  /**
+   * The context a call of the run is made in: the person's, through the agents' way in, so that what is kept from
+   * agents is kept from Copilot, and tied to the run so the audit log tells its calls apart (COP-10). WA1 names the
+   * person's agent as the actor here, with the person it acts for.
+   */
+  function acting(live: Live): ExecutionContext {
+    const { base } = live;
+    return {
+      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: base.actor, scopes: base.scopes, channel: "mcp", requestId: randomUUID(),
+      correlationId: `copilot.run:${live.record.id}`, causationId: base.requestId,
+      ...(base.delegation ? { delegation: base.delegation } : {}), ...(base.localization ? { localization: base.localization } : {}),
+    };
+  }
+
+  /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
+  async function toolsFor(live: Live, module: string | undefined): Promise<AgentTool[]> {
+    const catalog = await registry.catalog({ ...acting(live) });
+    const offered = catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot");
+    const first = (entry: CatalogEntry) => entry.module === module ? 0 : entry.module === "drive" ? 1 : 2;
+    return [...offered].sort((left, right) => first(left) - first(right)).slice(0, MAX_TOOLS).map((entry): AgentTool => ({
+      name: toolName(entry.id), capability: entry.id, description: entry.description, input: entry.input, effect: entry.effect,
+      async execute(_call, input) {
+        try {
+          const output = await registry.execute(entry.id, input, acting(live));
+          const made = entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined;
+          if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
+          return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
+        } catch (error) {
+          return { text: isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error), isError: true };
+        }
+      },
+    }));
+  }
+
+  function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal): Promise<boolean> {
+    const question: RunAsk = {
+      id: randomUUID(), call, capability: tool.capability, effect: tool.effect,
+      question: `May Copilot call ${tool.capability}? ${tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace."} ${firstSentence(tool.description)}`,
+    };
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (allow: boolean) => {
+        if (settled) return;
+        settled = true;
+        live.asks.delete(question.id);
+        const step = live.record.steps.find((entry) => entry.call === call);
+        if (step) step.outcome = "running";
+        emit(live, { type: "answered", ask: question.id, allowed: allow });
+        if (!live.asks.size && !live.stopping) setState(live, "running");
+        void save(live);
+        resolve(allow);
+      };
+      live.asks.set(question.id, { ask: question, settle });
+      const step = live.record.steps.find((entry) => entry.call === call);
+      if (step) step.outcome = "waiting";
+      setState(live, "waiting");
+      emit(live, { type: "ask", ask: question });
+      void save(live);
+      signal?.addEventListener("abort", () => settle(false), { once: true });
+    });
+  }
+
+  function hooks(live: Live): AgentHooks {
+    const decide = (call: string, answer: GateAnswer) => { live.gates.set(call, answer); return answer; };
+    return {
+      async before({ id, tool, input }, signal) {
+        if (live.stopping) return decide(id, { allow: false, outcome: "refused", reason: "The run was stopped." });
+        const { base } = live;
+        // The assistant never holds more than its person does at this moment.
+        if (memberships && base.actor.kind === "person") {
+          const there = (await memberships.of(base.actor.id)).find((workspace) => workspace.id === base.workspace);
+          if (!there) {
+            queueMicrotask(() => stop(live));
+            return decide(id, { allow: false, outcome: "refused", reason: "You no longer belong to this organization, so Copilot cannot act in it for you." });
+          }
+          live.role = there.role;
+        }
+        const { target } = live.record;
+        if (target && tool.effect !== "none" && namesTarget(target, input)) {
+          const current = await contexts.revisionOf(target, acting(live));
+          if (current === null) return decide(id, { allow: false, outcome: "refused", reason: `You may no longer read ${target.name ?? target.resource.id}.` });
+          if (current !== undefined && target.revision !== undefined && current !== target.revision) {
+            return decide(id, { allow: false, outcome: "conflict", reason: `${target.name ?? "The target"} changed after Copilot read it (revision ${target.revision}, now ${current}). Nothing was written: read it again before changing it.` });
+          }
+        }
+        const external = tool.effect === "external";
+        const externalRule = external ? await options.externalActions?.(acting(live)) ?? "ask" : undefined;
+        const forbidden = () => decide(id, { allow: false, outcome: "refused", reason: "Organization policy forbids this external action." });
+        if (externalRule === "forbidden") return forbidden();
+        if (externalRule === "ask" || tool.effect === "destructive") {
+          const allowed = await ask(live, id, tool, signal);
+          if (!allowed) return decide(id, { allow: false, outcome: "declined", reason: live.stopping ? "The run was stopped." : "The person declined this step. Do not try it again." });
+        }
+        if (external && await options.externalActions?.(acting(live)) === "forbidden") return forbidden();
+        return decide(id, { allow: true });
+      },
+      async after({ tool, input }) {
+        const { target } = live.record;
+        // A call that read or changed the target is the revision the task has now read (COP-05).
+        if (!target || !namesTarget(target, input) || tool.effect === "external") return;
+        const current = await contexts.revisionOf(target, acting(live)).catch(() => undefined);
+        if (typeof current === "number") target.revision = current;
+      },
+      event(event) {
+        if (event.type === "text.delta") {
+          live.texts.set(event.message, (live.texts.get(event.message) ?? "") + event.delta);
+          live.record.answer = answerOf(live);
+          emit(live, { type: "text.delta", message: event.message, delta: event.delta });
+        } else if (event.type === "text.done") {
+          live.texts.set(event.message, event.text);
+          live.record.answer = answerOf(live);
+          emit(live, { type: "text.done", message: event.message, text: event.text });
+        } else if (event.type === "tool.started") {
+          const step: RunStep = {
+            call: event.call, capability: event.tool.capability, effect: event.tool.effect, title: firstSentence(event.tool.description),
+            target: namesTarget(live.record.target, event.input), outcome: "running", at: now(),
+          };
+          live.record.steps.push(step);
+          emit(live, { type: "tool.started", call: event.call, capability: step.capability, title: step.title, effect: step.effect, input: event.input, target: step.target });
+          void save(live);
+        } else {
+          const step = live.record.steps.find((entry) => entry.call === event.call);
+          const gate = live.gates.get(event.call);
+          const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
+          const reason = gate && !gate.allow ? gate.reason : event.isError ? clip(event.text, 300) : undefined;
+          if (step) Object.assign(step, { outcome, endedAt: now(), ...(reason ? { reason } : {}) });
+          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" ? { summary: clip(event.text, 300) } : {}) });
+          void save(live);
+        }
+      },
+    };
+  }
+
+  function stop(live: Live) {
+    if (live.ended || live.stopping) return;
+    live.stopping = true;
+    for (const { settle } of [...live.asks.values()]) settle(false);
+    live.agent?.abort();
+  }
+
+  async function finish(live: Live, result: { answer: string; state: "done" | "failed" | "cancelled"; error?: string }) {
+    const { record } = live;
+    record.state = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
+    record.answer = result.answer || answerOf(live);
+    record.endedAt = now();
+    if (result.error) record.error = result.error;
+    for (const step of record.steps) if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });
+    const session = await repository.session(record.workspace, record.session).catch(() => undefined);
+    await repository.atomically(async (store) => {
+      await store.putRun(record);
+      if (session) await store.putSession({ ...session, updatedAt: record.endedAt! });
+      await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
+    }).catch(() => save(live));
+    live.ended = true;
+    emit(live, { type: "run.finished", state: record.state, ...(record.error ? { error: record.error } : {}) });
+    setTimeout(() => lives.delete(record.id), KEEP_MS).unref?.();
+  }
+
+  async function purge(workspace: string, context: ExecutionContext) {
+    // At most once an hour for each organization: it is a sweep, not a check made at every turn.
+    if ((purged.get(workspace) ?? 0) > now() - 60 * 60_000) return;
+    purged.set(workspace, now());
+    const { retentionDays } = await options.settings(context);
+    await repository.purge(workspace, now() - retentionDays * DAY).catch(() => undefined);
+  }
+
+  const runs = {
+    supports: () => provider.supports,
+
+    async start(input: StartRun, context: ExecutionContext): Promise<RunView> {
+      const prompt = input.prompt.trim();
+      if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
+      await purge(context.workspace, context);
+      const at = now();
+      let session: StoredSession;
+      const found = input.session ? await repository.session(context.workspace, input.session) : undefined;
+      if (found) {
+        if (found.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+        if ([...lives.values()].some((live) => live.record.session === found.id && !live.ended)) {
+          throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
+        }
+        session = found;
+      } else {
+        // A conversation the caller names and does not have yet starts under that name, as an AG-UI thread does.
+        if (input.session && !/^[A-Za-z0-9_-]{8,100}$/.test(input.session)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
+        session = { id: input.session ?? randomUUID(), workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
+      }
+      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(input.context, context) : undefined;
+      const main = resolved?.resources[0];
+      const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
+      const profile = await profiles.inEffect(context);
+      const earlier = found ? (await repository.runs(context.workspace, session.id)).filter((run) => endedStates.includes(run.state) && run.answer) : [];
+      const record: StoredRun = {
+        id: randomUUID(), session: session.id, workspace: context.workspace, user: context.actor.id, state: "running", prompt, answer: "",
+        ...(target ? { target } : {}),
+        ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
+        profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
+      };
+      await repository.atomically(async (store) => {
+        await store.putSession({ ...session, updatedAt: at });
+        await store.putRun(record);
+        await events?.publish(context, "copilot.run.started", { run: record.id, session: session.id, ...(target ? { target: target.resource } : {}) }, { subject: session.id });
+      });
+      const live: Live = {
+        record, base: context, role: context.role, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
+      };
+      lives.set(record.id, live);
+      emit(live, { type: "run.started", session: session.id, prompt, ...(target ? { target } : {}) });
+      try {
+        const { maxTurns } = await options.settings(context);
+        const tools = await toolsFor(live, resolved?.moduleId);
+        const system = `${instructions(profile, context)}\n\n${situation(resolved, target, new Date(at), context.localization?.timeZone)}`;
+        live.agent = provider.start({ system, history: earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
+        void live.agent.done.then((result) => finish(live, result)).catch(() => undefined);
+      } catch (error) {
+        // A run that could not start has ended, and says why.
+        await finish(live, { answer: "", state: "failed", error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+      }
+      return view(record, live);
+    },
+
+    async read(run: string, context: ExecutionContext) {
+      const { record, live } = await own(run, context);
+      return view(record, live);
+    },
+
+    async events(run: string, after: number, context: ExecutionContext) {
+      const { record, live } = await own(run, context);
+      if (!live) return { events: [], ended: endedStates.includes(record.state) };
+      return { events: live.events.filter((event) => event.seq > after), ended: live.ended };
+    },
+
+    async *follow(run: string, after: number, context: ExecutionContext, signal: AbortSignal): AsyncIterable<RunEvent> {
+      const { live } = await own(run, context);
+      if (!live) return;
+      let seen = after;
+      while (!signal.aborted) {
+        const fresh = live.events.filter((event) => event.seq > seen);
+        for (const event of fresh) {
+          seen = event.seq;
+          yield event;
+        }
+        // What came while those were taken is taken first; only a run with nothing new is waited on.
+        if (live.events.some((event) => event.seq > seen)) continue;
+        if (live.ended || signal.aborted) return;
+        await new Promise<void>((resolve) => {
+          const wake = () => { live.listeners.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+          live.listeners.add(wake);
+          signal.addEventListener("abort", wake, { once: true });
+        });
+      }
+    },
+
+    async answer(run: string, askId: string, allow: boolean, context: ExecutionContext) {
+      const { record, live } = await own(run, context);
+      const waiting = live?.asks.get(askId);
+      if (!live || !waiting) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
+      waiting.settle(allow);
+      return view(record, live);
+    },
+
+    async steer(run: string, text: string, context: ExecutionContext) {
+      const { record, live } = await own(run, context);
+      if (!live || live.ended || !live.agent) throw new WorkspaceError("conflict", "This run has ended: write in the conversation to start another.");
+      if (!text.trim()) throw new WorkspaceError("invalid_input", "Say what Copilot should take into account.");
+      live.agent.steer(text.trim());
+      emit(live, { type: "steered", text: text.trim() });
+      return view(record, live);
+    },
+
+    async cancel(run: string, context: ExecutionContext) {
+      const { record, live } = await own(run, context);
+      if (live && !live.ended) {
+        stop(live);
+        // The answer comes once the provider has let go of the model call and the tool call it was in.
+        await live.agent?.done;
+        await new Promise<void>((resolve) => { if (live.ended) resolve(); else live.listeners.add(() => { if (live.ended) resolve(); }); });
+      }
+      return view(record, live);
+    },
+
+    async sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]> {
+      await purge(context.workspace, context);
+      const found = await repository.sessions(context.workspace, context.actor.id, limit);
+      return Promise.all(found.map(async (session) => ({
+        id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: (await repository.runs(context.workspace, session.id)).length,
+      })));
+    },
+
+    async session(id: string, context: ExecutionContext): Promise<SessionView> {
+      const session = await repository.session(context.workspace, id);
+      if (!session || session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+      const turns = (await repository.runs(context.workspace, id)).map((run) => view(lives.get(run.id)?.record ?? run, lives.get(run.id)));
+      return { id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: session.updatedAt, runs: turns.length, turns };
+    },
+
+    async removeSession(id: string, context: ExecutionContext) {
+      const session = await repository.session(context.workspace, id);
+      if (!session || session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+      for (const live of lives.values()) if (live.record.session === id) stop(live);
+      return repository.atomically(async (store) => {
+        const removed = await store.removeSession(context.workspace, id);
+        if (removed) await events?.publish(context, "copilot.session.removed", { session: id }, { subject: id });
+        return removed;
+      });
+    },
+
+    async recover() {
+      const left = await repository.unfinished();
+      for (const run of left) {
+        if (lives.has(run.id)) continue;
+        await repository.putRun({ ...run, state: "failed", endedAt: now(), error: "The server stopped while this ran, and this assistant cannot resume a run." });
+      }
+      return left.length;
+    },
+
+    close() {
+      for (const live of lives.values()) stop(live);
+    },
+  };
+  return runs;
+}
+
+export type Runs = ReturnType<typeof createRuns>;

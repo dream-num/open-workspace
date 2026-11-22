@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { CatalogEntry } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ProfileInEffect, RunEvent } from "@open-workspace/copilot-contracts";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { AgentProvider, AgentRun } from "./agent.ts";
+import type { Contexts } from "./context.ts";
+import { memoryCopilot } from "./memory.ts";
+import type { Profiles } from "./profile.ts";
+import { createRuns } from "./runs.ts";
+
+/*
+ * Runs with a provider of the test's own: what is kept, what a stopped process leaves, a run that cannot start, and
+ * the events a page follows (COP-12).
+ */
+
+const ada: ExecutionContext = { workspace: "default", role: "member", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r1" };
+const grace: ExecutionContext = { ...ada, actor: { id: "grace", name: "Grace", kind: "person" } };
+const item = { source: "default" as const };
+const profile: ProfileInEffect = {
+  version: "p1", items: { name: item, language: item, style: { value: "balanced", source: "default" }, instructions: item },
+  organization: { protocol: 1, scope: "organization", version: "0", owner: "default" }, person: { protocol: 1, scope: "person", version: "0", owner: "ada" },
+};
+const registry = (entries: Partial<CatalogEntry>[] = []) => ({
+  catalog: async () => entries as CatalogEntry[], execute: async () => ({ ok: true }), register() {}, definitions: () => [],
+}) as unknown as CapabilityRegistry;
+const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
+const profiles = { inEffect: async () => profile } as unknown as Profiles;
+
+function scripted(answer: (hooks: Parameters<AgentProvider["start"]>[2]) => Promise<{ answer: string; state: "done" | "failed" | "cancelled"; error?: string }>, fail = false): AgentProvider {
+  return {
+    id: "test", supports: { streaming: true, tools: true, state: false, cancel: true, resume: false },
+    start(_task, _tools, hooks): AgentRun {
+      if (fail) throw new Error("The provider could not start.");
+      let abort = () => {};
+      const stopped = new Promise<{ answer: string; state: "cancelled" }>((resolve) => { abort = () => resolve({ answer: "", state: "cancelled" }); });
+      return { steer() {}, abort: () => abort(), done: Promise.race([answer(hooks), stopped]) };
+    },
+  };
+}
+const settings = async () => ({ maxTurns: 10, retentionDays: 548 });
+
+test("a run says what it does in numbered events, is kept, and is its person's alone", async () => {
+  const repository = memoryCopilot();
+  const runs = createRuns({
+    repository, registry: registry(), contexts, profiles, settings,
+    provider: scripted(async (hooks) => {
+      hooks.event({ type: "text.delta", message: "m1", delta: "Hello " });
+      hooks.event({ type: "text.delta", message: "m1", delta: "Ada." });
+      hooks.event({ type: "text.done", message: "m1", text: "Hello Ada." });
+      return { answer: "Hello Ada.", state: "done" };
+    }),
+  });
+  const started = await runs.start({ prompt: "Hi" }, ada);
+  const seen: RunEvent[] = [];
+  for await (const event of runs.follow(started.id, 0, ada, new AbortController().signal)) seen.push(event);
+  assert.deepEqual(seen.map((event) => [event.seq, event.type]), [[1, "run.started"], [2, "text.delta"], [3, "text.delta"], [4, "text.done"], [5, "run.finished"]]);
+  const kept = await repository.run("default", started.id);
+  assert.deepEqual([kept?.state, kept?.answer, kept?.profileVersion, kept?.provider], ["done", "Hello Ada.", "p1", "test"]);
+  assert.deepEqual((await runs.events(started.id, 3, ada)).events.map((event) => event.type), ["text.done", "run.finished"]);
+  await assert.rejects(runs.read(started.id, grace), /no such run/);
+  assert.deepEqual(await runs.sessions(grace, 10), []);
+  // The conversation can be named by a caller that has none by that name, as an AG-UI thread is.
+  const named = await runs.start({ prompt: "Again", session: "thread-0001" }, ada);
+  assert.equal(named.session, "thread-0001");
+  await assert.rejects(runs.start({ prompt: "Mine?", session: "thread-0001" }, grace), /no such conversation/);
+  await assert.rejects(runs.start({ prompt: "Bad", session: "a b" }, ada), /8 to 100 letters/);
+  runs.close();
+});
+
+test("a run that cannot start ends as failed with the reason; one left running by a stopped process is ended at the next start", async () => {
+  const repository = memoryCopilot();
+  const broken = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(async () => ({ answer: "", state: "done" }), true) });
+  const failed = await broken.start({ prompt: "Hi" }, ada);
+  assert.equal((await broken.read(failed.id, ada)).state, "failed");
+  assert.equal((await broken.read(failed.id, ada)).error, "The provider could not start.");
+
+  const hanging = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(() => new Promise(() => {})) });
+  const left = await hanging.start({ prompt: "Work long" }, ada);
+  assert.equal((await repository.run("default", left.id))?.state, "running");
+  // Another process starts on the same database: nothing runs that run any more.
+  const next = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(async () => ({ answer: "", state: "done" })) });
+  assert.equal(await next.recover(), 1);
+  const ended = await repository.run("default", left.id);
+  assert.deepEqual([ended?.state, ended?.error], ["failed", "The server stopped while this ran, and this assistant cannot resume a run."]);
+  hanging.close();
+});
+
+test("a page that stops following stops nothing; cancelling does, and declines the question the run waits on", async () => {
+  const repository = memoryCopilot();
+  let asked: Promise<unknown> | undefined;
+  const tool = { name: "drive_file_trash", capability: "drive.file.trash", description: "Moves a file to Trash.", input: { type: "object" as const }, effect: "destructive" as const, execute: async () => ({ text: "{}", isError: false }) };
+  const runs = createRuns({
+    repository, contexts, profiles, settings,
+    registry: registry([{ id: "drive.file.trash", module: "drive", channels: ["mcp"], availability: { state: "ready" }, effect: "destructive", kind: "command", description: tool.description, input: tool.input }]),
+    provider: scripted(async (hooks) => {
+      hooks.event({ type: "tool.started", call: "c1", tool, input: { id: "f1" } });
+      asked = hooks.before({ id: "c1", tool, input: { id: "f1" } });
+      const answer = await asked as { allow: boolean; reason?: string };
+      hooks.event({ type: "tool.ended", call: "c1", tool, isError: !answer.allow, text: answer.reason ?? "{}" });
+      return { answer: "", state: "done" };
+    }),
+  });
+  const started = await runs.start({ prompt: "Trash it" }, ada);
+  const page = new AbortController();
+  const following = (async () => { for await (const event of runs.follow(started.id, 0, ada, page.signal)) if (event.type === "ask") page.abort(); })();
+  await following;
+  assert.equal((await runs.read(started.id, ada)).state, "waiting", "the page went away and the run still waits");
+  const stopped = await runs.cancel(started.id, ada);
+  assert.equal(stopped.state, "cancelled");
+  assert.deepEqual(await asked, { allow: false, outcome: "declined", reason: "The run was stopped." });
+  assert.equal((await repository.run("default", started.id))?.steps[0].outcome, "declined");
+});

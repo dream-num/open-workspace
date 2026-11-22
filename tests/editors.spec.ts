@@ -8,7 +8,7 @@ test("edits and restores a spreadsheet with a live formula and custom formatting
   await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /^Budget tracker/ }).click();
   await saved(page);
-  const grid = page.locator(".univer-host canvas:visible").last();
+  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
   await grid.click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Revised category");
   await page.keyboard.press("Enter");
@@ -206,7 +206,7 @@ test("takes typing after a menu was used while the spreadsheet was still opening
   // Straight to a menu, before the editor has taken the keyboard. It used to stay deaf to typing after that.
   await page.goto(`/#/file/${book.id}`);
   await downloadSnapshot(page);
-  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 76, y: 35 } });
+  await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed after the menu");
   await page.keyboard.press("Enter");
   await expect.poll(() => read("A1:A1")).toBe("Typed after the menu");
@@ -216,16 +216,16 @@ test("opening a spreadsheet does not save it, so a second tab does not stand in 
   const { book, read, entry } = await madeSheet(request);
   const before = (await entry()).modifiedAt;
   await page.goto(`/#/file/${book.id}`);
-  await expect(page.locator(".univer-host canvas:visible").last()).toBeVisible();
+  await expect(page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
   // The file opens in a second tab too, and both have settled: neither has saved anything.
   const second = await page.context().newPage();
   await second.goto(`/#/file/${book.id}`);
-  await expect(second.locator(".univer-host canvas:visible").last()).toBeVisible();
+  await expect(second.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
   await second.waitForTimeout(1500);
   expect((await entry()).modifiedAt).toBe(before);
   // What is typed in the first is saved, where the second tab's opening used to make it a change from elsewhere.
   await page.bringToFront();
-  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 76, y: 35 } });
+  await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed in the first tab");
   await page.keyboard.press("Enter");
   await expect.poll(() => read("A1:A1")).toBe("Typed in the first tab");

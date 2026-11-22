@@ -246,7 +246,7 @@ test("lets a program make documents and change what is in them, and the page sho
   // The page opens what the program made, with the program's values in it.
   await page.goto(`/#/file/${book.id}`);
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
-  await expect(page.locator(".univer-host canvas:visible").last()).toBeVisible();
+  await expect(page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
   const opened = await downloadSnapshot(page);
   const first = opened.data.sheets[opened.data.sheetOrder[0]];
   expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
@@ -256,7 +256,7 @@ test("lets a program make documents and change what is in them, and the page sho
   // change arrives in the page, and what the person types goes in beside it (AT-08).
   await made("office_sheet_write", { id: book.id, cell: "G1", rows: [["Written while it was open"]] });
   await expect.poll(async () => firstSheet(await downloadSnapshot(page))[0]?.[6]?.v, { timeout: 20_000 }).toBe("Written while it was open");
-  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 76, y: 35 } });
+  await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed in the page");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await made("office_sheet_read", { id: book.id, range: "A1:G1" })).values)

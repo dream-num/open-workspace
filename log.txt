@@ -1,0 +1,257 @@
+job ow-c1-copilot-1795345910-22891: verify  at 9b5d309a57bc63f4b63ba40c82f3b5f68d5f32ca
+
+$ pnpm install --frozen-lockfile --prefer-offline
+Scope: all 47 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +815
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 815, reused 767, downloaded 10, added 7
+Progress: resolved 815, reused 768, downloaded 36, added 184
+Progress: resolved 815, reused 769, downloaded 44, added 260
+Progress: resolved 815, reused 769, downloaded 45, added 356
+Progress: resolved 815, reused 769, downloaded 45, added 480
+Progress: resolved 815, reused 769, downloaded 46, added 686
+Progress: resolved 815, reused 769, downloaded 46, added 811
+Progress: resolved 815, reused 769, downloaded 46, added 814
+Progress: resolved 815, reused 769, downloaded 46, added 815
+Progress: resolved 815, reused 769, downloaded 46, added 815, done
+
+dependencies:
++ @ag-ui/core 1.0.5
++ @ai-sdk/anthropic 4.0.107
++ @ai-sdk/google 4.0.124
++ @ai-sdk/openai 4.0.122
++ @ai-sdk/openai-compatible 3.0.94
++ @base-ui/react 1.9.0
++ @earendil-works/pi-agent-core 1.6.0
++ @earendil-works/pi-ai 1.6.0
++ @earendil-works/pi-schema 1.6.0
++ @fastify/static 10.1.12
++ @fastify/swagger 9.9.5
++ @fontsource-variable/dm-sans 5.2.8
++ @fontsource-variable/google-sans 5.3.2
++ @fontsource-variable/roboto 5.3.0
++ @formatjs/icu-messageformat-parser 3.5.23
++ @modelcontextprotocol/sdk 1.32.2
++ @univer-cli/doc-markdown-facade 1.5.2
++ @univer-cli/headless-univer 1.5.2
++ @univer-cli/unit-screenshot 1.5.2
++ @univer-cli/univer-render-page 1.5.2
++ @univer-cli/univer-render-runtime 1.5.2
++ @univerjs-pro/bases 1.5.2
++ @univerjs-pro/bases-dashboard 1.5.2
++ @univerjs-pro/bases-dashboard-ui 1.5.2
++ @univerjs-pro/bases-exchange-client 1.5.2
++ @univerjs-pro/bases-history-ui 1.5.2
++ @univerjs-pro/bases-thread-comment-ui 1.5.2
++ @univerjs-pro/bases-ui 1.5.2
++ @univerjs-pro/boards 1.5.2
++ @univerjs-pro/boards-chart 1.5.2
++ @univerjs-pro/boards-chart-ui 1.5.2
++ @univerjs-pro/boards-exchange-client 1.5.2
++ @univerjs-pro/boards-history-ui 1.5.2
++ @univerjs-pro/boards-latex-ui 1.5.2
++ @univerjs-pro/boards-mind 1.5.2
++ @univerjs-pro/boards-mind-ui 1.5.2
++ @univerjs-pro/boards-print 1.5.2
++ @univerjs-pro/boards-resources 1.5.2
++ @univerjs-pro/boards-resources-ui 1.5.2
++ @univerjs-pro/boards-table 1.5.2
++ @univerjs-pro/boards-table-ui 1.5.2
++ @univerjs-pro/boards-thread-comment-ui 1.5.2
++ @univerjs-pro/boards-ui 1.5.2
++ @univerjs-pro/chart-ui 1.5.2
++ @univerjs-pro/collaboration 1.5.2
++ @univerjs-pro/collaboration-client 1.5.2
++ @univerjs-pro/collaboration-client-ui 1.5.2
++ @univerjs-pro/collaboration-comment-database-postgres 1.5.2
++ @univerjs-pro/collaboration-comment-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-comment-endpoint 1.5.2
++ @univerjs-pro/collaboration-comment-service 1.5.2
++ @univerjs-pro/collaboration-database-postgres 1.5.2
++ @univerjs-pro/collaboration-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-endpoint 1.5.2
++ @univerjs-pro/collaboration-exchange-endpoint 1.5.2
++ @univerjs-pro/collaboration-exchange-service 1.5.2
++ @univerjs-pro/collaboration-file-blob-local 1.5.2
++ @univerjs-pro/collaboration-file-database-postgres 1.5.2
++ @univerjs-pro/collaboration-file-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-file-endpoint 1.5.2
++ @univerjs-pro/collaboration-file-service 1.5.2
++ @univerjs-pro/collaboration-history-database-postgres 1.5.2
++ @univerjs-pro/collaboration-history-database-sqlite 1.5.2
++ @univerjs-pro/collaboration-history-endpoint 1.5.2
++ @univerjs-pro/collaboration-history-service 1.5.2
++ @univerjs-pro/collaboration-service 1.5.2
++ @univerjs-pro/collaboration-transport-node 1.5.2
++ @univerjs-pro/docs-callout 1.5.2
++ @univerjs-pro/docs-callout-ui 1.5.2
++ @univerjs-pro/docs-chart 1.5.2
++ @univerjs-pro/docs-chart-ui 1.5.2
++ @univerjs-pro/docs-code 1.5.2
++ @univerjs-pro/docs-code-ui 1.5.2
++ @univerjs-pro/docs-column 1.5.2
++ @univerjs-pro/docs-column-ui 1.5.2
++ @univerjs-pro/docs-exchange-client 1.5.2
++ @univerjs-pro/docs-formula-ui 1.5.2
++ @univerjs-pro/docs-history-ui 1.5.2
++ @univerjs-pro/docs-latex 1.5.2
++ @univerjs-pro/docs-latex-ui 1.5.2
++ @univerjs-pro/docs-list 1.5.2
++ @univerjs-pro/docs-list-ui 1.5.2
++ @univerjs-pro/docs-quote 1.5.2
++ @univerjs-pro/docs-quote-ui 1.5.2
++ @univerjs-pro/docs-sdt 1.5.2
++ @univerjs-pro/docs-sdt-ui 1.5.2
++ @univerjs-pro/docs-shape 1.5.2
++ @univerjs-pro/docs-shape-ui 1.5.2
++ @univerjs-pro/docs-table 1.5.2
++ @univerjs-pro/docs-table-ui 1.5.2
++ @univerjs-pro/engine-chart 1.5.2
++ @univerjs-pro/engine-formula 1.5.2
++ @univerjs-pro/engine-shape 1.5.2
++ @univerjs-pro/exchange-client 1.5.2
++ @univerjs-pro/exchange-node 1.5.2
++ @univerjs-pro/exchange-pdf-node-binding 1.2.0
++ @univerjs-pro/ink 1.5.2
++ @univerjs-pro/ink-ui 1.5.2
++ @univerjs-pro/license 1.5.2
++ @univerjs-pro/pdfs 1.5.2
++ @univerjs-pro/pdfs-editor 1.5.2
++ @univerjs-pro/pdfs-exchange-client 1.5.2
++ @univerjs-pro/pdfs-print 1.5.2
++ @univerjs-pro/pdfs-ui 1.5.2
++ @univerjs-pro/resources 1.5.2
++ @univerjs-pro/resources-ui 1.5.2
++ @univerjs-pro/shape-editor-ui 1.5.2
++ @univerjs-pro/sheets-chart-ui 1.5.2
++ @univerjs-pro/sheets-exchange-client 1.5.2
++ @univerjs-pro/sheets-history-ui 1.5.2
++ @univerjs-pro/sheets-outline-ui 1.5.2
++ @univerjs-pro/sheets-pivot-ui 1.5.2
++ @univerjs-pro/sheets-print 1.5.2
++ @univerjs-pro/sheets-shape-ui 1.5.2
++ @univerjs-pro/sheets-sparkline-ui 1.5.2
++ @univerjs-pro/slides 1.5.2
++ @univerjs-pro/slides-chart 1.5.2
++ @univerjs-pro/slides-chart-ui 1.5.2
++ @univerjs-pro/slides-exchange-client 1.5.2
++ @univerjs-pro/slides-history-ui 1.5.2
++ @univerjs-pro/slides-print 1.5.2
++ @univerjs-pro/slides-table 1.5.2
++ @univerjs-pro/slides-table-ui 1.5.2
++ @univerjs-pro/slides-thread-comment-ui 1.5.2
++ @univerjs-pro/slides-ui 1.5.2
++ @univerjs-pro/thread-comment-datasource 1.5.2
++ @univerjs/core 1.5.2
++ @univerjs/design 1.5.2
++ @univerjs/docs 1.5.2
++ @univerjs/docs-find-replace 1.5.2
++ @univerjs/docs-toc 1.5.2
++ @univerjs/docs-toc-ui 1.5.2
++ @univerjs/docs-ui 1.5.2
++ @univerjs/drawing 1.5.2
++ @univerjs/drawing-ui 1.5.2
++ @univerjs/engine-formula 1.5.2
++ @univerjs/engine-render 1.5.2
++ @univerjs/find-replace 1.5.2
++ @univerjs/preset-docs-advanced 1.5.2
++ @univerjs/preset-docs-collaboration 1.5.2
++ @univerjs/preset-docs-core 1.5.2
++ @univerjs/preset-docs-drawing 1.5.2
++ @univerjs/preset-docs-hyper-link 1.5.2
++ @univerjs/preset-docs-thread-comment 1.5.2
++ @univerjs/preset-sheets-advanced 1.5.2
++ @univerjs/preset-sheets-collaboration 1.5.2
++ @univerjs/preset-sheets-conditional-formatting 1.5.2
++ @univerjs/preset-sheets-core 1.5.2
++ @univerjs/preset-sheets-data-validation 1.5.2
++ @univerjs/preset-sheets-drawing 1.5.2
++ @univerjs/preset-sheets-filter 1.5.2
++ @univerjs/preset-sheets-find-replace 1.5.2
++ @univerjs/preset-sheets-hyper-link 1.5.2
++ @univerjs/preset-sheets-note 1.5.2
++ @univerjs/preset-sheets-sort 1.5.2
++ @univerjs/preset-sheets-table 1.5.2
++ @univerjs/preset-sheets-thread-comment 1.5.2
++ @univerjs/presets 1.5.2
++ @univerjs/protocol 1.5.2
++ @univerjs/rpc 1.5.2
++ @univerjs/sheets-crosshair-highlight 1.5.2
++ @univerjs/sheets-data-validation-ui 1.5.2
++ @univerjs/sheets-filter-ui 1.5.2
++ @univerjs/sheets-ui 1.5.2
++ @univerjs/themes 1.5.2
++ @univerjs/thread-comment-ui 1.5.2
++ @univerjs/ui 1.5.2
++ @univerjs/watermark 1.5.2
++ ai 7.0.179
++ ajv 8.20.0
++ fastify 5.12.8
++ idb 8.0.3
++ intl-messageformat 12.2.0
++ libsql 0.5.29
++ lucide-react 0.577.0
++ openid-client 6.9.0
++ pg 8.23.1
++ react 19.2.4
++ react-dom 19.2.4
++ react-markdown 10.1.0
++ remark-gfm 4.0.1
++ rxjs 7.8.2
++ zod 4.6.7
+
+devDependencies:
++ @material-symbols/svg-400 0.49.0
++ @open-workspace/client-core 0.0.0 <- platform/client-core
++ @open-workspace/interface-google 0.0.0 <- interfaces/google
++ @playwright/test 1.58.2
++ @tailwindcss/vite 4.3.5
++ @types/node 22.20.5
++ @types/pg 8.23.1
++ @types/react 19.3.0
++ @types/react-dom 19.3.0
++ @vitejs/plugin-react 5.2.0
++ embedded-postgres 18.7.0-beta.19
++ tailwindcss 4.3.5
++ typescript 5.9.3
++ vite 7.3.8
+
+. postinstall$ node scripts/features.mjs --install
+. postinstall: 18 of 18 features installed. Change them with pnpm features.
+. postinstall: Done
+╭ Warning ─────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│   Ignored build scripts: @google/genai@2.32.0.                               │
+│   Run "pnpm approve-builds" to pick which dependencies should be allowed     │
+│   to run scripts.                                                            │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Done in 12s using pnpm v10.33.4
+
+$ pnpm check
+
+> open-workspace@0.1.0 check /Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot
+> node scripts/modules.mjs && tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/capabilities.mjs && node scripts/docs.mjs && node scripts/licenses.mjs && node scripts/messages.mjs && node interfaces/tools/tokens.mjs
+
+Modules registered: 22 on the server, 11 in the page, 5 Admin pages.
+modules/copilot/client/Page.tsx(6,30): error TS1149: File name '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Conversation.ts' differs from already included file name '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/conversation.ts' only in casing.
+  The file is in the program because:
+    Imported via "./conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/History.tsx'
+    Imported via "./Conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Page.tsx'
+    Imported via "./conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Page.tsx'
+    Imported via "./Conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Panel.tsx'
+    Imported via "./conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Panel.tsx'
+    Matched by include pattern 'modules/*/client' in '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/tsconfig.json'
+modules/copilot/client/Page.tsx(33,10): error TS2693: 'Conversation' only refers to a type, but is being used as a value here.
+modules/copilot/client/Panel.tsx(5,30): error TS1149: File name '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Conversation.ts' differs from already included file name '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/conversation.ts' only in casing.
+  The file is in the program because:
+    Imported via "./conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/History.tsx'
+    Imported via "./Conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Page.tsx'
+    Imported via "./conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Page.tsx'
+    Imported via "./Conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Panel.tsx'
+    Imported via "./conversation" from file '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/modules/copilot/client/Panel.tsx'
+    Matched by include pattern 'modules/*/client' in '/Users/lilin/Documents/GitHub/workspace-dev/ow-runner/wt/ow-c1-copilot/tsconfig.json'
+modules/copilot/client/Panel.tsx(32,34): error TS2693: 'Conversation' only refers to a type, but is being used as a value here.
+ ELIFECYCLE  Command failed with exit code 2.

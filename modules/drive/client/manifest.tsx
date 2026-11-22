@@ -3,7 +3,7 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { isContainer, isTrashed } from "@open-workspace/client-core/model";
 import { File, HardDrive } from "@open-workspace/client-core/ui/icons";
-import { Drive, drivePages } from "./Drive";
+import { drivePages } from "./pages";
 
 registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -30,9 +30,12 @@ function DriveMark({ size }: { size: number }) {
 }
 
 /**
- * Drive is the home app: the file manager most visits start on, so its page loads with the first one. It owns
- * the `upload` kind, a file kept as the bytes that were uploaded, and shows those in its viewer.
+ * Drive is the home app: the file manager most visits start on. Its page loads on demand like every other app's, so
+ * the first script carries only the manifests; it is fetched as soon as the first route asks for it. It owns the
+ * `upload` kind, a file kept as the bytes that were uploaded, and shows those in its viewer.
  */
+const Drive = lazy(() => import("./Drive").then((module) => ({ default: module.Drive })));
+
 export const drive: AppManifest = {
   id: "drive",
   name: "Drive",

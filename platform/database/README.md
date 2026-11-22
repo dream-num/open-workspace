@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | D1, N6, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | D1, N6, EN3 (a consistent copy of SQLite while the server runs), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | NFR-01, DRV-03; decisions 0001 and 0004 |
 | Read first | [Decision 0004](../../docs/decisions/0004-postgresql.md), [Architecture, section 17](../../docs/architecture.md#17-data-tenancy-and-operations) |
 | Depends on | `platform/core` |

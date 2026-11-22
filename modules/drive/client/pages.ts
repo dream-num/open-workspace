@@ -1,0 +1,5 @@
+/** The pages of Drive that list files. `folder` and `project` show what one container holds. */
+export const drivePages = {
+  "": "drive.page.home", files: "drive.page.files", projects: "drive.page.projects", shared: "drive.page.shared", recent: "drive.page.recent", starred: "drive.page.starred",
+  trash: "drive.page.trash", storage: "drive.page.storage",
+} as const;

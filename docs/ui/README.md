@@ -137,7 +137,7 @@ Univer receives the primary and neutral ramps through its theme API in editors a
 
 | Measure | Now | Budget |
 | --- | --- | --- |
-| The first script (gzip) | About 94 KB, checked at the end of every build by `scripts/budget.mjs`. Home pages and the viewer load on demand; the message catalogs load with their language, English included, and the menus' catalogs with the first editor; the message formatter (about 10 KB) loads beside them; icons are one module each | 100 KB |
+| The first script (gzip) | About 84 KB (2026-11-22), checked at the end of every build by `scripts/budget.mjs`. Every app's page, Drive's included, the home pages and the viewer load on demand; the message catalogs load with their language, English included, and the menus' catalogs with the first editor; the message formatter (about 10 KB) loads beside them; icons are one module each | 100 KB |
 | Editor code loaded by a file list | None | None: editors and their languages load when a file opens |
 | Code shared by all editors (gzip) | 2.9 MB, loaded with the first editor | Open. It contains code not every product needs and should be split first |
 | Each product's own code (gzip) | Sheets 466 KB, Docs 311 KB, Slides 50 KB, Smart Tables 59 KB, Whiteboard 435 KB, PDF 213 KB | Separate chunks that do not weigh on each other |

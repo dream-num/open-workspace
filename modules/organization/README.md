@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, PE1, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, W16, PE1, EN1 (a leaver handed over in one step), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ID-01, ID-02, ID-05, ID-06, ADM-03; [PEO-001, PEO-002, PEO-008](../../docs/requirements-people-and-mentions.md) |
 | Read first | [Architecture, section 8](../../docs/architecture.md#8-identity-organizations-and-authorization), [Who manages](../../docs/design/permissions.md#5-who-manages) |
 | Depends on | `platform/server-core`, `platform/client-core`, `modules/identity` |
@@ -34,6 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W4.1 | A workspace id on every table and every request, with `platform/database` | done |
 | W4.2 | Organizations, the first administrator, members, invitations, guests (AT-01, AT-03, AT-04, AT-23) | done |
 | W4.3 | Groups | done |
+| W16 | Group administrators, given and taken by the organization's administrators; a group's layer in the configuration service, the agents' rules first ([decision 0042](../../docs/decisions/0042-agent-permissions.md)) | planned |
 | PE1 | The directory for every app: search by name, address and reading, who may find whom, members' agents; the data of the person card (PAT-01 to PAT-03, PAT-08, PAT-09) | planned |
 | P1 | Users and groups from a directory by SCIM; organization roles given to a group (ID-06) | planned |
 

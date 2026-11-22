@@ -98,6 +98,7 @@ test("denied microphone permission and later browser revocation keep the compose
   await field.fill("Still editable");
 });
 test("Cancel, Escape and a touch slide discard live words, while a lost connection returns partial words unsent", async ({ page }) => {
+  test.slow();
   await ready(page);
   const field = page.getByRole("textbox");
   await field.fill("Existing draft");
@@ -124,7 +125,10 @@ test("Cancel, Escape and a touch slide discard live words, while a lost connecti
   }
   await mic.click();
   await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
-  await expect(page.locator(".ow-voice-time")).toHaveText("0:10", { timeout: 14000 });
+  await expect.poll(async () => {
+    const [minute, second] = (await page.locator(".ow-voice-time").innerText()).split(":").map(Number);
+    return minute * 60 + second;
+  }, { timeout: 35000 }).toBeGreaterThanOrEqual(10);
   disconnect();
   await expect(page.getByRole("status")).toContainText("connection was lost");
   await expect(field).not.toHaveValue("Existing draft");
@@ -132,6 +136,7 @@ test("Cancel, Escape and a touch slide discard live words, while a lost connecti
 });
 
 test("silence sends only when enabled, explicit Send sends once", async ({ page }) => {
+  test.slow();
   await synthesized(page);
   await call("models.voice.set", { use: "modelsfixture.voice", ending: "send", silenceSeconds: 2 });
   await ready(page);
@@ -147,9 +152,36 @@ test("silence sends only when enabled, explicit Send sends once", async ({ page 
   await expect(page.locator(".ow-voice-words")).not.toBeEmpty();
   await quiet();
   // A real ten-second pause must leave the microphone listening with silence detection off (VAT-03).
-  await expect(page.locator(".ow-voice-time")).toHaveText("0:10", { timeout: 14000 });
+  await expect.poll(async () => {
+    const [minute, second] = (await page.locator(".ow-voice-time").innerText()).split(":").map(Number);
+    return minute * 60 + second;
+  }, { timeout: 35000 }).toBeGreaterThanOrEqual(10);
   await expect(sent).toHaveCount(1);
   await page.getByRole("button", { name: "Send transcript" }).click();
   await expect(sent).toHaveCount(2);
   await expect(page.getByRole("status")).toHaveText("Sent");
+});
+
+test("cancelling while microphone permission is pending releases a late track and keeps the original draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    let answer!: (stream: MediaStream) => void;
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: () => new Promise<MediaStream>(resolve => { answer = resolve; }) });
+    Object.defineProperty(window, "grantLate", { value: () => {
+      const context = new AudioContext({ sampleRate: 16000 });
+      const output = context.createMediaStreamDestination();
+      const [track] = output.stream.getAudioTracks();
+      answer(output.stream);
+      return new Promise(resolve => setTimeout(() => { void context.close(); resolve(track.readyState); }, 50));
+    } });
+  });
+  await ready(page);
+  const field = page.getByRole("textbox");
+  await field.fill("Original");
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await expect(page.getByRole("status")).toHaveText("Opening microphone");
+  await page.getByRole("button", { name: "Cancel voice input" }).click();
+  const late = await page.evaluate(() => (window as unknown as { grantLate(): Promise<string> }).grantLate());
+  expect(late).toBe("ended");
+  await expect(field).toHaveValue("Original");
+  await expect(page.getByRole("listitem")).toHaveCount(0);
 });

@@ -23,6 +23,8 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
   let ready = false;
   let terminal = false;
   let stopping = false;
+  let captureEnded = false;
+  let stopSent = false;
   let ending: VoiceEnding | undefined;
   let bytes = 0;
   let lastVoice = 0;
@@ -47,18 +49,23 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
     events.failed(problem, words(), detail);
   }
   function sendStop() {
-    if (!ready || socket?.readyState !== WebSocket.OPEN || !stopping) return;
+    if (!ready || !captureEnded || stopSent || socket?.readyState !== WebSocket.OPEN) return;
+    stopSent = true;
     socket.send(JSON.stringify({ type: "stop", ending: ending ?? grant?.ending }));
+    clearTimeout(timer);
+    timer = setTimeout(() => fail("connection"), 30_000);
   }
   function stop(how?: VoiceEnding) {
     if (terminal || stopping) return;
     ending = how ?? grant?.ending;
     stopping = true;
     events.phase("transcribing");
-    void (microphone?.finish() ?? Promise.resolve()).then(() => {
-      sendStop();
-      if (!terminal) timer = setTimeout(() => fail("connection"), 30_000);
-    });
+    if (!microphone) {
+      close();
+      events.result("", "review");
+      return;
+    }
+    void microphone.finish().then(() => { captureEnded = true; if (!terminal) sendStop(); });
   }
   function audio(frame: AudioFrame) {
     if (terminal) return;
@@ -101,7 +108,6 @@ export function listen(request: VoiceSessionRequest, events: ListeningEvents): L
       microphone = await openMicrophone(lifetime.signal, audio, () => fail("interrupted"));
       if (terminal) { microphone.cancel(); return; }
       openingMicrophone = false;
-      if (stopping) await microphone.finish();
       const response = await fetch(VOICE_SESSIONS_ROUTE, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal: lifetime.signal,
       });

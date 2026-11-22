@@ -74,7 +74,17 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted }: 
   }
   function begin() {
     if (active.current) { active.current.stop(); return; }
-    if (blocked) { setStatus(reason); void refresh(); return; }
+    if (blocked) {
+      void refresh().then(next => {
+        if (!root.current || active.current) return;
+        if (next?.state === "ready") beginCapture();
+        else setStatus(next?.reason ?? reason);
+      });
+      return;
+    }
+    beginCapture();
+  }
+  function beginCapture() {
     const input = editor.current;
     if (!input) return;
     const from = input.selectionStart ?? input.value.length;

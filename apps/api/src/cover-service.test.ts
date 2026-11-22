@@ -11,7 +11,7 @@ for (const database of ["sqlite", "postgres"]) {
     if (database === "postgres") postgres = await startTestPostgres();
     let available = true;
     let hits = 0;
-    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jNZkAAAAASUVORK5CYII=", "base64");
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
     const provider = fastify();
     provider.get("/private/health/ready", (_request, reply) => available
       ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "browser" }));

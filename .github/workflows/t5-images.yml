@@ -15,7 +15,7 @@ jobs:
           path: before
       - uses: actions/checkout@v4
         with:
-          ref: afb7bce0d7b24ae1b52d6afd4cc044891be6412b
+          ref: baa7fd81142dd1e6870860ac02223f4160cf8202
           path: after
       - name: Measure both default production images on this runner
         shell: bash
@@ -34,7 +34,7 @@ jobs:
               docker exec workspace-after sh -ec '
                 test ! -e /workspace/dist-render
                 ! command -v chromium && ! command -v google-chrome
-                bad=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer-core@|@puppeteer\+browsers@)" || true)
+                bad=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer(@|-core@)|@puppeteer\+browsers@|@univer-cli\+univer-render-(runtime|page)@)" || true)
                 test -z "$bad" || { echo "$bad"; exit 1; }
               '
             fi
@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: afb7bce0d7b24ae1b52d6afd4cc044891be6412b
+          ref: baa7fd81142dd1e6870860ac02223f4160cf8202
       - name: Build the private renderer and draw a saved sheet
         shell: bash
         run: |

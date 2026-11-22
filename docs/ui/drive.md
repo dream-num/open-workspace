@@ -125,3 +125,16 @@ Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.
 - Thumbnails for uploaded PDFs and for PDF files. Pictures and videos have them. Files of Docs, Smart Docs, Sheets, Slides, Smart Tables and Whiteboard show the cover the server draws; see [covers.md](covers.md).
 - The viewer was not compared with Google's by measurement: opening a file in Google's viewer records a visit in the account, so it waits for the owner.
 - Home shows "Suggested files" and no "Suggested folders".
+
+## Embedded picker
+
+The portal opens the file picker at `/embed/picker`. Its list contains the files the session grants. Search filters those files, and Select returns the chosen Drive resource to the host. Upload is disabled with an explanation because a picker session has read access.
+
+Chromium measurements of the Open Workspace picker in a separate portal origin on 2026-11-22, using the light interface:
+
+| Portal viewport | Picker width | Horizontal content width | Side padding | Search field height | File row height | Text size / line height |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1440 × 900 | 1440 px | 1440 px | 24 px | 44 px | 48 px | 14 px / 19.6 px |
+| 390 × 844 | 390 px | 390 px | 16 px | 44 px | 48 px | 14 px / 19.6 px |
+
+The end-to-end test attaches the measurements for both viewport sizes. Comparison with Google Picker in a third-party page and with an embedded Google Docs editor still requires the owner's authorized Chrome session. The Drive measurements above concern the main Drive interface.

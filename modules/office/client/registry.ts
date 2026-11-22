@@ -29,6 +29,9 @@ function watch({ api }: EditorSession, unitId: string, events: EditorEvents) {
   const commands = api.addEvent(api.Event.CommandExecuted, (event) => {
     // A mutation is a change to a document. Other units, such as a cell editor's own document, are not the file.
     if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === unitId)) events.edited();
+    if (event.type === CommandType.MUTATION && event.params?.unitId === unitId && !event.options?.onlyLocal && !event.options?.fromCollab) {
+      events.mutation?.({ id: event.id, params: { ...event.params, unitId } });
+    }
     events.acted();
   });
   // Feature plugins register many commands only once the editor has rendered or settled.

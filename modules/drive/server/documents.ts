@@ -1,6 +1,6 @@
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
-import type { FilesAccess } from "./access.ts";
+import { driveIdOf, type FilesAccess } from "./access.ts";
 import { putNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
@@ -46,10 +46,11 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     allowed: (caller, id, action) => access.may(caller, id, action),
     capabilities: async (caller, id) => (await access.view(caller, id))?.capabilities,
     async entry(workspace, id) {
-      const file = (await repository.catalog(workspace)).find((entry) => entry.id === id);
+      const catalog = await repository.catalog(workspace);
+      const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
-      const { owner: _owner, ownerName: _name, ...entry } = file;
-      return entry;
+      const { owner, ownerName: _name, ...entry } = file;
+      return { ...entry, accessOwner: driveIdOf(catalog, id) ?? owner, inTrash: isTrashed(catalog, file) };
     },
     mirror: (by, id, content) => repository.atomically(async (store) => {
       const { workspace } = by;

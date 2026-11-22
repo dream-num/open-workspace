@@ -1,0 +1,249 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { API } from "@open-workspace/core/api";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { defaultTheme, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type SiteFile, type SiteInfo } from "@open-workspace/sites-contracts";
+import { contextFor } from "@open-workspace/server-core/capabilities";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { ServerContext } from "@open-workspace/server-core/module";
+import type { SiteAccessService } from "./access.ts";
+import { bridgeScript } from "./bridge.ts";
+import type { Drafts } from "./drafts.ts";
+import type { SitesRepository, StoredProject } from "./repository.ts";
+import type { Ticket, Tickets } from "./tickets.ts";
+
+/*
+ * Where a Site's pages are served (docs/design/sites.md, section 4; SITE-10). They come from an origin of their own,
+ * which the deployment sets (`sites.origin`) and points at this server: requests whose host is that origin's are a
+ * Site's and nothing else of the workspace answers them, and the workspace's own host serves no Site's file. The
+ * workspace's cookies are never sent there, and a page there holds no token of the workspace.
+ *
+ * The workspace's page asks for a frame (`POST /workspace-api/sites/frame`) as the signed-in person; the answer is an
+ * address on the Site's origin with a ticket in its path (tickets.ts). Each file asked for with it is served only
+ * while the visitor may still see what the ticket names, asked again of authorization at every request, so access
+ * taken away ends at the next request (SAT-11, SAT-17). Only the workspace's origin may frame the pages, nothing of
+ * them is cached, and a page opened outside the frame is sent to the workspace's address for it.
+ */
+
+const statusOf: Record<ErrorCode, number> = {
+  invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412,
+  unsupported: 501, not_enabled: 403, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
+};
+
+/** The origin of an address, or `undefined` when it is not an http or https address. */
+export function originOf(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash
+      ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The bridge's script, put first in a page's head, with the Site and the workspace's origin it may talk to. */
+export function withBridge(html: string, site: string, host: string) {
+  const tag = `<script src="${originPaths.bridge}" data-site="${escaped(site)}" data-host="${escaped(host)}"></script>`;
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  return doctype ? html.slice(0, doctype[0].length) + tag + html.slice(doctype[0].length) : tag + html;
+}
+
+/** The file a path of the Site asks for: the page itself, `page.html` for `page`, or a folder's `index.html`. */
+export function fileAt(files: SiteFile[], path: string): SiteFile | undefined {
+  const asked = path.replace(/^\/+/, "");
+  const candidates = !asked || asked.endsWith("/") ? [`${asked}${HOME_PAGE}`] : [asked, `${asked}.html`, `${asked}/${HOME_PAGE}`];
+  for (const candidate of candidates) {
+    const found = files.find((file) => file.path === candidate);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+const page = (title: string, text: string) => `<!doctype html><html><head><meta charset="utf-8"><title>${escaped(title)}</title>
+<style>body{font:16px/24px Roboto,Arial,sans-serif;color:#1f1f1f;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:480px;text-align:center}h1{font:400 22px/28px "Google Sans",Roboto,Arial,sans-serif}</style>
+</head><body><main><h1>${escaped(title)}</h1><p>${escaped(text)}</p></main></body></html>`;
+
+export interface OriginOptions {
+  context: ServerContext;
+  repository: SitesRepository;
+  drafts: Drafts;
+  access: SiteAccessService;
+  tickets: () => Promise<Tickets>;
+  memberships?: Memberships;
+  /** The Site's origin the deployment set, or `undefined` while it set none. */
+  origin(): Promise<string | undefined>;
+}
+
+export function serveOrigin({ context: server, repository, drafts, access, tickets, memberships, origin }: OriginOptions) {
+  const { app, allow, config } = server;
+
+  /** Whether a request came to the Site's origin. */
+  async function onSiteOrigin(request: FastifyRequest) {
+    const at = await origin();
+    return Boolean(at && request.headers.host && new URL(at).host === request.headers.host.toLowerCase());
+  }
+
+  const workspaceOrigin = (request: FastifyRequest) => originOf(config.url) ?? originOf(`${request.protocol}://${request.headers.host}`);
+
+  /** The visitor a ticket names, as they are now in its organization, or `undefined` when they no longer belong. */
+  async function visitor(ticket: Ticket): Promise<ExecutionContext | undefined> {
+    const there = memberships ? (await memberships.of(ticket.u)).find((entry) => entry.id === ticket.w) : undefined;
+    if (!await server.isOn(ticket.w) || (memberships && !there)) return undefined;
+    return {
+      workspace: ticket.w, ...(there ? { role: there.role } : {}), actor: { id: ticket.u, name: ticket.n, kind: "person" }, scopes: ["read"],
+      channel: "page", requestId: randomUUID(),
+    };
+  }
+
+  app.get(originPaths.bridge, { schema: { hide: true } }, async (request, reply) => {
+    if (!await onSiteOrigin(request)) return reply.code(404).send({ message: "Not found." });
+    return reply.type("text/javascript; charset=utf-8").header("Cache-Control", "no-cache").header("X-Content-Type-Options", "nosniff").send(bridgeScript);
+  });
+
+  // A ticket is longer than a route's parameter may be, so the path is read whole: /t/<ticket>/<path of the Site>.
+  async function serve(request: FastifyRequest<{ Params: { "*": string } }>, reply: FastifyReply) {
+    if (!await onSiteOrigin(request)) return reply.code(404).send({ message: "Not found." });
+    const [given = "", ...rest] = (request.params["*"] ?? "").split("/");
+    if (!rest.length) return reply.redirect(`/t/${given}/`, 301);
+    reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
+    const ticket = (await tickets()).read(given);
+    const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    if (!ticket) return refuse(403, "This view has ended", "Open the Site again from the workspace.");
+    const assets = await origin();
+    reply.header("Content-Security-Policy", [
+      "sandbox allow-scripts", "default-src 'none'", `script-src ${assets} 'unsafe-inline'`, `style-src ${assets} 'unsafe-inline'`,
+      `img-src ${assets} data:`, `font-src ${assets}`, `media-src ${assets}`, "connect-src 'none'", "worker-src 'none'",
+      "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${ticket.a}`,
+    ].join("; "));
+    const path = rest.join("/");
+    // A page opened on its own, outside the workspace's frame, goes to the workspace's address for it.
+    if (request.headers["sec-fetch-dest"] === "document") {
+      const target = ticket.r ? sitesAddresses.view(ticket.s, path || undefined) : sitesAddresses.preview(ticket.s, ticket.v);
+      return reply.redirect(`${ticket.a}/${target}`, 303);
+    }
+    const who = await visitor(ticket);
+    if (!who) return refuse(403, "You no longer have access", "You are no longer a member of the organization this Site belongs to.");
+    try {
+      if (ticket.r) await access.view(who, ticket.s);
+      else await access.preview(who, ticket.s);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return refuse(error.code === "not_found" ? 404 : 403, "You need access", "You no longer have access to this Site. Ask its owner to share it with you.");
+    }
+    const version = await drafts.version(ticket.w, ticket.s, ticket.v);
+    const file = version && fileAt(version.files, path);
+    const found = file && await drafts.read(ticket.w, version.files, file.path);
+    if (!found) return refuse(404, "Page not found", "This page is not part of the Site.");
+    reply.type(found.file.type);
+    if (isPage(found.file.path)) return reply.send(withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a));
+    return reply.send(found.bytes);
+  }
+  app.get<{ Params: { "*": string } }>("/t/*", { schema: { hide: true } }, serve);
+
+  // The published address people share is the workspace's: it leads to the page, which signs them in first.
+  app.get<{ Params: { "*": string } }>("/s/*", {
+    schema: { summary: "The published address of a Site", tags: ["sites"] },
+  }, async (request, reply) => {
+    const [name, ...rest] = (request.params["*"] ?? "").split("/");
+    if (!name || name.includes(RESERVED_FOLDER)) return reply.code(404).send({ message: "There is no such Site." });
+    return reply.redirect(`/${sitesAddresses.view(name, rest.join("/") || undefined)}`, 302);
+  });
+
+  /** The Site a page names: by its id, or by the name of its published address. */
+  async function siteNamed(workspace: string, given: string): Promise<StoredProject | undefined> {
+    return await repository.project(workspace, given) ?? await repository.projectAt(workspace, given);
+  }
+
+  app.post<{ Body: { site: string; version?: number; page?: string } }>(`${API}/sites/frame`, {
+    preHandler: allow("read"),
+    schema: {
+      summary: "An address on the Site's origin that shows a Site to the caller", tags: ["sites"],
+      description: "For the workspace's page, which shows it in a frame: the published site, or a version of the draft for its editors and publishers.",
+      body: {
+        type: "object", required: ["site"], additionalProperties: false,
+        properties: {
+          site: { type: "string", minLength: 1, maxLength: 80, description: "The Site's id, or the name of its published address." },
+          version: { type: "integer", minimum: 1, description: "A version of the draft to preview. Left out, the published site." },
+          page: { type: "string", maxLength: 200, description: "The page to open, such as about.html. Left out, the home page." },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const who = contextFor(request.principal!, "page", request.id);
+    const at = await origin();
+    if (!at) {
+      return reply.code(503).send({ code: "not_configured", message: "Sites are not served yet: the deployment sets the origin they are served from, WORKSPACE_SITES_ORIGIN, apart from the workspace's own." });
+    }
+    try {
+      const found = await siteNamed(who.workspace, request.body.site);
+      const id = found?.id ?? request.body.site;
+      const entry = await access.entryOf(who.workspace, id);
+      if (!entry) return reply.code(404).send({ code: "not_found", message: "There is no such Site, or it has not been shared with you." });
+      const { version: asked } = request.body;
+      if (asked !== undefined) await access.preview(who, id);
+      else await access.view(who, id);
+      const project = await drafts.project(who, id);
+      const release = asked === undefined && project.release ? await repository.release(who.workspace, project.release) : undefined;
+      if (asked === undefined && !release) return reply.code(404).send({ code: "not_found", message: `${entry.name} is not published yet.` });
+      const number = release?.version ?? asked!;
+      const version = await drafts.version(who.workspace, id, number);
+      if (!version) return reply.code(404).send({ code: "not_found", message: `The draft has no version ${number}.` });
+      const host = workspaceOrigin(request);
+      if (!host || new URL(host).hostname === new URL(at).hostname) {
+        return reply.code(503).send({ code: "not_configured", message: "Sites and the workspace require different hostnames." });
+      }
+      const { ticket, expiresAt } = (await tickets()).issue({ w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host });
+      const info: SiteInfo = {
+        site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
+        navigation: version.settings.navigation, logo: version.settings.logo,
+      };
+      const opened = request.body.page?.replace(/^\/+/, "") ?? "";
+      return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(statusOf[error.code]).send({ code: error.code, message: error.message });
+    }
+  });
+
+  app.post<{ Body: { site: string; ticket: string } }>(`${API}/sites/frame-info`, {
+    preHandler: allow("read"),
+    schema: {
+      tags: ["sites"], summary: "Read the current frame's display information",
+      body: { type: "object", required: ["site", "ticket"], additionalProperties: false, properties: {
+        site: { type: "string", minLength: 1, maxLength: 80 }, ticket: { type: "string", minLength: 1, maxLength: 4096 },
+      } },
+    },
+  }, async (request, reply) => {
+    const who = contextFor(request.principal!, "page", request.id);
+    const ticket = (await tickets()).read(request.body.ticket);
+    if (!ticket || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
+      return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
+    }
+    try {
+      if (ticket.r) await access.view(who, ticket.s);
+      else await access.preview(who, ticket.s);
+      const entry = await access.entryOf(who.workspace, ticket.s);
+      const version = await drafts.version(who.workspace, ticket.s, ticket.v);
+      const release = ticket.r && await repository.release(who.workspace, ticket.r);
+      if (!entry || !version || (ticket.r && (!release || release.site !== ticket.s || release.version !== ticket.v))) {
+        return reply.code(404).send({ code: "not_found", message: "This frame is unavailable." });
+      }
+      const info: SiteInfo = {
+        site: ticket.s, name: entry.name, version: ticket.v, release: release ? release.number : null,
+        theme: version.settings.theme ?? defaultTheme, navigation: version.settings.navigation, logo: version.settings.logo,
+      };
+      return reply.header("Cache-Control", "no-store").send(info);
+    } catch (error) {
+      if (!isWorkspaceError(error)) throw error;
+      return reply.code(statusOf[error.code]).send({ code: error.code, message: error.message });
+    }
+  });
+
+  return { onSiteOrigin, visitor };
+}

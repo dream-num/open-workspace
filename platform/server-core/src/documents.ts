@@ -41,7 +41,7 @@ export interface Documents {
   /** Everything the caller may do with a file at once, or `undefined` for one they have no role on. */
   capabilities(caller: Caller, id: string): Promise<FileCapabilities | undefined>;
   /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
-  entry(workspace: string, id: string): Promise<WorkspaceFile | undefined>;
+  entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; inTrash?: boolean }) | undefined>;
   /**
    * Keeps the content the collaboration service holds for a file as the file's content in Drive, for what reads
    * it there: covers, downloads, previews. Only the collaboration service writes this way, after a change it has

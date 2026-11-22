@@ -298,3 +298,46 @@ test("events tail prints the organization's events oldest first, then each new o
   assert.equal(await run("events", "follow"), exitCodes.usage);
   assert.match(err.pop()!, /events tail/);
 });
+
+test("sites push sends a folder as the draft based on the version it last made, and sites publish publishes (SAT-14)", async (context) => {
+  // A server of a workspace of one's own that keeps one Site's draft version, as sites.draft.update does.
+  let version = 4;
+  const sent: { baseVersion: number; files: { path: string; content: string; encoding?: string }[] }[] = [];
+  const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const { pathname } = new URL(String(input));
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : {};
+    if (pathname === "/workspace-api/capabilities/sites.project.get") return answer(200, { id: body.site, version });
+    if (pathname === "/workspace-api/capabilities/sites.draft.update") {
+      sent.push(body);
+      if (body.baseVersion !== version) return answer(409, { code: "conflict", message: `The draft changed since version ${body.baseVersion}: it is at version ${version} now.` });
+      version++;
+      return answer(200, { site: body.site, version, files: body.files.length, preview: `${SERVER}/#/sites/preview/${body.site}/${version}` });
+    }
+    if (pathname === "/workspace-api/capabilities/sites.release.publish") return answer(200, { release: { number: 1, version: body.version ?? version }, address: "plans", url: `${SERVER}/s/plans` });
+    return answer(404, { code: "not_found", message: "No such capability." });
+  }) as typeof globalThis.fetch;
+  const { used, out, err } = terminal(context, fetch);
+  const run = (...argv: string[]) => main(argv, used, { WORKSPACE_SERVER: SERVER });
+  const folder = mkdtempSync(join(tmpdir(), "workspace-cli-site-"));
+  context.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, "index.html"), "<h1>Plans</h1>");
+  writeFileSync(join(folder, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(join(folder, ".env"), "never sent");
+
+  assert.equal(await run("sites", "push", folder), exitCodes.usage, "the first push names the Site");
+  assert.match(err.pop()!, /--site/);
+  assert.equal(await run("sites", "push", folder, "--site", "s1"), 0);
+  assert.match(out.pop()!, /^Sent 2 files as version 5 of the draft\. Preview: .*\/#\/sites\/preview\/s1\/5$/);
+  assert.deepEqual(sent[0].files.map((file) => [file.path, file.encoding ?? "utf8"]), [["index.html", "utf8"], ["logo.png", "base64"]]);
+  assert.equal(sent[0].baseVersion, 4);
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, ".open-workspace-site.json"), "utf8")), { site: "s1", version: 5 });
+
+  // Someone else changed the draft since: the next push from the folder is a conflict, and nothing is lost.
+  version = 7;
+  assert.equal(await run("sites", "push", folder), exitCodes.conflict);
+  assert.match(err.pop()!, /it is at version 7 now/);
+  assert.equal(await run("sites", "push", folder, "--base", "7"), 0);
+  assert.equal(await run("sites", "publish", folder), 0);
+  assert.equal(out.pop(), `Published version 8 of the draft as release 1: ${SERVER}/s/plans`);
+});

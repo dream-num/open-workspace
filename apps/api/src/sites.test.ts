@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * Sites without binding (S1; docs/design/sites.md): a Site is made, its draft changes from a version over HTTP and MCP,
+ * its previews are for those who edit or publish, its releases are published and restored, programs publish only where
+ * the organization allows it, and its pages are served from an origin of their own to whoever may see them, checked
+ * again at every request (SAT-06, SAT-12, SAT-14, SAT-18).
+ */
+
+const ORIGIN = "http://sites.localhost:4998";
+const onOrigin = { host: "sites.localhost:4998" };
+
+async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres") {
+  const pg = database === "postgres" ? await startTestPostgres() : undefined;
+  let made: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    made = await accountsServer(context, {
+      WORKSPACE_MODULES: "files,drive,authorization,organization,admin,sites", WORKSPACE_SITES_ORIGIN: ORIGIN,
+      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+  } catch (error) {
+    await pg?.stop();
+    throw error;
+  }
+  if (pg) context.after(() => pg.stop());
+  const toolOf = async (name: string, input: object, headers: Headers) => {
+    const answer = await made.mcp("tools/call", { name, arguments: input }, headers);
+    const result = answer.body.result as { isError?: boolean; content: { text: string }[] };
+    return { error: Boolean(result.isError), body: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) };
+  };
+  /** The page's frame for a Site, as the workspace's page asks for it. */
+  const frame = (input: object, who: Headers) => made.call("POST", "/workspace-api/sites/frame", input, { ...who, origin: "http://127.0.0.1:4999" });
+  /** A file of a Site, fetched on the Site's origin with the ticket a frame carries. */
+  const fetchOnOrigin = async (url: string, headers: Headers = {}) => {
+    const { pathname } = new URL(url);
+    const response = await made.server.app.inject({ method: "GET", url: pathname, headers: { ...onOrigin, ...headers } });
+    return { status: response.statusCode, body: response.body, headers: response.headers };
+  };
+  return { ...made, tool: toolOf, frame, fetchOnOrigin };
+}
+
+for (const database of ["sqlite", "postgres"] as const) {
+test(`${database}: a Site is made, changed from a version over HTTP and MCP, previewed and published, and programs publish only where allowed (SAT-06, SAT-14, SAT-18)`, async (context) => {
+  const { capability, person, app, tool, call, frame, fetchOnOrigin, organization } = await server(context, database);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const eve = await person("eve", "member");
+  const alan = await person("alan", "member");
+  const hedy = await person("hedy", "admin");
+
+  // A Site without any sheet: Office is not involved (SAT-06).
+  const made = await capability("sites.project.create", { name: "Equipment Borrowing", template: "project" }, ada);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const site = made.body.id as string;
+  assert.equal(made.body.version, 1);
+  assert.deepEqual(made.body.files.map((file: { path: string }) => file.path), ["index.html", "resources.html", "style.css"]);
+  assert.deepEqual(made.body.access, { canEdit: true, canPublish: true, canView: true, canShare: true, canManage: true });
+  assert.equal(made.body.published, null);
+  assert.match(made.body.preview, new RegExp(`/#/sites/preview/${site}/1$`));
+  // It is a file of Drive, with Drive's owner and sharing.
+  const listed = await capability("drive.file.list", {}, ada);
+  assert.equal(listed.body.find((file: { id: string }) => file.id === site)?.kind, "site");
+
+  const changed = await capability("sites.draft.update", { site, baseVersion: 1, put: [{ path: "index.html", content: "<h1>Borrow equipment</h1>" }] }, ada);
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal(changed.body.version, 2);
+  assert.match(changed.body.preview, /\/#\/sites\/preview\/.+\/2$/);
+  const stale = await capability("sites.draft.update", { site, baseVersion: 1, put: [{ path: "index.html", content: "<h1>Old</h1>" }] }, ada);
+  assert.equal(stale.status, 409);
+  assert.match(stale.body.message, /version 2/);
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 2, put: [{ path: "../secret", content: "x" }] }, ada)).status, 400);
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 2, put: [{ path: "_workspace/bridge.js", content: "x" }] }, ada)).status, 400);
+
+  // An outside agent over MCP, signed in for Ada with the device flow: a new version and its preview (SAT-14 step 2).
+  const agent = await app("Claude", ada);
+  const viaMcp = await tool("sites_draft_update", { site, baseVersion: 2, put: [{ path: "about.html", content: "<p>About</p>" }] }, agent.headers);
+  assert.equal(viaMcp.error, false, String(viaMcp.body));
+  assert.equal(viaMcp.body.version, 3);
+  const versions = await capability("sites.draft.versions", { site }, ada);
+  assert.deepEqual(versions.body.map((entry: { version: number; via?: string }) => [entry.version, entry.via ?? null]), [[3, "Claude"], [2, null], [1, null]]);
+  const conflict = await tool("sites_draft_update", { site, baseVersion: 2, put: [{ path: "about.html", content: "<p>Late</p>" }] }, agent.headers);
+  assert.equal(conflict.error, true);
+  assert.match(String(conflict.body), /version 3/);
+
+  // Another organization's caller does not find the Site at all.
+  await organization("other", "Other");
+  const outsider = await person("oscar", "owner", "other");
+  assert.equal((await capability("sites.project.get", { site }, outsider)).status, 404);
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 3, put: [{ path: "x.html", content: "x" }] }, outsider)).status, 404);
+  assert.equal((await capability("sites.project.get", { site }, alan)).status, 404);
+
+  // Grace edits the draft; editors do not publish unless the owners let them (SAT-14 step 4).
+  assert.equal((await capability("drive.access.grant", { id: site, subject: { kind: "user", id: "grace" }, role: "editor" }, ada)).status, 200);
+  const graceSees = await capability("sites.project.get", { site }, grace);
+  assert.deepEqual(graceSees.body.access, { canEdit: true, canPublish: false, canView: true, canShare: false, canManage: false });
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 3, put: [{ path: "contact.html", content: "<p>Contact</p>" }] }, grace)).status, 200);
+  const graceRefused = await capability("sites.release.publish", { site }, grace);
+  assert.equal(graceRefused.status, 403);
+  assert.match(graceRefused.body.message, /publish/);
+
+  // Ada publishes from the page; her app is refused until the organization lets programs publish.
+  const published = await capability("sites.release.publish", { site, version: 3 }, ada);
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  assert.equal(published.body.release.number, 1);
+  assert.equal(published.body.address, "equipment-borrowing");
+  assert.match(published.body.url, /\/s\/equipment-borrowing$/);
+  const programRefused = await tool("sites_release_publish", { site }, agent.headers);
+  assert.equal(programRefused.error, true);
+  assert.match(String(programRefused.body), /programs/);
+  assert.equal((await capability("admin.setting.change", { key: "sites.programsPublish", value: true, expectedVersion: 0 }, hedy)).status, 200);
+  const programPublished = await tool("sites_release_publish", { site }, agent.headers);
+  assert.equal(programPublished.error, false, String(programPublished.body));
+  assert.equal(programPublished.body.release.number, 2);
+  assert.equal(programPublished.body.release.version, 4);
+  assert.equal(programPublished.body.release.via, "Claude");
+  const audit = await capability("admin.audit.list", { capability: "sites.release.publish" }, hedy);
+  const byProgram = audit.body.find((record: { outcome: string; delegation?: { name: string } }) => record.outcome === "done" && record.delegation);
+  assert.deepEqual([byProgram.actor.id, byProgram.delegation.name], ["ada", "Claude"]);
+
+  // Eve sees the published site and not the draft's previews (SAT-14 step 1); Alan sees nothing.
+  assert.equal((await capability("sites.access.grant", { site, subject: { kind: "user", id: "eve" }, role: "viewer" }, ada)).status, 200);
+  const eveSees = await capability("sites.project.get", { site }, eve);
+  assert.deepEqual(eveSees.body.access, { canEdit: false, canPublish: false, canView: true, canShare: false, canManage: false });
+  assert.equal(eveSees.body.preview, undefined);
+  const nextDraft = await capability("sites.draft.update", { site, baseVersion: 4, put: [{ path: "next-draft.html", content: "<p>Draft only</p>" }] }, ada);
+  assert.equal(nextDraft.status, 200);
+  const publicProject = (await capability("sites.project.get", { site }, eve)).body;
+  assert.equal(publicProject.version, 4);
+  assert.ok(publicProject.files.every((file: { path: string }) => file.path !== "next-draft.html"));
+  assert.equal((await capability("sites.preview.create", { site }, eve)).status, 403);
+  assert.equal((await frame({ site, version: 4 }, eve)).status, 403);
+  assert.equal((await frame({ site }, alan)).status, 404);
+  // Agents read who sees it; changing it is for people.
+  assert.equal((await tool("sites_access_get", { site }, agent.headers)).error, false);
+  assert.equal((await tool("sites_access_grant", { site, subject: { kind: "members" }, role: "viewer" }, agent.headers)).error, true);
+
+  // The published site, by its address, in a frame from the Site's origin (SAT-12).
+  const opened = await frame({ site: "equipment-borrowing" }, eve);
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  assert.equal(opened.body.origin, ORIGIN);
+  assert.equal(opened.body.info.release, 2);
+  assert.ok(opened.body.url.startsWith(`${ORIGIN}/t/`));
+  const homePage = await fetchOnOrigin(opened.body.url);
+  assert.equal(homePage.status, 200, homePage.body);
+  assert.match(homePage.body, /<h1>Borrow equipment<\/h1>/);
+  assert.match(homePage.body, new RegExp(`<script src="/_workspace/bridge.js" data-site="${site}" data-host="http://127.0.0.1:4999"></script>`));
+  const policy = String(homePage.headers["content-security-policy"]).split("; ");
+  for (const directive of ["frame-ancestors http://127.0.0.1:4999", "sandbox allow-scripts", "connect-src 'none'", "worker-src 'none'"]) {
+    assert.ok(policy.includes(directive), directive);
+  }
+  assert.equal(homePage.headers["cache-control"], "no-store");
+  assert.equal(homePage.headers["set-cookie"], undefined);
+  assert.equal((await fetchOnOrigin(`${opened.body.url}contact`)).status, 200);
+  assert.equal((await fetchOnOrigin(`${opened.body.url}nowhere.html`)).status, 404);
+  // Opened on its own, outside the frame, it goes to the workspace's address for it.
+  const alone = await fetchOnOrigin(opened.body.url, { "sec-fetch-dest": "document" });
+  assert.equal(alone.status, 303);
+  assert.equal(alone.headers.location, `http://127.0.0.1:4999/#/sites/view/${site}`);
+  // A forged or altered ticket opens nothing; the workspace's host serves no Site; the Site's origin serves nothing else.
+  const ticket = new URL(opened.body.url).pathname.split("/")[2];
+  const bridgeInfo = (credentials: Headers) => call("POST", "/workspace-api/sites/frame-info", { site, ticket }, credentials);
+  assert.deepEqual((await bridgeInfo(eve)).body, opened.body.info);
+  assert.equal((await bridgeInfo(ada)).status, 403);
+  const forged = opened.body.url.replace(ticket, `wrong${ticket}`);
+  assert.equal((await fetchOnOrigin(forged)).status, 403);
+  assert.equal((await call("GET", new URL(opened.body.url).pathname, undefined, eve)).status, 404);
+  assert.equal((await fetchOnOrigin(`${ORIGIN}/workspace-api/session`, { cookie: eve.cookie })).status, 404);
+  assert.equal((await fetchOnOrigin(`${ORIGIN}/_workspace/bridge.js`)).status, 200);
+  // Access taken away ends at the next request (SAT-17).
+  assert.equal((await capability("sites.access.revoke", { site, subject: { kind: "user", id: "eve" } }, ada)).status, 200);
+  assert.equal((await fetchOnOrigin(opened.body.url)).status, 404);
+  assert.equal((await bridgeInfo(eve)).status, 404);
+
+  // Restoring publishes the first release again at the same address.
+  const releases = await capability("sites.release.list", { site }, ada);
+  assert.deepEqual(releases.body.map((release: { number: number }) => release.number), [2, 1]);
+  const first = releases.body[1].id as string;
+  const restored = await capability("sites.release.restore", { site, release: first }, ada);
+  assert.equal(restored.status, 200, JSON.stringify(restored.body));
+  assert.deepEqual([restored.body.release.number, restored.body.release.version, restored.body.release.restoredFrom], [3, 3, first]);
+  const graceFrame = await frame({ site }, grace);
+  assert.equal(graceFrame.body.info.version, 3);
+  assert.equal((await fetchOnOrigin(`${graceFrame.body.url}contact.html`)).status, 404, "the restored release is version 3, before contact.html");
+  // Grace previews the draft as its editor.
+  const preview = await frame({ site, version: 4 }, grace);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal((await fetchOnOrigin(`${preview.body.url}contact.html`)).status, 200);
+  // The published address leads to the page.
+  const link = await call("GET", "/s/equipment-borrowing", undefined, {});
+  assert.equal(link.status, 302);
+  assert.equal(link.headers.location, "/#/sites/view/equipment-borrowing");
+});
+
+test(`${database}: proposals from agents change nothing until a person accepts them (SAT-14 step 3)`, async (context) => {
+  const { capability, person, app, tool } = await server(context, database);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "member");
+  const site = (await capability("sites.project.create", { name: "Handbook" }, ada)).body.id as string;
+  const agent = await app("Claude", ada);
+  const proposed = await tool("sites_proposal_create", {
+    site, kind: "navigation", note: "Two pages people look for",
+    content: { items: [{ label: "Home", target: { page: "index.html" } }, { label: "Policies", target: { url: "https://example.com/policies" } }] },
+  }, agent.headers);
+  assert.equal(proposed.error, false, String(proposed.body));
+  assert.equal(proposed.body.state, "open");
+  assert.equal(proposed.body.via, "Claude");
+  assert.deepEqual((await capability("sites.project.get", { site }, ada)).body.navigation, [], "nothing changes before it is accepted");
+  assert.equal((await tool("sites_proposal_create", { site, kind: "navigation", content: { items: [{ label: "", target: {} }] } }, agent.headers)).error, true);
+  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { source: "catalog", sheet: "Inventory" } }, agent.headers);
+  assert.equal(binding.error, false);
+  assert.equal((await capability("sites.proposal.accept", { proposal: binding.body.id }, ada)).status, 501);
+  assert.equal((await capability("sites.proposal.reject", { proposal: binding.body.id }, ada)).status, 200);
+  assert.equal((await tool("sites_proposal_accept", { proposal: proposed.body.id }, agent.headers)).error, true);
+  // Someone who cannot edit the draft cannot accept it.
+  assert.equal((await capability("sites.proposal.accept", { proposal: proposed.body.id }, grace)).status, 404);
+  const accepted = await capability("sites.proposal.accept", { proposal: proposed.body.id }, ada);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.equal(accepted.body.state, "accepted");
+  assert.equal(accepted.body.decidedBy.id, "ada");
+  const after = await capability("sites.project.get", { site }, ada);
+  assert.equal(after.body.version, accepted.body.version);
+  assert.deepEqual(after.body.navigation.map((item: { label: string }) => item.label), ["Home", "Policies"]);
+  assert.equal((await capability("sites.proposal.accept", { proposal: proposed.body.id }, ada)).status, 409);
+  const branding = await capability("sites.proposal.create", { site, kind: "branding", content: { theme: { name: "Level" } } }, ada);
+  const rejected = await capability("sites.proposal.reject", { proposal: branding.body.id }, ada);
+  assert.equal(rejected.body.state, "rejected");
+  assert.equal((await capability("sites.project.get", { site }, ada)).body.theme.name, "Simple");
+  assert.deepEqual((await capability("sites.proposal.list", { site, state: "open" }, ada)).body, []);
+});
+
+}
+
+test("without an origin of their own, Sites keep drafts and serve nothing", async (context) => {
+  const { capability, person, call } = await accountsServer(context);
+  const ada = await person("ada", "member");
+  const site = (await capability("sites.project.create", { name: "Plain" }, ada)).body.id as string;
+  const refused = await call("POST", "/workspace-api/sites/frame", { site, version: 1 }, ada);
+  assert.equal(refused.status, 503);
+  assert.match(refused.body.message, /WORKSPACE_SITES_ORIGIN/);
+  assert.equal((await capability("sites.release.publish", { site }, ada)).status, 503);
+});

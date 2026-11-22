@@ -74,6 +74,7 @@ Decisions so far:
 | [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
 | [0047](decisions/0047-authorization-reads-in-file-transactions.md) | A file move checks current permissions in the same transaction as its placement, with authorization reads limited to the participating repositories |
 | [0048](decisions/0048-shared-drive-naming.md) | Drive and Admin call the organization-owned storage Shared drives, keeping existing catalog and route identifiers |
+| [0050](decisions/0050-flows-expressions-and-checks.md) | Flows shares its expression interpreter and checks capability calls before activation |
 
 ## Rules
 

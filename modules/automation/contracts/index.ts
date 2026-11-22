@@ -6,6 +6,15 @@ import { taskStates, type TaskHandle, type TaskState } from "@open-workspace/cor
 
 export const flowDslVersion = "1.0.0";
 
+/** An event a flow may start on, as the starter list shows it. */
+export interface FlowStarter { type: string; module: string; description: string; resource?: string; data: JsonSchema }
+export interface FlowRevisionEntry { revision: number; savedAt: number; by?: { id: string; name: string }; active: boolean; verified: boolean }
+export interface AdminFlow {
+  id: string; name: string; owner: { id: string; name: string }; enabled: boolean; enabledBy?: { id: string; name: string };
+  paused?: { reason: string; at: number; by?: string }; starter?: string; functions: string[]; steps: number;
+  lastRuns: { id: string; state: FlowRunState; at: number }[];
+}
+
 /** The Open Workflow DSL subset F1 authors. The server verifies imported documents against the pinned schema. */
 export interface FlowDocument {
   document: {
@@ -18,6 +27,8 @@ export interface FlowDocument {
     tags?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
   };
+  /** What a manual flow asks for when it is run: the DSL's input schema, a JSON Schema of an object. */
+  input?: { schema?: { format?: "json"; document?: JsonSchema } };
   /** Omit for a manual flow. Cron uses the owner's time zone. */
   schedule?: { cron: string; on?: never } | {
     cron?: never;
@@ -28,7 +39,7 @@ export interface FlowDocument {
 
 /** Each map has exactly one entry. Its name is the target of any `then` directive in the sequence. */
 export type FlowTasks = Record<string, FlowTask>[];
-export type FlowTask = { if?: string; then?: string; export?: { as: string | Record<string, unknown> } } & (
+export type FlowTask = { if?: string; then?: string; export?: { as: string | Record<string, unknown> }; metadata?: Record<string, unknown> } & (
   | { call: string; with?: Record<string, unknown> }
   | { switch: Record<string, { when?: string; then: string }>[] }
   | { for: { in: string; each?: string; at?: string }; while?: string; do: FlowTasks }
@@ -54,6 +65,17 @@ export interface FlowView {
   /** Drive's saved content revision, independent of the exported document's semantic version. */
   draftRevision: number;
   activeRevision?: number;
+  /** Who turned the active revision on: whom its runs run as (AG-08). */
+  enabledBy?: { id: string; name: string };
+  /** Turned off by the workspace rather than by a person, with the reason: it kept failing, or an administrator paused it. */
+  paused?: { reason: string; at: number; by?: string };
+  /** Its live runs have failed since this time without one that succeeded; the owner was told once (FLW-032). */
+  failing?: { since: number; runs: number; error?: FlowRunError };
+  /** Whether the caller may change it; one shared to read is copied, not changed (FLW-040). */
+  canEdit?: boolean;
+  /** Reached because it was shared with the caller, rather than made by them. */
+  shared?: boolean;
+  lastRun?: { id: string; state: FlowRunState; at: number };
 }
 
 export interface FlowDraftUpdate { id: string; expectedRevision: number; definition: FlowDocument }
@@ -88,6 +110,10 @@ export interface FlowRunError extends ErrorBody { detail?: string; hint?: string
 export interface FlowRunSummary {
   id: string;
   flow: string;
+  /** The flow's name when the run was listed, for a list across flows. */
+  name?: string;
+  /** Whom it ran as. */
+  actor?: { id: string; name: string };
   revision: number;
   mode: FlowRunInput["mode"];
   state: FlowRunState;
@@ -100,11 +126,25 @@ export interface FlowRunSummary {
 
 export interface FlowRunStep {
   pointer: string;
+  /** The task's name. */
+  name?: string;
+  /** For a step inside loops: the index of each loop around it, outermost first. */
+  iteration?: number[];
   state: TaskState | "skipped";
   attempt: number;
+  startedAt?: number;
   durationMs?: number;
   input?: ResourceRef;
   output?: ResourceRef;
+  /** What went in and came out, shown only to whom the run ran as: reading a run shows nothing else (FLW-031). */
+  inputValue?: unknown;
+  outputValue?: unknown;
+  /** A test run's step that only showed what it would do (FLW-021). */
+  preview?: true;
+  /** A test run's step that would act for real and waits for the caller to confirm it, by its pointer (FLW-021). */
+  confirm?: true;
+  /** For a Check if: the path it took. */
+  path?: string;
   error?: FlowRunError;
 }
 
@@ -140,9 +180,16 @@ export const flowDocumentSchema = {
   required: ["document", "do"],
 } as const;
 
+const person = shape({ id, name: text }, ["id", "name"]);
+const errorShape = shape({ code: { enum: [...errorCodes] }, message: text, detail: text, hint: text }, ["code", "message"]);
 const flowView = shape({
-  id, name: text, owner: shape({ id, name: text }, ["id", "name"]), createdAt: time, enabled: { type: "boolean" },
+  id, name: text, owner: person, createdAt: time, enabled: { type: "boolean" },
   definition: flowDocumentSchema, draftRevision: revision, activeRevision: revision,
+  enabledBy: person,
+  paused: shape({ reason: text, at: time, by: text }, ["reason", "at"]),
+  failing: shape({ since: time, runs: integer, error: errorShape }, ["since", "runs"]),
+  canEdit: { type: "boolean" }, shared: { type: "boolean" },
+  lastRun: shape({ id, state: { enum: [...taskStates, "suppressed"] }, at: time }, ["id", "state", "at"]),
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({
@@ -158,18 +205,33 @@ const flowFunction = shape({
   }, ["state"]),
 }, ["name", "id", "version", "description", "input", "output", "effect", "availability"]);
 
-const error = shape({ code: { enum: [...errorCodes] }, message: text, detail: text, hint: text }, ["code", "message"]);
+const error = errorShape;
 const resource = shape({
   workspace: id, type: id, id, source: shape({ connection: id, id }, ["connection", "id"]),
 }, ["workspace", "type", "id"]);
 const runStep = shape({
-  pointer, state: { enum: [...taskStates, "skipped"] }, attempt: integer,
-  durationMs: { type: "number", minimum: 0 }, input: resource, output: resource, error,
+  pointer, name: text, iteration: list(integer), state: { enum: [...taskStates, "skipped"] }, attempt: integer, startedAt: time,
+  durationMs: { type: "number", minimum: 0 }, input: resource, output: resource,
+  inputValue: { description: "What went in, for whom the run ran as." }, outputValue: { description: "What came out, for whom the run ran as." },
+  preview: { const: true }, confirm: { const: true }, path: text, error,
 }, ["pointer", "state", "attempt"]);
-const summaryFields = { id, flow: id, revision, mode: runMode, state: runState, at: time, event: id, task: id, reason: text, error };
+const summaryFields = { id, flow: id, name: text, actor: person, revision, mode: runMode, state: runState, at: time, event: id, task: id, reason: text, error };
 const summaryRequired = ["id", "flow", "revision", "mode", "state", "at"];
 const runSummary = shape(summaryFields, summaryRequired);
 const runHandle = shape({ run: id, task: id, state: taskState, position: integer }, ["run", "task", "state"]);
+
+const starterEntry = shape({
+  type: id, module: id, description: text, resource: text, data: { type: "object", description: "The JSON Schema of the event's data." },
+}, ["type", "module", "description", "data"]);
+const revisionEntry = shape({
+  revision, savedAt: time, by: person, active: { type: "boolean" }, verified: { type: "boolean" },
+}, ["revision", "savedAt", "active", "verified"]);
+const adminFlow = shape({
+  id, name: text, owner: person, enabled: { type: "boolean" }, enabledBy: person,
+  paused: shape({ reason: text, at: time, by: text }, ["reason", "at"]),
+  starter: text, functions: list(text), steps: integer,
+  lastRuns: list(shape({ id, state: runState, at: time }, ["id", "state", "at"])),
+}, ["id", "name", "owner", "enabled", "functions", "steps", "lastRuns"]);
 
 const legacyStarter = shape({
   event: { ...text, description: "The type of event that sets the flow off, such as files.file.created. workspace.module.list names each module's events." },
@@ -222,16 +284,21 @@ const documentFormat = { const: "document" };
 export const flowOperations = {
   create: {
     id: "automation.flow.create",
-    description: "Saves an inactive draft from definition alone. To create and turn on a single-step flow, give name, starter and step together.",
+    description: "Saves an inactive draft from a definition, named by name or by its title. To create and turn on a single-step flow, give name, starter and step together.",
     input: shape({ ...legacyFlowOperations.create.input.properties, definition: flowDocumentSchema }, []),
     output: { anyOf: [legacyFlow, flowView] },
   },
   list: {
     id: "automation.flow.list",
-    input: shape({ format: documentFormat }, []),
+    input: {
+      type: "object", additionalProperties: false,
+      properties: { format: documentFormat, starter: { enum: ["manual", "event"], description: "Only flows a person runs (manual) or flows an event starts." } },
+      dependencies: { starter: ["format"] },
+    },
     output: { anyOf: [list(legacyFlow), list(flowView)] },
   },
-  get: { id: "automation.flow.get", input: byId, output: flowView },
+  get: { id: "automation.flow.get", input: shape({ id, revision }, ["id"]), output: flowView },
+  listRevisions: { id: "automation.flow.revision.list", input: byId, output: list(revisionEntry) },
   update: {
     id: "automation.flow.update",
     description: "Give id, definition and expectedRevision to save a draft. Give only id and enabled to switch a single-step flow on or off.",
@@ -267,13 +334,17 @@ export const flowOperations = {
   resumeRun: { id: "automation.run.resume", input: byId, output: runHandle },
   cancelRun: { id: "automation.run.cancel", input: byId, output: runHandle },
   listFunctions: { id: "automation.function.list", input: shape({}, []), output: list(flowFunction) },
+  listStarters: { id: "automation.starter.list", input: shape({}, []), output: list(starterEntry) },
+  adminList: { id: "automation.admin.flow.list", input: shape({}, []), output: list(adminFlow) },
+  adminPause: { id: "automation.admin.flow.pause", input: shape({ id, reason: text }, ["id"]), output: adminFlow },
 } as const satisfies Record<string, Pick<CapabilityDefinition, "id" | "input" | "output"> & Partial<Pick<CapabilityDefinition, "description">>>;
 
 // Call these checks in the respective handlers after schema validation. MCP tools need a plain object schema at the root.
 export function checkFlowCreate({ definition, name, starter, step }: Record<string, unknown>): void {
-  if (definition !== undefined && name === undefined && starter === undefined && step === undefined) return;
+  // A definition may come with the name its file gets, as a copy of a shared flow does.
+  if (definition !== undefined && starter === undefined && step === undefined) return;
   if (definition === undefined && name !== undefined && starter !== undefined && step !== undefined) return;
-  throw new WorkspaceError("invalid_input", "Give either definition alone or name, starter and step together.");
+  throw new WorkspaceError("invalid_input", "Give either a definition, with a name if you like, or name, starter and step together.");
 }
 
 export function checkFlowUpdate({ id, definition, expectedRevision, enabled }: Record<string, unknown>): void {
@@ -309,4 +380,14 @@ export const flowEvents = {
   completed: runEvent("completed", "A run of a flow finished successfully."),
   failed: runEvent("failed", "A flow run ended with a failure recorded in its history."),
   cancelled: runEvent("cancelled", "A run of a flow was cancelled."),
+  failing: {
+    type: "automation.flow.failing", version: 1, resource: "automation.flow",
+    description: "A flow's live runs began to fail. Told once per failing flow, not once per run, so its owner can fix it (FLW-032).",
+    data: shape({ id, revision, owner: id, run: id, code: { enum: [...errorCodes] }, message: text }, ["id", "revision", "owner", "run", "code", "message"]),
+  } satisfies EventDefinition,
+  paused: {
+    type: "automation.flow.paused", version: 1, resource: "automation.flow",
+    description: "A flow was turned off by the workspace, because it kept failing or an administrator paused it, with the reason.",
+    data: shape({ id, owner: id, reason: text }, ["id", "owner", "reason"]),
+  } satisfies EventDefinition,
 } as const;

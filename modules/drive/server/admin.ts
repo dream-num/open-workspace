@@ -106,7 +106,7 @@ export function adminFileCapabilities(options: {
   return [
     capability<{ query?: string; owner?: string; trashed?: boolean; limit?: number; after?: string }>({
       ...lookUp, id: "drive.admin.file.search",
-      description: "Finds files, folders and projects of the organization, whoever's they are, by a part of their name or their owner, the latest changed first. Answers what each is and where, never what is in it. For the organization's administrators. Omit after on the first request. For the next page, keep the filters and send the last file's id as after. A short or empty page marks the end of a stable results list.",
+      description: "Finds files, folders and shared drives of the organization, whoever's they are, by a part of their name or their owner, the latest changed first. Answers what each is and where, never what is in it. For the organization's administrators. Omit after on the first request. For the next page, keep the filters and send the last file's id as after. A short or empty page marks the end of a stable results list.",
       input: {
         type: "object", additionalProperties: false,
         properties: {
@@ -186,7 +186,7 @@ export function adminFileCapabilities(options: {
         const catalog = await store.catalog(context.workspace);
         const entry = catalog.find((candidate) => candidate.id === file);
         if (!entry) throw new WorkspaceError("not_found", "There is no such file in this organization.");
-        if (driveIdOf(catalog, file)) throw new WorkspaceError("forbidden", "A file in a team Drive belongs to the Drive.");
+        if (driveIdOf(catalog, file)) throw new WorkspaceError("forbidden", "The shared drive owns this file.");
         if (entry.owner === to) throw new WorkspaceError("conflict", "That person owns it already.");
         await store.setOwner(context.workspace, file, to);
         await announce(callerOf(context), "files.file.transferred", { id: file, kind: entry.kind, from: entry.owner, to }, file);

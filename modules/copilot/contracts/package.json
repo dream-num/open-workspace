@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/copilot-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Copilot profile types and schemas",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

@@ -10,5 +10,5 @@ registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => 
  */
 export const drivePages: AdminPage[] = [
   { id: "drive.files", section: "apps", name: "Files", messages: "drive", order: 20, Page: lazy(() => import("./AdminFiles")) },
-  { id: "drive.team-drives", section: "apps", name: "Manage Team Drives", messages: "drive", order: 21, Page: lazy(() => import("./AdminTeamDrives")) },
+  { id: "drive.team-drives", section: "apps", name: "Manage shared drives", messages: "drive", order: 21, Page: lazy(() => import("./AdminTeamDrives")) },
 ];

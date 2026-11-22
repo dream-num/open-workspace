@@ -111,26 +111,25 @@ export const files: ServerModule = {
     const authorization = services.find(AUTHORIZATION);
     const memberships = services.find(MEMBERSHIPS);
     const access = filesAccess(repository, authorization, memberships);
+    const blobs = await directory("blobs");
+    const blob = (id: string) => resolve(blobs, id);
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
     services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
       async write(id, bytes) {
         const path = blob(id);
         const handle = await open(path, "wx");
         try {
-          await handle.writeFile(bytes);
+          try { await handle.writeFile(bytes); }
+          finally { await handle.close(); }
         } catch (error) {
           await rm(path, { force: true });
           throw error;
-        } finally {
-          await handle.close();
         }
       },
       remove: (id) => rm(blob(id), { force: true }),
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     }));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
-    const blobs = await directory("blobs");
-    const blob = (id: string) => resolve(blobs, id);
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);

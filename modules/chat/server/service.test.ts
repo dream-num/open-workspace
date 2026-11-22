@@ -58,6 +58,7 @@ test("CHAT-005: session revocation can be retried after membership removal witho
   setup.provider.revoke = async () => { throw new WorkspaceError("unavailable", "Homeserver unavailable."); };
   await assert.rejects(setup.chat.forget("acme", "grace", "membership"), /Homeserver unavailable/);
   assert.equal((await setup.repository.member("acme", room.id, "grace"))?.state, "removed");
+  assert.equal(await refusal(setup.call("chat.message.send", { conversation: room.id, text: "After removal" }, as("grace"))), "not_found");
   setup.provider.revoke = revoke;
   await setup.chat.forget("acme", "grace", "membership");
   assert.equal(setup.of("chat.member.removed").length, 1);
@@ -334,6 +335,7 @@ test("CAT-30, CAT-31 and CAT-33: a guest in a space that allows guests, what the
   // Turned off for the organization, the guest loses Chat at once; the members keep the conversation (CAT-33).
   setup.settingsValues["chat.guests.allowed"] = false;
   assert.equal(await refusal(call("chat.message.list", { conversation: room.id }, as("hedy"))), "forbidden");
+  assert.equal(await refusal(call("chat.message.send", { conversation: room.id, text: "After guests were turned off" }, as("hedy"))), "forbidden");
   const kept = await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("grace"));
   assert.deepEqual([kept.external, kept.people.some((person) => person.id === "hedy")], [false, false]);
   assert.equal((await call<Page>("chat.message.list", { conversation: room.id }, as("grace"))).messages.some((message) => message.text === "hello from outside"), true);

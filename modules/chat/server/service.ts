@@ -14,7 +14,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage } from "./provider.ts";
-import { project, rolesBefore, systemContext, type Removal } from "./projection.ts";
+import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -365,11 +365,30 @@ export function createChat(deps: ChatDeps) {
   // Sending, and what the provider gives back.
 
   async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal) {
-    const roles = await rolesBefore(repository, rolesOf, conversation.workspace, [conversation.id]);
-    return repository.atomically(async (store) => {
-      const fresh = (await store.conversation(conversation.workspace, conversation.id)) ?? conversation;
+    const { workspace } = conversation;
+    const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(async (store) => {
+      const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
       return project(store, { events, roles, now }, fresh, event, context, removal);
     });
+    if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
+      // Most space messages notify mentions and people who opted into All. Check just their organization roles before
+      // entering the writer. The projection reads the current recipients again under the lock.
+      const before = await repository.projectionMembers(workspace, conversation.id, event.message.mentions.map(mention => mention.user));
+      const checked = new Set(before.map(member => member.user));
+      const roles = await rolesOf(workspace, [...checked]);
+      const expanded = new Error("Chat notification recipients changed before projection.");
+      try {
+        return await apply(async (_workspace, users) => {
+          if (users.some(user => !checked.has(user))) throw expanded;
+          return roles;
+        });
+      } catch (error) {
+        if (error !== expanded) throw error;
+        // A member joined or changed preferences while roles were being read. Retry the normal full snapshot.
+      }
+    }
+    const roles = await rolesBefore(repository, rolesOf, workspace, event.type === "message" ? [conversation.id] : []);
+    return apply(roles);
   }
 
   function limitRate(context: ExecutionContext, perMinute: number) {

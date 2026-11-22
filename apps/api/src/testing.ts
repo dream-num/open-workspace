@@ -21,7 +21,8 @@ export type Headers = Record<string, string>;
 export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
 
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1]) {
-  const data = mkdtempSync(join(tmpdir(), "workspace-accounts-"));
+  const temporary = variables.WORKSPACE_DATA === undefined;
+  const data = variables.WORKSPACE_DATA ?? mkdtempSync(join(tmpdir(), "workspace-accounts-"));
   const config = readConfig({
     WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
@@ -33,7 +34,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
   context.after(async () => {
     await server.close();
     await database.close();
-    rmSync(data, { recursive: true, force: true });
+    if (temporary) rmSync(data, { recursive: true, force: true });
   });
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
   async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {

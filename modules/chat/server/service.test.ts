@@ -56,6 +56,33 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
 });
 
+test("CHAT-032: a space checks only candidate roles and retries once when someone opts into All mid-send", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob", "mei"]);
+  const repo = setup.repository;
+  const snapshot = repo.activeMemberIds.bind(repo);
+  let fullSnapshots = 0;
+  repo.activeMemberIds = (...args) => { fullSnapshots++; return snapshot(...args); };
+  const send = (text: string) => setup.call("chat.message.send", {
+    conversation: room.id, text: "@Grace " + text, mentions: [{ user: "grace", start: 0, length: 6 }],
+  }, as("ada"));
+  await send("one");
+  assert.equal(fullSnapshots, 0);
+  const inspect = repo.projectionMembers.bind(repo);
+  repo.projectionMembers = async (...args) => {
+    const candidates = await inspect(...args);
+    repo.projectionMembers = inspect;
+    const bob = await repo.member("acme", room.id, "bob");
+    assert.ok(bob);
+    await repo.putMember({ ...bob, notify: "all" });
+    return candidates;
+  };
+  await send("two");
+  assert.equal(fullSnapshots, 1);
+  assert.equal(setup.of("chat.message.created").length, 2);
+  assert.deepEqual(setup.of("chat.notification.created").map(entry => entry.subject).sort(), ["bob", "grace", "grace"]);
+});
+
 test("CAT-01: two members exchange messages in a thread, and each reads the other's in order", async () => {
   const setup = chatFor(homeserver.url);
   const { call } = setup;

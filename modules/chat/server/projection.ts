@@ -54,7 +54,6 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     if (await store.message(workspace, event.message.id)) return undefined;
     const root = event.message.root ? await store.messageByEvent(workspace, event.message.root) : undefined;
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
-    const position = await store.nextPosition(workspace);
     const sender = event.sender ?? "";
     const follows = thread ? await store.followers(workspace, conversation.id, thread) : [];
     const rootMessage = thread ? (root?.id === thread ? root : await store.message(workspace, thread)) : undefined;
@@ -63,6 +62,9 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ? [...mentioned, ...(thread ? [sender, rootMessage?.sender ?? "", ...follows.filter(follow => follow.following).map(follow => follow.user)] : [])]
       : undefined;
     const members = await store.projectionMembers(workspace, conversation.id, selected);
+    // Resolve before any write or event. A concurrently expanded audience can require a fresh organization role snapshot.
+    const roles = await deps.roles(workspace, members.map(member => member.user));
+    const position = await store.nextPosition(workspace);
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
     const mentions = mentioned.filter((user) => memberIds.has(user));
@@ -92,7 +94,6 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     }
     await publish("chat.message.created", { conversation: conversation.id, message: message.id, thread: thread || null, sender }, conversation.id);
     // Who is told (CHAT-032), checked against who belongs now (CHAT-034).
-    const roles = await deps.roles(workspace, members.map((member) => member.user));
     for (const member of members) {
       if (member.user === sender || !roles.has(member.user)) continue;
       if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;

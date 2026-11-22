@@ -30,7 +30,7 @@ import { prepareDeviceProbe } from "./chat-load-devices.mts";
 
 type Sample = {
   id: string; group: number; due: number; launched: number;
-  flushed: number | null; acknowledged: number | null; error: string | null;
+  flushed: number | null; sentAt: number | null; acknowledged: number | null; error: string | null;
 };
 type GeneratorResult = {
   samples: Sample[]; started: number; done: number; notifications: (number | null)[]; deviceStarted: number | null;
@@ -157,6 +157,22 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
     pageCrashed, expected: expected.length, observed: visible.length,
     withinOneSecond: visibleOnTime, observedP95Ms: p95(visible),
   }));
+
+  // All clocks on this fixture share one machine. sentAt is the timestamp returned by the
+  // workspace for the provider event. Only the first room has an open timeline.
+  const confirmed = samples.filter((sample): sample is Sample & { acknowledged: number; sentAt: number } =>
+    sample.acknowledged !== null && typeof sample.sentAt === "number" && Number.isFinite(sample.sentAt));
+  const inserted = confirmed.filter(sample => sample.group === 0 && seen[sample.id] !== undefined);
+  const distribution = (values: number[]) => ({
+    count: values.length, medianMs: values.length ? values.toSorted((a, b) => a - b)[Math.ceil(values.length / 2) - 1] : null,
+    p95Ms: p95(values),
+  });
+  console.log("CHAT_DELIVERY_STAGES", JSON.stringify({
+    launchToSentAt: distribution(confirmed.map(sample => sample.sentAt - sample.launched)),
+    sentAtToAck: distribution(confirmed.map(sample => sample.acknowledged - sample.sentAt)),
+    sentAtToPage: distribution(inserted.map(sample => seen[sample.id] - sample.sentAt)),
+  }));
+  assert.equal(confirmed.length, acknowledged.length, "each acknowledged send must carry a provider timestamp");
 
   const marker = randomUUID();
   const recipient = 2;

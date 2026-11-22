@@ -48,3 +48,26 @@ Both timelines inserted all 500 messages. With `CHAT_LOAD_DEVICE_PROBE=1`, the g
 ## Narrow membership reads
 
 On the same client artifact, a candidate based on the preceding commit used projected-member selection and an active-role-only lookup (combined source tree `e00e8245dd5775dcf115c572a40e3f777a1251a8`). Both runs acknowledged all 1,000 sends and inserted all 500 messages in the open timeline. The single-page run completed 84.08 sends/s; 145 timeline insertions were within 1 s and p95 was 4,514 ms. All ten notification samples were visible within 5 s. With the two additional open pages, throughput was 69.84 sends/s, 131 insertions were within 1 s, timeline p95 was 10,486 ms, and six of ten notifications appeared within 5 s. The read badge cleared in 182 ms and the removed member's page changed in 623 ms after actions halfway through the burst. CHAT-120 remains open.
+
+## Full Matrix-backed history
+
+A separate test on the integrated 3209a187 server and its verified CI client read a two-person space containing 100,000 indexed, non-notice messages. Fixture preparation sent every body to the released Tuwunel and indexed its real event ID in SQLite. Timed reads used the normal Chat browser route and authenticated HTTP capability, with the worker off and no concurrent send burst.
+
+The browser took 1,741 ms from navigation to insertion of the newest message. Loading three earlier pages of 50 messages took 263, 262 and 367 ms. The HTTP reader then verified all 100,000 message bodies in order over 2,000 pages of 50; page p95 was 54.23 ms and the maximum was 450.60 ms. The newest pages had already been opened by the browser. The release probe is `tests/perf/chat-deep-history.mts`; its header describes fixture preparation and resuming a long run.
+
+### Selective pre-transaction roles
+
+An independently reviewed third change reads only the expected recipients' roles for ordinary space messages. A new recipient detected under the write lock triggers a retry with the full active-role snapshot. The combined application tree was `b1785e17f56cd3ef0f4c5290a27625f03941f436`, using the same `3209a187` release client and 1,000-user workload above.
+
+| Measurement | One open page | Three open pages |
+| --- | ---: | ---: |
+| Confirmed sends | 1,000 / 1,000 | 1,000 / 1,000 |
+| Completed sends per second | 84.39 | 76.74 |
+| Timeline messages seen within one second | 70 / 500 | 110 / 500 |
+| Timeline insertion p95 | 3,429 ms | 4,472 ms |
+| Notification samples within five seconds | 10 / 10 | 10 / 10 |
+| Request launch to provider confirmation p95 | 1,910 ms | 2,788 ms |
+| Provider confirmation to HTTP acknowledgement p95 | 4 ms | 5 ms |
+| Provider confirmation to timeline insertion p95 | 1,555 ms | 1,705 ms |
+
+The read badge and removed member's open page updated in 63 ms and 194 ms during the three-page run. All 500 messages reached the timeline. CHAT-120 and the 100-completed-sends/second workload are still open. A separate instrumented single-page run matched 1,000 request IDs. At p95, launch to Workspace HTTP ingress took 306 ms, ingress to creation of the Matrix PUT took 2 ms, and Matrix request creation to response headers took 3,336 ms. The last interval includes socket scheduling, transport and homeserver processing.

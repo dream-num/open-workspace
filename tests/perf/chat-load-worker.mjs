@@ -65,12 +65,15 @@ for (let n = 0; n < rate * duration; n++) {
   const id = randomUUID();
   const mention = "@" + users[recipient];
   const launched = Date.now();
-  const sample = { id, group, due, launched, flushed: null, acknowledged: null, error: null };
+  const sample = { id, group, due, launched, flushed: null, sentAt: null, acknowledged: null, error: null };
   samples.push(sample);
   sends.push(capability(sender, "chat.message.send", {
     conversation: rooms[group], id, text: mention + " load " + n,
     mentions: [{ user: users[recipient], start: 0, length: mention.length }],
-  }, () => { sample.flushed = Date.now(); }).then(() => { sample.acknowledged = Date.now(); }, error => { sample.error = error.message; }));
+  }, () => { sample.flushed = Date.now(); }).then(message => {
+    sample.acknowledged = Date.now();
+    sample.sentAt = message.sentAt;
+  }, error => { sample.error = error.message; }));
   if (n % rate === 0) notifications.push(observeNotification(recipient, id, launched).catch(() => null));
 }
 await Promise.all(sends);

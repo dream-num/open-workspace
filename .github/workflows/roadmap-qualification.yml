@@ -1,4 +1,4 @@
-name: W16 final delegated administration
+name: Sites immutable media on the group and Office base
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6b46e410f540a391b60cea37037c07d65f41b8fa
+          ref: 418c5a3046add317c2289bf69e4d8f51d822d825
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 6b46e410f540a391b60cea37037c07d65f41b8fa
+      - run: test "$(git rev-parse HEAD)" = 418c5a3046add317c2289bf69e4d8f51d822d825
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/group-administration.spec.ts tests/sites.spec.ts tests/programs.spec.ts tests/languages.spec.ts
+        run: pnpm test:e2e tests/sites.spec.ts tests/programs.spec.ts tests/group-administration.spec.ts tests/cli.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

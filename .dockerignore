@@ -7,7 +7,7 @@ dist-render
 .env.*
 playwright-report
 test-results
-modules/chat/verification
+tests/verification/chat
 .ref
 .git
 .github

@@ -1,12 +1,40 @@
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import {
   projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
-  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow,
+  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow, bindingRow, bindingValues, submissionRow, type BindingRow, type SubmissionRow,
 } from "../schema/sites.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresSites(database: PostgresDatabase): SitesRepository {
   return repositoryOf<SitesRepository>(database, {
+    bindings: async (on, workspace, site) => (await on.query<BindingRow>("SELECT * FROM site_bindings WHERE workspace_id = $1 AND site_id = $2 ORDER BY created_at, id", [workspace, site])).rows.map(bindingRow),
+    binding: async (on, workspace, id) => {
+      const row = (await on.query<BindingRow>("SELECT * FROM site_bindings WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && bindingRow(row);
+    },
+    async putBinding(on, entry) {
+      await on.query(`INSERT INTO site_bindings (workspace_id, id, site_id, name, source, sheet, target, direction, operations, allow_download, fields, created_at, created_by, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, source = excluded.source, sheet = excluded.sheet, target = excluded.target,
+          direction = excluded.direction, operations = excluded.operations, allow_download = excluded.allow_download, fields = excluded.fields, updated_at = excluded.updated_at`,
+      bindingValues(entry));
+    },
+    async removeBinding(on, workspace, id) {
+      await on.query("DELETE FROM site_submissions WHERE workspace_id = $1 AND binding_id = $2", [workspace, id]);
+      await on.query("DELETE FROM site_bindings WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    submission: async (on, workspace, bindingId, id) => {
+      const row = (await on.query<SubmissionRow>("SELECT * FROM site_submissions WHERE workspace_id = $1 AND binding_id = $2 AND id = $3", [workspace, bindingId, id])).rows[0];
+      return row && submissionRow(row);
+    },
+    claimSubmission: async (on, entry) => ((await on.query(`INSERT INTO site_submissions (workspace_id, binding_id, id, result, submitted_by, submitted_at)
+      VALUES ($1, $2, $3, NULL, $4, $5) ON CONFLICT DO NOTHING`, [entry.workspace, entry.binding, entry.id, entry.submittedBy, entry.submittedAt])).rowCount ?? 0) > 0,
+    async completeSubmission(on, workspace, bindingId, id, result) {
+      await on.query("UPDATE site_submissions SET result = $1 WHERE workspace_id = $2 AND binding_id = $3 AND id = $4", [JSON.stringify(result), workspace, bindingId, id]);
+    },
+    async releaseSubmission(on, workspace, bindingId, id) {
+      await on.query("DELETE FROM site_submissions WHERE workspace_id = $1 AND binding_id = $2 AND id = $3", [workspace, bindingId, id]);
+    },
     project: async (on, workspace, id) => {
       const row = (await on.query<ProjectRow>("SELECT * FROM site_projects WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && projectRow(row);
@@ -30,6 +58,8 @@ export function postgresSites(database: PostgresDatabase): SitesRepository {
     async removeProject(on, workspace, id) {
       await on.query("DELETE FROM site_projects WHERE workspace_id = $1 AND id = $2", [workspace, id]);
       for (const table of ["site_versions", "site_releases", "site_proposals"]) await on.query(`DELETE FROM ${table} WHERE workspace_id = $1 AND site_id = $2`, [workspace, id]);
+      await on.query("DELETE FROM site_submissions WHERE workspace_id = $1 AND binding_id IN (SELECT id FROM site_bindings WHERE workspace_id = $1 AND site_id = $2)", [workspace, id]);
+      await on.query("DELETE FROM site_bindings WHERE workspace_id = $1 AND site_id = $2", [workspace, id]);
     },
     version: async (on, workspace, site, number) => {
       const row = (await on.query<VersionRow>("SELECT * FROM site_versions WHERE workspace_id = $1 AND site_id = $2 AND version = $3", [workspace, site, number])).rows[0];

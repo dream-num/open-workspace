@@ -1,7 +1,7 @@
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import {
   projectRow, projectValues, proposalRow, proposalValues, releaseRow, releaseValues, versionRow, versionValues,
-  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow,
+  type ProjectRow, type ProposalRow, type ReleaseRow, type VersionRow, bindingRow, bindingValues, submissionRow, type BindingRow, type SubmissionRow,
 } from "../schema/sites.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -16,6 +16,8 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     created_at = ?, created_by = ?, updated_at = ?, updated_by = ? WHERE workspace_id = ? AND id = ? AND version = ?`);
   const removals = ["site_projects WHERE workspace_id = ? AND id = ?", "site_versions WHERE workspace_id = ? AND site_id = ?",
     "site_releases WHERE workspace_id = ? AND site_id = ?", "site_proposals WHERE workspace_id = ? AND site_id = ?"].map((where) => sql(`DELETE FROM ${where}`));
+  const removeSubmissions = sql("DELETE FROM site_submissions WHERE workspace_id = ? AND binding_id IN (SELECT id FROM site_bindings WHERE workspace_id = ? AND site_id = ?)");
+  const removeBindings = sql("DELETE FROM site_bindings WHERE workspace_id = ? AND site_id = ?");
   const version = sql("SELECT * FROM site_versions WHERE workspace_id = ? AND site_id = ? AND version = ?");
   const versions = sql("SELECT * FROM site_versions WHERE workspace_id = ? AND site_id = ? ORDER BY version DESC LIMIT ?");
   const addVersion = sql("INSERT INTO site_versions (workspace_id, site_id, version, files, settings, created_at, created_by, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
@@ -30,7 +32,26 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, content = excluded.content, note = excluded.note, state = excluded.state,
       decided_at = excluded.decided_at, decided_by = excluded.decided_by`);
+  const bindings = sql("SELECT * FROM site_bindings WHERE workspace_id = ? AND site_id = ? ORDER BY created_at, id");
+  const binding = sql("SELECT * FROM site_bindings WHERE workspace_id = ? AND id = ?");
+  const putBinding = sql(`INSERT INTO site_bindings (workspace_id, id, site_id, name, source, sheet, target, direction, operations, allow_download, fields, created_at, created_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, source = excluded.source, sheet = excluded.sheet, target = excluded.target,
+      direction = excluded.direction, operations = excluded.operations, allow_download = excluded.allow_download, fields = excluded.fields, updated_at = excluded.updated_at`);
+  const removeBinding = [sql("DELETE FROM site_submissions WHERE workspace_id = ? AND binding_id = ?"), sql("DELETE FROM site_bindings WHERE workspace_id = ? AND id = ?")];
+  const submission = sql("SELECT * FROM site_submissions WHERE workspace_id = ? AND binding_id = ? AND id = ?");
+  const claim = sql("INSERT INTO site_submissions (workspace_id, binding_id, id, result, submitted_by, submitted_at) VALUES (?, ?, ?, NULL, ?, ?) ON CONFLICT DO NOTHING");
+  const complete = sql("UPDATE site_submissions SET result = ? WHERE workspace_id = ? AND binding_id = ? AND id = ?");
+  const releaseSubmission = sql("DELETE FROM site_submissions WHERE workspace_id = ? AND binding_id = ? AND id = ?");
   return repositoryOf<SitesRepository>(database, {
+    bindings: (workspace, site) => (bindings.all(workspace, site) as BindingRow[]).map(bindingRow),
+    binding: (workspace, id) => { const row = binding.get(workspace, id) as BindingRow | undefined; return row && bindingRow(row); },
+    putBinding: (entry) => void putBinding.run(...bindingValues(entry)),
+    removeBinding: (workspace, id) => { for (const removal of removeBinding) removal.run(workspace, id); },
+    submission: (workspace, bindingId, id) => { const row = submission.get(workspace, bindingId, id) as SubmissionRow | undefined; return row && submissionRow(row); },
+    claimSubmission: (entry) => claim.run(entry.workspace, entry.binding, entry.id, entry.submittedBy, entry.submittedAt).changes > 0,
+    completeSubmission: (workspace, bindingId, id, result) => void complete.run(JSON.stringify(result), workspace, bindingId, id),
+    releaseSubmission: (workspace, bindingId, id) => void releaseSubmission.run(workspace, bindingId, id),
     project: (workspace, id) => { const row = project.get(workspace, id) as ProjectRow | undefined; return row && projectRow(row); },
     projects: (workspace, ids) => (projects.all(workspace) as ProjectRow[]).map(projectRow).filter((entry) => !ids || ids.includes(entry.id)),
     projectAt: (workspace, address) => { const row = projectAt.get(workspace, address) as ProjectRow | undefined; return row && projectRow(row); },
@@ -39,7 +60,11 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
       const [workspace, id, ...rest] = projectValues(entry);
       return putProject.run(...rest, workspace, id, expected).changes > 0;
     },
-    removeProject: (workspace, id) => { for (const removal of removals) removal.run(workspace, id); },
+    removeProject: (workspace, id) => {
+      for (const removal of removals) removal.run(workspace, id);
+      removeSubmissions.run(workspace, workspace, id);
+      removeBindings.run(workspace, id);
+    },
     version: (workspace, site, number) => { const row = version.get(workspace, site, number) as VersionRow | undefined; return row && versionRow(row); },
     versions: (workspace, site, limit) => (versions.all(workspace, site, limit) as VersionRow[]).map(versionRow),
     addVersion: (entry) => void addVersion.run(...versionValues(entry)),

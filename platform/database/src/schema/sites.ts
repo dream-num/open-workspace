@@ -1,5 +1,5 @@
-import type { SiteFile, SitePerson } from "@open-workspace/sites-contracts";
-import type { SiteSettings, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
+import type { BindingField, SiteFile, SitePerson } from "@open-workspace/sites-contracts";
+import type { SiteSettings, StoredBinding, StoredSubmission, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -72,7 +72,40 @@ const tables = (big: string) => `
   CREATE INDEX site_proposals_site ON site_proposals (workspace_id, site_id, created_at);
 `;
 
-export const sitesMigrations: Migration[] = [{ id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+const bindings = (big: string) => `
+  CREATE TABLE site_bindings (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    id TEXT NOT NULL,
+    site_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    sheet TEXT NOT NULL,
+    target TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    operations TEXT NOT NULL,
+    allow_download INTEGER NOT NULL,
+    fields TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, site_id, name)
+  );
+  CREATE TABLE site_submissions (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    binding_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    result TEXT,
+    submitted_by TEXT NOT NULL,
+    submitted_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, binding_id, id)
+  );
+`;
+
+export const sitesMigrations: Migration[] = [
+  { id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  { id: 81, name: "the Sites' bindings to sheets and the submissions of their forms", sqlite: bindings("INTEGER"), postgres: bindings("BIGINT") },
+];
 
 const json = (value: unknown) => value === null || value === undefined ? null : JSON.stringify(value);
 const parsed = <T>(value: string | null): T | null => value === null ? null : JSON.parse(value) as T;
@@ -124,4 +157,24 @@ export const proposalRow = (row: ProposalRow): StoredProposal => ({
   workspace: row.workspace_id, id: row.id, site: row.site_id, kind: row.kind, content: JSON.parse(row.content) as Record<string, unknown>, note: row.note,
   proposedBy: JSON.parse(row.proposed_by) as SitePerson, via: row.via, state: row.state as StoredProposal["state"], createdAt: Number(row.created_at),
   decidedAt: row.decided_at === null ? null : Number(row.decided_at), decidedBy: parsed<SitePerson>(row.decided_by),
+});
+
+export interface BindingRow {
+  workspace_id: string; id: string; site_id: string; name: string; source: string; sheet: string; target: string; direction: string; operations: string;
+  allow_download: number | boolean; fields: string; created_at: number | string; created_by: string; updated_at: number | string;
+}
+export const bindingValues = (entry: StoredBinding) => [
+  entry.workspace, entry.id, entry.site, entry.name, entry.source, entry.sheet, JSON.stringify(entry.target), entry.direction, JSON.stringify(entry.operations),
+  entry.allowDownload ? 1 : 0, JSON.stringify(entry.fields), entry.createdAt, JSON.stringify(entry.createdBy), entry.updatedAt,
+];
+export const bindingRow = (row: BindingRow): StoredBinding => ({
+  workspace: row.workspace_id, id: row.id, site: row.site_id, name: row.name, source: row.source, sheet: row.sheet, target: JSON.parse(row.target) as StoredBinding["target"],
+  direction: row.direction as StoredBinding["direction"], operations: JSON.parse(row.operations) as string[], allowDownload: Boolean(Number(row.allow_download)),
+  fields: JSON.parse(row.fields) as BindingField[], createdAt: Number(row.created_at), createdBy: JSON.parse(row.created_by) as SitePerson, updatedAt: Number(row.updated_at),
+});
+
+export interface SubmissionRow { workspace_id: string; binding_id: string; id: string; result: string | null; submitted_by: string; submitted_at: number | string }
+export const submissionRow = (row: SubmissionRow): StoredSubmission => ({
+  workspace: row.workspace_id, binding: row.binding_id, id: row.id, result: parsed<Record<string, unknown>>(row.result), submittedBy: row.submitted_by,
+  submittedAt: Number(row.submitted_at),
 });

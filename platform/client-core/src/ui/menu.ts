@@ -12,8 +12,9 @@ import { filesPlace } from "../storage";
  * - `unsupported`: the installed SDK has no public command or Facade method for it.
  * - `pages`, `pageless`: the SDK offers it only in the other document format.
  * - `local`: there is nothing to do, because a local workspace already behaves that way.
+ * - `access`: the file’s permissions disable the action.
  */
-export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local";
+export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local" | "access";
 
 export interface MenuAction<C> {
   id: string;
@@ -65,6 +66,7 @@ const reasons: Record<UnavailableReason, string> = {
   pages: "workspace.unavailable.pages",
   pageless: "workspace.unavailable.pageless",
   local: "workspace.unavailable.local",
+  access: "workspace.askForAccess",
 };
 
 /** The label of a menu entry in `locale`, under its id in the namespace of the app's messages. */

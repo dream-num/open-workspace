@@ -10,6 +10,7 @@ export function memoryConfig(): ConfigRepository {
   const id = (scope: string, scopeId: string, key: string) => `${scope}\u0000${scopeId}\u0000${key}`;
   const repository: ConfigRepository = {
     list: async (scope, scopeId) => [...values.values()].filter((value) => value.scope === scope && value.scopeId === scopeId),
+    listAt: async (places) => [...values.values()].filter(({ scope, scopeId }) => Boolean(scopeId) && places[scope] === scopeId),
     get: async (scope, scopeId, key) => values.get(id(scope, scopeId, key)),
     put: async (setting) => { values.set(id(setting.scope, setting.scopeId, setting.key), { ...setting }); },
     remove: async (scope, scopeId, key) => { values.delete(id(scope, scopeId, key)); },

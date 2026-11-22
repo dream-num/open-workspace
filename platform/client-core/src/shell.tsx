@@ -98,7 +98,7 @@ export function AppsLauncher({ current }: { current: string }) {
   // An app for those the server lets do more, such as Admin, is offered to them alone. Administering is also what
   // an organization's owners and administrators do, for their organization.
   const principal = who?.principal;
-  const shown = apps().filter((app) => !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
+  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && administers(principal?.workspace?.role))));
   return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <div className="apps-card">
@@ -142,7 +142,7 @@ export function FileDialog({ action, files, onClose, onSubmit }: {
     && !moved.some((file) => file.id === folder.id || ancestry(files, folder).some((parent) => parent.id === file.id));
   const current = live.find((file) => file.id === place);
   const inProject = current ? [...ancestry(files, current), current][0].kind === "project" : false;
-  const choices = place === undefined ? live.filter((file) => file.kind === "project")
+  const choices = place === undefined ? live.filter((file) => file.kind === "project" && allowed(file))
     : live.filter((file) => file.kind === "folder" && file.parentId === place && allowed(file));
   const title = action.type === "name" ? t("workspace.rename") : action.type === "folder" ? t("workspace.newFolder") : action.type === "project" ? t("workspace.newProject")
     : action.type === "purge" ? t("workspace.deleteForever")

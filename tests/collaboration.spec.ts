@@ -9,7 +9,7 @@ import { downloadSnapshot, firstSheet, madeSheet, menu, saved, startEmpty, tool 
  */
 
 const typeInto = async (page: import("@playwright/test").Page, position: { x: number; y: number }, text: string) => {
-  await page.locator(".univer-host canvas").last().click({ position });
+  await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
 };
@@ -42,7 +42,7 @@ test.describe("one person", () => {
     await saved(page);
 
     // A comment is kept by the service: the other tab finds it in its comments.
-    await page.locator(".univer-host canvas").last().click({ position: A2 });
+    await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A2 });
     await menu(page, "Insert", "Comment");
     await page.keyboard.type("Check the price");
     await page.getByRole("button", { name: "Comment", exact: true }).click();
@@ -93,7 +93,7 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "commenter" });
   await askedAgain;
   await expect(grace.getByText("Comment only", { exact: true })).toBeVisible({ timeout: 10_000 });
-  await grace.locator(".univer-host canvas").last().click({ position: A1 });
+  await grace.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: A1 });
   await menu(grace, "Insert", "Comment");
   await grace.keyboard.type("Ship it on Friday?");
   await grace.getByRole("button", { name: "Comment", exact: true }).click();

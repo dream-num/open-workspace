@@ -23,7 +23,7 @@ interface ResourceKind {                       // contributed by a module for it
 In the workspace database, in both of its forms, every row with its workspace.
 
 - `files`, `file_content`: exist
-- `drives` (workspace, kind personal or team, owner member)
+- `team_drives` and `team_drive_members` (W15). Both are keyed by organization and the existing project id. The project catalog entry keeps its name, kind, path and dates. The migration appoints its recorded owner as the first manager. This is the creator unless an administrator transferred the project before the migration. Policy and locks are versioned together. A removed Drive member keeps a row without a role so a direct or inherited file grant cannot silently restore their access.
 - `file_versions` (file, revision, snapshot ref, by, at): W8
 - Bytes in `BlobStorage`
 
@@ -32,6 +32,22 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A file's id survives renaming and moving. A save names the revision it started from and is refused if the file has moved on.
 - Creating a file gives its creator the manager role on it; in a team Drive that is a grant and not ownership.
 - Trash marks first; cleaning happens later and never removes a version something still refers to.
+
+## Team Drive roles (W15)
+
+The Drive's role supplies a file role to everything it holds. The file's own grants and settings still go through Authorization, where the Drive's settings are ceilings. The Drive owns the file. The creator can manage it under an ordinary, revocable grant when `creatorsManage` allows it.
+
+| Drive role | File role supplied | Drive actions |
+| --- | --- | --- |
+| Viewer | Viewer | Read |
+| Commenter | Commenter | Read and comment |
+| Contributor | Editor | Add and edit content |
+| Content manager | Editor | Add, edit, move, trash and restore content |
+| Manager | Manager | Manage membership and settings, organize content and delete it permanently |
+
+A file's Drive is determined by its project ancestor. Moving a folder re-evaluates its descendants against the destination without changing any file IDs. The source Drive checks permission to move out, and the destination checks permission to add. A move to personal storage assigns personal ownership to the entire subtree, in the same transaction as changing its parent ([decision 0040](../../docs/decisions/0040-team-drive-ownership.md)). The settings for guests, outside collaborators and viewer and commenter copies apply to both Drive and the editors.
+
+An organization administrator manages Drive metadata and can appoint a manager to a Drive without one. The administrative capability alone grants no file access. The interface continues to show Projects.
 
 ## Interface
 

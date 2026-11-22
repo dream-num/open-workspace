@@ -23,15 +23,18 @@
     "./i18n": "./src/i18n/index.ts",
     "./live": "./src/live.ts",
     "./live/channel": "./src/live/channel.ts",
+    "./localization": "./src/localization.ts",
     "./model": "./src/model.ts",
     "./server": "./src/server.ts",
     "./shell": "./src/shell.tsx",
     "./storage": "./src/storage.ts",
     "./styles.css": "./src/styles.css",
+    "./theme": "./src/theme.ts",
     "./ui/Toolbar": "./src/ui/Toolbar.tsx",
     "./ui/icons": "./src/ui/icons/index.ts",
     "./ui/menu": "./src/ui/menu.ts",
     "./uploads": "./src/uploads.ts",
+    "./thumbnails": "./src/thumbnails.ts",
     "./workspace": "./src/workspace.tsx"
   },
   "dependencies": {

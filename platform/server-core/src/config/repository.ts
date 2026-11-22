@@ -27,6 +27,8 @@ export type SettingChange = Omit<StoredSetting, "lock"> & { lock: string | null 
 export interface ConfigRepository {
   /** Every value kept at one place. */
   list(scope: ConfigScope, scopeId: string): Promise<StoredSetting[]>;
+  /** Read the supplied places together in a single database snapshot. */
+  listAt(places: Partial<Record<ConfigScope, string>>): Promise<StoredSetting[]>;
   get(scope: ConfigScope, scopeId: string, key: string): Promise<StoredSetting | undefined>;
   put(setting: StoredSetting): Promise<void>;
   remove(scope: ConfigScope, scopeId: string, key: string): Promise<void>;

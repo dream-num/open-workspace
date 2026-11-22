@@ -45,6 +45,8 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `drive.file.update` | `drive_file_update` | Renames, moves or stars; changes only what is given |
 | `drive.file.trash`, `drive.file.restore` | `drive_file_trash`, `drive_file_restore` | Moves to Trash with everything inside; brings back |
 | `drive.file.copy` | `drive_file_copy` | Copies a file with its content |
+| `drive.drive.create`, `.list`, `.get`, `.update`, `.delete` | `drive_drive_create`, `drive_drive_list`, `drive_drive_get`, `drive_drive_update`, `drive_drive_delete` | Create, list, read, configure and archive Team Drives. File entries carry the optional `driveId`. |
+| `drive.drive.member.add`, `.update`, `.remove` | `drive_drive_member_add`, `drive_drive_member_update`, `drive_drive_member_remove` | Manage Team Drive members and their roles. |
 | `drive.access.get` | `drive_access_get` | Who has access to a file or folder: its owner, each grant with its role and the folder it comes from, the settings in effect with what limits them. Needs the right to see who has access |
 | `drive.access.explain` | `drive_access_explain` | Why the caller may or may not do each thing to a file: their role, where it comes from, and for each action what draws the line |
 | `drive.admin.file.search`, `.get`, `drive.admin.setting.change`, `drive.admin.access.grant`, `.revoke`, `drive.admin.file.transfer` | Where administration is opened | An organization's administrators find any file, see and change its access and settings and lock them, and hand it over, without opening it (W13). Looking is in the audit log too |
@@ -69,7 +71,7 @@ A program works in the organization its caller works in, and sees and changes on
 
 The tools had shorter names before W2 (`files_list`, `sheet_write`); a client configured with those needs the new ones.
 
-Capabilities that change something need the `write` scope. Drive's capabilities go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Renaming needs an editor's role, moving and trashing a manager's, adding to a folder an editor's role on it, copying what the file's settings allow; a star is the caller's own. Deleting for good is not a tool; that stays with people.
+Capabilities that change something need the `write` scope. Drive's capabilities go by the catalog's rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), the same ones the page's routes use: a project stays at the top, a folder cannot be moved into itself, the destination must exist. Renaming needs an editor's role, moving and trashing a manager's in personal storage, and adding to a folder an editor's role on it. In a Team Drive, moving content out needs a Manager or Content manager, and copying follows the Drive's ceilings and file settings; a star is the caller's own. Deleting for good is not a tool; that stays with people.
 
 ## From a terminal
 

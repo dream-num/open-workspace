@@ -13,6 +13,7 @@ The models are in `platform/core/src/organization.ts`: `WorkspaceRole`, `Workspa
 ```ts
 interface Memberships {
   of(userId: string): Promise<WorkspaceSummary[]>;                 // active memberships, in the order they joined
+  roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>; // active roles for a roster
   admit(person: { user: User; emailVerified: boolean; administrator?: boolean }, now: number): Promise<void>;
   invitations(person, now): Promise<PendingInvitation[]>;
   answer(person, invitation: string, accept: boolean, now): Promise<WorkspaceSummary | undefined>;

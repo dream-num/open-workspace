@@ -11,6 +11,9 @@
 .editor-shell { display: flex; flex-direction: column; height: 100dvh; background: var(--g-page); color: var(--g-ink); font: 400 14px/20px "Google Sans", Roboto, "DM Sans Variable", system-ui, sans-serif; }
 .editor-shell :focus-visible { outline: 2px solid var(--g-primary); outline-offset: 2px; }
 .editor-shell:fullscreen { background: var(--g-page); }
+@media print {
+  .editor-shell[data-print-restricted] { display: none; }
+}
 .editor-header { display: flex; align-items: flex-start; flex: 0 0 auto; min-height: 60px; padding-right: 12px; }
 .editor-home { display: inline-grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; margin: 7px 0 4px 8px; border-radius: 50%; }
 .editor-home:hover, .editor-tool:hover, .editor-round:hover:not(:disabled) { background: rgb(68 71 70 / 8%); }

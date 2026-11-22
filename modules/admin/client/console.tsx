@@ -60,8 +60,8 @@ export const entryName = (entry: Pick<Entry, "id" | "name" | "messages">) => tra
 export function entries(contributed: AdminPage[], settings: { module: string; name: string }[]): Entry[] {
   const all: Entry[] = [
     { ...overview, href: `#/admin/p/${overview.id}`, messages: "admin" },
-    ...settings.map(({ module, name }, index) => module === "workspace"
-      ? { id: `${module}.settings`, section: "account" as const, name, order: 10, href: `#/admin/${module}`, messages: "admin" }
+    ...settings.map(({ module, name }, index) => module === "workspace" || module === "localization"
+      ? { id: `${module}.settings`, section: "account" as const, name, order: module === "workspace" ? 10 : 30, href: `#/admin/${module}`, messages: "admin" }
       : { id: `${module}.settings`, section: "apps" as const, name, order: 100 + index, href: `#/admin/${module}`, messages: "admin" }),
     ...contributed.map((page) => ({ id: page.id, section: page.section, name: page.name, order: page.order, href: `#/admin/p/${page.id}`, messages: page.messages })),
   ];
@@ -107,7 +107,9 @@ export function Overview() {
   const load = () => call(routes.capability("workspace.module.list"), {})
     .then(async (response) => {
       if (!response.ok) throw new Error(t("admin.noServer"));
-      setModules(await response.json() as Listed[]);
+      const listed = await response.json() as Listed[];
+      // The files service represents Drive here, including the Team Drive runtime and its events.
+      setModules(listed.some(({ id }) => id === "files") ? listed.filter(({ id }) => id !== "drive") : listed);
     })
     .catch((error: unknown) => setFailure(errorText(error)));
   // eslint-disable-next-line react-hooks/exhaustive-deps

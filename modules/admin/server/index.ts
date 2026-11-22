@@ -2,11 +2,13 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { envName, type ConfigDefinition, type EffectiveSetting, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { localizationSettingKeys } from "@open-workspace/core/localization-settings";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { workCapabilities } from "./work.ts";
@@ -61,6 +63,7 @@ const changeInput: JsonSchema & { type: "object" } = {
     value: { description: "The organization's new value; left out, the organization's own value is removed and the setting inherits again." },
     lock: { type: ["string", "null"], description: "A reason locks the setting for the places below the organization; null lifts the lock." },
     expectedVersion: { type: "integer", minimum: 0, description: "The version of the organization's own value when it was read: 0 when it had none." },
+    expectedWorkspace: { type: "string", minLength: 1, maxLength: 128, description: "The organization shown when the setting was read." },
   },
 };
 
@@ -100,9 +103,12 @@ function allowed(context: ExecutionContext, scope: "deployment" | "organization"
   throw new WorkspaceError("forbidden", scope === "deployment" ? "Only the deployment's administrators see its settings." : "Only the organization's administrators change its settings.");
 }
 
-export function adminCapabilities(configuration: ConfigurationService): Capability[] {
-  const organization = (context: ExecutionContext) => {
+export function adminCapabilities(configuration: ConfigurationService, localization?: LocalizationService): Capability[] {
+  const organization = (context: ExecutionContext, expectedWorkspace?: string) => {
     allowed(context, "organization");
+    if (expectedWorkspace !== undefined && expectedWorkspace !== context.workspace) {
+      throw new WorkspaceError("conflict", "The active organization changed. Reload the page before saving settings.");
+    }
     return placesOf(context.workspace);
   };
   const request = (input: { value?: unknown; lock?: string | null; expectedVersion: number }, context: ExecutionContext): ChangeRequest =>
@@ -112,7 +118,9 @@ export function adminCapabilities(configuration: ConfigurationService): Capabili
     if (!definition) throw new WorkspaceError("not_found", `${key} is not a setting of this server.`);
     return definition;
   };
-  type Change = { key: string; value?: unknown; lock?: string | null; expectedVersion: number };
+  const effective = (key: string, at: ConfigContext) => key === localizationSettingKeys.uiLocale && localization
+    ? localization.defaultLanguage(at.organization) : configuration.resolve(key, at);
+  type Change = { key: string; value?: unknown; lock?: string | null; expectedVersion: number; expectedWorkspace?: string };
   const run: Record<string, (input: never, context: ExecutionContext) => unknown> = {
     "admin.setting.list": async ({ scope }: { scope: "deployment" | "organization" }, context: ExecutionContext) => {
       if (scope === "deployment") allowed(context, "deployment");
@@ -121,17 +129,18 @@ export function adminCapabilities(configuration: ConfigurationService): Capabili
       // is run: in a deployment of several organizations that is not theirs to read.
       const shown = configuration.definitions().filter((definition) => context.scopes.includes("admin") || definition.scopes.includes("organization"));
       return Promise.all(shown.map(async (definition) => describe(configuration, definition,
-        await configuration.resolve(definition.key, at),
+        await effective(definition.key, at),
         scope === "organization" && definition.scopes.includes("organization") ? await configuration.stored(definition.key, "organization", at) : undefined)));
     },
     "admin.setting.preview": async (input: Change, context: ExecutionContext) => {
       settable(input.key);
-      return configuration.preview(input.key, "organization", organization(context), request(input, context));
+      return configuration.preview(input.key, "organization", organization(context, input.expectedWorkspace), request(input, context));
     },
     "admin.setting.change": async (input: Change, context: ExecutionContext) => {
       settable(input.key);
-      const own = await configuration.change(input.key, "organization", organization(context), request(input, context));
-      return { own, effective: await configuration.resolve(input.key, organization(context)) };
+      const at = organization(context, input.expectedWorkspace);
+      const own = await configuration.change(input.key, "organization", at, request(input, context), context);
+      return { own, effective: await effective(input.key, at) };
     },
     "admin.setting.history": async ({ key }: { key: string }, context: ExecutionContext) => {
       settable(key);
@@ -142,9 +151,9 @@ export function adminCapabilities(configuration: ConfigurationService): Capabili
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION] },
   start(_context, services) {
     const work = workCapabilities({ tasks: services.find(TASKS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS) });
-    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION)), ...work] };
+    return { capabilities: [...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION)), ...work] };
   },
 };

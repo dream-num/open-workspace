@@ -24,28 +24,42 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers"]);
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
-  const listed = await call("tools/list", {});
-  expect(listed.result.nextCursor).toBeUndefined();
-  expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+  // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
+  const tools: { name: string; inputSchema: object }[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = await call("tools/list", cursor ? { cursor } : {});
+    tools.push(...listed.result.tools);
+    cursor = listed.result.nextCursor;
+  } while (cursor);
+  for (const { name, inputSchema } of tools) {
+    for (const keyword of ["oneOf", "anyOf", "allOf"]) {
+      expect(inputSchema, `${name} exposes a top-level ${keyword}`).not.toHaveProperty(keyword);
+    }
+  }
+  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
+    "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
     "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list",
+    "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
+  // The server runs for the tests, so it has the models module's fixture too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    // The server runs for the tests, so it has the models module's fixture too.
-    .toEqual(["exchange running", "covers running", "files running", "office running", "admin running", "organization running", "authorization running",
-      "models running", "modelsfixture running", "automation running"]);
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "admin running", "organization running", "authorization running",
+      "localization running", "models running", "modelsfixture running", "automation running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));
@@ -238,7 +252,7 @@ test("lets a program make documents and change what is in them, and the page sho
   // The page opens what the program made, with the program's values in it.
   await page.goto(`/#/file/${book.id}`);
   await expect(page.getByLabel("File name")).toHaveValue("Budget");
-  await expect(page.locator(".univer-host canvas").last()).toBeVisible();
+  await expect(page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]')).toBeVisible();
   const opened = await downloadSnapshot(page);
   const first = opened.data.sheets[opened.data.sheetOrder[0]];
   expect(first.cellData[1][4]).toMatchObject({ f: "=C2*D2", v: 20 });
@@ -248,7 +262,7 @@ test("lets a program make documents and change what is in them, and the page sho
   // change arrives in the page, and what the person types goes in beside it (AT-08).
   await made("office_sheet_write", { id: book.id, cell: "G1", rows: [["Written while it was open"]] });
   await expect.poll(async () => firstSheet(await downloadSnapshot(page))[0]?.[6]?.v, { timeout: 20_000 }).toBe("Written while it was open");
-  await page.locator(".univer-host canvas").last().click({ position: { x: 76, y: 35 } });
+  await page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]').click({ position: { x: 76, y: 35 } });
   await page.keyboard.type("Typed in the page");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await made("office_sheet_read", { id: book.id, range: "A1:G1" })).values)

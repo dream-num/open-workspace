@@ -1,0 +1,211 @@
+import { useEffect, useState } from "react";
+import type { Member } from "@open-workspace/core/organization";
+import { teamDriveOperations, teamDriveRoles, teamDriveSettingKeys, type TeamDrive, type TeamDriveMember, type TeamDriveRole, type TeamDriveSetting } from "@open-workspace/core/team-drives";
+import { useSession } from "@open-workspace/client-core/account";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { Dialog } from "@open-workspace/client-core/home/dialogs";
+import { useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import { filesChanged } from "@open-workspace/client-core/storage";
+import "./team-drive.css";
+
+export type TeamDriveView = Omit<TeamDrive, "members"> & { members?: (TeamDriveMember & { inactive?: true })[]; trashedAt?: number };
+
+function readDrive(id: string, administration: boolean) {
+  return administration ? callCapability<TeamDriveView>("drive.admin.drive.get", { id }) : callCapability<TeamDrive>(teamDriveOperations.get.id, { id });
+}
+
+const roleNames: Record<TeamDriveRole, string> = {
+  viewer: "drive.adminFiles.roles.viewer",
+  commenter: "drive.adminFiles.roles.commenter",
+  contributor: "drive.teamDrives.contributor",
+  contentManager: "drive.teamDrives.contentManager",
+  manager: "drive.adminFiles.roles.manager",
+};
+
+const settingNames: Record<TeamDriveSetting, string> = {
+  allowGuests: "drive.teamDrives.allowGuests",
+  allowNonMembers: "drive.teamDrives.allowNonMembers",
+  allowViewerCopies: "drive.teamDrives.allowViewerCopies",
+  creatorsManage: "drive.teamDrives.creatorsManage",
+};
+
+type PanelProps = { id: string; administration?: boolean; onChanged?: (drive: TeamDriveView) => void; onClose?: () => void };
+
+/** The same Drive policy and roster in the manager's dialog and in Admin. */
+export function TeamDrivePanel({ id, administration = false, onChanged, onClose }: PanelProps) {
+  const t = useT();
+  const me = useSession()?.principal?.user.id;
+  const [drive, setDrive] = useState<TeamDriveView>();
+  const [people, setPeople] = useState<Member[]>();
+  const [directoryFailure, setDirectoryFailure] = useState("");
+  const [failure, setFailure] = useState<{ message: string; conflict: boolean }>();
+  const [busy, setBusy] = useState(false);
+  const [person, setPerson] = useState("");
+  const [role, setRole] = useState<TeamDriveRole>("viewer");
+  const [reasons, setReasons] = useState<Partial<Record<TeamDriveSetting, string>>>({});
+  const edit = administration || drive?.role === "manager";
+  const button = administration ? "ad-button" : "text-button";
+  const Heading = administration ? "h2" : "h3";
+  const report = (error: unknown) => setFailure({
+    message: errorText(error), conflict: error instanceof CapabilityRefusal && error.code === "conflict",
+  });
+
+  useEffect(() => {
+    let live = true;
+    readDrive(id, administration).then((answer) => { if (live) setDrive(answer); }, (error: unknown) => {
+      if (live) report(error);
+    });
+    return () => { live = false; };
+  }, [id, administration]);
+
+  useEffect(() => {
+    if (!edit) return;
+    let live = true;
+    callCapability<Member[]>("organization.member.list").then((answer) => { if (live) setPeople(answer); }, (error: unknown) => {
+      if (live) setDirectoryFailure(errorText(error));
+    });
+    return () => { live = false; };
+  }, [edit]);
+
+  function accept(answer: TeamDriveView) {
+    setDrive(answer);
+    onChanged?.(answer);
+  }
+
+  async function act(work: () => Promise<void>) {
+    setFailure(undefined);
+    setBusy(true);
+    try { await work(); } catch (error) { report(error); } finally { setBusy(false); }
+  }
+
+  const reload = () => act(async () => accept(await readDrive(id, administration)));
+
+  function changeMember(userId: string, next: TeamDriveRole, adding: boolean) {
+    return act(async () => {
+      const input = { id, userId, role: next };
+      let answer: TeamDriveView;
+      if (administration) {
+        answer = await (adding ? callCapability<TeamDriveView>("drive.admin.drive.member.add", input)
+          : callCapability<TeamDriveView>("drive.admin.drive.member.update", input));
+      } else {
+        answer = await callCapability<TeamDrive>(adding ? teamDriveOperations.addMember.id : teamDriveOperations.updateMember.id, input);
+      }
+      filesChanged();
+      accept(answer);
+      if (adding) setPerson("");
+      if (!administration && userId === me && next !== "manager") onClose?.();
+    });
+  }
+
+  function removeMember(userId: string) {
+    return act(async () => {
+      if (administration) await callCapability("drive.admin.drive.member.remove", { id, userId });
+      else await callCapability(teamDriveOperations.removeMember.id, { id, userId });
+      filesChanged();
+      if (!administration && userId === me) { onClose?.(); return; }
+      accept(await readDrive(id, administration));
+    });
+  }
+
+  async function changeSetting(key: TeamDriveSetting, value: boolean, lock?: string | null) {
+    if (!drive) return;
+    const expectedVersion = drive.settingsVersion;
+    await act(async () => {
+      const answer = await (administration
+        ? callCapability<TeamDriveView>("drive.admin.drive.setting.change", { id, key, value, expectedVersion, lock })
+        : callCapability<TeamDrive>(teamDriveOperations.update.id, { id, settings: { [key]: value }, expectedVersion }));
+      accept(answer);
+      filesChanged();
+      if (lock) setReasons((current) => ({ ...current, [key]: "" }));
+    });
+  }
+
+  const eligible = (people ?? []).filter((member) => member.state === "active" && (drive?.settings.allowGuests || member.role !== "guest")
+    && !(administration && member.userId === me) && !drive?.members?.some(({ userId }) => userId === member.userId));
+  const nameOf = (userId: string) => people?.find((member) => member.userId === userId)?.name || userId;
+  const options = teamDriveRoles.map((entry) => <option key={entry} value={entry}>{t(roleNames[entry])}</option>);
+
+  return <>
+    {failure && <p className="td-error" role="alert">{t(failure.message)}
+      {failure.conflict && <button className={button} type="button" disabled={busy} onClick={() => void reload()}>{t("drive.teamDrives.reload")}</button>}
+    </p>}
+    {!failure && !drive && <p role="status">{t("drive.teamDrives.loading")}</p>}
+    {drive && <>
+      <section className="td-section">
+        <Heading>{t("drive.teamDrives.members")}</Heading>
+        {drive.members?.length ? <div className="td-table-wrap">
+          <table className="ad-table td-table" aria-label={t("drive.teamDrives.members")}>
+            <thead><tr><th scope="col">{t("drive.adminFiles.who")}</th><th scope="col">{t("drive.adminFiles.role")}</th>
+              {edit && <th scope="col">{t("drive.adminFiles.actions")}</th>}</tr></thead>
+            <tbody>{drive.members.map((member) => {
+              const name = member.name || nameOf(member.userId);
+              return <tr key={member.userId}>
+                <td>{name}{member.inactive && <div className="ad-hint">{t("drive.teamDrives.memberInactive")}</div>}</td>
+                <td>{edit && !(administration && me === member.userId)
+                  ? <select className="ad-input" aria-label={t("drive.teamDrives.roleFor", { name })} value={member.role} disabled={busy || member.inactive}
+                    onChange={(event) => void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>{options}</select>
+                  : t(roleNames[member.role])}</td>
+                {edit && <td><button className={button} type="button" disabled={busy} aria-label={t("drive.adminFiles.removeName", { name })}
+                  onClick={() => void removeMember(member.userId)}>{t("drive.adminFiles.remove")}</button></td>}
+              </tr>;
+            })}</tbody>
+          </table>
+        </div> : <p>{t("drive.teamDrives.noMembers")}</p>}
+
+        {edit && directoryFailure && <p className="td-error" role="alert">{t(directoryFailure)}</p>}
+        {edit && eligible.length > 0 && <form className="ad-filters td-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (eligible.some(({ userId }) => userId === person)) void changeMember(person, role, true);
+        }}>
+          <select className="ad-input" aria-label={t("drive.teamDrives.choosePerson")} value={person} onChange={(event) => setPerson(event.target.value)}>
+            <option value="">{t("drive.teamDrives.choosePerson")}</option>
+            {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name || member.userId}{member.email ? ` (${member.email})` : ""}</option>)}
+          </select>
+          <select className="ad-input" aria-label={t("drive.teamDrives.newRole")} value={role}
+            onChange={(event) => setRole(event.target.value as TeamDriveRole)}>{options}</select>
+          <button className={administration ? "ad-button primary" : button} type="submit"
+            disabled={busy || !eligible.some(({ userId }) => userId === person)}>{t("drive.teamDrives.addMember")}</button>
+        </form>}
+      </section>
+      <section className="td-section">
+        <Heading>{t("drive.settings")}</Heading>
+        <div className="td-table-wrap"><table className="ad-table td-table td-settings" role="table" aria-label={t("drive.settings")}>
+          <thead><tr><th scope="col">{t("drive.adminFiles.setting")}</th><th scope="col">{t("drive.teamDrives.allowed")}</th>
+            <th scope="col">{t("drive.adminFiles.lock")}</th></tr></thead>
+          <tbody>{teamDriveSettingKeys.map((key) => {
+            const name = t(settingNames[key]);
+            const lock = drive.locks[key];
+            return <tr key={key}>
+              <th scope="row">{name}</th>
+              <td><input type="checkbox" aria-label={name} checked={drive.settings[key]} disabled={busy || !edit || Boolean(lock && !administration)}
+                onChange={(event) => void changeSetting(key, event.target.checked)}/></td>
+              <td>{lock && <p>{t("drive.adminFiles.lockedBy", { name: nameOf(lock.by), reason: lock.reason })}</p>}
+                {administration && (lock
+                  ? <button className={button} type="button" disabled={busy} aria-label={t("drive.teamDrives.unlockSetting", { setting: name })}
+                    onClick={() => void changeSetting(key, drive.settings[key], null)}>{t("drive.adminFiles.unlock")}</button>
+                  : <form className="ad-filters td-form" onSubmit={(event) => {
+                    event.preventDefault();
+                    const reason = reasons[key]?.trim();
+                    if (reason) void changeSetting(key, drive.settings[key], reason);
+                  }}>
+                    <input className="ad-input" aria-label={t("drive.adminFiles.reasonFor", { setting: name })} placeholder={t("drive.adminFiles.reason")}
+                      value={reasons[key] ?? ""} onChange={(event) => setReasons({ ...reasons, [key]: event.target.value })}/>
+                    <button className={button} type="submit" disabled={busy || !reasons[key]?.trim()}
+                      aria-label={t("drive.adminFiles.lockName", { setting: name })}>{t("drive.adminFiles.lock")}</button>
+                  </form>)}</td>
+            </tr>;
+          })}</tbody>
+        </table></div>
+      </section>
+    </>}
+  </>;
+}
+
+export default function TeamDriveDialog({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+  const t = useT();
+  return <Dialog title={t("drive.teamDrives.manageNamed", { name })} className="td-dialog" onClose={onClose}>
+    <TeamDrivePanel id={id} onClose={onClose}/>
+    <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose}>{t("drive.close")}</button></div>
+  </Dialog>;
+}

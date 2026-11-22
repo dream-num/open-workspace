@@ -40,6 +40,13 @@ async function seeded(context: TestContext) {
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
   await files.put("default", "u-grace", { id: "upload", name: "notes.txt", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "text/plain", size: 12 });
   await files.putContent("default", "upload", { kind: "bytes", mediaType: "text/plain" });
+  await files.atomically(async (store) => {
+    await store.put("default", "u-ada", { id: "project", name: "Team", kind: "project", parentId: null, createdAt: now + 3, modifiedAt: now + 3 });
+    await store.createTeamDrive("default", "project", "u-ada");
+    await store.putTeamDriveMember("default", "project", "u-grace", null);
+    const [drive] = await store.teamDrives("default", "u-ada");
+    await store.putTeamDriveSettings("default", { ...drive, settings: { ...drive.settings, allowViewerCopies: false } });
+  });
   // Ada shares her folder with Grace, who stars it; Ada keeps its people's list to editors.
   const access = sqliteAccess(database);
   await access.putGrant("default", { type: "drive.file", resource: "folder", subject: { kind: "user", id: "u-grace" }, role: "commenter", grantedBy: "u-ada", grantedAt: now });
@@ -86,7 +93,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
-    { table: "workspaces", rows: 1 }, { table: "files", rows: 3 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 4 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
@@ -97,7 +104,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_clients", rows: 1 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
-    { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 },
+    { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -107,6 +114,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
+  for (const user of ["u-ada", "u-grace"]) assert.deepEqual(await moved.teamDrives("default", user), await before.teamDrives("default", user));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));

@@ -4,6 +4,7 @@ import { hostname } from "node:os";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
+import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
 
@@ -120,6 +121,7 @@ export const TASKS = token<Tasks>("workspace.tasks", "tasks and their queues");
 
 export interface TaskOptions {
   repository: TaskRepository;
+  localize?: LocalizationResolver;
   /**
    * The context a task runs in now, or `undefined` when its actor no longer belongs to the organization (or is
    * suspended there). Default: the context the task was asked for in.
@@ -227,7 +229,8 @@ export function createTasks(options: TaskOptions): Tasks {
     const aborted = new Promise<never>((_resolve, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }));
     aborted.catch(() => undefined);
     try {
-      const output = await Promise.race([kind.run(task.input, { task: viewOf(task), context: { ...context, taskId: task.id }, signal: controller.signal }), aborted]);
+      const localization = task.localization ? Object.freeze(task.localization) : productLocalization;
+      const output = await Promise.race([kind.run(task.input, { task: viewOf(task), context: { ...context, taskId: task.id, localization }, signal: controller.signal }), aborted]);
       breaker(task.queue).failures = 0;
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {
@@ -325,11 +328,12 @@ export function createTasks(options: TaskOptions): Tasks {
       if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
       const queue = queues.get(kind.queue)!;
       const at = now();
+      const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;
       const record: TaskRecord = {
         id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
-        actor: context.actor, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
+        actor: context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
       };
       const task = await repository.atomically(async (store) => {

@@ -34,6 +34,17 @@ Needs: W8 of `modules/office`.
 
 Proves: AT-14.
 
+## W15: Team Drives
+
+Needs: W5 and W13.
+
+1. Migrate Projects to Team Drives on both databases, keeping catalog IDs and assigning the recorded owner as the first manager.
+2. Apply Drive roles and ceilings through the file authorization service.
+3. Move subtrees across personal and team storage without changing IDs or content.
+4. Show membership and settings in Projects and let administrators recover managerless Drives.
+
+Proves: DRV-02, including immediate revocation and retaining files when a member leaves, and ADM-03, including manager recovery without reading the files.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

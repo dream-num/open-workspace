@@ -44,6 +44,19 @@ test("the deployment's administrator owns the first organization, which lets in 
   assert.deepEqual(await memberships.of("u-grace"), [{ id: "default", name: "My organization", role: "member" }]);
 });
 
+test("a roster reads requested active organization roles in one query", async (context) => {
+  const { memberships, registry, repository, as } = setup();
+  for (const user of people) await admitted(memberships, user.id);
+  const owner = as("u-ada", "default", "owner");
+  await registry.execute("organization.member.update", { userId: "u-grace", state: "suspended" }, owner);
+  await registry.execute("organization.member.update", { userId: "u-eve", role: "guest" }, owner);
+  const read = context.mock.method(repository, "members");
+
+  const roles = await memberships.roles?.("default", ["u-ada", "u-grace", "u-eve", "unknown"]);
+  assert.deepEqual(roles && Object.fromEntries(roles), { "u-ada": "owner", "u-eve": "guest" });
+  assert.equal(read.mock.callCount(), 1);
+});
+
 test("an organization made later lets in only whom it invites, by a verified address, or its verified domain (AT-03)", async () => {
   const dns: Record<string, string[][]> = {};
   const { memberships, registry, as } = setup(dns);

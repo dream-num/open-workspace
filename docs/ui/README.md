@@ -12,6 +12,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
 | [sign-in.md](sign-in.md) | The sign-in page against Google's |
 | [admin.md](admin.md) | The Admin console against Google's, not measured yet |
+| [settings.md](settings.md) | The personal and administrative Language and region settings |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md) | Google's measures for products that are not built yet, for whoever builds them |
 
 ## What it follows
@@ -120,9 +121,17 @@ The application has its own interface layer with the job `@univerjs/ui` has, and
 | Shortcuts | Only the shell's own. Editing shortcuts are the SDK's |
 | Language | English and Chinese for the application's texts, switching the SDK's language with them. The browser's language is the default; the choice is remembered. The SDK's Chinese loads with an editor |
 
-Styles are plain CSS with an `ow-` prefix and CSS variables ([ui.css](../../platform/client-core/src/ui/ui.css)). Univer's classes start with `univer-` and its variables with `--univer-tw-`, so the two do not collide. Colors are Google Workspace's, read from Google Drive and Google Sheets on 2026-11-19 and defined once as `--g-*` variables at the top of [styles.css](../../platform/client-core/src/styles.css). The fonts are Google Sans and Roboto where installed.
+Styles are plain CSS with an `ow-` class prefix. Univer's classes start with `univer-` and its variables with `--univer-tw-`. The shell and product home pages read their colors, typography, radii and control heights from the default interface's [token set](../../interfaces/google/tokens/). The editor stylesheet reads its original `--g-*` names as aliases during the migration.
 
 Toolbar behavior: a click on a format button keeps the canvas selection; focus is visible when the keyboard enters the toolbar, and editing continues afterwards. Buttons are pressed, not pressed or disabled, from the actual editing context; Sheets shows the active cell and does not scan the selection.
+
+## Tokens
+
+The light context starts with the existing shell and home values, including the 64px product bar, 48px search frame, 46px search field, 40px dialog action and 28px dialog radius. The page ships Google Sans and Roboto as subsetted variable fonts. Text outside an installed face's Unicode range falls back to the next family. [Font packages and licenses](../licenses.md)
+
+The dark context is selected with `data-theme="dark"` on the document element. The generated styles and the contrast checker use the same resolved token values. The text roles for panels, action buttons, selected states, errors and inverse surfaces must meet 4.5:1 in both contexts.
+
+Univer receives the primary and neutral ramps through its theme API in editors and in the light render page. SDK typography, radii, and panels whose colors come from other SDK ramps or authored content retain their own values. The Drive and editor stylesheet migrations and new signed-in reference measurements are pending.
 
 ## Size budget
 

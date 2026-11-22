@@ -1,11 +1,12 @@
 import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
-import { configScopes } from "@open-workspace/core/configuration";
+import { configLayers, configScopes } from "@open-workspace/core/configuration";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { token } from "../module.ts";
 import type { DeploymentValues } from "./loader.ts";
 import type { ConfigRepository, SettingChange, StoredSetting } from "./repository.ts";
 import { isSecretReference, type SecretStore } from "./secrets.ts";
-import { check, narrowable, within } from "./values.ts";
+import { check, narrowable, within, type ServerConfigDefinition } from "./values.ts";
 
 /*
  * The configuration service (CFG-01 to CFG-07). Each setting is resolved on its own, through the layers of the
@@ -30,18 +31,28 @@ export interface ChangeRequest {
   actor: string;
 }
 
-export interface ConfigurationService {
+export interface ConfigReader {
+  resolve(key: string, at?: ConfigContext): Promise<EffectiveSetting>;
+  stored(key: string, scope: ConfigScope, at: ConfigContext): Promise<StoredSettingState>;
+}
+
+interface ChangedSetting { key: string; state: StoredSettingState }
+type ChangeListener = (scope: ConfigScope, at: ConfigContext, settings: ChangedSetting[], reader: ConfigReader, context?: ExecutionContext) => Promise<void>;
+
+export interface ConfigurationService extends ConfigReader {
   definitions(): ConfigDefinition[];
   definition(key: string): ConfigDefinition | undefined;
-  resolve(key: string, at?: ConfigContext): Promise<EffectiveSetting>;
   /** The value in effect, for the module that owns the setting. A secret's is read with `secret`. */
   value<T extends ConfigValue>(key: string, at?: ConfigContext): Promise<T | undefined>;
   secret(key: string, at?: ConfigContext): Promise<string | undefined>;
-  /** What one place keeps of its own, with the version to change it against. */
-  stored(key: string, scope: ConfigScope, at: ConfigContext): Promise<StoredSettingState>;
+  /** Read several settings from one snapshot across all supplied places. */
+  snapshot(at: ConfigContext): Promise<ConfigReader>;
   /** Checks a change as `change` would and says what it would bring about, without keeping it. */
   preview(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest): Promise<EffectiveSetting>;
-  change(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest): Promise<StoredSettingState>;
+  change(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, context?: ExecutionContext): Promise<StoredSettingState>;
+  changeMany(scope: ConfigScope, at: ConfigContext, requests: ReadonlyArray<ChangeRequest & { key: string }>, context?: ExecutionContext): Promise<ChangedSetting[]>;
+  /** Validate and publish a module's changes while its configuration transaction is still open. */
+  onChange(module: string, listener: ChangeListener): void;
   history(key: string, scope: ConfigScope, at: ConfigContext): Promise<StoredSettingState[]>;
   /** The deployment variables no setting reads, as lines for the server to print. */
   unknownVariables(): string[];
@@ -56,7 +67,7 @@ const layerOf: Record<ConfigScope, ConfigLayer> = { organization: "organization"
 const scopeNames: Record<ConfigScope, string> = { organization: "an organization", installation: "an installation", user: "a person" };
 
 export function createConfiguration(options: {
-  definitions: ConfigDefinition[];
+  definitions: ServerConfigDefinition[];
   deployment: DeploymentValues;
   repository: ConfigRepository;
   secrets: SecretStore;
@@ -67,16 +78,16 @@ export function createConfiguration(options: {
   const { deployment, repository, secrets } = options;
   const now = options.now ?? Date.now;
   const startedAt = options.startedAt ?? now();
-  const byKey = new Map<string, ConfigDefinition>();
+  const byKey = new Map<string, ServerConfigDefinition>();
+  const listeners = new Map<string, ChangeListener>();
   const problems: string[] = [];
   for (const definition of options.definitions) {
     if (byKey.has(definition.key)) problems.push(`${definition.key} is declared twice.`);
     if (definition.narrows && !narrowable(definition)) problems.push(`${definition.key} cannot be a limit: only switches, numbers and lists narrow.`);
     if (definition.type === "secret" && definition.narrows) problems.push(`${definition.key} is a secret and cannot be a limit.`);
-    if (definition.default !== undefined) {
-      try { check(definition, definition.default); } catch (error) { problems.push(`The default of ${(error as Error).message}`); }
-    }
-    byKey.set(definition.key, definition);
+    try {
+      byKey.set(definition.key, definition.default === undefined ? definition : { ...definition, default: check(definition, definition.default) });
+    } catch (error) { problems.push(`The default of ${(error as Error).message}`); }
   }
   if (problems.length) throw new WorkspaceError("invalid_input", `The settings the modules declare are not all right:\n  ${problems.join("\n  ")}`);
 
@@ -90,14 +101,14 @@ export function createConfiguration(options: {
     if (!id) throw new WorkspaceError("invalid_input", `A change for ${scopeNames[scope]} names which one.`);
     return id;
   };
-  const parse = (definition: ConfigDefinition, stored: StoredSetting): ConfigValue | undefined => {
+  const parse = (definition: ServerConfigDefinition, stored: StoredSetting): ConfigValue | undefined => {
     if (stored.value === null) return undefined;
     const value = JSON.parse(stored.value) as ConfigValue;
     // A value kept before the definition changed is read only if it still fits.
     if (definition.type === "secret") return isSecretReference(value) ? value : undefined;
     try { return check(definition, value); } catch { return undefined; }
   };
-  const state = (definition: ConfigDefinition, stored: StoredSetting | undefined): StoredSettingState => {
+  const state = (definition: ServerConfigDefinition, stored: StoredSetting | undefined): StoredSettingState => {
     if (!stored) return { version: 0 };
     const value = parse(definition, stored);
     return {
@@ -107,7 +118,7 @@ export function createConfiguration(options: {
   };
 
   /** The layers that have something to say about `key` at `at`, from the top, as far as `below` (excluded). */
-  async function layers(definition: ConfigDefinition, at: ConfigContext, below?: ConfigScope) {
+  async function layers(definition: ServerConfigDefinition, at: ConfigContext, below?: ConfigScope, store: Pick<ConfigRepository, "get"> = repository) {
     const found: { layer: ConfigLayer; value?: ConfigValue; lock?: string; changedAt?: number }[] = [];
     if (definition.default !== undefined) found.push({ layer: "default", value: definition.default });
     const fixed = deployment.values.get(definition.key);
@@ -116,7 +127,7 @@ export function createConfiguration(options: {
       if (scope === below) break;
       const id = at[scope];
       if (!id || !definition.scopes.includes(scope)) continue;
-      const stored = await repository.get(scope, id, definition.key);
+      const stored = await store.get(scope, id, definition.key);
       if (!stored) continue;
       found.push({ layer: layerOf[scope], value: parse(definition, stored), lock: stored.lock ?? undefined, changedAt: stored.changedAt });
     }
@@ -128,13 +139,17 @@ export function createConfiguration(options: {
     let current: ConfigValue | undefined;
     let changedAt: number | undefined;
     for (const entry of found) {
-      if (entry.value !== undefined) {
+      const value = entry.value;
+      if (value !== undefined) {
         // The deployment sets a limit as it likes. Below it, a limit takes a value only where it is stricter;
         // anything that is not a limit overrides.
         const deploymentLayer = entry.layer === "default" || entry.layer === "file" || entry.layer === "environment";
-        const takes = !definition.narrows || current === undefined || deploymentLayer || within(definition, current, entry.value);
+        const upper = current;
+        const intersection = definition.narrows && !deploymentLayer && Array.isArray(upper) && Array.isArray(value)
+          ? value.filter((item) => upper.includes(item)) : undefined;
+        const takes = intersection || !definition.narrows || current === undefined || deploymentLayer || within(definition, current, value);
         if (takes) {
-          current = entry.value;
+          current = intersection ?? value;
           effective = { ...effective, source: entry.layer };
           changedAt = entry.changedAt;
         }
@@ -150,7 +165,7 @@ export function createConfiguration(options: {
     return effective;
   }
 
-  async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest) {
+  async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, store = repository) {
     const definition = known(key);
     if (!definition.scopes.includes(scope)) {
       throw new WorkspaceError("forbidden", definition.scopes.length
@@ -158,7 +173,7 @@ export function createConfiguration(options: {
         : `${key} is the deployment's, set in its environment; Admin does not change it.`);
     }
     const id = placeOf(scope, at);
-    const above = combine(definition, await layers(definition, at, scope));
+    const above = combine(definition, await layers(definition, at, scope, store));
     if (above.locked) throw new WorkspaceError("forbidden", `${key} is locked by the ${above.locked.by}: ${above.locked.reason}`);
     let value: ConfigValue | undefined;
     if (request.value !== undefined) {
@@ -171,12 +186,30 @@ export function createConfiguration(options: {
     return { definition, id, value };
   }
 
-  const service: ConfigurationService = {
-    definitions: () => [...byKey.values()],
-    definition: (key) => byKey.get(key),
+  const readerOf = (store: Pick<ConfigRepository, "get">): ConfigReader => ({
     async resolve(key, at = {}) {
       const definition = known(key);
-      return combine(definition, await layers(definition, at));
+      return combine(definition, await layers(definition, at, undefined, store));
+    },
+    async stored(key, scope, at) {
+      const definition = known(key);
+      return state(definition, await store.get(scope, placeOf(scope, at), key));
+    },
+  });
+
+  const publicDefinition = ({ normalize: _normalize, minimumItems: _minimumItems, retainResetVersion: _retainResetVersion, ...definition }: ServerConfigDefinition): ConfigDefinition => definition;
+  const service: ConfigurationService = {
+    ...readerOf(repository),
+    definitions: () => [...byKey.values()].map(publicDefinition),
+    definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
+    async snapshot(at) {
+      const places = { ...at };
+      const stored = configScopes.some((scope) => places[scope]) ? await repository.listAt(places) : [];
+      const entries = new Map(stored.map((entry) => [`${entry.scope}\u0000${entry.key}`, entry]));
+      return readerOf({ async get(scope, id, key) {
+        const entry = entries.get(`${scope}\u0000${key}`);
+        return entry?.scopeId === id ? entry : undefined;
+      } });
     },
     async value(key, at = {}) {
       const definition = known(key);
@@ -192,39 +225,53 @@ export function createConfiguration(options: {
       // The deployment's secrets come from its environment as they are; the stored ones are references.
       return last.layer === "file" || last.layer === "environment" ? String(last.value) : secrets.read(String(last.value));
     },
-    async stored(key, scope, at) {
-      const definition = known(key);
-      return state(definition, await repository.get(scope, placeOf(scope, at), key));
-    },
     async preview(key, scope, at, request) {
       const { definition, value } = await plan(key, scope, at, request);
       const found = (await layers(definition, at)).filter((entry) => entry.layer !== layerOf[scope]);
       const own = { layer: layerOf[scope], value: definition.type === "secret" && value !== undefined ? "secret:00000000-0000-0000-0000-000000000000" : value, lock: request.lock ?? undefined, changedAt: now() };
       // The place's own entry goes where its layer is, among the others.
-      const order = (layer: ConfigLayer) => ["default", "file", "environment", "organization", "installation", "user"].indexOf(layer);
+      const order = (layer: ConfigLayer) => configLayers.indexOf(layer);
       const merged = [...found, own].sort((left, right) => order(left.layer) - order(right.layer));
       return combine(definition, merged);
     },
-    async change(key, scope, at, request) {
-      const { definition, id, value } = await plan(key, scope, at, request);
+    async change(key, scope, at, request, context) {
+      const [changed] = await service.changeMany(scope, at, [{ ...request, key }], context);
+      return changed.state;
+    },
+    onChange(module, listener) {
+      if (listeners.has(module)) throw new Error(`${module} registered two configuration listeners.`);
+      listeners.set(module, listener);
+    },
+    async changeMany(scope, at, requests, context) {
+      if (!requests.length) return [];
       return repository.atomically(async (store) => {
-        const current = await store.get(scope, id, key);
-        const version = current?.version ?? 0;
-        if (version !== request.expectedVersion) {
-          throw new WorkspaceError("conflict", `${key} was changed by someone else since it was read (version ${version}, read at ${request.expectedVersion}). Read it again before saving.`);
+        const changed: ChangedSetting[] = [];
+        for (const request of requests) {
+          const { key } = request;
+          const { definition, id, value } = await plan(key, scope, at, request, store);
+          const current = await store.get(scope, id, key);
+          const version = current?.version ?? 0;
+          if (version !== request.expectedVersion) {
+            throw new WorkspaceError("conflict", `${key} was changed by someone else since it was read (version ${version}, read at ${request.expectedVersion}). Read it again before saving.`);
+          }
+          let json: string | null = null;
+          if (value !== undefined) {
+            // A secret is sealed under the reference the place had, as its next version, or under a new one.
+            const previous = current?.value ? JSON.parse(current.value) : undefined;
+            json = JSON.stringify(definition.type === "secret" ? await secrets.write(String(value), isSecretReference(previous) ? previous : undefined, store) : value);
+          }
+          const lock = request.lock === undefined ? current?.lock ?? null : request.lock;
+          const change: SettingChange = { scope, scopeId: id, key, value: json, lock, version: version + 1, changedBy: request.actor, changedAt: now() };
+          if (json === null && lock === null && !definition.retainResetVersion) await store.remove(scope, id, key);
+          else await store.put(change);
+          await store.record(change);
+          changed.push({ key, state: state(definition, change) });
         }
-        let json: string | null = null;
-        if (value !== undefined) {
-          // A secret is sealed under the reference the place had, as its next version, or under a new one.
-          const previous = current?.value ? JSON.parse(current.value) : undefined;
-          json = JSON.stringify(definition.type === "secret" ? await secrets.write(String(value), isSecretReference(previous) ? previous : undefined, store) : value);
+        for (const [module, listener] of listeners) {
+          const own = changed.filter(({ key }) => key.startsWith(`${module}.`));
+          if (own.length) await listener(scope, at, own, readerOf(store), context);
         }
-        const lock = request.lock === undefined ? current?.lock ?? null : request.lock;
-        const change: SettingChange = { scope, scopeId: id, key, value: json, lock, version: version + 1, changedBy: request.actor, changedAt: now() };
-        if (json === null && lock === null) await store.remove(scope, id, key);
-        else await store.put(change);
-        await store.record(change);
-        return state(definition, change);
+        return changed;
       });
     },
     async history(key, scope, at) {

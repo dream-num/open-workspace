@@ -20,12 +20,15 @@ interface PreferenceState<T> {
   value: T;
   source: EffectiveSetting["source"] | "device";
   own?: T;
+  /** The configured value when the device supplies the value in use. */
+  configured?: T;
   /** The version of this scope's last write, including a reset. Zero before its first write. */
   version: number;
   locked?: EffectiveSetting["locked"];
 }
 
 export interface LocalizationPreferencesView {
+  workspace: string;
   context: LocalizationContext;
   preferences: { [K in keyof PreferenceValues]: PreferenceState<PreferenceValues[K]> };
   allowedUiLocales: LocaleTag[];
@@ -37,7 +40,11 @@ export interface LocalizationResolution {
 }
 
 /** The current device's zone applies to personal display when the saved mode is on. */
-export interface LocalizationPreferencesInput { deviceTimeZone?: TimeZoneId }
+export interface LocalizationPreferencesInput {
+  deviceTimeZone?: TimeZoneId;
+  /** Lets a client refuse a call if another tab switched its session to a different organization. */
+  expectedWorkspace?: string;
+}
 
 export interface LocalizationPreferencesUpdate extends LocalizationPreferencesInput {
   /** The fields to save together in the caller's organization. Omitted fields retain their own values. */
@@ -59,14 +66,14 @@ const preferenceValues = {
   uiLocale: localeTagSchema, formatLocale: localeTagSchema, timeZone: timeZoneSchema, followDevice: { type: "boolean" },
 } satisfies Record<keyof PreferenceValues, JsonSchema>;
 const version = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
-const allowedUiLocales = { type: "array", items: localeTagSchema, minItems: 1, uniqueItems: true };
+const allowedUiLocales = { type: "array", items: localeTagSchema, uniqueItems: true };
 const fields = (describe: (value: JsonSchema) => JsonSchema) =>
   Object.fromEntries(Object.entries(preferenceValues).map(([field, value]) => [field, describe(value)]));
 
 const preferenceState = (value: JsonSchema): JsonSchema => ({
   type: "object", additionalProperties: false, required: ["value", "source", "version"],
   properties: {
-    value, own: value, version, source: { enum: [...configLayers, "device"] },
+    value, own: value, configured: value, version, source: { enum: [...configLayers, "device"] },
     locked: {
       type: "object", additionalProperties: false, required: ["by", "reason"],
       properties: { by: { enum: configLayers }, reason: { type: "string" } },
@@ -74,17 +81,17 @@ const preferenceState = (value: JsonSchema): JsonSchema => ({
   },
 });
 const viewSchema: JsonSchema = {
-  type: "object", additionalProperties: false, required: ["context", "preferences", "allowedUiLocales"],
+  type: "object", additionalProperties: false, required: ["workspace", "context", "preferences", "allowedUiLocales"],
   properties: {
-    context: localizationContextSchema, allowedUiLocales,
+    workspace: { type: "string" }, context: localizationContextSchema, allowedUiLocales,
     preferences: {
       type: "object", additionalProperties: false, required: Object.keys(preferenceValues), properties: fields(preferenceState),
     },
   },
 };
-const device = { deviceTimeZone: timeZoneSchema };
-const readInput = { type: "object", additionalProperties: false, properties: device } as const;
-const common = { version: 1, module: "localization", channels: ["http", "mcp", "cli", "automation"], execution: "inline" } as const;
+const requestOptions = { deviceTimeZone: timeZoneSchema, expectedWorkspace: { type: "string", minLength: 1, maxLength: 128 } };
+const readInput = { type: "object", additionalProperties: false, properties: requestOptions } as const;
+const common = { version: 1, module: "localization", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 const query = { ...common, kind: "query", effect: "none", requires: { scopes: ["read"] }, idempotent: true } as const;
 const command = { ...common, kind: "command", effect: "write", requires: { scopes: ["write"] }, idempotent: false } as const;
 
@@ -100,7 +107,7 @@ export const localizationPreferencesCapabilities = {
     input: {
       type: "object", additionalProperties: false, required: ["changes"],
       properties: {
-        ...device,
+        ...requestOptions,
         changes: {
           type: "object", minProperties: 1, additionalProperties: false,
           properties: fields((value) => ({
@@ -117,7 +124,7 @@ export const localizationPreferencesCapabilities = {
     input: {
       type: "object", additionalProperties: false, required: ["expectedVersions"],
       properties: {
-        ...device,
+        ...requestOptions,
         expectedVersions: { type: "object", minProperties: 1, additionalProperties: false, properties: fields(() => version) },
       },
     },

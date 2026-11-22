@@ -20,7 +20,7 @@ import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, 
 import { serverStatus } from "@open-workspace/client-core/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "@open-workspace/client-core/uploads";
+import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import "./drive.css";
 
@@ -53,6 +53,10 @@ type Entry = MenuEntry;
 // The menus are built on Base UI, which is loaded apart from the first page; the download starts with it.
 const menus = import("./menus");
 const FloatingMenu = lazy(() => menus.then((module) => ({ default: module.FloatingMenu })));
+const TeamDriveDialog = lazy(() => import("./TeamDrive"));
+
+const isTeamDrive = (file: WorkspaceFile) => file.kind === "project" && file.driveId === file.id;
+const mayManageDrive = (file: WorkspaceFile) => isTeamDrive(file) && can(file, "canManageAccess");
 
 /* ----------------------------------------------------------------------------------------------------------------
  * Files: icons, type and date filters, sorting
@@ -147,6 +151,7 @@ export function Drive({ route, files }: AppPageProps) {
   const [menu, setMenu] = useState<OpenMenu>();
   const [action, setAction] = useState<Action>();
   const [details, setDetails] = useState<WorkspaceFile>();
+  const [managedDrive, setManagedDrive] = useState<WorkspaceFile>();
   const [dialog, setDialog] = useState<"settings" | "help">();
   const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<unknown> }>();
   const [error, setError] = useState("");
@@ -177,6 +182,7 @@ export function Drive({ route, files }: AppPageProps) {
   useEffect(() => {
     setQuery(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
     setSort({ key: "name", reverse: false });
+    setManagedDrive(undefined);
   }, [route]);
   useEffect(() => {
     if (!notice) return;
@@ -256,8 +262,10 @@ export function Drive({ route, files }: AppPageProps) {
       if (editor) await createFile(editor, target, { name: blob.name.replace(/\.[^.]+$/, "") || blob.name, blob, importName: blob.name });
       else {
         const viewer = viewerFor({ name: blob.name, mediaType: blob.type });
+        // The pictures are drawn by a module of their own, loaded only when something is uploaded.
+        const pictures = viewer === "image" || viewer === "video" ? await import("@open-workspace/client-core/thumbnails") : undefined;
         await createFile("upload", target, { name: blob.name, blob,
-          preview: viewer === "image" ? await imageThumbnail(blob) : viewer === "video" ? await videoThumbnail(blob) : undefined });
+          preview: viewer === "image" ? await pictures?.imageThumbnail(blob) : viewer === "video" ? await pictures?.videoThumbnail(blob) : undefined });
       }
     }
   }
@@ -384,10 +392,12 @@ export function Drive({ route, files }: AppPageProps) {
       ...(one && !isContainer(file.kind) ? [{ id: "copy", label: t("drive.makeACopy"), icon: <Copy size={20}/>, ...denied(can(file, "canDuplicate")),
         run: () => perform(() => duplicateFile(file.id, t("drive.copyOf", { name: file.name })), t("drive.fileCopied")) }] : []),
       "separator",
-      // Sharing is between the people of a workspace server; a browser's own files are one person's.
+      ...(one && mayManageDrive(file) ? [{ id: "manage-drive", label: t("drive.teamDrives.manage"), icon: <Users size={20}/>,
+        run: () => setManagedDrive(file) }] : []),
+      // A project root has Drive members; individual files and folders still have file sharing.
       ...(one ? [{ id: "share", label: t("drive.share"), icon: <UserPlus size={20}/>, children: [
-        { id: "share.people", label: t("drive.share"), icon: <UserPlus size={20}/>, ...(server ? {} : { disabled: true, title: t("drive.sharingNeedsTheServer") }),
-          run: () => setSharing(file.id) },
+        ...(!isTeamDrive(file) ? [{ id: "share.people", label: t("drive.share"), icon: <UserPlus size={20}/>,
+          ...(server ? {} : { disabled: true, title: t("drive.sharingNeedsTheServer") }), run: () => setSharing(file.id) }] : []),
         { id: "share.link", label: t("drive.copyLink"), icon: <Link size={20}/>, run: () => copyLink(file) },
       ] satisfies Entry[] }] : []),
       { id: "organize", label: t("drive.organize"), icon: <FolderInput size={20}/>, children: [
@@ -662,7 +672,9 @@ export function Drive({ route, files }: AppPageProps) {
           <button type="button" aria-label={t("drive.restore")} title={t("drive.restore")} onClick={() => void restore(picked)}><RotateCcw size={20}/></button>
           <button type="button" aria-label={t("drive.deleteForever")} title={t("drive.deleteForever")} onClick={() => setAction({ type: "purge", files: picked })}><Trash2 size={20}/></button>
         </> : <>
-          {picked.length === 1 && sharingHere() && <button type="button" aria-label={t("drive.share")} title={t("drive.share")} onClick={() => setSharing(picked[0].id)}><UserPlus size={20}/></button>}
+          {picked.length === 1 && sharingHere() && !isTeamDrive(picked[0]) && <button type="button" aria-label={t("drive.share")} title={t("drive.share")} onClick={() => setSharing(picked[0].id)}><UserPlus size={20}/></button>}
+          {picked.length === 1 && mayManageDrive(picked[0]) && <button type="button" aria-label={t("drive.teamDrives.manage")} title={t("drive.teamDrives.manage")}
+            onClick={() => setManagedDrive(picked[0])}><Users size={20}/></button>}
           {picked.length === 1 && !isContainer(picked[0].kind) && <button type="button" aria-label={t("drive.download")} title={can(picked[0], "canDownload") ? t("drive.download") : notAllowed}
             disabled={!can(picked[0], "canDownload")} onClick={() => void save(picked[0])}><Download size={20}/></button>}
           {picked.some((file) => file.kind !== "project") && <button type="button" aria-label={t("drive.move")} title={all(picked.filter((file) => file.kind !== "project"), "canMove") ? t("drive.move") : notAllowed}
@@ -678,7 +690,9 @@ export function Drive({ route, files }: AppPageProps) {
         {viewToggle}
       </div> : page === "projects" && !searching ? <div className="dr-chips">
         <button type="button" className="dr-outlined" onClick={() => setAction({ type: "project" })}><FolderKanban size={18}/>{t("drive.createAProject")}</button>
-      </div> : page === "storage" && !searching ? null : <div className="dr-chips">
+      </div> : page === "storage" && !searching ? null : <div className="dr-chips dr-project-actions">
+        {here && !searching && mayManageDrive(here) && <button type="button" className="dr-outlined"
+          onClick={() => setManagedDrive(here)}><Users size={18}/>{t("drive.teamDrives.manage")}</button>}
         {chip(t("drive.type"), type && t(typeName(type)), typeEntries, () => setType(undefined))}
         {chip(t("drive.modified"), modified && dateName(modified, t), dateEntries, () => setModified(undefined))}
       </div>)}
@@ -725,6 +739,9 @@ export function Drive({ route, files }: AppPageProps) {
     {action && <FileDialog action={action} files={files} onSubmit={submit} onClose={() => setAction(undefined)}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}/>}
     {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
+    {managedDrive && files.some((file) => file.id === managedDrive.id && mayManageDrive(file)) && <Suspense fallback={null}>
+      <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => setManagedDrive(undefined)}/>
+    </Suspense>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}
     {dialog === "help" && <HelpDialog onClose={() => setDialog(undefined)}/>}
   </div>;

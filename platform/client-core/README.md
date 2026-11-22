@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, U2, W10, K2, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), PE1 (`PeoplePicker`, `PersonCard`, [decision 0030](../../docs/decisions/0030-people-and-mentions.md)), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W1, U1, U2, W10, K2, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), PE1 (`PeoplePicker`, `PersonCard`, [decision 0030](../../docs/decisions/0030-people-and-mentions.md)), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03, GLB-019, GLB-026, GLB-044 to GLB-046 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
@@ -31,6 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | W1 | Becomes a package with the same behavior | done |
 | W5 | Shows and hides by the capabilities that come with each file | planned |
+| U1 | Shared shell and product home styles read the interface tokens; the editor theme adapter reads the same ramps | in progress |
 | U2 | What an interface pack is built against: `InterfacePack`, the command catalog, the frames' places, the list of the components' class names | planned |
 | W10 | Entry points for an embedded file picker and editor (AT-02) | planned |
 | K2 | The live channel: `connectLive()` with reconnecting, a growing pause and resuming after the last event; `useLiveEvents(types, handler, onReset)`; Drive's lists and the editor shell refresh on `files.file.*` | done |

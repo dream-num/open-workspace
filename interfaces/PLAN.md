@@ -13,6 +13,8 @@ Proves: The screens compared in [docs/ui/](../docs/ui/README.md) look as before,
 
 Can run beside: W1, D1. It changes stylesheets and one theme file.
 
+The token set, the shared shell and home styles, and the editor and renderer theme adapters are in the first pull request. Drive and the editor shell styles follow once W15's stylesheet changes land. The editor shell reads the existing `--g-*` aliases from the token set during that migration.
+
 ## U2: The Google pack
 
 Needs: U1, W1.

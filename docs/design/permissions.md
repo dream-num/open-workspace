@@ -186,6 +186,12 @@ Each product that has department administrators defines them in its own way, so 
 - A group can be the subject of a grant, so a department that wants a space of its own gets a team Drive whose managers are its group.
 - An organization role (Drive administrator, auditor) can be given to a group that comes from the directory. In P0 roles are given to members one by one; mapping from groups comes with SCIM (ID-06, P1).
 
+### Team Drive boundary (W15)
+
+The Drive resolver adds membership roles and Drive ceilings to the same authorization checks used for files and editors. Explicit removal from the Drive makes all of its files unavailable to that member, even when a file still has a separate grant. The Drive's restrictions also cover guest access, sharing outside its membership, and taking copies as a viewer or commenter. The [Drive role table](../../modules/drive/DESIGN.md#team-drive-roles-w15) describes the five membership roles.
+
+The Drive owns the files it holds. Creator management is a default grant that can be changed or revoked. The organization administrator can appoint a Drive manager and manage Drive settings without becoming a file collaborator.
+
 ## 6. Deciding
 
 ```text

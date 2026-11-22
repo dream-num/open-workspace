@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-001 to GLB-003, GLB-008, GLB-011, GLB-013 to GLB-018, GLB-021 to GLB-026 |
 | Read first | [Globalization](../../docs/design/globalization.md), [decision 0009](../../docs/decisions/0009-globalization-baseline.md), [architecture, section 12](../../docs/architecture.md#12-configuration-environment-and-admin) |
 | Depends on | `platform/*`, `modules/organization`, `modules/admin` |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Nothing here yet. The page's messages are in catalogs per module (G3.1, in `platform/client-core/src/i18n` and each module's client), and the page keeps its language, of two, in the browser. |
+| Today | The server resolves language, formats and time zone from the deployment, organization and caller. Settings › Language and region edits the caller's own overrides. Admin › Account shows the organization's defaults, policy and locks beside a read-only deployment page. The server keeps the context of each queued task. |
 
 ## Owns
 
@@ -21,15 +21,15 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `ILocalizationService`, `IMessageCatalogRegistry`, the context in `ExecutionContext`
-- `localization.preferences.get`, `localization.preferences.update`, `localization.context.resolve`, `localization.catalog.list`, `localization.catalog.validate`, `localization.catalog.publish`
-- The events `localization.preferences.changed` and `localization.catalog.published`
+- The `LOCALIZATION` service and the snapshot in `ExecutionContext`
+- `localization.preferences.get`, `localization.preferences.update`, `localization.preferences.reset` and `localization.resolution.explain`
+- The `localization.preferences.changed` event
 
 ## Plan
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| G2 | The definitions on the configuration service, resolution with its trace, the context in requests and tasks, Settings and Admin pages (GAT-01, GAT-05 to GAT-08) | planned |
+| G2 | The definitions on the configuration service, resolution with its trace, the context in requests and tasks, Settings and Admin pages (GAT-01, GAT-05 to GAT-08) | implemented on `wp/g2-language-and-region`, pending review |
 | G3.1 | Messages with ids in catalogs per module; English and Chinese complete; the other 17 of Univer's languages in place, falling back to English (GAT-09, GAT-10) | done on the page; the server's messages come with the first server text a person reads (W8) |
 | G3.2 | Packs an administrator publishes, overrides and glossary, rollback; the other 17 finalized at once (GAT-03, GAT-08, GAT-11) | planned |
 

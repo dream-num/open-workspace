@@ -4,7 +4,7 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## S1: Sites without binding
 
-Needs: W5, W6.
+Done. Needs: W5, W6.
 
 1. Projects, files, drafts; the separate origin and the frame; preview and release
 2. The bridge with its checks
@@ -17,7 +17,7 @@ Proves: SAT-06, SAT-12, SAT-14 (its Copilot step once C1 is there), SAT-18 steps
 
 ## S2: Binding on the server
 
-Needs: S1.
+Done. Needs: S1.
 
 1. `DataBinding` with stable targets; query, mutate and export as the visitor
 2. The list and the form: fields by header with types, the fields the server fills, appending through collaboration as the visitor, submissions once
@@ -27,15 +27,16 @@ Proves: SAT-08, SAT-10, SAT-11, SAT-15, SAT-16, SAT-17, SAT-18 step 3.
 
 ## S3: Binding in the browser
 
-Needs: S2, W8.
+In progress. Needs: S2, W8, and for step 2 a place in client-core where the office client offers a sheet engine joined to collaboration to another app's page, since the Sites client may not use Univer itself.
 
-1. An engine joined to collaboration; live values; trying values unsaved
+1. Done through the server: a list follows its sheet as changes are saved (the live channel's `files.file.saved`), changes a record's writable fields in place as the visitor's change through collaboration, refused with what it holds when someone changed it since (`sites.binding.mutate` with `update`); a visitor who may not edit tries values, worked out by the headless engine and saved nowhere (`sites.binding.try`); an open page asks every 4 seconds whether access stands (`sites.binding.check`)
+2. Not started: the engine in the visitor's browser, joined to collaboration, so values and formulas change without asking the server, and trying values stays in the browser; the inspection view
 
-Proves: SAT-07, and SAT-15 step 2 with the page open.
+Proves: SAT-07 and SAT-15 step 2 with the page open, by step 1 (`apps/api/src/sites-live.test.ts`, `tests/sites.spec.ts`).
 
 ## S4: The company home
 
-Needs: S1, W13, W15.
+Done; step 2 moves the Site into a team Drive named "Company home" through Drive's capabilities. Needs: S1, W13, W15.
 
 1. Admin › Sites: designate a Site, its name, logo, theme, navigation, audience and publishers (`sites.home.designate`, `update`)
 2. The Site moved into a team Drive of the organization (W15), managed there and in Admin › Files

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -28,7 +29,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
   };
   await changeExtension(data, { operation: "install", manifest });
   const action = manifest.fileActions![0].id;
-  let copyId = "", ownerId = "";
+  let copyId = "", ownerId = "", uploadedPackageId = "";
   await t.test("file actions share normal Drive and organization permissions across protocols", async stage => {
     const { call, capability, person, database, app, mcp, organization } = await accountsServer(stage, variables);
     const ada = await person("ada", "owner"), bob = await person("bob", "member");
@@ -49,6 +50,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
     const grant = await app("Review client", ada, "read write");
     const catalog = await mcp("tools/list", {}, grant.headers);
     assert.ok(catalog.body.result.tools.some((tool: { name: string }) => tool.name === "northstar_review_copy"));
+    // A tenant can store an ordinary package archive as a file. Only the deployment operator controls the module journal.
+    const packageDir = await mkdtemp(join(tmpdir(), "tenant-extension-"));
+    stage.after(() => rm(packageDir, { recursive: true, force: true }));
+    await writeFile(join(packageDir, "package.json"), JSON.stringify({ name: "tenantplugin", version: "1.0.0", main: "index.js" }));
+    await writeFile(join(packageDir, "index.js"), "module.exports = {};\n");
+    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+    execFileSync(npm, ["pack", "--offline", "--ignore-scripts", "--silent"], { cwd: packageDir });
+    const packageName = "tenantplugin-1.0.0.tgz";
+    const upload = await call("POST", routes.files, { kind: "upload", name: packageName, parentId: null }, bob);
+    assert.equal(upload.status, 201);
+    uploadedPackageId = upload.body.id;
+    const bytes = await readFile(join(packageDir, packageName));
+    assert.equal((await call("PUT", routes.fileBytes(uploadedPackageId), bytes, { ...bob, "content-type": "application/octet-stream" })).status, 200);
     const bad = await call("POST", "/workspace-api/extensions/install", { id: "tenantplugin", apiVersion: 1 }, bob);
     assert.equal(bad.status, 404);
     const audit = await database.work.audit.list({ workspace: "default", actor: "ada", capability: action, limit: 10 });
@@ -67,8 +81,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
   await changeExtension(data, { operation: "upgrade", expectedVersion: "1.0.0", manifest: updated });
   await t.test("upgrade applies new metadata and leaves the previous copy readable", async stage => {
     const { call, capability, person } = await accountsServer(stage, variables);
-    const ada = await person("ada", "owner");
-    assert.equal((await call("GET", routes.session, undefined, ada)).body.extensions[0].version, "1.1.0");
+    const ada = await person("ada", "owner"), bob = await person("bob", "member");
+    const session = (await call("GET", routes.session, undefined, ada)).body;
+    assert.deepEqual(session.extensions, [updated]);
+    const catalog = (await capability("workspace.module.list", {}, ada)).body as { id: string }[];
+    assert.ok(!catalog.some(module => module.id === "tenantplugin"));
+    assert.ok((await capability("drive.file.list", {}, bob)).body.some((file: { id: string }) => file.id === uploadedPackageId));
     assert.equal((await capability(action, { id: ownerId }, ada)).body.name, "Updated Quarterly plan");
     assert.ok((await capability("drive.file.list", {}, ada)).body.some((file: { id: string }) => file.id === copyId));
   });

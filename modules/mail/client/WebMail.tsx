@@ -155,7 +155,7 @@ function AdvancedSearch({ mailbox, initial: given, onClose, onSearch }: { mailbo
   const t = useT();
   const [search, setSearch] = useState<Search>(given);
   const day = (at?: number) => (at === undefined ? "" : new Date(at).toISOString().slice(0, 10));
-  const field = (key: "from" | "to" | "subject" | "body", label: string) => {
+  const field = (key: "from" | "to" | "subject" | "text", label: string) => {
     const off = !mailbox.abilities.search.includes(key);
     return <label className="ml-adv-row">
       <span>{label}</span>
@@ -168,7 +168,8 @@ function AdvancedSearch({ mailbox, initial: given, onClose, onSearch }: { mailbo
     {field("from", t("mail.search.from"))}
     {field("to", t("mail.search.to"))}
     {field("subject", t("mail.search.subject"))}
-    {field("body", t("mail.search.hasWords"))}
+    {/* Gmail's "Has the words" are words anywhere in the message, as words typed in the search box are. */}
+    {field("text", t("mail.search.hasWords"))}
     <label className="ml-adv-row"><span>{t("mail.search.after")}</span>
       <input type="date" value={day(search.after)} onChange={(event) => setSearch({ ...search, after: event.target.value ? Date.parse(event.target.value) : undefined })}/></label>
     <label className="ml-adv-row"><span>{t("mail.search.before")}</span>

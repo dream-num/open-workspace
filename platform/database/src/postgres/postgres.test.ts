@@ -1,3 +1,4 @@
+import { legacyFiles } from "../testing/legacy-files.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { accessRepositoryContract } from "@open-workspace/authorization-server/testing";
@@ -139,12 +140,7 @@ test("postgres: W15 registers legacy projects without changing files or content"
   const url = await server.database();
   const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id < driveMigrations[0].id));
   try {
-    const legacy = postgresFiles(original);
-    await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });
-    await legacy.put("default", "grace", { id: "sheet", name: "Budget", kind: "sheet", parentId: "team", createdAt: 1, modifiedAt: 2 });
-    await legacy.putContent("default", "sheet", { kind: "snapshot", body: "{}" });
-    await legacy.put("default", "ada", { id: "transferred", name: "Transferred", kind: "project", parentId: null, createdAt: 3, modifiedAt: 3 });
-    await legacy.setOwner("default", "transferred", "grace");
+    await original.pool.query(legacyFiles);
   } finally {
     await original.close();
   }
@@ -157,9 +153,13 @@ test("postgres: W15 registers legacy projects without changing files or content"
     assert.equal(ada.find(({ id }) => id === "transferred")?.role, undefined);
     assert.equal(grace.find(({ id }) => id === "transferred")?.role, "manager");
     assert.deepEqual((await files.catalog("default")).map(({ id, parentId }) => ({ id, parentId })), [
-      { id: "sheet", parentId: "team" }, { id: "team", parentId: null }, { id: "transferred", parentId: null },
+      { id: "sheet", parentId: "team" }, { id: "team", parentId: null }, { id: "transferred", parentId: null }, { id: "upload", parentId: "team" },
     ]);
     assert.equal((await files.content("default", "sheet"))?.body, "{}");
+    const upload = await files.content("default", "upload");
+    assert.equal(upload?.mediaType, "text/plain");
+    assert.equal(upload?.blob, undefined);
+    assert.deepEqual(await files.referencedBlobs(["upload"]), ["upload"]);
   } finally {
     await migrated.close();
   }

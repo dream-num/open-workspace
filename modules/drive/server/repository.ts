@@ -10,8 +10,12 @@ import { token } from "@open-workspace/server-core/module";
  * database across a network cannot.
  */
 
-/** What is stored for a file's content. A snapshot is kept as text; bytes are kept on disk, by the module. */
-export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string }
+/**
+ * What is stored for a file's content. A snapshot is kept as text. Bytes are kept in the deployment's store of bytes
+ * (`BlobStorage`), under `blob`, with their size and SHA-256 as they were counted on arrival (DRV-03, DRV-09); content
+ * stored before N1 names no key, and its bytes are under the file's id.
+ */
+export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string; blob?: string; size?: number; sha256?: string }
 
 /** An entry of an organization's catalog with whose it is. */
 export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
@@ -54,6 +58,11 @@ export interface FilesRepository {
   /** A file's content, when the file is the organization's. */
   content(workspace: string, id: string): Promise<StoredContent | undefined>;
   putContent(workspace: string, id: string, content: StoredContent): Promise<void>;
+  /**
+   * Which of these keys of the store of bytes a file's content names, in any organization: the cleanup removes the
+   * others (DRV-09). A key without a dot is a file's id, which content stored before N1 names by having no key.
+   */
+  referencedBlobs(keys: string[]): Promise<string[]>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

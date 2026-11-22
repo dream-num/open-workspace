@@ -6,7 +6,7 @@ test.beforeEach(startEmpty);
 
 test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {
   const status = await request.get("/workspace-api/server").then((response) => response.json());
-  // Covers need the render page (`pnpm build:render`) and a Chromium browser next to the workspace server.
+  // Covers need the covers service (services/covers) with its render page (`pnpm build:render`) and a Chromium browser.
   test.skip(!status.modules.covers?.ready, "the workspace server cannot draw covers here");
   const drawn: string[] = [];
   page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });

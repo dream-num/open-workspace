@@ -21,18 +21,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 68188e4b043e7df3af5745bbe45e6f7b3dbe9e56
+          ref: 382f8a880493586609f6df47103b870c805b6920
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 68188e4b043e7df3af5745bbe45e6f7b3dbe9e56
+      - run: test "$(git rev-parse HEAD)" = 382f8a880493586609f6df47103b870c805b6920
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
+      - run: .github/scripts/start-seaweedfs.sh
       - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+      - name: Create fresh databases for the SeaweedFS browser suite
+        run: |
+          createdb -h 127.0.0.1 -U workspace n1_e2e
+          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
+        env:
+          PGPASSWORD: workspace
+      - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
+        run: pnpm test:e2e
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
+          WORKSPACE_STORAGE: s3
+          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_S3_REGION: us-east-1
+          WORKSPACE_S3_BUCKET: workspace-e2e
+          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
+          WORKSPACE_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
+          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

@@ -1,3 +1,5 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
@@ -21,6 +23,34 @@ async function openConnect(page: Page) {
 
 test.describe("a workspace of one's own", () => {
   test.beforeEach(startEmpty);
+
+  test("compares the connection controls with personal Settings at both reference widths", async ({ page }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await page.goto("/#/settings");
+      const settings = page.locator(".lr-settings");
+      await expect(settings.locator("form")).toBeVisible();
+      const reference = await settings.evaluate(panel => ({
+        width: panel.getBoundingClientRect().width, heading: getComputedStyle(panel.querySelector("h1")!).fontSize,
+        sidePadding: getComputedStyle(panel).paddingInlineStart,
+      }));
+      await test.info().attach(`personal-settings-${width}.png`, { body: await settings.screenshot(), contentType: "image/png" });
+      await openConnect(page);
+      const card = page.locator(".ca-card").first();
+      const examples = card.locator("summary");
+      await examples.hover();
+      await examples.focus();
+      await examples.press("Enter");
+      await expect(card.getByLabel("VS Code · .vscode/mcp.json", { exact: true })).toBeVisible();
+      const connection = await page.locator(".ca-page").evaluate(panel => ({
+        width: panel.getBoundingClientRect().width, heading: getComputedStyle(panel.querySelector("h1")!).fontSize,
+        sidePadding: getComputedStyle(panel).paddingInlineStart,
+      }));
+      expect(connection.sidePadding).toBe(reference.sidePadding);
+      await test.info().attach(`connect-client-examples-${width}.png`, { body: await card.screenshot(), contentType: "image/png" });
+      await test.info().attach(`settings-comparison-${width}.json`, { body: JSON.stringify({ reference, connection }), contentType: "application/json" });
+    }
+  });
 
   test("the page gives the address, the tools it lists and the command line; the address lists the core tools and makes a document (AGT-12)", async ({ page, request }) => {
     await page.goto("/");
@@ -56,6 +86,9 @@ test.describe("a workspace of one's own", () => {
     const example = page.getByLabel("VS Code · .vscode/mcp.json", { exact: true });
     await expect(example).toBeVisible();
     const selectedAddress = await address.textContent();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy VS Code · .vscode/mcp.json" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await example.innerText());
     const vscode = JSON.parse(await example.innerText());
     expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
     await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);
@@ -103,12 +136,19 @@ test.describe("a workspace with accounts", () => {
     })).json() as { access_token: string };
     const as = { Authorization: `Bearer ${tokens.access_token}` };
 
-    const tools = (await mcp(grace.request, address!, "tools/list", {}, as)).result.tools as Tool[];
-    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create"]));
-    expect(tools.some((tool) => tool.name.startsWith("automation_"))).toBe(false);
-    const made = await mcp(grace.request, address!, "tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Notes from the chat app" } }, as);
-    expect(made.result.isError, made.result.content[0].text).toBeFalsy();
-    const document = JSON.parse(made.result.content[0].text) as { id: string };
+    const client = new Client({ name: "chat-client", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(address!), { requestInit: { headers: as } }));
+    let createdId: string;
+    try {
+      const tools = (await client.listTools()).tools;
+      expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create"]));
+      expect(tools.some((tool) => tool.name.startsWith("automation_"))).toBe(false);
+      const made = await client.callTool({ name: "office_document_create", arguments: { kind: "doc", name: "Notes from the chat app" } });
+      expect(made.isError).toBeFalsy();
+      const content = made.content as { type: string; text: string }[];
+      expect(content[0].type).toBe("text");
+      createdId = (JSON.parse(content[0].text) as { id: string }).id;
+    } finally { await client.close(); }
 
     // The page lists the app among those with access, and takes it back.
     await visit(grace, "#/files");
@@ -118,6 +158,6 @@ test.describe("a workspace with accounts", () => {
     await list.getByRole("button", { name: `Remove the access of ${registered.client_name}` }).click();
     await expect(list.getByText(registered.client_name, { exact: true })).toHaveCount(0);
     expect((await grace.request.post(address!, { headers: { Accept: "application/json, text/event-stream", ...as }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } })).status()).toBe(401);
-    await remove(grace, document.id);
+    await remove(grace, createdId);
   });
 });

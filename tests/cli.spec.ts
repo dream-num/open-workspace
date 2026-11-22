@@ -1,4 +1,4 @@
-import { cli, signInCli } from "./support/cli";
+import { cli, installCli, signInCli } from "./support/cli";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ test("the command line signs in with a code Grace confirms on the page, works as
   const [hedy, page] = accounts;
   const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
   try {
+    installCli(home);
     await signInCli(home, page);
 
     // What it makes is Grace's, through the same capability the page uses.

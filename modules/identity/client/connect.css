@@ -1,6 +1,6 @@
 /*
  * "Connect an AI assistant", after Google Account's "Your connections to third-party apps & services": a column of
- * cards under a title and a lead. The measures are in docs/ui/connect-assistant.md.
+ * cards under a title and a lead. The measures are in the “Connect an AI assistant” section of docs/ui/README.md.
  */
 .ca-page { box-sizing: border-box; max-width: 45rem; margin: 0 auto; padding: 2rem 1rem 3rem; color: var(--ow-color-on-surface, #1f1f1f); }
 .ca-page h1 { margin: 0 0 .5rem; font: 400 1.75rem/2.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); text-align: center; }

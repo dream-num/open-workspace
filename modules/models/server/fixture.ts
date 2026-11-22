@@ -5,7 +5,8 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 /*
  * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. No module declares
  * a use of a model yet, and the models module's acceptance needs one whose feature an administrator turns off (AI-03)
- * and which works with nothing but its kind's default (AI-01). It summarizes a text, and embeds texts.
+ * and which works with nothing but its kind's default (AI-01). It summarizes a text, embeds texts, and declares a use
+ * of speech recognition for voice input (V1).
  */
 
 const definition = (id: string, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
@@ -19,6 +20,8 @@ export const modelsFixture: ServerModule = {
     models: [
       { id: "modelsfixture.summary", kind: "chat", label: "Test summaries", description: "Summarizes a text in a sentence. Declared by the models module's test fixture." },
       { id: "modelsfixture.index", kind: "embedding", label: "Test index", description: "Turns texts into vectors. Declared by the models module's test fixture.", priority: "batch" },
+      // Voice input has no composer of a module's own until Copilot's and Chat's (V2, V3): the tests speak into this use.
+      { id: "modelsfixture.voice", kind: "transcription", label: "Test voice input", description: "Turns what a person says into text for a composer. Declared by the models module's test fixture." },
     ],
   },
   start(_context, services) {

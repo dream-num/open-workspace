@@ -34,6 +34,10 @@ The following X7 steps carry those fields through protocols and the command line
 
 Calls, scoped grants, artifact resources and their state machines are available under `./call` and `./call-artifacts`. Their schema and role tests live beside the contracts.
 
+## V1 voice protocol
+
+The public `@open-workspace/core/voice` entry defines session requests, the `open-workspace.voice.v1` WebSocket subprotocol and whole-recording requests. It also contains the segment-joining and cursor-insertion rules for Latin and CJK text. Protocol tests live beside the source. See the [voice design](../../docs/design/voice-input.md) for the frame sequence and [V1](https://github.com/dream-num/open-workspace/issues/36) for qualification.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

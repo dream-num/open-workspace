@@ -2,13 +2,17 @@ import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { joinTranscript } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
-  EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration,
+  EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, TranscribeInput, TranscriptResult, TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { serves } from "./catalog.ts";
+import { recordingPcm, resampler } from "./engines/audio.ts";
+import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, type SpeechEngine, type SpeechEvent } from "./engines/index.ts";
+import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
@@ -25,6 +29,12 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutc
  * in the memory of the server that asked, which waits for the answer. When the task's turn comes, the worker hands the
  * call its slot, and the call is made there and then. A task whose call this server does not hold (after a restart,
  * or taken by another server) fails at once, since nobody waits for its answer.
+ *
+ * Speech (docs/design/voice-input.md, section 4). A whole recording is a call like the others. A streaming session
+ * holds its place on the connection's queue for as long as audio comes, so the connection's concurrency is respected,
+ * and is told "busy" when none is free within seconds, rather than listening into a queue; once audio has reached a
+ * model the session does not change to another. A model that only answers at the end takes the audio the session
+ * kept in memory when it ends. Speech is counted as usage in seconds of audio; the audio is kept nowhere.
  */
 
 /** A use as a module declared it, with the module. */
@@ -45,6 +55,11 @@ export interface CallsOptions {
   /** How long a model is left alone after a 429 that says nothing of when to come back. */
   restMs?: number;
   providerFor?(endpoint: Endpoint): Provider;
+  speechFor?(endpoint: Endpoint): SpeechEngine;
+  /** What the organization allows of a call; without it, everything its uses name. */
+  policy?: ModelPolicy;
+  /** How long a streaming session waits for its place on a connection's queue before it is told "busy". */
+  streamWaitMs?: number;
   now?(): number;
 }
 
@@ -53,14 +68,18 @@ export const queueOf = (connection: string) => `models.${connection}`;
 export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
-type Attempted = { ok: true; result: GenerateResult | Embeddings } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number };
+type Attempted = { ok: true; result: GenerateResult | Embeddings | TranscriptResult } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number };
+/** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
+interface Recording { pcm?: Uint8Array; file?: Uint8Array; language?: string; hints?: string[] }
 interface Call {
-  operation: "generate" | "embed";
+  operation: "generate" | "embed" | "transcribe";
   use: DeclaredUse;
   context: ExecutionContext;
   priority: "interactive" | "batch";
   generate?: GenerateInput;
   embed?: EmbedInput;
+  transcribe?: Recording;
+  selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
   signal?: AbortSignal;
@@ -80,8 +99,37 @@ function needsOf(input: GenerateInput | undefined): ModelNeed[] {
   return needs;
 }
 
+/**
+ * Why a use cannot be called now, as the refusal's `detail.state` says it: turned off, no model, the policy leaves
+ * none, the budget is used up, nothing free or reachable.
+ */
+export type Refused = "off" | "no_engine" | "policy" | "budget" | "unavailable" | "unsupported";
+
+/** One streaming session of speech recognition: audio in, text out, on one model. */
+export interface SpeechSession {
+  connection: ModelConnection;
+  model: ModelEntry;
+  /** Whether words come while audio arrives; without it the text comes after `end`. */
+  partials: boolean;
+  signal: AbortSignal;
+  /** The longest the session may last before its connection's queue ends it. */
+  timeoutMs: number;
+  /** PCM, 16-bit, mono, at 16 kHz. */
+  write(pcm: Uint8Array): void;
+  /** No more audio: the last finals follow, then `events` ends. */
+  end(): void;
+  events: AsyncIterable<SpeechEvent>;
+  /** Records the session as usage and gives its place back. Once. */
+  close(outcome: UsageOutcome, seconds: number, detail?: string): Promise<void>;
+}
+
 export interface Calls {
   service: ModelService;
+  recording(input: TranscribeInput, context: ExecutionContext, maxSeconds: number, selected: (candidate: Candidate) => void): Promise<TranscriptResult>;
+  /** The models a use would try for this caller, or why none: thrown as the refusal a call would get. */
+  ready(use: string, context: ExecutionContext): Promise<{ partials: boolean }>;
+  /** Opens a streaming session of the use on the first of its models with a free place. */
+  speech(use: string, context: ExecutionContext, input: { language?: string; hints?: string[]; signal: AbortSignal }): Promise<SpeechSession>;
   /** Defines the queue of a connection, or follows a change of its limits. */
   queue(connection: ModelConnection): void;
   /** The models a use would try now for an organization, in order. */
@@ -97,6 +145,8 @@ export function createCalls(options: CallsOptions): Calls {
   const pollMs = options.pollMs ?? 250;
   const restMs = options.restMs ?? 5_000;
   const providerFor = options.providerFor ?? sdkProvider;
+  const speechFor = options.speechFor ?? sdkSpeech;
+  const streamWaitMs = options.streamWaitMs ?? 3_000;
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
   const queues = new Map<string, QueueDefinition>();
   /** The models a provider asked this server to leave alone, until when. */
@@ -146,8 +196,8 @@ export function createCalls(options: CallsOptions): Calls {
 
   function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number): Availability | undefined {
     const { declaration } = use;
-    if (declaration.kind === "transcription" || declaration.kind === "speech") {
-      return { state: "unsupported", reason: `${declaration.label}: speech is not called through the models module yet; it comes with voice input (V1).` };
+    if (declaration.kind === "speech") {
+      return { state: "unsupported", reason: `${declaration.label}: reading text aloud is not called through the models module yet; it comes with package V5.` };
     }
     if (setting && !setting.enabled) return { state: "not_enabled", reason: `${declaration.label} is turned off for your organization. An administrator can turn it on in ${ON_A_PAGE}.` };
     if (!found) {
@@ -160,13 +210,37 @@ export function createCalls(options: CallsOptions): Calls {
     return undefined;
   }
 
-  async function record(call: Call, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string, tokens: { inputTokens?: number; outputTokens?: number } = {}) {
+  const refusedAs: Record<string, Refused> = { not_enabled: "off", not_configured: "no_engine", unavailable: "unavailable", unsupported: "unsupported" };
+  /**
+   * The models a call of the use may try for this caller, in order: those the use names that are on and can serve it,
+   * less those the organization's policy keeps the data from. Throws the refusal a call gets when there is none, or
+   * the budget is used up, with which of the reasons it is as its `detail.state`.
+   */
+  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = []) {
+    const { use, setting, list } = await resolve(id, context.workspace, needs);
+    const refused = unavailable(use, setting, list.length);
+    if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
+    if (!options.policy) return { use, list };
+    const allowed: Candidate[] = [];
+    let last = "";
+    for (const candidate of list) {
+      const reason = await options.policy.refuses(candidate, use.declaration, context);
+      if (reason) last = reason; else allowed.push(candidate);
+    }
+    if (!allowed.length) throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${last}`, { detail: { state: "policy" } });
+    const spent = await options.policy.spent(use.declaration, context);
+    if (spent) throw new WorkspaceError("rate_limited", `${use.declaration.label} is not available: ${spent}`, { detail: { state: "budget" }, retryable: false });
+    return { use, list: allowed };
+  }
+
+  async function record(call: Pick<Call, "context" | "use" | "operation">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
+    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}) {
     const { connection, model } = candidate;
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
       connection: connection.id, model: model.model, operation: call.operation, durationMs: Math.max(0, now() - started), outcome, requestId: call.context.requestId, attempt,
       ...(tokens.inputTokens !== undefined ? { inputTokens: tokens.inputTokens } : {}), ...(tokens.outputTokens !== undefined ? { outputTokens: tokens.outputTokens } : {}),
-      ...(detail ? { detail } : {}),
+      ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" ? outcome : detail } : {}),
     };
     if (model.price && (tokens.inputTokens !== undefined || tokens.outputTokens !== undefined)) {
       entry.costMicros = Math.round((tokens.inputTokens ?? 0) * model.price.input + (tokens.outputTokens ?? 0) * model.price.output);
@@ -193,9 +267,21 @@ export function createCalls(options: CallsOptions): Calls {
       return { ok: false, outcome: "failed", detail };
     }
     const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-    const provider = providerFor({ family: preset.family, address, ...(key ? { key } : {}) });
+    const endpoint: Endpoint = { family: preset.family, address, ...(key ? { key } : {}) };
+    const provider = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
     try {
+      if (call.operation === "transcribe") {
+        const input = call.transcribe!;
+        call.selected?.(candidate);
+        const answer = await speechFor(endpoint).transcribe({
+          model: model.model, signal, ...(input.pcm ? { pcm: input.pcm } : { file: input.file! }),
+          ...(input.language ? { language: input.language } : {}), ...(input.hints?.length ? { hints: input.hints } : {}),
+        });
+        const seconds = input.pcm ? secondsOf(input.pcm.byteLength, ENGINE_RATE) : answer.seconds;
+        await record(call, candidate, attempt, started, "done", undefined, seconds !== undefined ? { audioSeconds: seconds } : {});
+        return { ok: true, result: { text: answer.text, ...(answer.language ? { language: answer.language } : {}), ...(seconds !== undefined ? { seconds } : {}) } };
+      }
       if (call.operation === "embed") {
         const answer = await provider.embed(model.model, call.embed!.values, signal);
         await record(call, candidate, attempt, started, "done", undefined, { inputTokens: answer.inputTokens });
@@ -258,7 +344,7 @@ export function createCalls(options: CallsOptions): Calls {
       ran = true;
       const outcome = await make(call, candidate, index, slot);
       settle(outcome);
-      if (outcome.ok) return outcome.result.usage;
+      if (outcome.ok) return "usage" in outcome.result ? outcome.result.usage : { seconds: outcome.result.seconds };
       // The task fails as the call did, so the queue counts a service out of reach, and the person's task says why.
       throw new WorkspaceError(outcome.outcome === "rate_limited" ? "rate_limited" : "unavailable", outcome.detail);
     });
@@ -306,20 +392,21 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   /** Tries the use's models in order until one answers. */
-  async function call(operation: Call["operation"], useId: string, context: ExecutionContext, input: GenerateInput | EmbedInput): Promise<GenerateResult | Embeddings> {
+  async function call(operation: Call["operation"], useId: string, context: ExecutionContext, input: GenerateInput | EmbedInput | (Recording & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
+    selected?: (candidate: Candidate) => void): Promise<GenerateResult | Embeddings | TranscriptResult> {
     const generate = operation === "generate" ? input as GenerateInput : undefined;
-    const { use, setting, list } = await resolve(useId, context.workspace, needsOf(generate));
-    const refused = unavailable(use, setting, list.length);
-    if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!);
+    const { use, list } = await admitted(useId, context, needsOf(generate));
+    if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
     const current: Call = {
-      operation, use, context, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
+      operation, use, context, selected, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
-      ...(generate ? { generate } : { embed: input as EmbedInput }),
+      ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : { transcribe: input as Recording }),
     };
     let last = "";
-    for (const [index, candidate] of list.entries()) {
+    for (const [position, candidate] of list.entries()) {
+      const index = position;
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
       for (let waited = 0; ; waited += 1) {
         const outcome = await attempt(current, candidate, index);
@@ -334,6 +421,121 @@ export function createCalls(options: CallsOptions): Calls {
     throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered. The last: ${last}`);
   }
 
+  /** A recording as an engine takes it: PCM at the engines' rate where it is PCM or WAV, the file itself otherwise. */
+  function requireTranscription(id: string) {
+    const use = uses.get(id);
+    if (!use) throw new WorkspaceError("not_found", `No module declares the use ${id}.`);
+    if (use.declaration.kind !== "transcription") throw new WorkspaceError("invalid_input", `${id} is not a transcription use.`);
+  }
+
+  async function recording(input: TranscribeInput, context: ExecutionContext, maxSeconds = Infinity, selected?: (candidate: Candidate) => void) {
+    requireTranscription(input.use);
+    if (!("bytes" in input.audio)) throw new WorkspaceError("unsupported", "Pass the audio bytes of the recording.");
+    const found = recordingPcm(input.audio.bytes, input.audio.mediaType);
+    if (!found?.pcm.byteLength) throw new WorkspaceError("invalid_input", "A recording needs complete 16-bit PCM samples or a PCM WAV file.");
+    if (secondsOf(found.pcm.byteLength, found.sampleRate) > maxSeconds) {
+      throw new WorkspaceError("invalid_input", `A recording is at most ${maxSeconds} seconds long.`);
+    }
+    const pcm = found.sampleRate === ENGINE_RATE ? found.pcm : resampler(found.sampleRate, ENGINE_RATE)(found.pcm);
+    return await call("transcribe", input.use, context, { pcm, language: input.language, hints: input.hints, priority: input.priority, signal: input.signal }, selected) as TranscriptResult;
+  }
+
+  async function engineOf(candidate: Candidate) {
+    const preset = presetOf(candidate.connection.preset);
+    const address = candidate.connection.address ?? preset?.address;
+    if (!preset || !address) throw new WorkspaceError("unavailable", `The connection ${candidate.connection.name} has no address.`);
+    const key = candidate.connection.keyRef ? await secrets.read(candidate.connection.keyRef) : undefined;
+    return speechFor({ family: preset.family, address, ...(key ? { key } : {}) });
+  }
+
+  /**
+   * A place on a connection's queue, held until it is given back: a task of the queue that runs for as long as the
+   * session does. `undefined` with the reason when none came free in time.
+   */
+  async function place(candidate: Candidate, use: DeclaredUse, context: ExecutionContext, signal: AbortSignal, wait: number): Promise<{ signal: AbortSignal; release(failure?: string): void } | { refused: string }> {
+    const { connection, model } = candidate;
+    queue(connection);
+    const id = randomUUID();
+    let grant!: (slot: AbortSignal) => void;
+    const granted = new Promise<AbortSignal>((resolve) => { grant = resolve; });
+    let release!: (failure?: string) => void;
+    const released = new Promise<string | undefined>((resolve) => { release = resolve; });
+    waiting.set(id, async (slot) => {
+      grant(slot);
+      const failure = await released;
+      if (failure) throw new WorkspaceError("unavailable", failure);
+      return {};
+    });
+    let timer: NodeJS.Timeout | undefined;
+    let stop!: () => void;
+    const giveUp = async (task: string | undefined, reason: string) => {
+      waiting.delete(id);
+      release();
+      if (task) await tasks.cancel(task).catch(() => undefined);
+      return { refused: reason };
+    };
+    try {
+      let task;
+      try {
+        task = await tasks.enqueue(kindOf(connection.id), { call: id, use: use.declaration.id, model: model.model }, context, { priority: "interactive", maxAttempts: 1 });
+      } catch (error) {
+        return await giveUp(undefined, error instanceof Error ? error.message : String(error));
+      }
+      const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), wait); });
+      const stopped = new Promise<"stopped">((resolve) => { stop = () => resolve("stopped"); if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true }); });
+      const first = await Promise.race([granted, late, stopped]);
+      if (first === "late") return await giveUp(task.id, `${connection.name} is busy: no place came free within ${Math.round(streamWaitMs / 1000)} s.`);
+      if (first === "stopped") return await giveUp(task.id, "The caller stopped before the session began.");
+      return { signal: first, release: (failure) => { waiting.delete(id); release(failure); } };
+    } finally {
+      clearTimeout(timer);
+      if (stop) signal.removeEventListener("abort", stop);
+    }
+  }
+
+  async function speech(useId: string, context: ExecutionContext, input: { language?: string; hints?: string[]; signal: AbortSignal }): Promise<SpeechSession> {
+    requireTranscription(useId);
+    const { use, list } = await admitted(useId, context);
+    const started = now();
+    const asCall = { context, use, operation: "transcribe" as const };
+    let last = "";
+    for (const [index, candidate] of list.entries()) {
+      const engine = await engineOf(candidate).catch((error: unknown) => { last = error instanceof Error ? error.message : String(error); return undefined; });
+      if (!engine) continue;
+      input.signal.throwIfAborted();
+      const wait = started + streamWaitMs - now();
+      if (wait <= 0) break;
+      const held = await place(candidate, use, context, input.signal, wait);
+      if ("refused" in held) {
+        last = held.refused;
+        await record(asCall, candidate, index, started, "waited", held.refused);
+        continue;
+      }
+      const signal = AbortSignal.any([held.signal, input.signal]);
+      let closed = false;
+      try {
+        const request = { model: candidate.model.model, signal, language: input.language, hints: input.hints };
+        const partials = engine.streams(candidate.model);
+        const stream = partials ? engine.stream(request) : bufferedSpeech(engine, request);
+        return {
+          connection: candidate.connection, model: candidate.model, partials, signal, timeoutMs: candidate.connection.limits.timeoutMs,
+          write: (pcm) => stream.write(pcm), end: () => stream.end(), events: stream.events,
+          async close(outcome, seconds, detail) {
+            if (closed) return;
+            closed = true;
+            held.release(outcome === "failed" || outcome === "timeout" ? "The speech engine failed." : undefined);
+            await record(asCall, candidate, index, started, outcome, detail, { audioSeconds: seconds });
+          },
+        };
+      } catch (error) {
+        last = error instanceof Error ? error.message : String(error);
+        held.release("The speech engine failed.");
+        await record(asCall, candidate, index, started, "failed", last);
+      }
+    }
+    throw new WorkspaceError("unavailable", `${nameOf(use)} is busy or out of reach. ${last}`, { detail: { state: "unavailable" }, retryable: true });
+  }
+
   const unsupported = (what: string, comes: string) => async () => {
     throw new WorkspaceError("unsupported", `${what} through the models module comes with ${comes}.`);
   };
@@ -341,21 +543,97 @@ export function createCalls(options: CallsOptions): Calls {
   const service: ModelService = {
     generate: (input, context) => call("generate", input.use, context, input) as Promise<GenerateResult>,
     embed: (input, context) => call("embed", input.use, context, input) as Promise<Embeddings>,
-    transcribe: unsupported("Transcription", "voice input (V1)"),
-    streamTranscribe: unsupported("Transcription", "voice input (V1)"),
+    transcribe: (input, context) => recording(input, context),
+    async streamTranscribe(input, context): Promise<TranscriptStream> {
+      const rate = input.format.sampleRate ?? ENGINE_RATE;
+      if (!/^audio\/(l16|pcm)\b/i.test(input.format.mediaType) || (input.format.channels ?? 1) !== 1) {
+        throw new WorkspaceError("unsupported", "Audio is streamed as 16-bit PCM, mono (audio/L16).");
+      }
+      const resample = resampler(rate, ENGINE_RATE);
+      const stop = new AbortController();
+      const signal = AbortSignal.any([stop.signal, input.signal]);
+      const session = await speech(input.use, context, { language: input.language, hints: input.hints, signal });
+      let bytes = 0;
+      const finals: string[] = [];
+      const unread: SpeechEvent[] = [];
+      let wake: (() => void) | undefined;
+      let ended = false;
+      async function pump() {
+        for await (const piece of input.audio) {
+          session.signal.throwIfAborted();
+          const pcm = resample(piece);
+          bytes += pcm.byteLength;
+          session.write(pcm);
+        }
+        session.end();
+      }
+      async function collect() {
+        for await (const event of session.events) {
+          if (event.type === "final") finals[event.segment] = event.text;
+          // A pending partial is superseded by the next piece of that same segment.
+          const previous = unread.at(-1);
+          if (previous?.type === "partial" && previous.segment === event.segment) unread.pop();
+          unread.push(event);
+          wake?.();
+        }
+      }
+      const done = (async () => {
+        let abort!: () => void;
+        const cancelled = new Promise<never>((_, reject) => {
+          abort = () => reject(session.signal.reason);
+          if (session.signal.aborted) abort();
+          else session.signal.addEventListener("abort", abort, { once: true });
+        });
+        try {
+          await Promise.race([Promise.all([pump(), collect()]), cancelled]);
+          const seconds = secondsOf(bytes, ENGINE_RATE);
+          await session.close("done", seconds);
+          return { text: joinTranscript(finals, input.language), language: input.language, seconds };
+        } catch (error) {
+          const outcome = signal.aborted ? "cancelled" : session.signal.aborted ? "timeout" : "failed";
+          stop.abort();
+          await session.close(outcome, secondsOf(bytes, ENGINE_RATE), outcome);
+          throw error;
+        } finally {
+          session.signal.removeEventListener("abort", abort);
+          ended = true;
+          wake?.();
+        }
+      })();
+      void done.catch(() => undefined);
+      async function* text() {
+        try {
+          while (!ended || unread.length) {
+            const event = unread.shift();
+            if (!event) { await new Promise<void>(resolve => { wake = resolve; }); continue; }
+            yield { text: event.text, final: event.type === "final", segment: event.segment, start: event.start, end: event.end };
+          }
+          await done;
+        } finally {
+          if (!ended) stop.abort();
+        }
+      }
+      return { text: text(), done, partials: session.partials };
+    },
     translate: unsupported("Translation", "the translation module (A3)"),
     async available(id, context) {
       try {
-        const { use, setting, list } = await resolve(id, context.workspace);
-        return unavailable(use, setting, list.length) ?? { state: "ready" };
+        await admitted(id, context);
+        return { state: "ready" };
       } catch (error) {
+        if (error instanceof WorkspaceError && (error.code === "not_enabled" || error.code === "not_configured" || error.code === "unsupported")) return { state: error.code, reason: error.message };
+        if (error instanceof WorkspaceError && error.code !== "not_found") return { state: "unavailable", reason: error.message };
         return { state: "unsupported", reason: error instanceof Error ? error.message : String(error) };
       }
     },
   };
 
   return {
-    service, queue,
+    service, queue, speech, recording,
+    async ready(id, context) {
+      const { list } = await admitted(id, context);
+      return { partials: await engineOf(list[0]).then((engine) => engine.streams(list[0].model), () => false) };
+    },
     candidates: async (use, workspace) => (await resolve(use, workspace)).list.map(({ connection, model }) => ({ connection: connection.id, model: model.model })),
     resting: (connection, model) => { const until = rests.get(restKey({ connection, model })); return until && until > now() ? until : undefined; },
   };

@@ -32,6 +32,12 @@ The portal entries use a short-lived session for the selected files. The picker 
 
 Acceptance: AT-02 in `tests/embed.spec.ts`. The visual reference comparison is tracked in [the picker measurements](../../docs/ui/drive.md#embedded-picker).
 
+## V1 shared voice input
+
+A composer passes its transcription use ID, editor reference and `onText` callback to `VoiceInput` from `@open-workspace/client-core/voice`. The callback receives the complete edited input, the ending (`send` or `review`) and the cursor. Copilot and Chat can attach their usual send paths in V2 and V3.
+
+`tests/voice-composer.spec.ts` loads a production bundle in Chromium and streams synthetic microphone input through a composed Workspace server to a local speech provider. It checks permission denial and revocation, mixed Chinese and Latin text, keyboard actions, touch cancellation, silence, connection loss and the duration limit. The signed-in reference comparison at 1440 × 900 and 390 × 844 and a screen-reader check remain open.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

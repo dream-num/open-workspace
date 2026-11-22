@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { TaskView } from "@open-workspace/core/task";
 import { UniverType } from "@univerjs/protocol";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { DatabaseSync } from "node:sqlite";
@@ -51,15 +52,15 @@ for (const database of ["sqlite", "postgres"] as const) {
     };
     try {
       await launch("off");
-      const post = async (route: string, body: object) => {
+      const post = async <T>(route: string, body: object) => {
         const answer = await fetch(address + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         assert.ok(answer.ok, await answer.clone().text());
-        return answer.json();
+        return await answer.json() as T;
       };
-      const { id } = await post("/workspace-api/files", { kind: "sheet", name: "Restart", parentId: null });
+      const { id } = await post<{ id: string }>("/workspace-api/files", { kind: "sheet", name: "Restart", parentId: null });
       await post(`/workspace-api/files/${id}/unit`, {});
-      const { taskID } = await post(`/universer-api/exchange/${UniverType.UNIVER_SHEET}/export`, { unitID: id, format: "xlsx" });
-      const status = () => post("/workspace-api/capabilities/workspace.task.get", { id: taskID });
+      const { taskID } = await post<{ taskID: string }>(`/universer-api/exchange/${UniverType.UNIVER_SHEET}/export`, { unitID: id, format: "xlsx" });
+      const status = () => post<TaskView & { output: { fileID: string } }>("/workspace-api/capabilities/workspace.task.get", { id: taskID });
       const queued = await status();
       assert.deepEqual([queued.kind, queued.queue, queued.state, queued.attempts], ["exchange.file.export", "exchange", "queued", 0]);
       await stop();
@@ -71,7 +72,7 @@ for (const database of ["sqlite", "postgres"] as const) {
             ? (await client.query("SELECT state, attempts FROM tasks WHERE id=$1", [taskID])).rows[0]
             : sqlite!.prepare("SELECT state, attempts FROM tasks WHERE id=?").get(taskID)!;
           if (task.state === state) return task;
-          assert.ok(worker && worker.exitCode === null && !worker.signalCode, `Worker exited: ${log}`);
+          assert.ok(worker && worker.exitCode === null && !worker.signalCode, `Worker exited (${worker?.exitCode ?? worker?.signalCode}): ${log}`);
           assert.ok(!["done", "failed", "cancelled"].includes(task.state) && Date.now() < deadline, JSON.stringify({ task, log }));
           await wait(state === "running" ? 10 : 100);
         }
@@ -85,7 +86,7 @@ for (const database of ["sqlite", "postgres"] as const) {
       await launch("off");
       const done = await status();
       assert.equal(done.attempts, 2);
-      assert.ok(done.startedAt <= done.endedAt);
+      assert.ok(done.startedAt && done.endedAt && done.startedAt <= done.endedAt);
       const download = await fetch(`${address}/universer-api/file/${done.output.fileID}/download`);
       assert.equal(download.status, 200);
       assert.deepEqual([...new Uint8Array(await download.arrayBuffer()).subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);

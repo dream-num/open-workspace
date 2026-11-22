@@ -11,6 +11,8 @@ import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/s
 import { siteAccess } from "./access.ts";
 import { bindingCapabilities, bindingHook } from "./binding-capabilities.ts";
 import { siteBindings } from "./bindings.ts";
+import { companyHome, homeEvent } from "./home.ts";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { BINDING_PROVIDER } from "@open-workspace/server-core/bindings";
 import { siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
@@ -42,6 +44,10 @@ const settings: ServerConfigDefinition[] = [{
   description: "The most files a Site's draft holds. 500 by default (SITE-13).",
   default: 500, minimum: 1, maximum: 10_000, scopes: ["organization"], narrows: true, effect: "live",
 }, {
+  key: "sites.home.landing", version: 1, type: "boolean", label: "Land on the company home",
+  description: "Whether people in the company home's audience start on it after signing in. Off, they start where they did before, and the company home stays in the launcher and at /company.",
+  default: true, scopes: ["organization"], effect: "live",
+}, {
   key: "sites.programsPublish", version: 1, type: "boolean", label: "Programs may publish Sites",
   description: "Whether an app acting for a person, over MCP or the command line, may publish and restore a Site's releases, for a person who may. Off, programs submit drafts and ask for previews, and people publish from the Sites page.",
   default: false, scopes: ["organization"], effect: "live",
@@ -50,8 +56,8 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, SECRETS], optional: [EVENTS, MEMBERSHIPS, BINDING_PROVIDER],
-    configuration: settings, events: siteEvents,
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, SECRETS], optional: [EVENTS, MEMBERSHIPS, BINDING_PROVIDER, CAPABILITIES],
+    configuration: settings, events: [...siteEvents, homeEvent],
   },
   async start(context, services) {
     const repository = services.get(SITES_REPOSITORY);
@@ -94,7 +100,11 @@ export const sites: ServerModule = {
     const drafts = makeDrafts({ repository, events });
     const provider = services.find(BINDING_PROVIDER);
     const bindings = siteBindings({ repository, documents, provider, access, events, memberships: services.find(MEMBERSHIPS) });
-    serveOrigin({ context, repository, drafts, access, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin });
+    const home = companyHome({
+      repository, documents, authorization, access, drafts, events, capabilities: () => services.find(CAPABILITIES),
+      landing: async (caller) => await configuration.value<boolean>("sites.home.landing", placesOf(caller.workspace)) ?? true,
+    });
+    serveOrigin({ context, repository, drafts, access, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, home: home.get });
     const capabilities = siteCapabilities({
       repository, drafts, access, documents, authorization, events, workspaceUrl: context.config.url,
       async limits(caller) {
@@ -109,7 +119,7 @@ export const sites: ServerModule = {
       repairs: async (caller, site) => (await bindings.states(caller, site)).filter((entry) => entry.state === "broken").map((entry) => `${entry.name} (${entry.reason})`),
     });
     return {
-      capabilities: [...capabilities, ...bindingCapabilities(bindings, provider)],
+      capabilities: [...capabilities, ...bindingCapabilities(bindings, provider), ...home.capabilities],
       status: () => ({ origin: origin ?? null }),
       notes: () => origin ? [] : ["Sites: set WORKSPACE_SITES_ORIGIN to an origin apart from the workspace's, pointed at this server, to preview and publish Sites."],
     };

@@ -209,6 +209,12 @@ export interface BindingState {
   missing?: string[];
 }
 
+/** The type of resource a Drive file is, as a navigation item names a document of the workspace. */
+export const DRIVE_FILE = "drive.file";
+
+/** The organization's setting for landing on the company home after signing in (S4). */
+export const HOME_LANDING = "sites.home.landing";
+
 /** The page of a Site that opens when nothing else is named. */
 export const HOME_PAGE = "index.html";
 
@@ -331,7 +337,7 @@ export const themeProperties = (theme: SiteTheme): Record<string, string> => ({
  * on its reader: the Sites editor hands it to whatever reads surfaces.
  */
 export function describeSiteSurface(input: { workspace: string; site: string; name: string; version: number; page: string; binding?: string; published?: number }) {
-  const resource = { workspace: input.workspace, type: "drive.file", id: input.site };
+  const resource = { workspace: input.workspace, type: DRIVE_FILE, id: input.site };
   return {
     moduleId: "sites", surfaceId: `site:${input.site}`, providerId: "sites.editor",
     resources: [resource, { workspace: input.workspace, type: PUBLISHED_SITE, id: input.site }],

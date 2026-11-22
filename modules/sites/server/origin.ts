@@ -77,9 +77,11 @@ export interface OriginOptions {
   memberships?: Memberships;
   /** The Site's origin the deployment set, or `undefined` while it set none. */
   origin(): Promise<string | undefined>;
+  /** The company home as the caller sees it, whose Site, name, theme, logo and navigation a frame of it is given (S4). */
+  home?(context: ExecutionContext): Promise<{ canView: boolean; site?: string; name?: string; theme?: { primary: string; surface?: string } | null; logo?: string | null; navigation?: SiteInfo["navigation"] }>;
 }
 
-export function serveOrigin({ context: server, repository, drafts, access, tickets, memberships, origin }: OriginOptions) {
+export function serveOrigin({ context: server, repository, drafts, access, tickets, memberships, origin, home }: OriginOptions) {
   const { app, allow, config } = server;
 
   /** Whether a request came to the Site's origin. */
@@ -156,20 +158,27 @@ export function serveOrigin({ context: server, repository, drafts, access, ticke
     return reply.redirect(`/${sitesAddresses.view(name, rest.join("/") || undefined)}`, 302);
   });
 
+  // The company home's address is the workspace's own: it leads to the page, which draws it (S4).
+  app.get("/company", { schema: { summary: "The organization's company home", tags: ["sites"] } }, async (request, reply) => {
+    if (await onSiteOrigin(request)) return reply.code(404).send({ message: "Not found." });
+    return reply.redirect("/#/company", 302);
+  });
+
   /** The Site a page names: by its id, or by the name of its published address. */
   async function siteNamed(workspace: string, given: string): Promise<StoredProject | undefined> {
     return await repository.project(workspace, given) ?? await repository.projectAt(workspace, given);
   }
 
-  app.post<{ Body: { site: string; version?: number; page?: string } }>(`${API}/sites/frame`, {
+  app.post<{ Body: { site?: string; home?: boolean; version?: number; page?: string } }>(`${API}/sites/frame`, {
     preHandler: allow("read"),
     schema: {
       summary: "An address on the Site's origin that shows a Site to the caller", tags: ["sites"],
       description: "For the workspace's page, which shows it in a frame: the published site, or a version of the draft for its editors and publishers.",
       body: {
-        type: "object", required: ["site"], additionalProperties: false,
+        type: "object", additionalProperties: false,
         properties: {
           site: { type: "string", minLength: 1, maxLength: 80, description: "The Site's id, or the name of its published address." },
+          home: { type: "boolean", description: "The organization's company home, whichever Site it is." },
           version: { type: "integer", minimum: 1, description: "A version of the draft to preview. Left out, the published site." },
           page: { type: "string", maxLength: 200, description: "The page to open, such as about.html. Left out, the home page." },
         },
@@ -182,8 +191,14 @@ export function serveOrigin({ context: server, repository, drafts, access, ticke
       return reply.code(503).send({ code: "not_configured", message: "Sites are not served yet: the deployment sets the origin they are served from, WORKSPACE_SITES_ORIGIN, apart from the workspace's own." });
     }
     try {
-      const found = await siteNamed(who.workspace, request.body.site);
-      const id = found?.id ?? request.body.site;
+      const company = request.body.home ? await home?.(who) : undefined;
+      if (request.body.home && !company?.site) {
+        return reply.code(company ? 403 : 404).send({ code: company ? "forbidden" : "not_found", message: company ? "The company home is for its audience." : "The organization has no company home." });
+      }
+      const given = company?.site ?? request.body.site;
+      if (!given) return reply.code(400).send({ code: "invalid_input", message: "Name the Site, or ask for the company home." });
+      const found = await siteNamed(who.workspace, given);
+      const id = found?.id ?? given;
       const entry = await access.entryOf(who.workspace, id);
       if (!entry) return reply.code(404).send({ code: "not_found", message: "There is no such Site, or it has not been shared with you." });
       const project = await drafts.project(who, id);
@@ -197,10 +212,13 @@ export function serveOrigin({ context: server, repository, drafts, access, ticke
       if (!version) return reply.code(404).send({ code: "not_found", message: `The draft has no version ${number}.` });
       const host = originOf(config.url) ?? originOf(request.headers.origin) ?? `${request.protocol}://${request.headers.host}`;
       const { ticket, expiresAt } = (await tickets()).issue({ w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host });
-      const info: SiteInfo = {
-        site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
-        navigation: version.settings.navigation, logo: version.settings.logo,
-      };
+      const theme = version.settings.theme ?? defaultTheme;
+      // The company home's page is drawn in the home's theme, with its logo and navigation, which reach it through the bridge.
+      const info: SiteInfo = company ? {
+        site: id, name: company.name ?? entry.name, release: release?.number ?? null, version: number,
+        theme: { ...theme, ...company.theme ? { primary: company.theme.primary, ...company.theme.surface ? { surface: company.theme.surface } : {} } : {} },
+        navigation: company.navigation ?? [], logo: company.logo ?? null,
+      } : { site: id, name: entry.name, release: release?.number ?? null, version: number, theme, navigation: version.settings.navigation, logo: version.settings.logo };
       const opened = request.body.page?.replace(/^\/+/, "") ?? "";
       return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
     } catch (error) {

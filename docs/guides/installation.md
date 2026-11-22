@@ -117,6 +117,12 @@ For development, `pnpm postgres` starts a PostgreSQL from the `embedded-postgres
 - **PostgreSQL.** Back up the database with the tools for it, such as `pg_dump`, and the data directory with it. The catalog names the bytes in `blobs/`, so the two are restored together.
 - **The secret key**, `WORKSPACE_SECRET_KEY` or the data directory's `secret.key`, is backed up with them, and kept apart from the database's copies: without it the secrets kept in the database cannot be opened.
 
+## Copying file bytes to S3
+
+Stop the server and workers. Point `WORKSPACE_DATA` at the installation's data directory and set the destination bucket, endpoint and credentials for `WORKSPACE_STORAGE=s3`. Run `pnpm storage:move` before starting the installation on the shared store.
+
+The command copies committed Drive blobs from `blobs/` and SDK files from `files/`. It reads each object back and compares its size and SHA-256 with the source, including files already present. A different object under the same key stops the move. Rerun the command after an interruption to verify completed copies and continue with missing ones. The source directory stays available for rollback. Databases and sheet blocks use their own persistence and backup procedures.
+
 ## Moving from SQLite to PostgreSQL
 
 1. Upgrade first: start the server of the release you are moving with on the SQLite data once, and stop it.

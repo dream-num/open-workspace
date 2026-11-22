@@ -2,6 +2,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { useState } from "react";
 import { CustomRangeType, DOCS_COMMENT_EDITOR_UNIT_ID_KEY, ICommandService, type ICustomRange, type IDocumentBody, type Univer } from "@univerjs/core";
 import { IEditorService } from "@univerjs/docs-ui";
+import { IShortcutService } from "@univerjs/ui";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { MentionMenu, mentionQueryAt, personCard } from "@open-workspace/client-core/people";
@@ -14,7 +15,9 @@ import type { DirectoryEntry } from "@open-workspace/core/people";
  * range of the comment's text that names a person by id (its MENTION custom range), sends the people mentioned with
  * the comment, and draws them; its comment box itself opens no menu on @. The workspace opens its own @ menu there,
  * from the box's text and caret as the SDK's commands change them, and writes the person picked as the SDK's own
- * mention range, so that the comment, the server and every reader see a real mention. Someone who cannot open the
+ * mention range, so that the comment, the server and every reader see a real mention. While the menu is open the SDK's
+ * shortcuts are told to let the keys pass (its `forceEscape`), so that Enter picks a person rather than breaking the
+ * line, and the arrows move in the menu. Someone who cannot open the
  * file is said so before the comment is sent, with sharing it as a commenter offered (PAT-04): a mention grants
  * nothing.
  */
@@ -89,13 +92,22 @@ export function watchCommentMentions(univer: Univer, file: string): () => void {
   // Without the SDK's editors there is no comment box to watch.
   try { editors = injector.get(IEditorService); } catch { return () => undefined; }
   const commands = injector.get(ICommandService);
+  let shortcuts: IShortcutService | undefined;
+  try { shortcuts = injector.get(IShortcutService); } catch { shortcuts = undefined; }
+  let escaping: { dispose(): void } | undefined;
   const host = document.createElement("div");
   document.body.append(host);
   const root: Root = createRoot(host);
   let shown: Shown | undefined;
   let notice: Notice | undefined;
 
-  const draw = () => root.render(<Overlay file={file} shown={shown} notice={notice} onPick={pick} onClose={close} onDone={() => { notice = undefined; draw(); }}/>);
+  const draw = () => {
+    // The SDK's shortcuts let the keys pass while the menu is open, and take them again once it closes.
+    if (shown && !escaping) escaping = shortcuts?.forceEscape();
+    if (!shown && escaping) { escaping.dispose(); escaping = undefined; }
+    render();
+  };
+  const render = () => root.render(<Overlay file={file} shown={shown} notice={notice} onPick={pick} onClose={close} onDone={() => { notice = undefined; draw(); }}/>);
   const close = () => { shown = undefined; draw(); };
   function look(unitId: string) {
     const editor = editors?.getEditor(unitId);
@@ -133,6 +145,7 @@ export function watchCommentMentions(univer: Univer, file: string): () => void {
     if (typeof unitId === "string" && unitId.startsWith(DOCS_COMMENT_EDITOR_UNIT_ID_KEY)) look(unitId);
   });
   return () => {
+    escaping?.dispose();
     watching.dispose();
     root.unmount();
     host.remove();

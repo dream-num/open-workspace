@@ -14,6 +14,7 @@
     "./postgres/files": "./src/postgres/files.ts",
     "./postgres/models": "./src/postgres/models.ts",
     "./postgres/organization": "./src/postgres/organization.ts",
+    "./postgres/sites": "./src/postgres/sites.ts",
     "./postgres/work": "./src/postgres/work.ts",
     "./schema": "./src/schema/index.ts",
     "./sqlite/access": "./src/sqlite/access.ts",
@@ -24,6 +25,7 @@
     "./sqlite/files": "./src/sqlite/files.ts",
     "./sqlite/models": "./src/sqlite/models.ts",
     "./sqlite/organization": "./src/sqlite/organization.ts",
+    "./sqlite/sites": "./src/sqlite/sites.ts",
     "./sqlite/work": "./src/sqlite/work.ts",
     "./testing/postgres": "./src/testing/postgres.ts",
     "./tools/move": "./src/tools/move.ts"
@@ -37,6 +39,8 @@
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
-    "@open-workspace/server-core": "workspace:*"
+    "@open-workspace/server-core": "workspace:*",
+    "@open-workspace/sites-contracts": "workspace:*",
+    "@open-workspace/sites-server": "workspace:*"
   }
 }

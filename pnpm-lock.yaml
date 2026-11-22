@@ -1091,6 +1091,9 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core
+      '@open-workspace/sites-contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/client: {}
 
@@ -1134,6 +1137,12 @@ importers:
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../server-core
+      '@open-workspace/sites-contracts':
+        specifier: workspace:*
+        version: link:../../modules/sites/contracts
+      '@open-workspace/sites-server':
+        specifier: workspace:*
+        version: link:../../modules/sites/server
 
   platform/intl:
     dependencies:

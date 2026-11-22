@@ -19,6 +19,7 @@ import { useLocale, useT, type MessageParams } from "@open-workspace/client-core
 import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
+import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
@@ -604,6 +605,7 @@ export function Drive({ route, files }: AppPageProps) {
       <div className="dr-bar-end">
         <button type="button" className="dr-icon" aria-label={t("drive.help")} title={t("drive.help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
         <button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
+        <AppPanels current="drive"/>
         <AppsLauncher current="drive"/>
         <AccountMenu/>
       </div>

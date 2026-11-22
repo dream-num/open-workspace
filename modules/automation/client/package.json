@@ -1,0 +1,33 @@
+{
+  "name": "@open-workspace/automation-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Flows in the page: Discover, My flows, Activity, the flowchart editor, the panel in every app and Admin › Apps › Flows",
+  "exports": {
+    ".": "./manifest.tsx",
+    "./admin": "./admin.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/automation-contracts": "workspace:*",
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "flows",
+        "order": 50
+      }
+    ],
+    "admin": [
+      {
+        "export": "flowsPages",
+        "from": "./admin",
+        "many": true,
+        "order": 40
+      }
+    ]
+  }
+}

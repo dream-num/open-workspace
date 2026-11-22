@@ -224,3 +224,16 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .apps-list li > div { display: grid; gap: 2px; min-width: 0; }
 .apps-list strong { font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
 .apps-list span { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+
+/* The side panels apps offer in every header (panels.tsx): a round button like the launcher's, and a panel on the
+   right of the page, as Gemini's and Workspace Studio's open in Google's apps. Not measured yet: their panels in the
+   editors are recorded as not measured in docs/ui/copilot.md and docs/ui/flows.md. */
+.ow-panel-button { display: inline-flex; justify-content: center; align-items: center; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; cursor: pointer; }
+.ow-panel-button:hover { background: var(--ow-color-state-hover-variant); }
+.ow-panel-button.open { background: var(--ow-color-state-active); }
+.ow-panel { position: fixed; z-index: 30; top: 64px; right: 8px; bottom: 8px; display: flex; flex-direction: column; width: min(400px, calc(100vw - 16px)); border-radius: var(--ow-radius-16); background: var(--ow-color-page); box-shadow: var(--ow-elevation-menu); color: var(--ow-color-on-surface); }
+.ow-panel-head { display: flex; align-items: center; gap: 12px; padding: 12px 8px 8px 16px; }
+.ow-panel-head h2 { flex: 1; margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); }
+.ow-panel-close { display: inline-flex; justify-content: center; align-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ow-panel-close:hover { background: var(--ow-color-state-hover); }
+.ow-panel-body { flex: 1; min-height: 0; overflow: auto; }

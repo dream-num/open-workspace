@@ -1,0 +1,238 @@
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
+import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
+import { readFlow, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
+import { appName, apps } from "@open-workspace/client-core/apps";
+import { useT } from "@open-workspace/client-core/i18n";
+import { ProductIcon } from "@open-workspace/client-core/shell";
+import { Bolt, ChevronDown, ChevronRight, CircleAlert, GitBranch, GripVertical, Info, Play, Plus, Repeat } from "@open-workspace/client-core/ui/icons";
+
+/*
+ * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
+ * a card with its icon, its app and a line of what it does; a Check if's paths side by side, joining again below; a
+ * loop's steps inside a frame. Nothing is placed by hand: the same definition is the same picture for everyone. It is
+ * an ordered list of steps, with each path a list of its own, so a screen reader reads it in order (FLW-051).
+ * Editing happens only at the + points between cards: a click asks what to add there, and a card dragged by its handle
+ * onto one moves there (FLW-012). The drag follows the pointer, so a mouse, a pen and a finger drag alike.
+ */
+
+export interface ChartProps {
+  definition: FlowDocument;
+  functions: Map<string, FlowFunction>;
+  starters: FlowStarter[];
+  selected?: string;
+  onSelect?(pointer: string): void;
+  /** Where a step is added: shown as a + between cards when given. */
+  onInsert?(slot: Slot): void;
+  onMove?(pointer: string, slot: Slot): void;
+  findings?: FlowFinding[];
+  /** A run's steps, by pointer, to show each card's state. */
+  steps?: Map<string, FlowRunStep[]>;
+  /** The run has ended: a card it did not reach was skipped. */
+  ended?: boolean;
+}
+
+export const STARTER = "starter";
+
+/** A step's words: The capability name with the verb first. */
+export function stepTitle(fn: string) {
+  const id = fn.split(":")[0];
+  const parts = id.split(".");
+  const verb = parts[parts.length - 1];
+  return `${verb[0].toUpperCase()}${verb.slice(1)} ${parts.slice(1, -1).join(" ")}`;
+}
+
+/** The app a module's steps are shown with: the one whose service it is. */
+export function appOfModule(module: string) {
+  return apps().find((app) => (app.service ?? app.id) === module);
+}
+
+/** A chip's words: "Extract › amount", "Starter › subject". */
+export function chipLabel(reference: Reference, t: (id: string, params?: Record<string, string>) => string) {
+  if (reference.variable === "context") return reference.path.join(" › ");
+  if (reference.variable === "workflow" && reference.path[0] === "input") {
+    const rest = reference.path.slice(1).filter((part) => part !== 0 && part !== "data");
+    return [t("flows.chip.starter"), ...rest].join(" › ");
+  }
+  return [reference.variable, ...reference.path].join(" › ");
+}
+
+/** A value as one line on a card: text as it is, a chip as its words in brackets. */
+export function valueLine(value: unknown, t: (id: string, params?: Record<string, string>) => string): string {
+  const pieces = piecesOf(value);
+  if (pieces) return pieces.map((piece) => typeof piece === "string" ? piece : `[${chipLabel(piece, t)}]`).join("");
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.map((item) => valueLine(item, t)).join(", ");
+  if (typeof value === "object") return Object.entries(value).map(([key, item]) => `${key}: ${valueLine(item, t)}`).join(", ");
+  return String(value);
+}
+
+const prefixOf = (pointer: string, of: string) => of === pointer || of.startsWith(`${pointer}/`);
+
+/** Each finding on the deepest card it names. */
+function findingsByCard(nodes: FlowNode[], findings: FlowFinding[]) {
+  const pointers: string[] = [];
+  const visit = (list: FlowNode[]) => {
+    for (const node of list) {
+      pointers.push(node.pointer);
+      if (node.kind === "loop" || node.kind === "group") visit(node.body);
+      if (node.kind === "branch") for (const path of node.paths) visit(path.steps);
+    }
+  };
+  visit(nodes);
+  pointers.sort((left, right) => right.length - left.length);
+  const found = new Map<string, FlowFinding[]>();
+  for (const finding of findings) {
+    const at = finding.pointer === "/schedule" || finding.pointer?.startsWith("/schedule/") ? STARTER : finding.pointer && pointers.find((pointer) => prefixOf(pointer, finding.pointer!));
+    const key = at || STARTER;
+    found.set(key, [...found.get(key) ?? [], finding]);
+  }
+  return found;
+}
+
+export function Chart(props: ChartProps) {
+  const t = useT();
+  const nodes = readFlow(props.definition);
+  const findings = findingsByCard(nodes, props.findings ?? []);
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [over, setOver] = useState<string>();
+  const [dragging, setDragging] = useState<string>();
+  const fold = (pointer: string) => setFolded((current) => { const next = new Set(current); if (next.has(pointer)) next.delete(pointer); else next.add(pointer); return next; });
+
+  /** Drags a card by its handle: the + under the pointer is where it goes when let go. */
+  const drag = (event: ReactPointerEvent, pointer: string) => {
+    if (!props.onMove || event.button !== 0) return;
+    event.preventDefault();
+    setDragging(pointer);
+    const target = (x: number, y: number) => (document.elementFromPoint(x, y)?.closest(".fl-plus") as HTMLElement | null)?.dataset.slot;
+    const move = (moved: PointerEvent) => setOver(target(moved.clientX, moved.clientY));
+    const up = (released: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const key = target(released.clientX, released.clientY);
+      setOver(undefined);
+      setDragging(undefined);
+      if (!key) return;
+      const at = key.lastIndexOf("#");
+      props.onMove!(pointer, { sequence: key.slice(0, at), index: Number(key.slice(at + 1)) });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const plus = (slot: Slot, last = false) => {
+    if (!props.onInsert) return null;
+    const key = `${slot.sequence}#${slot.index}`;
+    return <li role="none" key={`plus-${key}`} data-slot={key} className={`fl-plus ${last ? "last" : ""} ${over === key ? "over" : ""} ${dragging ? "dropping" : ""}`}>
+      <button type="button" aria-label={t("flows.chart.add")} title={t("flows.chart.add")} onClick={() => props.onInsert!(slot)}><Plus size={16}/></button>
+    </li>;
+  };
+
+  const state = (pointer: string): { label: string; className: string; count?: number } | undefined => {
+    const runs = props.steps?.get(pointer);
+    if (!runs?.length) return props.steps && props.ended ? { label: t("flows.state.skipped"), className: "skipped" } : undefined;
+    const last = runs[runs.length - 1];
+    const shown = last.state === "done" && last.preview ? "preview" : last.state === "waiting" && last.confirm ? "confirm" : last.state;
+    return { label: t(`flows.state.${shown}`), className: shown, ...(runs.length > 1 ? { count: runs.length } : {}) };
+  };
+
+  const card = (node: FlowNode, icon: ReactNode, title: string, app: string | undefined, line: string) => {
+    const problems = findings.get(node.pointer) ?? [];
+    const errors = problems.filter((finding) => finding.severity === "error");
+    const shown = state(node.pointer);
+    return <div className={`fl-card ${props.selected === node.pointer ? "selected" : ""} ${errors.length ? "invalid" : problems.length ? "warned" : ""} ${shown ? `run ${shown.className}` : ""} ${dragging === node.pointer ? "dragging" : ""}`}>
+      <button type="button" className="fl-card-main" aria-pressed={props.selected === node.pointer} onClick={() => props.onSelect?.(node.pointer)} data-pointer={node.pointer}>
+        <span className="fl-card-icon" aria-hidden>{icon}</span>
+        <span className="fl-card-text">
+          <span className="fl-card-title">{title}</span>
+          {app && <span className="fl-card-app">{app}</span>}
+          {line && <span className="fl-card-line">{line}</span>}
+        </span>
+        {shown && <span className={`fl-badge ${shown.className}`}>{shown.label}{shown.count ? ` ×${shown.count}` : ""}</span>}
+        {errors.length > 0 && <span className="fl-card-problem" title={errors[0].message}><CircleAlert size={18}/><span className="sr-only">{errors[0].message}</span></span>}
+        {!errors.length && problems.length > 0 && <span className="fl-card-warning" title={problems[0].message}><Info size={18}/><span className="sr-only">{problems[0].message}</span></span>}
+      </button>
+      {props.onMove && <span className="fl-grip" aria-hidden onPointerDown={(event) => drag(event, node.pointer)}><GripVertical size={16}/></span>}
+      {errors.length > 0 && <p className="fl-card-finding" role="note">{errors[0].message} {errors[0].fix}</p>}
+    </div>;
+  };
+
+  const callCard = (node: Extract<FlowNode, { kind: "call" }>) => {
+    const fn = props.functions.get(node.function);
+    const id = node.function.split(":")[0];
+    const module = id.split(".")[0];
+    const app = appOfModule(module);
+    const icon = app ? <ProductIcon kind={app.id} size={24}/> : <Bolt size={20}/>;
+    const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
+    const line = Object.entries(input).slice(0, 2).map(([key, value]) => `${key}: ${valueLine(value, t)}`).join(" · ");
+    return card(node, icon, stepTitle(fn?.name ?? node.function), app ? appName(app) : module, line.slice(0, 120));
+  };
+
+  const sequence = (list: FlowNode[], at: string): ReactNode[] => [
+    ...list.flatMap((node, index) => [plus({ sequence: at, index }), <li key={node.pointer} className={`fl-node fl-${node.kind}`}>{draw(node)}</li>]),
+    plus({ sequence: at, index: list.length }, true),
+  ];
+
+  const draw = (node: FlowNode): ReactNode => {
+    switch (node.kind) {
+      case "call": return callCard(node);
+      case "branch": {
+        const open = !folded.has(node.pointer);
+        const run = props.steps?.get(`${node.pointer}/do/0/${node.condition}`);
+        const taken = run?.[run.length - 1]?.path;
+        return <>
+          <div className="fl-branch-head">
+            {card(node, <GitBranch size={20}/>, t("flows.step.checkIf"), undefined, node.paths.filter((path) => path.when).map((path) => path.label).join(" · "))}
+            <button type="button" className="fl-fold" aria-expanded={open} aria-label={t(open ? "flows.chart.fold" : "flows.chart.unfold")} title={t(open ? "flows.chart.fold" : "flows.chart.unfold")}
+              onClick={() => fold(node.pointer)}>{open ? <ChevronDown size={18}/> : <ChevronRight size={18}/>}</button>
+          </div>
+          {open ? <div className="fl-paths" role="group" aria-label={t("flows.chart.paths")}>
+            {node.paths.map((path) => <section key={path.name} className={`fl-path ${taken === path.name ? "taken" : taken ? "not-taken" : ""}`} aria-label={path.label}>
+              <span className="fl-path-label">{path.label}</span>
+              <ol className="fl-seq">{sequence(path.steps, path.sequence)}</ol>
+            </section>)}
+          </div> : <p className="fl-folded">{t("flows.chart.folded", { count: String(node.paths.reduce((sum, path) => sum + path.steps.length, 0)) })}</p>}
+          <span className="fl-join" aria-hidden/>
+        </>;
+      }
+      case "loop": {
+        const over = valueLine(node.task.for.in, t);
+        return <div className="fl-frame">
+          {card(node, <Repeat size={20}/>, t("flows.step.forEach"), undefined, over)}
+          <ol className="fl-seq">{sequence(node.body, node.sequence)}</ol>
+        </div>;
+      }
+      case "group": return <div className="fl-frame">
+        {card(node, <Repeat size={20}/>, node.name, undefined, "")}
+        <ol className="fl-seq">{sequence(node.body, node.sequence)}</ol>
+      </div>;
+      case "set": return card(node, <Play size={20}/>, t("flows.step.set"), undefined, valueLine((node.task as { set: unknown }).set, t).slice(0, 120));
+      case "raise": return card(node, <CircleAlert size={20}/>, t("flows.step.raise"), undefined, "");
+      default: return card(node, <CircleAlert size={20}/>, node.name, undefined, t("flows.chart.unknown", { kind: node.what }));
+    }
+  };
+
+  const schedule = props.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined;
+  const type = schedule?.on?.one?.with?.type as string | undefined;
+  const starter = type ? props.starters.find((entry) => entry.type === type) : undefined;
+  const starterProblems = findings.get(STARTER) ?? [];
+  const filter = Object.entries((schedule?.on?.one?.with?.data ?? {}) as Record<string, unknown>).map(([key, value]) => `${key} = ${String(value)}`).join(", ");
+  const starterApp = type ? appOfModule(type.split(".")[0]) : undefined;
+  return <ol className="fl-seq fl-root" aria-label={t("flows.chart.steps")}>
+    <li className="fl-node fl-starter">
+      <div className={`fl-card starter ${props.selected === STARTER ? "selected" : ""} ${starterProblems.some((finding) => finding.severity === "error") ? "invalid" : ""}`}>
+        <button type="button" className="fl-card-main" aria-pressed={props.selected === STARTER} onClick={() => props.onSelect?.(STARTER)} data-pointer={STARTER}>
+          <span className="fl-card-icon" aria-hidden>{starterApp ? <ProductIcon kind={starterApp.id} size={24}/> : <Bolt size={20}/>}</span>
+          <span className="fl-card-text">
+            <span className="fl-card-kicker">{t("flows.chart.starter")}</span>
+            <span className="fl-card-title">{type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
+            <span className="fl-card-line">{type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
+          </span>
+        </button>
+        {starterProblems.filter((finding) => finding.severity === "error").slice(0, 1).map((finding) => <p key={finding.code} className="fl-card-finding" role="note">{finding.message} {finding.fix}</p>)}
+      </div>
+    </li>
+    {sequence(nodes, "/do")}
+  </ol>;
+}

@@ -80,17 +80,23 @@ function Failure({ text }: { text: string }) {
 }
 
 /** A dialog with a form: a title, the fields, and Cancel beside the button that does it. It stays open with the reason when refused. */
-function FormDialog({ title, action, onClose, onSubmit, disabled, children }: {
-  title: string; action: string; onClose: () => void; onSubmit: () => Promise<unknown>; disabled?: boolean; children: ReactNode;
+function FormDialog({ title, action, onClose, onSubmit, onReload, disabled, children }: {
+  title: string; action: string; onClose: () => void; onSubmit: () => Promise<unknown>; onReload?: () => void; disabled?: boolean; children: ReactNode;
 }) {
   const t = useT();
   const refusal = useRefusal();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+  const [stale, setStale] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy || stale) return;
     setBusy(true);
-    try { await onSubmit(); onClose(); } catch (error) { setFailure(refusal(error)); setBusy(false); }
+    try { await onSubmit(); onClose(); } catch (error) {
+      setFailure(refusal(error));
+      setStale(Boolean(onReload && error instanceof CapabilityRefusal && (error.code === "conflict" || error.code === "not_found")));
+      setBusy(false);
+    }
   };
   return <Modal className="file-dialog md-dialog" labelledBy="md-dialog-title" onClose={onClose}>
     <form onSubmit={(event) => void submit(event)}>
@@ -99,7 +105,8 @@ function FormDialog({ title, action, onClose, onSubmit, disabled, children }: {
       {failure && <p className="error" role="alert">{failure}</p>}
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={onClose}>{t("models.cancel")}</button>
-        <button className="text-button" disabled={busy || disabled}>{action}</button>
+        {stale ? <button type="button" className="text-button" onClick={onReload}>{t("models.connections.reload")}</button>
+          : <button className="text-button" disabled={busy || disabled}>{action}</button>}
       </div>
     </form>
   </Modal>;
@@ -133,7 +140,8 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
   const connections = useAnswer<Connection[]>("models.connection.list");
   const presets = useAnswer<Preset[]>("models.preset.list");
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<Connection>();
+  const [editingId, setEditing] = useState<string>();
+  const editing = connections.answer?.find(({ id }) => id === editingId);
   const [removing, setRemoving] = useState<Connection>();
   const [testing, setTesting] = useState<string>();
   const [failure, setFailure] = useState("");
@@ -175,15 +183,15 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
             <button type="button" className="ad-button md-icon-button" disabled={!deployment || testing !== undefined} onClick={() => void test(connection)}
               aria-label={t("models.connections.testName", { name: connection.name })}><RotateCw size={16}/>{testing === connection.id ? t("models.connections.testing") : t("models.connections.test")}</button>
             <button type="button" className="ad-button md-icon" disabled={!deployment} aria-label={t("models.connections.editName", { name: connection.name })}
-              title={t("models.edit")} onClick={() => setEditing(connection)}><Pencil size={16}/></button>
+              title={t("models.edit")} onClick={() => setEditing(connection.id)}><Pencil size={16}/></button>
             <button type="button" className="ad-button md-icon" disabled={!deployment} aria-label={t("models.connections.removeName", { name: connection.name })}
               title={t("models.remove")} onClick={() => setRemoving(connection)}><Trash2 size={16}/></button>
           </td>
         </tr>)}</tbody>
       </table>)}
-    {adding && presets.answer && <AddConnection presets={presets.answer} onClose={() => setAdding(false)} onDone={connections.reload}/>}
-    {editing && <EditConnection connection={editing} preset={presets.answer?.find((preset) => preset.id === editing.preset)} onClose={() => setEditing(undefined)} onDone={connections.reload}/>}
-    {removing && <FormDialog title={t("models.connections.removeTitle", { name: removing.name })} action={t("models.remove")} onClose={() => setRemoving(undefined)}
+    {deployment && adding && presets.answer && <AddConnection presets={presets.answer} onClose={() => setAdding(false)} onDone={connections.reload}/>}
+    {deployment && editing && <EditConnection key={editing.id + ":" + editing.version} connection={editing} preset={presets.answer?.find((preset) => preset.id === editing.preset)} onClose={() => setEditing(undefined)} onDone={connections.reload}/>}
+    {deployment && removing && <FormDialog title={t("models.connections.removeTitle", { name: removing.name })} action={t("models.remove")} onClose={() => setRemoving(undefined)}
       onSubmit={() => capability("models.connection.remove", { id: removing.id }).then(connections.reload)}>
       <p>{t("models.connections.removeLead")}</p>
     </FormDialog>}
@@ -231,7 +239,7 @@ function EditConnection({ connection, preset, onClose, onDone }: { connection: C
   const [concurrency, setConcurrency] = useState(String(connection.limits.concurrency));
   const [perMinute, setPerMinute] = useState(connection.limits.requestsPerMinute ? String(connection.limits.requestsPerMinute) : "");
   const [seconds, setSeconds] = useState(String(Math.round(connection.limits.timeoutMs / 1000)));
-  return <FormDialog title={t("models.connections.editTitle", { name: connection.name })} action={t("models.save")} onClose={onClose}
+  return <FormDialog title={t("models.connections.editTitle", { name: connection.name })} action={t("models.save")} onClose={onClose} onReload={onDone}
     onSubmit={() => capability("models.connection.update", {
       id: connection.id, expectedVersion: connection.version, name: name.trim() || connection.name, address: address.trim() || null,
       ...(key.trim() ? { key: key.trim() } : {}), region: region.trim() || null, private: own, enabled,
@@ -329,7 +337,10 @@ function UsesTab({ deployment }: { deployment: boolean }) {
   useEffect(() => setTurning({}), [uses.answer]);
   const usable = (kind: string, needs: string[] = []) => (models.answer ?? []).filter((model) => model.enabled && [...kindNeeds[kind] ?? [], ...needs].every((need) => model.capabilities.includes(need)));
   const label = (ref: Ref) => { const model = models.answer?.find((each) => same(each, ref)); return model ? `${model.name} · ${model.connectionName}` : ref.model; };
-  const act = (work: Promise<unknown>) => { setFailure(""); work.then(uses.reload).catch((error: unknown) => setFailure(refusal(error))); };
+  const act = (work: Promise<unknown>) => {
+    setFailure("");
+    work.then(uses.reload).catch((error: unknown) => { setFailure(refusal(error)); setTurning({}); uses.reload(); });
+  };
   const change = (use: Use, fields: object) => act(capability("models.use.update", { use: use.id, expectedVersion: use.version, ...fields }));
   const modules = [...new Set((uses.answer?.uses ?? []).map((use) => use.module))];
   return <section>
@@ -366,7 +377,7 @@ function UsesTab({ deployment }: { deployment: boolean }) {
             <td>{use.availability.state === "ready"
               ? <span className="ad-status">{t("models.uses.ready", { model: use.serving[0] ? label(use.serving[0]) : "" })}</span>
               : <span className="md-problem"><span className={`ad-status ${use.availability.state === "not_enabled" ? "not_loaded" : "refused"}`}>{t(`models.state.${use.availability.state}`)}</span>{use.availability.reason}</span>}</td>
-            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={turning[use.id] ?? use.enabled} aria-label={t("models.uses.turn", { use: use.label })}
+            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={turning[use.id] ?? use.enabled} disabled={turning[use.id] !== undefined} aria-label={t("models.uses.turn", { use: use.label })}
               onChange={(event) => { setTurning((current) => ({ ...current, [use.id]: event.target.checked })); change(use, { enabled: event.target.checked }); }}/>
               <span>{turning[use.id] ?? use.enabled ? t("models.on") : t("models.off")}</span></label></td>
           </tr>)}</tbody>
@@ -395,32 +406,45 @@ function UsageTab() {
   const t = useT();
   const locale = useLocale();
   const [outcome, setOutcome] = useState("");
-  const usage = useAnswer<Usage[]>("models.usage.list", outcome ? { outcome } : {});
-  const [more, setMore] = useState<Usage[]>([]);
+  const [shown, setShown] = useState<Usage[]>();
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState("");
-  useEffect(() => setMore([]), [usage.answer]);
-  const shown = [...usage.answer ?? [], ...more];
+  const pass = useRef(0);
+  const load = useCallback(async (last?: Usage) => {
+    const request = ++pass.current;
+    setLoading(true);
+    setFailure("");
+    if (!last) { setShown(undefined); setHasMore(false); }
+    try {
+      const page = await capability<Usage[]>("models.usage.list", {
+        ...(outcome ? { outcome } : {}), ...(last ? { before: last.at, beforeId: last.id } : {}), limit: 50,
+      });
+      if (request !== pass.current) return;
+      setShown((previous) => last ? [...previous ?? [], ...page] : page);
+      setHasMore(page.length === 50);
+    } catch (error) {
+      if (request === pass.current) setFailure(errorText(error));
+    } finally {
+      if (request === pass.current) setLoading(false);
+    }
+  }, [outcome]);
+  useEffect(() => { void load(); return () => { pass.current++; }; }, [load]);
   const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(at);
   const number = (value: number | undefined) => value === undefined ? "—" : new Intl.NumberFormat(locale).format(value);
   const cost = (micros: number | undefined) => micros === undefined ? "—" : new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 6 }).format(micros / 1e6);
-  const next = () => {
-    const last = shown.at(-1);
-    if (!last) return;
-    capability<Usage[]>("models.usage.list", { ...(outcome ? { outcome } : {}), before: last.at }).then((page) => setMore((current) => [...current, ...page]))
-      .catch((error: unknown) => setFailure(errorText(error)));
-  };
   return <section>
     <div className="ad-filters">
       <select className="ad-input" aria-label={t("models.usage.outcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
         <option value="">{t("models.usage.every")}</option>
         {["done", "failed", "rate_limited", "timeout", "waited", "cancelled"].map((each) => <option key={each} value={each}>{t(`models.outcome.${each}`)}</option>)}
       </select>
-      <button type="button" className="ad-button" onClick={usage.reload}>{t("models.usage.refresh")}</button>
+      <button type="button" className="ad-button" onClick={() => void load()}>{t("models.usage.refresh")}</button>
     </div>
     <p className="md-hint">{t("models.usage.lead")}</p>
-    <Failure text={usage.failure || failure}/>
-    {!usage.answer && !usage.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
-    {usage.answer && (shown.length === 0 ? <p className="ad-message">{t("models.usage.none")}</p>
+    <Failure text={failure}/>
+    {!shown && !failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {shown && (shown.length === 0 ? <p className="ad-message">{t("models.usage.none")}</p>
       : <table className="ad-table md-table" aria-label={t("models.tab.usage")}>
         <thead><tr><th>{t("models.usage.when")}</th><th>{t("models.uses.use")}</th><th>{t("models.usage.who")}</th><th>{t("models.models.model")}</th>
           <th>{t("models.usage.tokens")}</th><th>{t("models.usage.cost")}</th><th>{t("models.usage.time")}</th><th>{t("models.usage.outcome")}</th></tr></thead>
@@ -436,6 +460,6 @@ function UsageTab() {
             {entry.detail && <span className="md-sub">{entry.detail}</span>}</td>
         </tr>)}</tbody>
       </table>)}
-    {usage.answer && usage.answer.length >= 50 && <button type="button" className="ad-button ad-more" onClick={next}>{t("models.usage.more")}</button>}
+    {hasMore && shown && <button type="button" className="ad-button ad-more" disabled={loading} onClick={() => void load(shown.at(-1))}>{t("models.usage.more")}</button>}
   </section>;
 }

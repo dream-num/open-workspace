@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parentPort, workerData } from "node:worker_threads";
 
-const { page, sessions, users, rooms, rate, duration } = workerData;
+const { page, sessions, users, rooms, rate, duration, device } = workerData;
 const half = users.length / 2;
 
 const agent = new Agent({ keepAlive: true, maxSockets: 1200 });
@@ -43,7 +43,19 @@ async function observeNotification(user, id, launched) {
 const samples = [];
 const sends = [];
 const notifications = [];
+async function measureDevices() {
+  if (!device) return null;
+  await sleep(duration * 500);
+  const start = Date.now();
+  await Promise.all([
+    capability(1, "chat.read.mark", { conversation: device.room, message: device.message }),
+    capability(0, "chat.member.remove", { conversation: device.room, user: users[2] }),
+  ]);
+  return start;
+}
+
 const started = Date.now();
+const deviceSample = measureDevices().then(started => ({ started }), error => ({ error: error.message }));
 for (let n = 0; n < rate * duration; n++) {
   const due = started + n * 1000 / rate;
   if (due > Date.now()) await sleep(due - Date.now());
@@ -62,6 +74,9 @@ for (let n = 0; n < rate * duration; n++) {
   if (n % rate === 0) notifications.push(observeNotification(recipient, id, launched).catch(() => null));
 }
 await Promise.all(sends);
-parentPort.postMessage({ samples, started, done: Date.now(), notifications: await Promise.all(notifications) });
+const done = Date.now();
+const deviceResult = await deviceSample;
+if (deviceResult.error) throw new Error("Device probe failed: " + deviceResult.error);
+parentPort.postMessage({ samples, started, done, notifications: await Promise.all(notifications), deviceStarted: deviceResult.started });
 
 agent.destroy();

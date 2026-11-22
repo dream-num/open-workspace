@@ -1,0 +1,41 @@
+# Optional Chat service. Use together with compose.yaml and the chat profile.
+services:
+  workspace:
+    environment:
+      WORKSPACE_CHAT_MATRIX_URL: http://chat:6167
+      WORKSPACE_CHAT_MATRIX_JWT_KEY: ${WORKSPACE_CHAT_MATRIX_JWT_KEY:?Set the same private Chat key for the workspace and homeserver}
+    networks:
+      - default
+      - chat
+    depends_on:
+      chat:
+        condition: service_healthy
+
+  chat:
+    image: ghcr.io/matrix-construct/tuwunel:v2.0.0
+    profiles: [chat]
+    restart: unless-stopped
+    stop_grace_period: 2m
+    environment:
+      TUWUNEL_SERVER_NAME: ${WORKSPACE_CHAT_SERVER_NAME:-chat.internal}
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_HTTP__LISTEN__ADDRESS: '["0.0.0.0"]'
+      TUWUNEL_HTTP__LISTEN__PORT: "6167"
+      TUWUNEL_REGISTRATION__ENABLE: "false"
+      TUWUNEL_FEDERATION__ENABLE: "false"
+      TUWUNEL_JWT__ENABLE: "true"
+      TUWUNEL_JWT__KEY: ${WORKSPACE_CHAT_MATRIX_JWT_KEY:?Set the same private Chat key for the workspace and homeserver}
+      TUWUNEL_JWT__ISSUER: '["open-workspace"]'
+      TUWUNEL_JWT__AUDIENCE: '["open-workspace-chat"]'
+      TUWUNEL_JWT__REQUIRE_EXP: "true"
+    volumes:
+      - chat-data:/var/lib/tuwunel
+    networks:
+      - chat
+
+networks:
+  chat:
+    internal: true
+
+volumes:
+  chat-data:

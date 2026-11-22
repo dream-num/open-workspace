@@ -64,11 +64,12 @@ export default function Chat({ app, route, files }: AppPageProps) {
   useEffect(() => () => window.clearTimeout(soon.current), []);
   useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope) => {
     reloadSoon();
-    if (event.type === "chat.membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
+    const type = event.type.slice(event.module.length + 1);
+    if (type === "membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
       // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
       setMembershipVersion((version) => version + 1);
     }
-    if (event.type.slice(event.module.length + 1) === "notification.created") void notify(event);
+    if (type === "notification.created") void notify(event);
   }, () => {
     // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
     setMembershipVersion((version) => version + 1);

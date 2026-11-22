@@ -106,3 +106,13 @@ Use a disposable local deployment with the released Tuwunel, a fresh workspace d
 1. Run `node --experimental-strip-types tests/verification/chat/probe-workspace-restore.mts prepare "$original"`. The probe creates synthetic users, a space and a message through the HTTP capabilities, waits for the consumer and records the final checkpoint after shutting down the application. Keep its generated fixture receipt private.
 2. Stop the fixture and, for a PostgreSQL physical backup, cleanly stop the dedicated PostgreSQL server. Archive the complete workspace, homeserver data and receipt together with the dedicated PostgreSQL data directory if used. Extract the archive into a new directory and start the restored services from that directory. For a physical PostgreSQL restore, use the same PostgreSQL version.
 3. Run `node --experimental-strip-types tests/verification/chat/probe-workspace-restore.mts restore "$restored"`. It checks the exact saved checkpoint before the workspace starts, reads the original message and its text through the restored member session, checks that another organization member is refused, and sends a new message the original author can read.
+
+## Start the optional container service
+
+From the repository root, set the normal `POSTGRES_PASSWORD` and generate a deployment-specific `WORKSPACE_CHAT_MATRIX_JWT_KEY` using a cryptographically random secret. Keep both with the deployment's private configuration.
+
+```sh
+docker compose -f compose.yaml -f compose.chat.yaml --profile chat up -d
+```
+
+The profile uses the released Tuwunel v2.0.0 image, a private network shared with the workspace and a persistent `chat-data` volume. Only the workspace exposes its existing port. Keep the initial `WORKSPACE_CHAT_SERVER_NAME` (default `chat.internal`) and the JWT key with the other deployment configuration when restoring its data. Back up the workspace, PostgreSQL and Chat volumes at the same stopped point. A deployment using its existing homeserver can instead set its private URL and shared JWT configuration in Admin.

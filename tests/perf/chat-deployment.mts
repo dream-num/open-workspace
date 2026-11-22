@@ -13,7 +13,9 @@
  * 500-member spaces. One Chromium tab records first insertion in its timeline
  * DOM. Notifications are observed through the recipient's normal API. The read
  * and removal probes run after the burst, using another session of that person.
- * This measures one page, without a prepopulated 100,000-message Matrix history.
+ * Set CHAT_LOAD_DEVICE_PROBE=1 for two additional open pages observing a read
+ * and removal during the burst in a separate three-member space. No provider
+ * history is prepopulated by this concurrent delivery test.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -24,13 +26,14 @@ import { Worker } from "node:worker_threads";
 import { performance } from "node:perf_hooks";
 import { accountsServer, PAGE, type Headers } from "../../apps/api/src/testing.ts";
 import { chromium } from "@playwright/test";
+import { prepareDeviceProbe } from "./chat-load-devices.mts";
 
 type Sample = {
   id: string; group: number; due: number; launched: number;
   flushed: number | null; acknowledged: number | null; error: string | null;
 };
 type GeneratorResult = {
-  samples: Sample[]; started: number; done: number; notifications: (number | null)[];
+  samples: Sample[]; started: number; done: number; notifications: (number | null)[]; deviceStarted: number | null;
 };
 
 function p95(values: number[]) {
@@ -122,10 +125,13 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
       if (rows.length) void page.workspaceLoadObserved(rows);
     }).observe(document.body, { childList: true, subtree: true });
   });
+  const devices = process.env.CHAT_LOAD_DEVICE_PROBE === "1" ? await prepareDeviceProbe(
+    browser, cap, sessions, users, await setup.person(users[1], "member", "default", 3_600_000),
+  ) : undefined;
   const worker = new Worker(new URL("./chat-load-worker.mjs", import.meta.url), {
-    workerData: { page: PAGE, sessions, users, rooms, rate, duration },
+    workerData: { page: PAGE, sessions, users, rooms, rate, duration, device: devices && { room: devices.room, message: devices.message } },
   });
-  const { samples, started: since, done, notifications } = await new Promise<GeneratorResult>((resolve, reject) => {
+  const { samples, started: since, done, notifications, deviceStarted } = await new Promise<GeneratorResult>((resolve, reject) => {
     worker.once("message", resolve);
     worker.once("error", reject);
     worker.once("exit", (code) => reject(new Error("Generator exited before returning the report, status " + code)));
@@ -180,6 +186,13 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   console.log("CHAT_PROBE_REPORT", JSON.stringify({
     notified, notificationListVisibleMs: notificationMs, secondSessionReadPositionMs: readMs, removalToDeniedMs: removalMs,
   }));
+  if (devices) {
+    assert.ok(deviceStarted !== null);
+    const deviceResult = await devices.result(deviceStarted);
+    console.log("CHAT_DEVICE_REPORT", JSON.stringify({ offsetIntoBurstMs: deviceStarted - since, ...deviceResult }));
+    assert.ok(deviceResult.readPageMs !== null && deviceResult.readPageMs >= 0 && deviceResult.readPageMs <= 2000, "read position on second open page");
+    assert.ok(deviceResult.removalPageMs !== null && deviceResult.removalPageMs >= 0 && deviceResult.removalPageMs <= 5000, "removed member's open page");
+  }
   assert.equal(acknowledged.length, samples.length);
   assert.equal(flushed.length, samples.length);
   assert.ok(notified && notificationMs <= 5000, "post-burst notification");

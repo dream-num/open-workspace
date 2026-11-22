@@ -120,7 +120,7 @@ test("CAT-03: two signed-in devices are cut off within five seconds when their r
     const after = "After removal " + room.id;
     await call(ada, "chat.message.send", { conversation: room.id, text: after });
     await Promise.all(devices.map(async page => {
-      await expect(page.getByRole("alert").filter({ hasText: /no longer in this conversation/i })).toBeVisible({ timeout: Math.max(1, 5000 - (performance.now() - started)) });
+      await expect(page.getByRole("heading", { name: "You can't open this conversation" })).toBeVisible({ timeout: Math.max(1, 5000 - (performance.now() - started)) });
       expect(performance.now() - started).toBeLessThan(5000);
       const denied = await page.request.post(api("capabilities/chat.message.list"), { data: { conversation: room.id } });
       expect(denied.status()).toBe(404);

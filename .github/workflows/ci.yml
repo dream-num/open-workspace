@@ -41,7 +41,7 @@ jobs:
           changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
           code=false; image=false
           echo "$changed" | grep -Ev '(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/labels\.yml$)' | grep -q . && code=true
-          echo "$changed" | grep -Eq '^(Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
+          echo "$changed" | grep -Eq '^(compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
@@ -216,5 +216,33 @@ jobs:
         run: |
           docker stop workspace
           test "$(docker inspect -f '{{.State.ExitCode}}' workspace)" = 0
+      - name: The private Chat profile starts alongside the workspace
+        env:
+          POSTGRES_PASSWORD: workspace-ci
+          WORKSPACE_CHAT_MATRIX_JWT_KEY: chat-profile-fixture-key
+        run: |
+          compose=(docker compose -f compose.yaml -f compose.chat.yaml --profile chat)
+          trap '"${compose[@]}" down -v' EXIT
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 180
+          curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:3010/workspace-api/health/ready
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          const endpoint = "http://localhost:3010/workspace-api/capabilities/";
+          async function call(id, input) {
+            const response = await fetch(endpoint + id, {
+              method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:3010" },
+              body: JSON.stringify(input),
+            });
+            assert.equal(response.status, 200, id + ": " + await response.clone().text());
+            return response.json();
+          }
+          assert.equal((await call("chat.status.get", {})).ready, true);
+          const room = await call("chat.conversation.create", { kind: "space", name: "Container check", people: [] });
+          const sent = await call("chat.message.send", { conversation: room.id, text: "Profile ready" });
+          const read = await call("chat.message.list", { conversation: room.id });
+          assert.equal(read.messages.find(message => message.id === sent.id)?.text, "Profile ready");
+          JS
+          test -z "$(docker port "$("${compose[@]}" ps -q chat)")"
       - if: failure()
         run: docker logs workspace

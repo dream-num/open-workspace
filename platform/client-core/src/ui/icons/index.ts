@@ -198,7 +198,6 @@ export { ZoomOut } from "./ZoomOut";
 export { Fit } from "./Fit";
 export { GripVertical } from "./GripVertical";
 export { Mic } from "./Mic";
-export { Send } from "./Send";
 export { Stop } from "./Stop";
 export { CirclePause } from "./CirclePause";
 export { FlaskConical } from "./FlaskConical";

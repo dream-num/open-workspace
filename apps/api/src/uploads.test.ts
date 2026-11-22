@@ -129,6 +129,11 @@ test("K4: the bytes must be the ones announced, and only their uploader, while a
   assert.match(refused.body.message, /SHA-256/);
   assert.equal((await call("GET", routes.fileContent(wrong.file.id), undefined, ada)).status, 204);
 
+  // A part that names bytes beyond the file is refused.
+  const edge = await begin(ada, bytes);
+  const beyond = await call("PUT", routes.fileUpload(edge.file.id, edge.upload.id), "x", { ...ada, "content-type": "application/octet-stream", "content-range": `bytes 0-${bytes.length}/${bytes.length}` });
+  assert.equal(beyond.status, 400);
+
   // Someone else's upload is not found, and a file one may not edit takes none.
   const { file, upload } = await begin(ada, bytes);
   assert.equal((await part(grace, upload, bytes, 0)).status, 404);

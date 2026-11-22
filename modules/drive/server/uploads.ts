@@ -159,6 +159,7 @@ export function serveUploads(scope: FastifyInstance, deps: UploadDependencies) {
     if (!range || range.end < range.start - 1) throw new WorkspaceError("invalid_input", "A part names its bytes with Content-Range: bytes <first>-<last>/<size>.");
     const upload = await sessionOf(caller, id, uploadId);
     if (range.size !== upload.size) throw new WorkspaceError("invalid_input", `The upload is of ${upload.size} bytes, not ${range.size}.`);
+    if (range.end >= upload.size) throw new WorkspaceError("invalid_input", `A part ends at byte ${upload.size - 1} at the latest.`);
     // Every part asks again: someone whose access was taken away sends nothing more.
     const file = await deps.allowed(caller, id, "edit");
     if (busy.has(uploadId)) return reply.code(409).send({ code: "conflict", message: "Another part of this upload is arriving. Ask where it goes on from, then send the next.", ...await viewOf(caller, upload) });

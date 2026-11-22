@@ -6,6 +6,7 @@ import type { AppsRepository } from "@open-workspace/identity-server/apps-reposi
 import type { OrganizationRepository } from "@open-workspace/organization-server/repository";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
+import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { ConfigRepository } from "@open-workspace/server-core/config/repository";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
@@ -22,6 +23,7 @@ import { openPostgres } from "./postgres/database.ts";
 import { postgresFiles } from "./postgres/files.ts";
 import { postgresModels } from "./postgres/models.ts";
 import { postgresOrganization } from "./postgres/organization.ts";
+import { postgresSites } from "./postgres/sites.ts";
 import { postgresSubscriptions } from "./postgres/subscriptions.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./postgres/work.ts";
 import { workspaceMigrations } from "./schema/index.ts";
@@ -35,6 +37,7 @@ import { openDatabase } from "./sqlite/database.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
 import { sqliteModels } from "./sqlite/models.ts";
 import { sqliteOrganization } from "./sqlite/organization.ts";
+import { sqliteSites } from "./sqlite/sites.ts";
 import { sqliteSubscriptions } from "./sqlite/subscriptions.ts";
 import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./sqlite/work.ts";
 
@@ -58,6 +61,8 @@ export interface WorkspaceDatabase {
   access: AccessRepository;
   /** Connections to model providers, their models, each organization's uses and usage (A1). */
   models: ModelsRepository;
+  /** The Sites' drafts, versions, releases and proposals (S1). */
+  sites: SitesRepository;
   config: ConfigRepository;
   /**
    * The platform's own stores: tasks, the outbox of events, the audit log, idempotency keys (decision 0021), and the
@@ -89,7 +94,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), config: postgresConfig(database),
+      kind, files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), sites: postgresSites(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -107,7 +112,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), config: sqliteConfig(database),
+    kind, files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), sites: sqliteSites(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

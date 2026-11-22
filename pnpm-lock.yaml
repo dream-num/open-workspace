@@ -636,6 +636,9 @@ importers:
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server
+      '@open-workspace/minutes-server':
+        specifier: workspace:*
+        version: link:../../modules/minutes/server
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server
@@ -651,15 +654,24 @@ importers:
       '@open-workspace/protocol-mcp':
         specifier: workspace:*
         version: link:../../protocols/mcp
+      '@open-workspace/recording-server':
+        specifier: workspace:*
+        version: link:../../modules/recording/server
       '@open-workspace/region-server':
         specifier: workspace:*
         version: link:../../modules/region/server
+      '@open-workspace/rtc-server':
+        specifier: workspace:*
+        version: link:../../modules/rtc/server
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../platform/server-core
       '@open-workspace/sites-server':
         specifier: workspace:*
         version: link:../../modules/sites/server
+      '@open-workspace/transcription-server':
+        specifier: workspace:*
+        version: link:../../modules/transcription/server
 
   apps/cli:
     dependencies:
@@ -954,6 +966,15 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/minutes/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   modules/models/client:
     dependencies:
       '@open-workspace/client-core':
@@ -1017,7 +1038,25 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/recording/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   modules/region/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  modules/rtc/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
@@ -1039,6 +1078,15 @@ importers:
         version: link:../../../platform/intl
 
   modules/sites/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  modules/transcription/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
@@ -1075,6 +1123,9 @@ importers:
       '@open-workspace/identity-server':
         specifier: workspace:*
         version: link:../../modules/identity/server
+      '@open-workspace/meet-server':
+        specifier: workspace:*
+        version: link:../../modules/meet/server
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server
@@ -1084,6 +1135,12 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/recording-server':
+        specifier: workspace:*
+        version: link:../../modules/recording/server
+      '@open-workspace/rtc-server':
+        specifier: workspace:*
+        version: link:../../modules/rtc/server
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../server-core

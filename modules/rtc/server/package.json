@@ -1,0 +1,25 @@
+{
+  "name": "@open-workspace/rtc-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Calls on the server: their state, admission, join grants, signaling and the media service's client",
+  "exports": {
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "rtc",
+        "order": 139
+      }
+    ]
+  }
+}

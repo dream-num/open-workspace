@@ -1,0 +1,25 @@
+{
+  "name": "@open-workspace/recording-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Recordings of calls on the server: who may start, stop, read, export and share each one",
+  "exports": {
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "recording",
+        "order": 141
+      }
+    ]
+  }
+}

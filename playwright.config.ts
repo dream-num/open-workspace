@@ -41,6 +41,15 @@ export default defineConfig({
       url: "http://127.0.0.1:3011/.well-known/openid-configuration",
       reuseExistingServer: !process.env.CI,
     },
+    // tests/chat.spec.ts: Chat's homeserver, run apart as Tuwunel is in a deployment: the pinned release where it can be
+    // fetched and run here, the Matrix stand-in otherwise (tests/support/matrix.mjs). The server with accounts uses it.
+    {
+      command: "node tests/support/matrix.mjs",
+      env: { PORT: "3013", MATRIX_JWT_KEY: "only-for-tests-chat-key", MATRIX_DATA: ".data/test-matrix" },
+      url: "http://127.0.0.1:3013/_matrix/client/versions",
+      timeout: 180_000,
+      reuseExistingServer: !process.env.CI,
+    },
     {
       // Hedy administers this deployment (tests/organizations.spec.ts). Naming her is refused once she is, which is fine.
       command: process.platform === "win32"
@@ -51,6 +60,7 @@ export default defineConfig({
         ...accountsDatabase,
         WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:3011", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests",
         WORKSPACE_OIDC_NAME: "Test directory", WORKSPACE_OIDC_DOMAINS: "example.com",
+        WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:3013", WORKSPACE_CHAT_MATRIX_JWT_KEY: "only-for-tests-chat-key",
       },
       url: "http://127.0.0.1:3012/workspace-api/server",
       reuseExistingServer: !process.env.CI,

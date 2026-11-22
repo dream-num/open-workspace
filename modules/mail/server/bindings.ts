@@ -120,7 +120,7 @@ export function createBindings(options: BindingOptions) {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const redirect = redirectOf(input.provider, input.origin);
-    await repository.putPending({ state, workspace: context.workspace, user: context.actor.id, userName: context.actor.name, provider: input.provider, verifier, createdAt: now() });
+    await repository.putPending({ state, workspace: context.workspace, user: context.actor.id, userName: context.actor.name, provider: input.provider, verifier, redirect, createdAt: now() });
     const params = new URLSearchParams({
       client_id: app.clientId, redirect_uri: redirect, response_type: "code", scope: SCOPES[input.provider], state, code_challenge: challenge, code_challenge_method: "S256",
       ...(input.provider === "gmail" ? { access_type: "offline", prompt: "consent" } : { prompt: "select_account" }),
@@ -151,7 +151,7 @@ export function createBindings(options: BindingOptions) {
     if (!pending || pending.provider !== provider || pending.workspace !== context.workspace || pending.user !== context.actor.id || now() - pending.createdAt > TEN_MINUTES) {
       throw new WorkspaceError("forbidden", "This sign-in was not started here, by you, in the last ten minutes. Start it again from the menu of mailboxes.");
     }
-    const tokens = await tokenRequest(provider, context.workspace, { grant_type: "authorization_code", code: input.code ?? "", redirect_uri: redirectOf(provider, input.origin), code_verifier: pending.verifier });
+    const tokens = await tokenRequest(provider, context.workspace, { grant_type: "authorization_code", code: input.code ?? "", redirect_uri: pending.redirect ?? redirectOf(provider, input.origin), code_verifier: pending.verifier });
     const endpoints = await options.endpoints();
     const profile = provider === "gmail"
       ? await fetch(`${endpoints.gmailApi}/gmail/v1/users/me/profile`, { headers: { Authorization: `Bearer ${tokens.access_token}` } }).then((answer) => answer.json()) as { emailAddress?: string }

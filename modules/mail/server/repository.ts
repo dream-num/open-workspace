@@ -145,6 +145,8 @@ export interface PendingSignIn {
   userName: string;
   provider: "gmail" | "microsoft";
   verifier: string;
+  /** The address the provider sends the person back to, which the code is exchanged with again. */
+  redirect?: string;
   createdAt: number;
 }
 

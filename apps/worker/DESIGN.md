@@ -18,6 +18,7 @@ startWorker({ tasks, events, idempotency, purge, intervalMs });
 ## How it works
 
 - A task has a timeout, can be cancelled, and checks permission again when it resumes.
+- Delivering to an outside address is a task of the queue `events.outside` (X1): its own queue, so that a receiver that is slow or away holds up none of the workspace's own subscribers. Its attempts are spread over about a day and a half, or follow `Retry-After`; the queue has no circuit breaker, since one receiver that is away says nothing about the others.
 
 ## Open
 

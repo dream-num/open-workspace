@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test, type TestContext } from "node:test";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import type { DeliveryView, EventPage, SubscriptionView, SubscriptionWithSecret } from "@open-workspace/core/subscription";
+import type { TaskView } from "@open-workspace/core/task";
+import { verify } from "@open-workspace/server-core/subscriptions/webhooks";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * Outside subscriptions through the server as it is put together (X1): an app signed in for a person subscribes over
+ * MCP or HTTP, the worker delivers signed CloudEvents to a receiver on this machine (allowed by WORKSPACE_TESTING),
+ * and what the person may read, and the app's grant, decide what is delivered (AGT-03, AGT-04, AGT-06's callback).
+ */
+
+interface Received { path: string; headers: IncomingHttpHeaders; body: string; event: EventEnvelope }
+
+/** A receiver on this machine: keeps what it is sent, answers what the test says, and can hold a request until released. */
+async function receiver(context: TestContext) {
+  const received: Received[] = [];
+  let answer: (path: string) => { status: number; headers?: Record<string, string> } = () => ({ status: 204 });
+  const held: (() => void)[] = [];
+  let holding = (_path: string) => false;
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      const reply = () => {
+        received.push({ path: request.url ?? "", headers: request.headers, body, event: JSON.parse(body) });
+        const { status, headers } = answer(request.url ?? "");
+        response.writeHead(status, headers).end();
+      };
+      if (holding(request.url ?? "")) held.push(reply);
+      else reply();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(() => { for (const reply of held) reply(); server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    received, url: (path: string) => `${base}${path}`,
+    answer: (next: typeof answer) => { answer = next; },
+    hold: (which: (path: string) => boolean) => { holding = which; },
+    release: () => { holding = () => false; for (const reply of held.splice(0)) reply(); },
+  };
+}
+
+async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 10_000): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await what();
+    if (done(value)) return value;
+    if (Date.now() > end) throw new Error(`Waited ${timeout} ms in vain; last: ${JSON.stringify(value)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+const settled = (ms = 600) => new Promise((resolve) => setTimeout(resolve, ms));
+const signedBy = (secret: string, entry: Received) => verify(secret, entry.headers, entry.body);
+
+async function workspace(context: TestContext) {
+  const server = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1" });
+  const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
+    const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
+    return { ...(result.isError ? { isError: true } : {}), value: (result.isError ? result.content[0].text : JSON.parse(result.content[0].text)) as T };
+  };
+  const ok = async <T>(id: string, input: object, headers: Headers): Promise<T> => {
+    const answer = await server.capability(id, input, headers);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+  return { ...server, tool, ok };
+}
+
+test("an app subscribes to new files in a folder: signed deliveries, nothing once its person loses the folder, nothing pending once its grant goes (AGT-03)", async (context) => {
+  const { person, app, tool, ok, capability } = await workspace(context);
+  const hook = await receiver(context);
+  const ada = await person("ada", "member");
+  const bob = await person("bob", "member");
+  const bobs = await app("Bob's sync", bob);
+
+  // People subscribe through an app; Bob on the page cannot.
+  const plans = await ok<{ id: string }>("drive.folder.create", { name: "Plans" }, ada);
+  assert.equal((await capability("workspace.subscription.create", { address: hook.url("/bob"), types: ["files.file.created"] }, bob)).status, 403);
+  // Before Ada shares the folder, it is not one Bob's app may narrow a subscription to.
+  const early = await tool<string>("workspace_subscription_create", { address: hook.url("/bob"), types: ["files.file.created"], resource: { type: "drive.file", id: plans.id } }, bobs.headers);
+  assert.equal(early.isError, true);
+  await ok("drive.access.grant", { id: plans.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+
+  // Over MCP, Bob's app subscribes to the files made in Ada's folder, and is shown its secret once.
+  const { value: subscription } = await tool<SubscriptionWithSecret>("workspace_subscription_create", {
+    address: hook.url("/bob"), types: ["files.file.created"], resource: { type: "drive.file", id: plans.id }, description: "Plans as they come",
+  }, bobs.headers);
+  assert.match(subscription.secret, /^whsec_/);
+  assert.deepEqual(subscription.owner, { kind: "app", user: { id: "bob", name: "bob" }, app: { client: bobs.client, name: "Bob's sync" } });
+  assert.equal("secret" in await ok<SubscriptionView>("workspace.subscription.get", { id: subscription.id }, bobs.headers), false);
+
+  const budget = await ok<{ id: string }>("drive.folder.create", { name: "Budget", folder: plans.id }, ada);
+  await ok("drive.folder.create", { name: "Elsewhere" }, ada);
+  const [first] = await until(() => hook.received, (all) => all.length >= 1);
+  await settled();
+  assert.equal(hook.received.length, 1, "only what is made in the folder");
+  assert.equal(first.headers["content-type"], "application/cloudevents+json; charset=utf-8");
+  assert.deepEqual([first.event.specversion, first.event.type, first.event.subject, first.headers["webhook-id"]], ["1.0", "files.file.created", budget.id, first.event.id]);
+  assert.equal(signedBy(subscription.secret, first), true);
+  assert.equal(verify(subscription.secret, first.headers, first.body.replace("Budget", "Butget")), false, "a changed body fails the receiver's check");
+  const log = await ok<DeliveryView[]>("workspace.delivery.list", { subscription: subscription.id }, bobs.headers);
+  assert.deepEqual(log.map((entry) => [entry.event, entry.outcome, entry.status]), [[first.event.id, "delivered", 204]]);
+
+  // Ada takes the folder back: Bob's app hears nothing more about it.
+  await ok("drive.access.revoke", { id: plans.id, subject: { kind: "user", id: "bob" } }, ada);
+  await ok("drive.folder.create", { name: "Secret", folder: plans.id }, ada);
+  await settled(1000);
+  assert.equal(hook.received.length, 1);
+
+  // Shared again, and the receiver slow to answer: Bob takes his app's access back, and what was pending stops.
+  await ok("drive.access.grant", { id: plans.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  hook.answer(() => ({ status: 503, headers: { "retry-after": "1" } }));
+  await ok("drive.folder.create", { name: "Pending", folder: plans.id }, ada);
+  await until(() => hook.received.length, (count) => count >= 2);
+  const grant = (await ok<{ grant: string; name: string }[]>("identity.app.list", {}, bob)).find((entry) => entry.name === "Bob's sync")!.grant;
+  await ok("identity.app.revoke", { grant }, bob);
+  hook.answer(() => ({ status: 204 }));
+  await settled(2500);
+  assert.ok(hook.received.slice(1).every((entry) => entry.event.subject !== budget.id && entry.headers["webhook-id"] === hook.received[1].headers["webhook-id"]));
+  const count = hook.received.length;
+  await settled(1500);
+  assert.equal(hook.received.length, count, "nothing more once the grant is gone");
+  const hedy = await person("hedy", "admin");
+  const stopped = await ok<SubscriptionView>("workspace.subscription.get", { id: subscription.id }, hedy);
+  assert.deepEqual([stopped.state, stopped.paused?.reason], ["paused", "lapsed"]);
+});
+
+test("an address away for a while is tried again with the same id, and the cursor gives what it missed once each (AGT-04)", async (context) => {
+  const { person, app, ok } = await workspace(context);
+  const hook = await receiver(context);
+  const ada = await person("ada", "member");
+  const sync = await app("Ada's sync", ada);
+  const subscription = await ok<SubscriptionWithSecret>("workspace.subscription.create", { address: hook.url("/ada"), types: ["files.*"] }, sync.headers);
+  await ok("drive.folder.create", { name: "Before" }, ada);
+  const [before] = await until(() => hook.received, (all) => all.length >= 1);
+
+  // Away: every attempt is refused, with Retry-After.
+  hook.answer(() => ({ status: 503, headers: { "retry-after": "1" } }));
+  const missed = [await ok<{ id: string }>("drive.folder.create", { name: "Missed 1" }, ada), await ok<{ id: string }>("drive.folder.create", { name: "Missed 2" }, ada)];
+  await until(() => hook.received.filter((entry) => entry.event.subject === missed[1].id).length, (attempts) => attempts >= 2);
+  // Back: the deliveries go through, each with the id it had from the first attempt.
+  hook.answer(() => ({ status: 204 }));
+  const delivered = async () => (await ok<DeliveryView[]>("workspace.delivery.list", { subscription: subscription.id, limit: 50 }, sync.headers)).filter((entry) => entry.outcome === "delivered");
+  await until(delivered, (entries) => entries.length >= 3);
+  for (const file of missed) {
+    const attempts = hook.received.filter((entry) => entry.event.subject === file.id);
+    assert.ok(attempts.length >= 2);
+    assert.equal(new Set(attempts.map((entry) => entry.headers["webhook-id"])).size, 1, "every attempt keeps the event's id");
+    assert.ok(attempts.every((entry) => signedBy(subscription.secret, entry)));
+  }
+  const log = await ok<DeliveryView[]>("workspace.delivery.list", { subscription: subscription.id, limit: 50 }, sync.headers);
+  assert.ok(log.some((entry) => entry.outcome === "retrying" && entry.status === 503 && entry.retryAt! - entry.at === 1000), "the log keeps what the address asked for");
+
+  // The cursor: from the last event the receiver had before it went away, each missed event once, oldest first.
+  const page = await ok<EventPage>("workspace.event.list", { subscription: subscription.id, after: before.event.id }, sync.headers);
+  assert.deepEqual(page.events.map((event) => event.subject), missed.map((file) => file.id));
+  assert.equal(page.cursor, page.events[1].id);
+  assert.equal(page.more, false);
+  assert.deepEqual((await ok<EventPage>("workspace.event.list", { subscription: subscription.id, after: page.cursor }, sync.headers)).events, []);
+});
+
+test("a task asked for with a callback, over HTTP and over MCP, has its end delivered there once, signed; one cancelled says so (AGT-06)", async (context) => {
+  const { person, app, tool, ok, capability } = await workspace(context);
+  const hook = await receiver(context);
+  const ada = await person("ada", "member");
+  const sync = await app("Ada's sync", ada);
+  const subscription = await ok<SubscriptionWithSecret>("workspace.subscription.create", { address: hook.url("/slow"), types: ["files.file.saved"] }, sync.headers);
+
+  // Over HTTP: a test delivery, which runs as a task, with a callback address.
+  const asked = await ok<TaskView>("workspace.subscription.test", { id: subscription.id, callback: hook.url("/done-http") }, sync.headers);
+  assert.equal(asked.state, "queued");
+  assert.match(asked.callback!.secret!, /^whsec_/);
+  const done = await until(() => hook.received.filter((entry) => entry.path === "/done-http"), (all) => all.length >= 1);
+  assert.deepEqual([done[0].event.type, done[0].event.subject], ["workspace.task.completed", asked.id]);
+  assert.deepEqual(done[0].event.data, { id: asked.id, kind: "workspace.capability.run", state: "done", capability: "workspace.subscription.test" });
+  assert.equal(signedBy(asked.callback!.secret!, done[0]), true);
+  assert.equal(signedBy(subscription.secret, done[0]), false, "the callback has a secret of its own");
+  const test = hook.received.find((entry) => entry.path === "/slow")!;
+  assert.equal(test.event.type, "workspace.subscription.tested");
+  assert.equal(signedBy(subscription.secret, test), true);
+  const output = (await ok<TaskView>("workspace.task.get", { id: asked.id }, sync.headers)).output as { delivered: boolean; status: number; event: string };
+  assert.deepEqual([output.delivered, output.status, output.event], [true, 204, test.event.id]);
+
+  // Over MCP, the same; a callback that is not https is refused before anything is asked for.
+  const refused = await capability("workspace.subscription.test", { id: subscription.id, callback: "http://hooks.example.com/done" }, sync.headers);
+  assert.deepEqual([refused.status, refused.body.code], [400, "invalid_input"]);
+  hook.hold((path) => path === "/slow");
+  const viaMcp = await tool<TaskView>("workspace_subscription_test", { id: subscription.id, callback: hook.url("/done-mcp") }, sync.headers);
+  assert.match(viaMcp.value.callback!.secret!, /^whsec_/);
+  // Two tests wait on the held receiver, as many as an organization runs at once; a third waits its turn, and is
+  // cancelled: its callback says so.
+  const second = await ok<TaskView>("workspace.subscription.test", { id: subscription.id }, sync.headers);
+  const state = async (id: string) => (await ok<TaskView>("workspace.task.get", { id }, sync.headers)).state;
+  await until(async () => [await state(viaMcp.value.id), await state(second.id)], (states) => states.every((each) => each === "running"));
+  const third = await ok<TaskView>("workspace.subscription.test", { id: subscription.id, callback: hook.url("/done-cancelled") }, sync.headers);
+  assert.equal(third.state, "queued");
+  assert.equal((await ok<TaskView>("workspace.task.cancel", { id: third.id }, sync.headers)).state, "cancelled");
+  const cancelled = await until(() => hook.received.filter((entry) => entry.path === "/done-cancelled"), (all) => all.length >= 1);
+  assert.deepEqual([cancelled[0].event.type, cancelled[0].event.subject], ["workspace.task.cancelled", third.id]);
+  assert.equal(signedBy(third.callback!.secret!, cancelled[0]), true);
+  hook.release();
+  const viaMcpDone = await until(() => hook.received.filter((entry) => entry.path === "/done-mcp"), (all) => all.length >= 1);
+  assert.equal(signedBy(viaMcp.value.callback!.secret!, viaMcpDone[0]), true);
+  await settled();
+  assert.equal(hook.received.filter((entry) => entry.path.startsWith("/done")).length, 3, "each callback once");
+
+  // The callbacks are Ada's app's, listed as such, and have ended.
+  const callbacks = await ok<SubscriptionView[]>("workspace.subscription.list", { kind: "callback" }, sync.headers);
+  assert.equal(callbacks.length, 3);
+  assert.ok(callbacks.every((entry) => entry.state === "ended"));
+});

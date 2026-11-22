@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | SUP-01 to SUP-03, COP-01 to COP-12, GLB-051, GLB-052; VOI-020 to VOI-023; [WSA-001 to WSA-066](../../docs/requirements-workspace-agent.md) |
 | Read first | [Copilot](../../docs/design/copilot.md), [Gemini, measured](../../docs/ui/copilot.md), [voice input](../../docs/design/voice-input.md#7-copilot) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/admin`, `modules/identity` |
-| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Outside assistants use the MCP endpoint. |
+| Today | Its place only (`pnpm new:module`): `server/`, listed by the server and not started. Outside assistants use the MCP endpoint. The Workspace Agent's rules are declared as its settings (`server/rules.ts`, W16, [decision 0042](../../docs/decisions/0042-agent-permissions.md)), each a limit at the organization, group and person levels, so that administrators and group administrators set them in Admin before the agent exists; WA1 builds the agent that obeys them. |
 
 ## Owns
 
@@ -34,6 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | C1.3 | The agent provider `pi` on pi-agent-core, its `streamFn` over the models module and capabilities as its tools ([design](../../docs/design/copilot.md#9-the-runtime-pi-agent-core-inside-the-copilot-module)); the interaction adapter (SAT-01, SAT-05) | planned |
 | G8 | The localization context and the clock in the context envelope; "next Monday" turned into a typed date, asking when it matters (GAT-28) | planned |
 | V2 | Voice input in the composer through the use `copilot.voice`: spoken prompts marked, speaking during a run (VAT-01, VAT-02) | planned |
+| W16 | The agent's rules declared as settings, at the organization, group and person levels, before the agent (`server/rules.ts`) | done |
 | WA1 | The agent's account, name, persona, picture (CC0 robots and creatures, decision 0043) and memory; its rules at four levels with their explanation, after W16 (WAT-01, WAT-05, WAT-09, WAT-22 to WAT-27) | planned |
 | WA2 | Proactive runs: wakes by schedule and event, proposals, the activity list and undo, the budget, the stop (WAT-02, WAT-10 to WAT-13) | planned |
 | WA3 | The routines: reminders, the calendar, preparing, after meetings, reports, following up (WAT-03, WAT-04, WAT-06 to WAT-08) | planned |

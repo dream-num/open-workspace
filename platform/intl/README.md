@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | GLB-007, GLB-010, GLB-019 to GLB-021, GLB-027, GLB-034, GLB-045, GLB-047 |
 | Read first | [Globalization](../../docs/design/globalization.md), [decision 0009](../../docs/decisions/0009-globalization-baseline.md) |
 | Depends on | `platform/core` |
-| Today | `platform/intl/src`: negotiation and fallback chains that keep the script (`negotiate.ts`), the context worked out from the settings that won (`context.ts`), formatters by an explicit context (`format.ts`), and ICU messages (`messages.ts`): formatting, the arguments of a message, and the comparison of a translation with its source. The page negotiates its language and formats its messages with them; the server uses none yet. Time and text come with G4 and G5. |
+| Today | `platform/intl/src`: negotiation and fallback chains that keep the script (`negotiate.ts`), the context worked out from the settings that won (`context.ts`), formatters by an explicit context (`format.ts`), and ICU messages (`messages.ts`): formatting, the arguments of a message, and the comparison of a translation with its source. The page negotiates its language and formats its messages with them; the server uses none yet. Time and text come with G4 and G5. Readings (`readings.ts`, PE1): the forms a name is found by, its words folded, a Chinese name's initials from the collation and its full pinyin from a dictionary the caller supplies, a Korean name's initial consonants and romanization, a kana name's romaji; `nameOrder` sorts names by the reader's language. |
 
 ## Owns
 

@@ -71,6 +71,7 @@ Decisions so far:
 | [0043](decisions/0043-agent-faces-and-names.md) | The agents' faces are robots and creatures drawn from CC0 styles with a seed of their own; their names come from lists per language |
 | [0044](decisions/0044-protected-files-in-approved-browsers.md) | Protected files open only in approved browsers, bound by DBSC or a page key verified again with WebAuthn; nothing else reaches them at first |
 | [0045](decisions/0045-restore-keeps-revocations.md) | A restore starts held, invalidates every session, and applies again the revocations a journal outside the machine kept |
+| [0046](decisions/0046-old-mail-brought-in-with-vandelay.md) | Old mail is brought in with Vandelay, run apart beside Stalwart, behind a task of the mail module that owns its access, progress and checks |
 
 ## Rules
 

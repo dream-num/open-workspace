@@ -222,12 +222,13 @@ From [the requirements on Mail](requirements-mail.md) and [decision 0027](decisi
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | E1 | The contract with its providers' abilities; Stalwart over JMAP and its management interface; settings and secrets; `open-workspace add mail --test` with Alice and Bob on macOS ARM64; Admin › Apps › Mail | `modules/mail`, the command-line package | W4, W5, W6, W14, N0 | MAT-01 | planned |
-| E2 | Web Mail; sending once; the menu of mailboxes; shared mailboxes on Stalwart | `modules/mail` | E1 | MAT-02, MAT-04's switching | planned |
+| E2 | Web Mail; sending once; the menu of mailboxes; shared mailboxes on Stalwart; finding mail by sender, recipient, subject, body, dates and attachments together (MAIL-027) | `modules/mail` | E1 | MAT-02, MAT-04's switching, MAT-15 with E8 | planned |
 | E3 | Gmail, Microsoft 365 and IMAP with SMTP, with the organization's applications and sealed bindings | `modules/mail` | E2 | MAT-06 to MAT-08 | planned |
 | E4 | Delivery tracking per recipient; `.eml` and `.msg`; sheet cards with the latest thumbnail, opening in a new tab; cleaning HTML and remote content through the workspace | `modules/mail`, drive | E2 | MAT-03, MAT-04, MAT-09, MAT-10 | planned |
 | E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore | `modules/mail`, guides | E1 to E4 | MAT-05 | planned |
 | E6 | Handing a leaver's mailbox over; bulk management | `modules/mail` | E5 | MAT-20, MAT-21 | later |
 | E7 | End-to-end encrypted and password-protected mail, privacy aliases, encrypted file sharing | `modules/mail` | E5 | MAT-22 | later |
+| E8 | Bringing old mail in (MAIL-100 to MAIL-107, [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md)): Vandelay proved on a pinned release, run apart in `services/mail-import`; Admin › Apps › Mail › Bring mail in; the import as a task with counts per folder, failures without content, runs again without copying twice, the source only read; the switch over MX with E5; the credential and the working copy erased at the end | `modules/mail`, `services/mail-import` | E2, W14; E5 for the switch on the internet | MAT-11 to MAT-15 | planned |
 
 ## Calendar and to-dos
 

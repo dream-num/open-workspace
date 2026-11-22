@@ -47,6 +47,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `@ag-ui/*` | Copilot's events (C1) | MIT | Ours | Planned |
 | `@earendil-works/pi-agent-core`, `pi-ai`, `pi-schema` | The Workspace Agent's runtime, every model call going through the models module (C1, [decision 0041](decisions/0041-agent-runtime-pi.md)); `pi-ai` installs `openai` and `@google/genai` (Apache-2.0), `@anthropic-ai/sdk` (MIT) and `@aws-sdk/client-bedrock-runtime` (Apache-2.0), which are never loaded | MIT | Ours | Planned |
 | `@dicebear/core`, `@dicebear/styles` | The agents' pictures, from the CC0 1.0 styles `pixelbot`, `voxel-bot`, `critters`, `thumbs` and `clay` only (WA1, [decision 0043](decisions/0043-agent-faces-and-names.md)) | MIT; the styles used CC0 1.0 | Ours | Planned |
+| Vandelay | Bringing old mail into Stalwart (E8, [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md)), run apart in `services/mail-import`, never in the workspace's package | To check in E8's first step | Theirs | Planned |
 | `redis`, the client | The cluster's bus, the Univer SDK's pub/sub (N3, N4) | MIT | Ours | Planned |
 | `@aws-sdk/*` | S3, through the Univer SDK's storage adapters (N1) | Apache-2.0 | Ours | Planned |
 | A Temporal polyfill (`temporal-polyfill` or `@js-temporal/polyfill`) | Time (G4) | MIT, ISC | Ours | Planned |

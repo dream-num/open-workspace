@@ -1,11 +1,13 @@
 # Open Workspace supplementary requirements: Mail
 
-Version: 1.1
-Date: 2026-11-21
+Version: 1.2
+Date: 2026-11-22
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Mail module, Drive and Office, identity and organizations, operations, testing
 
 Written in English from the owner's draft of 2026-11-21, which was in Chinese, and completed with the owner's answers of the same day: Stalwart's Community edition is the self-hosted mail server, as a named exception to the license rule; Gmail, Microsoft 365 and any server reached by IMAP and SMTP are supported together with it; each organization has its own Stalwart instance. These answers are recorded in [decision 0027](decisions/0027-mail-providers-and-stalwart.md). Version 1.1 adds the owner's later answers: how long delivery records are kept is the administrators' choice, a sheet card shows the sheet's latest thumbnail and opens it in a new tab, and administrators choose OpenPGP or S/MIME. What the draft left open is filled in here and marked as a proposal where the owner has not decided. The module's plan is [modules/mail](../modules/mail/README.md); the interface follows Gmail ([ui/mail.md](ui/mail.md)).
+
+Version 1.2, of 2026-11-22, adds the owner's supplement of that day: bringing a company's old mail into its Stalwart mailboxes, keeping its domain, and switching mail over with it (section 9.1, MAIL-100 to MAIL-107), and what searching a mailbox must find (MAIL-027); the choice of the tool is [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -70,7 +72,7 @@ By default the deployment takes the official release from upstream, which the co
 ## 4. Web Mail, switching and shared mailboxes
 
 **MAIL-020 P0 Web Mail**
-The inbox, reading a conversation, writing, replying and replying to all, forwarding, uploading and downloading attachments, and the sent mail, following Gmail. Search within the mailbox, on the server where the provider can. Folders or labels as the provider has them.
+The inbox, reading a conversation, writing, replying and replying to all, forwarding, uploading and downloading attachments, and the sent mail, following Gmail. Search within the mailbox, on the server where the provider can, as MAIL-027 says. Folders or labels as the provider has them.
 
 **MAIL-021 P0 Sending once**
 Each send has an id the workspace keeps. When submitting it times out, its outcome can be checked; trying the same send again never delivers it twice. The workspace looks for the submission it already made before making another.
@@ -86,6 +88,9 @@ An administrator creates shared mailboxes such as `support@` and `finance@` and 
 
 **MAIL-025 P0 Shared and delegated mailboxes elsewhere**
 Mailboxes that Gmail's delegation or Microsoft 365's shared mailboxes give a person appear in the same menu, with the rights the provider grants. They are managed at the provider; the workspace shows and enforces what the provider allows.
+
+**MAIL-027 P0 Finding mail**
+In a Stalwart mailbox a person finds mail by sender, recipient, subject, words in the body, a range of dates and whether it has attachments, any of them together, within the current folder or label or the whole mailbox; the search runs on Stalwart through JMAP's `Email/query` and its full-text index, and gives results only from the mailbox in use and only what the person may read there (MAIL-023, MAIL-024). Switching mailboxes from the avatar menu changes the list and the results with it, and a late answer for the previous mailbox is dropped. Gmail, Microsoft 365 and IMAP mailboxes offer the conditions their service answers on the server (Gmail's and Microsoft Graph's search, IMAP `SEARCH`); a condition a service cannot answer, such as attachments over IMAP, is shown disabled with the reason. Mail brought in (section 9.1) is found the same way once Stalwart has indexed it, and the import's report says when indexing is done.
 
 **MAIL-026 P1 New mail**
 New mail in any bound mailbox is announced in the page and on a phone (K2, K3), and counted in the launcher.
@@ -159,6 +164,34 @@ A production instance uses a real domain or subdomain the company controls in DN
 **MAIL-081 P0 Operations**
 Health, the queue, delays, bounces and storage errors are watched. Backups take the configuration, accounts, the mail store, attachments, the workspace's bindings and permissions together, and restoring is checked on a separate instance. Where mail is encrypted where it is stored, restoring checks that the keys it needs are there too.
 
+### 9.1 Bringing old mail in
+
+A company that moves its mail to the workspace keeps its domain: its people's mail, attachments and folders are copied from the old service into their Stalwart mailboxes, and mail is switched over as MAIL-080 says. [Decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md) has the choice of the tool and why.
+
+**MAIL-100 P0 Admin › Apps › Mail › Bring mail in**
+An administrator picks a source mailbox and a target mailbox the organization has made, tests both, sees the full addresses of both, and starts. A source is a mailbox bound to its person (MAIL-007), whose sealed credential is used, or one the administrator gives for this import alone: IMAP address and security, and a password for applications, an OAuth token, or the old server's administrative login where it has one. A credential given for an import is sealed, used only by it, and erased when the import ends. The person whose mailbox is brought in is told that it is being copied, by whom, and when it ends. The first phase accepts one standard IMAP mailbox into one Stalwart mailbox; several pairs at once are MAIL-071's bulk management.
+
+**MAIL-101 P0 What is copied**
+Each message whole, as it was received: body, attachments, inline pictures, its date of arrival, read, flagged, answered and draft marks, and the folders it was in. Inbox, sent, drafts, trash, junk and archive go to the target's folders of the same role, recognized by the source's special-use marks or, where it has none, by their usual names; other folders keep their names and nesting. A message the source shows in several folders, as Gmail shows labels, is one message in several folders of the target, stored once; Gmail's "All Mail", "Important" and "Starred" are not made folders of their own. Mail deleted on the source after it was copied stays in the target. Calendars and contacts are not brought in this way: they live in the workspace (L1, the contacts module), and come with their own imports.
+
+**MAIL-102 P0 The source is only read**
+The import opens the source read-only and fetches without setting any mark: after an import the source has the same messages, folders and marks as before, which the acceptance checks.
+
+**MAIL-103 P0 In the background, with its progress**
+An import is a task (W14) that keeps going when the administrator leaves. Its page shows the folder being copied, how many messages each folder has on the source and in the target, and how many were copied, skipped as already there, and failed, each failure with its folder, the message's position on the source, its size and the reason, never its subject, sender or content. A connection lost, an expired credential, a full target or a full disk stops the import with that reason and keeps what it has done.
+
+**MAIL-104 P0 Run again without copying twice**
+An import stopped, failed or finished can be run again, as a whole or for its failed messages only. A message already in the target is never written again; only what is new on the source, or failed before, is copied. Marks changed on the source after a message was copied are not copied again. The target mailbox stays usable throughout, and mail arriving in it meanwhile is untouched.
+
+**MAIL-105 P0 Switching over**
+The guide and the page lead the switch: bring mail in and check samples; lower the MX record's time to live; when MAIL-080's checks pass, switch MX to the workspace; run the import again to copy what the old service still received; repeat until it copies nothing; check mail both ways on the internet and the counts on both sides; then end the import, which erases its credential and its working copy.
+
+**MAIL-106 P0 Private while it works**
+The import's working copy of the mail, if its tool keeps one, is on the mail service's side, readable only by the import, never in the workspace's backups, and erased when the import ends or after a set number of days if it was left. Progress, errors and the audit record who started, ran again or ended which import between which addresses, with counts and outcomes, and no body, attachment, subject, password or token (MAIL-062). No response to the browser carries a credential.
+
+**MAIL-107 P1 A person brings their own**
+A person brings their own old mailbox into their own Stalwart mailbox from Web Mail's settings, with their own credential, where the organization allows it.
+
 ## 10. Non-functional requirements
 
 Figures are proposals for the owner to confirm, measured on one machine.
@@ -170,6 +203,8 @@ Figures are proposals for the owner to confirm, measured on one machine.
 | MAIL-092 | The Mail app loads only when opened; the first script keeps its budget |
 | MAIL-093 | Every interface text is a message in every interface language; times follow G7 |
 | MAIL-094 | The list, the reading pane and the composer are usable from the keyboard |
+| MAIL-095 | An import copies at least 20 messages a second from a local IMAP server into a local Stalwart, and stops within 10 seconds when asked |
+| MAIL-096 | A search over a Stalwart mailbox of 100,000 messages answers within 2 seconds; mail brought in is found within 10 minutes of being copied |
 
 ## 11. Acceptance scenarios
 
@@ -187,6 +222,11 @@ Figures are proposals for the owner to confirm, measured on one machine.
 | MAT-08 | A mailbox by IMAP and SMTP | A person adds a mailbox on an allowed server with a password for applications, reads and sends; a wrong password says so; no response or log holds the password; a server the organization does not allow is refused |
 | MAT-09 | A sheet card that follows the sheet | After the sheet changes, the card shows its new thumbnail; after the reader's access is taken away, the card turns restricted; sending to someone outside the organization warns; the same message in another mail program shows only the title and the link |
 | MAT-10 | Remote content | A message with remote pictures and a tracking pixel shows neither until asked; when shown, the sender's server sees the workspace's address, not the reader's |
+| MAT-11 | Bringing mail in and checking it | From a standard IMAP mailbox with several nested folders, read and unread mail, inline pictures and attachments, and one message in two folders: each message arrives once with its body, attachments, date, marks and folders; the message in two folders is one message in both; the source's messages, folders and marks are as before |
+| MAT-12 | Stopped and run again | The import is stopped by restarting the server in the middle; it is resumed: copied, skipped and failed add up to the source's count, nothing is in the target twice, the source is untouched; a forced failure is retried alone |
+| MAT-13 | Copying what came later | After the first import a message is delivered to the old mailbox; the import is run again: the new message arrives, every earlier one is still there once |
+| MAT-14 | Who may, and what is kept | A person who is not an administrator cannot start an import or reach another's mailbox; an expired source credential stops the import with "reconnect the source"; no response, log or audit record holds a password, a token, a subject or a body; after the import ends its credential and working copy are gone |
+| MAT-15 | Finding the old mail | Once indexing is done, a message brought in is found by its sender, a range of dates and having attachments together; after switching to a shared mailbox, only that mailbox's messages the person may read are found |
 
 ### Later
 
@@ -208,6 +248,8 @@ Figures are proposals for the owner to confirm, measured on one machine.
 | MAIL-006 | COM-02 |
 | MAIL-062 | The audit log ([decision 0021](decisions/0021-tasks-events-and-audit.md)) |
 | MAIL-081 | NFR-04 |
+| MAIL-027 | COM-08's search by module; AUTH-09 |
+| MAIL-100 to MAIL-107 | MAIL-007, MAIL-012, MAIL-062, MAIL-080; the tasks of W14; [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md) |
 
 ## 13. Open
 
@@ -217,4 +259,5 @@ For the owner. Each has a proposal that the documents follow until answered.
 - **Delivery logs.** Which delivery history the pinned Community release keeps, since some of Stalwart's telemetry is in its Enterprise edition. Where it keeps none, MAIL-031's "unavailable" applies.
 - **Google and Microsoft applications.** Each organization registers its own application with Google (an internal one, so that Gmail's restricted scopes need no review) and with Microsoft (with an administrator's consent). Proposed: the Admin page guides it and stores the secrets.
 - **Test mode on other platforms.** Linux on x64 and ARM64 next, then Windows.
+- **What Vandelay does, to be proved on its pinned release** before the import is built on it: whether it opens the source read-only and fetches without marking; whether it keeps the date of arrival; whether a message in several source folders becomes one message in several target mailboxes; whether it reports progress per folder and per message in a form a program reads; its license, and where it may run under [decision 0019](decisions/0019-licenses.md). Proposed: each is a test of E8's first step, and what fails it is done by the workspace's own importer (decision 0046).
 - Settled by the owner on 2026-11-21: the figures of section 10; delivery records kept as long as administrators set (90 days by default); sheet cards with the latest thumbnail instead of a picture made at sending; OpenPGP and S/MIME both, chosen by administrators.

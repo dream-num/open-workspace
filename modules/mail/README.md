@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | E1 to E7, G7, in the [roadmap](../../docs/roadmap.md#mail) |
+| Work packages | E1 to E8, G7, in the [roadmap](../../docs/roadmap.md#mail) |
 | Requirements | [Mail](../../docs/requirements-mail.md): MAIL-001 to MAIL-094, scenarios MAT-01 to MAT-22; COM-02, COM-05, COM-08, CON-01 to CON-04, GLB-025, GLB-049 |
 | Read first | [The Mail requirements](../../docs/requirements-mail.md), [decision 0027](../../docs/decisions/0027-mail-providers-and-stalwart.md), [Architecture, section 14](../../docs/architecture.md#14-providers-and-connectors), [Gmail, measured](../../docs/ui/mail.md) |
 | Depends on | `platform/*`, `modules/authorization`, `modules/organization`; `modules/drive` and `modules/office` for sheet cards |
@@ -36,6 +36,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore (MAT-05) | planned |
 | E6 | Handing a leaver's mailbox over, bulk management (MAT-20, MAT-21) | planned |
 | E7 | End-to-end encrypted and password-protected mail, privacy aliases, encrypted file sharing (MAT-22) | planned |
+| E8 | Bringing old mail in, with Vandelay run apart (MAT-11 to MAT-15, [decision 0046](../../docs/decisions/0046-old-mail-brought-in-with-vandelay.md)) | planned |
 | G7 | A message's own date and language kept; sent and received told apart; templates per recipient (GAT-12, GAT-27) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

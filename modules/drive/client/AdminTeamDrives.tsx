@@ -50,7 +50,7 @@ export default function AdminTeamDrives() {
         onChange={(event) => setWithoutManagers(event.target.checked)}/>{t("drive.teamDrives.noManagers")}</label>
     </div>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
-    {!failure && !shown && <p className="ad-message" role="status">{t("drive.teamDrives.loading")}</p>}
+    {!failure && !shown && <p className="ad-message" role="status">{t("drive.teamDrives.loadingList")}</p>}
     {shown && !shown.length && <p className="ad-message">{t("drive.teamDrives.noMatching")}</p>}
     {shown && shown.length > 0 && <div className="td-table-wrap">
       <table className="ad-table" aria-label={title}>

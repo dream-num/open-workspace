@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { FileView } from "@open-workspace/core/files";
 import type { TeamDrive } from "@open-workspace/core/team-drives";
-import { api, call, make, remove, signInAs, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { menuItem } from "./support/workspace";
 
 async function moveFolder(page: Page, folder: string, destination: string) {
@@ -21,22 +21,39 @@ async function file(page: Page, id: string): Promise<FileView> {
   return response.json();
 }
 
-test("a team Drive retains files when its last manager leaves and an administrator appoints another (W15)", async ({ browser }) => {
+async function verifyEditorClipboard(page: Page) {
+  await page.bringToFront();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(() => navigator.clipboard.writeText("Clipboard check"));
+  expect(await clipboard()).toBe("Clipboard check");
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+
+  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+  const firstCell = { x: 76, y: 35 };
+  await grid.click({ position: firstCell });
+  await page.keyboard.press("ControlOrMeta+C");
+  expect(await clipboard()).toBe("");
+
+  const copy = page.getByRole("button", { name: "Copy", exact: true }).filter({ visible: true });
+  await expect(copy).toHaveCount(0);
+  await grid.click({ button: "right", position: firstCell });
+  await expect(copy).toBeDisabled();
+  await copy.click({ force: true });
+  expect(await clipboard()).toBe("");
+  await page.keyboard.press("Escape");
+}
+
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("a Team Drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
   test.setTimeout(120_000);
   const stamp = Date.now();
   const projectName = `Research ${stamp}`;
   const folderName = `Notes ${stamp}`;
-  const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
-  await signInAs(hedy, "Hedy Lamarr");
-  await workIn(hedy);
-  const members = await call<{ email?: string }[]>(hedy, "organization.member.list");
-  for (const email of ["ada@example.com", "grace@example.com"]) {
-    if (!members.some((member) => member.email === email)) await call(hedy, "organization.invitation.create", { email });
-  }
-  await signInAs(ada, "Ada Lovelace");
-  await workIn(ada);
-  await signInAs(grace, "Grace Hopper");
-  await workIn(grace);
+  const [hedy, ada, grace] = accounts;
   const adaId: string = (await (await ada.request.get(api("session"))).json()).principal.user.id;
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
   const drive = await call<TeamDrive>(ada, "drive.drive.create", { name: projectName });
@@ -56,7 +73,7 @@ test("a team Drive retains files when its last manager leaves and an administrat
   const results = hedy.getByRole("table", { name: "Manage Team Drives" });
   await expect(results.getByRole("row", { name: new RegExp(projectName) })).toContainText("No managers");
   await results.getByRole("button", { name: projectName, exact: true }).click();
-  await expect(hedy.getByText("This Drive has no members.")).toBeVisible();
+  await expect(hedy.getByText("No members.", { exact: true })).toBeVisible();
   await hedy.getByRole("combobox", { name: "Choose a person to add" }).selectOption({ label: "Grace Hopper (grace@example.com)" });
   await hedy.getByRole("combobox", { name: "Role for the new member" }).selectOption("manager");
   await hedy.getByRole("button", { name: "Add member" }).click();
@@ -70,8 +87,8 @@ test("a team Drive retains files when its last manager leaves and an administrat
   await hedy.getByRole("textbox", { name: `Why ${copySetting} is locked` }).fill("Keep research in the Drive");
   await hedy.getByRole("button", { name: `Lock ${copySetting}` }).click();
   await expect(hedy.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
-  await hedy.getByRole("button", { name: "Back to team Drives" }).click();
-  await expect(hedy.getByText("No team Drives match.")).toBeVisible();
+  await hedy.getByRole("button", { name: "Back to Team Drives" }).click();
+  await expect(hedy.getByText("No Team Drives match.")).toBeVisible();
 
   const memberState = (state: "active" | "suspended") => call(hedy, "organization.member.update", { userId: graceId, state });
   await memberState("suspended");
@@ -90,8 +107,10 @@ test("a team Drive retains files when its last manager leaves and an administrat
     await memberState("active");
   }
 
+  const marker = "Restricted text";
+  expect(await call(grace, "office.sheet.write", { id: document, rows: [[marker]] })).toMatchObject({ values: [[marker]] });
   await visit(grace, `#/project/${drive.id}`);
-  await grace.getByRole("button", { name: "Manage Team Drive" }).click();
+  await grace.getByRole("button", { name: "Manage project" }).click();
   const manage = grace.getByRole("dialog", { name: `Manage “${projectName}”` });
   await expect(manage.getByRole("checkbox", { name: copySetting })).toBeDisabled();
   await expect(manage.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
@@ -115,6 +134,7 @@ test("a team Drive retains files when its last manager leaves and an administrat
   await ada.getByRole("menubar").getByRole("menuitem", { name: "Edit", exact: true }).click();
   await expect(menuItem(ada, "Copy")).toBeDisabled();
   await ada.keyboard.press("Escape");
+  await verifyEditorClipboard(ada);
   await ada.emulateMedia({ media: "print" });
   await expect(ada.locator(".editor-shell")).toBeHidden();
   await ada.emulateMedia({ media: "screen" });

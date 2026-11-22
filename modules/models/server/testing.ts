@@ -151,6 +151,8 @@ export function voiceAuditContract(name: string, make: () => AuditRepository | P
     for (const seconds of [0, 3600]) {
       await writeVoiceSessionAudit(store, context, { ...session, id: `valid-${seconds}` }, { seconds, outcome: "reviewed" });
     }
+    // A restart or an uncertain commit leaves the original terminal metadata intact.
+    await writeVoiceSessionAudit(store, context, { ...session, id: "valid-0" }, { seconds: 8, outcome: "failed" });
     for (const seconds of [-0.1, 3600.01, Number.MAX_VALUE, Infinity, NaN]) {
       await assert.rejects(writeVoiceSessionAudit(store, context, { ...session, id: "invalid" }, { seconds, outcome: "reviewed" }),
         /Invalid voice session audit metadata/);

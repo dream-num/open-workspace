@@ -1,6 +1,6 @@
 # Voice input in Copilot and Chat
 
-How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). Nothing of it is built.
+How the workspace turns what a person says into a message that is sent: one voice input that every composer shares, engines that are uses of the models module, one protocol for the page and the native apps. It answers VOI-001 to VOI-054 of [requirements-voice-input.md](../requirements-voice-input.md) and is the detail of [architecture section 27](../architecture.md#27-models) for speech. Its choices are recorded in [decision 0025](../decisions/0025-voice-input.md). The shared contract, server recognition and web composer are implemented in the V1 stack. The composer currently runs through a test consumer. Copilot integration belongs to V2, Chat integration to V3 and device engines to V4. [V1 qualification](https://github.com/dream-num/open-workspace/issues/36) tracks the desktop and mobile reference comparison, screen-reader check and remaining acceptance evidence.
 
 ## 1. The parts
 

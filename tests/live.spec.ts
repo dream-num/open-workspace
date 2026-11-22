@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { api, call, make, openTheOrganization, remove, signInAs, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { actions, cell, menuItem, SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -50,11 +50,7 @@ test("a file renamed in one page shows its new name in another, within a second 
 test("Grace's page follows a file shared with her, and is sent nothing about one she may not read (AUTH-09)", async ({ browser }) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
-  const [hedy, ada, grace] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
-  await openTheOrganization(hedy);
-  await signInAs(ada, "Ada Lovelace");
-  await signInAs(grace, "Grace Hopper");
-  await Promise.all([ada, grace].map(workIn));
+  const [hedy, ada, grace] = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
   const shared = await make(ada, "doc", `Agenda ${stamp}`);
   const secret = await make(ada, "doc", `Salaries ${stamp}`);
@@ -77,7 +73,7 @@ test("Grace's page follows a file shared with her, and is sent nothing about one
   expect(JSON.stringify(sent)).not.toContain(secret);
 
   await remove(ada, shared, secret);
-  await Promise.all([hedy, ada, grace].map((page) => page.context().close()));
+  await closeAccounts([hedy, ada, grace]);
 });
 
 test("a page that lost its connection resumes after the last event it received, and is sent what it missed", async ({ page, request }) => {

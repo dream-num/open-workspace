@@ -134,6 +134,14 @@ export function createConfiguration(options: {
     };
   };
 
+  // Until a definition opts into groups, its personal overrides apply to that person across organizations.
+  // Keep their previous value and version as a fallback. Every later write, including a reset, is organization-specific.
+  async function ownValue(store: Reader, definition: ConfigDefinition, scope: ConfigScope, at: ConfigContext) {
+    const stored = await store.get(scope, placeOf(scope, at, definition), definition.key);
+    if (stored || scope !== "user" || !definition.scopes.includes("group")) return stored;
+    return store.get("user", at.user!, definition.key);
+  }
+
   /** The layers that have something to say about `key` at `at`, from the top, as far as `below` (excluded). */
   async function layers(definition: ServerConfigDefinition, at: ConfigContext, below?: ConfigScope, store: Reader = repository, lookup: GroupLookup = groupsAt, transactional = false) {
     const found: LayerValue[] = [];
@@ -167,7 +175,7 @@ export function createConfiguration(options: {
         continue;
       }
       if (!at[scope]) continue;
-      const stored = await store.get(scope, placeOf(scope, at, definition), definition.key);
+      const stored = await ownValue(store, definition, scope, at);
       if (!stored) continue;
       found.push({ layer: layerOf[scope], value: parse(definition, stored), lock: stored.lock ?? undefined, changedAt: stored.changedAt });
     }
@@ -235,7 +243,7 @@ export function createConfiguration(options: {
     },
     async stored(key, scope, at) {
       const definition = known(key);
-      return state(definition, await store.get(scope, placeOf(scope, at, definition), key));
+      return state(definition, await ownValue(store, definition, scope, at));
     },
   });
 
@@ -273,7 +281,7 @@ export function createConfiguration(options: {
     },
     async preview(key, scope, at, request) {
       const { id, definition, value } = await plan(key, scope, at, request);
-      const current = await repository.get(scope, id, key);
+      const current = await ownValue(repository, definition, scope, at);
       const proposed: StoredSetting = {
         scope, scopeId: id, key, value: value === undefined ? null : JSON.stringify(definition.type === "secret" ? "secret:00000000-0000-0000-0000-000000000000" : value),
         lock: request.lock === undefined ? current?.lock ?? null : request.lock,
@@ -298,7 +306,7 @@ export function createConfiguration(options: {
           const { key } = request;
           await request.authorizeWrite?.();
           const { definition, id, value } = await plan(key, scope, at, request, store, true);
-          const current = await store.get(scope, id, key);
+          const current = await ownValue(store, definition, scope, at);
           const version = current?.version ?? 0;
           if (version !== request.expectedVersion) {
             throw new WorkspaceError("conflict", `${key} was changed by someone else since it was read (version ${version}, read at ${request.expectedVersion}). Read it again before saving.`);
@@ -327,7 +335,13 @@ export function createConfiguration(options: {
     },
     async history(key, scope, at) {
       const definition = known(key);
-      return (await repository.history(scope, placeOf(scope, at, definition), key)).map((change) => state(definition, change));
+      const own = await repository.history(scope, placeOf(scope, at, definition), key);
+      if (scope !== "user" || !definition.scopes.includes("group")) return own.map((change) => state(definition, change));
+      // Once this organization has its own override, its history branches from the global user's earlier history.
+      const first = own.at(-1);
+      const legacy = await repository.history("user", at.user!, key);
+      const inherited = first ? legacy.filter((change) => change.changedAt <= first.changedAt) : legacy;
+      return [...own, ...inherited].map((change) => state(definition, change));
     },
     unknownVariables: () => deployment.unknown,
   };

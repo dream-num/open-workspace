@@ -89,7 +89,7 @@ test("one connection is added and tested, five defaults are chosen, and a use wo
     assert.equal(set.status, 200, `${kind}: ${JSON.stringify(set.body)}`);
   }
   const listed = (await capability("models.use.list")).body as { defaults: { kind: string; model?: { model: string } }[]; uses: { id: string; availability: { state: string }; serving: { model: string }[]; version: number }[] };
-  assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1"]);
+  assert.deepEqual(listed.defaults.map((entry) => `${entry.kind} ${entry.model?.model ?? "-"}`), ["chat gpt-4.1", "fast gpt-4.1-mini", "vision gpt-4.1", "embedding text-embedding-3-small", "speech -", "transcription whisper-1", "translation -"]);
   assert.deepEqual(listed.uses.map((use) => `${use.id} ${use.availability.state} ${use.serving.map((ref) => ref.model).join(",")} ${use.version}`),
     ["modelsfixture.index ready text-embedding-3-small 0", "modelsfixture.summary ready gpt-4.1 0", "modelsfixture.voice ready whisper-1 0"]);
 

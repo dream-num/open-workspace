@@ -327,7 +327,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       if (!mutations.length) return baseRevision;
       const { type } = await collaboration.open(caller, id);
       const notification = change && caller.context && await options.toolChanges?.prepare(caller.context, id, baseRevision, change);
-      const memberID = notification?.sid ?? `program:${randomUUID()}`;
+      const memberID = notification?.sid ?? `program:${change?.operationId ?? randomUUID()}`;
       const changeset = parseChangesetToProtocol({
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,

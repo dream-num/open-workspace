@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CHANGED_ELSEWHERE, contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Collaboration } from "../collaboration.ts";
+import { savedResult, submitToolChange } from "./recovery.ts";
 import { keepResources, withUniver } from "./headless.ts";
 
 /*
@@ -83,7 +84,7 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
       const { result, mutations } = await recorded(api, () => work(api, unit));
       const changes = ofUnit(mutations, file.id);
       if (!capability || !changes.length) return { result };
-      return { result, revision: await collaboration.submit(owner, file.id, changes, revision, { capability, kind: file.kind }) };
+      return { result, revision: await submitToolChange(collaboration, context, file.id, changes, revision, { capability, kind: file.kind }, result) };
     });
     return onLatest(() => withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       // Read here, once it is this call's turn, so that it sees what the call before it saved.
@@ -91,7 +92,10 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
       const unit = await kind.open(api, file, before);
       const { result, mutations } = await recorded(api, () => work(api, unit));
       if (!capability || !ofUnit(mutations, file.id).length) return { result };
-      const saved = await documents.save(owner, file.id, { snapshot: keepResources(kind.save(unit), before), preview: kind.preview(unit) }, revision, onSaved);
+      const saved = await documents.save(owner, file.id, { snapshot: keepResources(kind.save(unit), before), preview: kind.preview(unit) }, revision, async (entry) => {
+        await savedResult(entry.id, result);
+        await onSaved?.(entry);
+      });
       return { result, revision: contentRevision(saved) };
     }));
   }

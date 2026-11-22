@@ -23,3 +23,7 @@ Proves: AGT-03, AGT-04, AGT-06's callback.
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## T5: Office work
+
+The Exchange and headless document tools use separate queues and retain the original caller. A replacement worker reclaims an expired lease. Headless SDK writes retain the original mutation batch, submission identity and result; snapshot changes and their recovery receipt share a transaction.

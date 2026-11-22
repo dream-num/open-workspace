@@ -46,6 +46,8 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    */
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
   run(input: Input, context: ExecutionContext): Output | Promise<Output>;
+  /** Reconnects a pending client idempotency key to work already admitted to a durable queue. */
+  resumePending?(input: Input, context: ExecutionContext): Promise<{ output: Output } | undefined>;
   /**
    * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
    * posts in. Verifying a flow asks it of every step before the flow may be turned on (FLW-020), through `check`.
@@ -340,7 +342,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const fingerprint = fingerprintOf(id, given);
       const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: context.idempotencyKey!, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
       if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
-      if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+      if (kept?.state === "pending") {
+        const resumed = await capability.resumePending?.(given as Record<string, unknown>, context);
+        if (!resumed) throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+        await keyed.complete(context.workspace, context.actor.id, context.idempotencyKey!, resumed.output);
+        return resumed.output;
+      }
       if (kept) return kept.output;
     }
     let output: unknown;

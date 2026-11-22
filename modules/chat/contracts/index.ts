@@ -101,10 +101,13 @@ export interface ChatMessage {
   unavailable?: boolean;
 }
 
-/** A permission in a conversation, with the reason when it is not given (CAT-31). */
-export type Permission = { allowed: true } | { allowed: false; reason: string };
+/**
+ * A permission in a conversation, with the reason when it is not given (CAT-31): in English, and as `why`, a stable
+ * name the page translates (`chat.why.<why>`).
+ */
+export type Permission = { allowed: true } | { allowed: false; reason: string; why: string };
 export const allowed: Permission = { allowed: true };
-export const refused = (reason: string): Permission => ({ allowed: false, reason });
+export const refused = (why: string, reason: string): Permission => ({ allowed: false, reason, why });
 
 /** What the caller may do in a conversation, each with its reason: the page disables what is refused and says why. */
 export interface ConversationPermissions {

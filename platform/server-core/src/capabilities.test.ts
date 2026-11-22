@@ -73,6 +73,18 @@ test("a capability that cannot run now is in the catalog with its reason, and re
   assert.deepEqual((await broken.catalog(person()))[0].availability, { state: "unavailable", reason: "The notes service does not answer." });
 });
 
+test("availability is asked for the caller, so that what one organization turned off is off there alone", async () => {
+  const registry = createRegistry();
+  registry.register([note({
+    availability: (context) => context.workspace === "default" ? { state: "not_enabled", reason: "An administrator turned notes off here." } : { state: "ready" },
+  })]);
+  const elsewhere = { ...person(), workspace: "other" };
+  assert.deepEqual((await registry.catalog(person()))[0].availability, { state: "not_enabled", reason: "An administrator turned notes off here." });
+  assert.deepEqual((await registry.catalog(elsewhere))[0].availability, { state: "ready" });
+  assert.deepEqual(await refusal(registry.execute("notes.note.add", { text: "x" }, person())), { code: "not_enabled", message: "An administrator turned notes off here." });
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "x" }, elsewhere), { id: "n1" });
+});
+
 test("the catalog shows a caller what its scopes allow and nothing else", async () => {
   const registry = createRegistry();
   registry.register([note(), note({ definition: definition({ id: "notes.note.list", kind: "query", effect: "none", requires: { scopes: ["read"] } }) })]);
@@ -214,4 +226,32 @@ test("long work is checked, then handed to the queue; the task's own call does i
   assert.deepEqual([deferred, ran], [[{ id: "notes.note.add", input: { text: "x" } }], 0]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "x" }, { ...person(), taskId: "t1" }), { id: "n1" });
   assert.equal(ran, 1);
+});
+
+test("long work takes a callback address besides its own input, which the pipeline hands to the queue and the capability never sees (AGF-005)", async () => {
+  const deferred: { input: unknown; callback?: string }[] = [];
+  let seen: unknown;
+  const registry = createRegistry({ defer: async (_id, input, _context, options) => { deferred.push({ input, ...options }); return { task: "t1" }; } });
+  registry.register([note({ definition: definition({ execution: "task", input: { ...definition().input, additionalProperties: false } }), run: (input) => { seen = input; return { id: "n1" }; } })]);
+  // Every channel describes it: the catalog, the definitions OpenAPI and MCP are made from.
+  const shown = registry.definitions()[0].input.properties as Record<string, { type: string }>;
+  assert.deepEqual([shown.text.type, shown.callback.type], ["string", "string"]);
+  assert.equal(((await registry.catalog(person()))[0].input.properties as Record<string, unknown>).callback !== undefined, true);
+
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "x", callback: "https://hooks.example.com/done" }, person()), { task: "t1" });
+  assert.deepEqual(deferred, [{ input: { text: "x" }, callback: "https://hooks.example.com/done" }]);
+  assert.equal((await refusal(registry.execute("notes.note.add", { text: "x", callback: 5 }, person()))).code, "invalid_input");
+  // The task's own call gets the input without it.
+  await registry.execute("notes.note.add", { text: "x" }, { ...person(), taskId: "t1" });
+  assert.deepEqual(seen, { text: "x" });
+  // Work done at once takes no callback, and a capability cannot name an input of its own so.
+  const inline = createRegistry();
+  inline.register([note()]);
+  assert.equal((inline.definitions()[0].input.properties as Record<string, unknown>).callback, undefined);
+  assert.throws(() => createRegistry().register([note({
+    definition: definition({ execution: "task", input: { type: "object", properties: { callback: { type: "string" } } } }),
+  })]), /callback is the address/);
+  const noQueue = createRegistry();
+  noQueue.register([note({ definition: definition({ execution: "task" }) })]);
+  assert.equal((await refusal(noQueue.execute("notes.note.add", { text: "x", callback: "https://hooks.example.com/done" }, person()))).code, "unsupported");
 });

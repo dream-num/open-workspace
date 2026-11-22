@@ -22,6 +22,8 @@ Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for o
 
 Univer's 226 packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are under Univer's terms and left out of the check ([decision 0007](decisions/0007-development-license.md)): 118 name "Univer Office SDK Licensing", 83 Apache-2.0, 1 MIT, and 24 have no license field. Among them are the Server SDK's version history and comment services, with their endpoints and their SQLite and PostgreSQL stores, which the collaboration of the editors uses (W8).
 
+The models module (A1) brought the Vercel AI SDK on 2026-11-22, twelve packages: `ai` 7.0.179 and its providers `@ai-sdk/openai` 4.0.122, `@ai-sdk/anthropic` 4.0.107, `@ai-sdk/google` 4.0.124 and `@ai-sdk/openai-compatible` 3.0.94, all Apache-2.0, with what they bring: `@ai-sdk/provider`, `@ai-sdk/provider-utils`, `@ai-sdk/gateway`, `@vercel/oidc` and `@workflow/serde` (Apache-2.0), `@standard-schema/spec` (MIT) and `json-schema` (AFL-2.1 or BSD-3-Clause, taken under BSD-3-Clause). `zod` (MIT), which the SDK asks its user to provide, was installed already for the MCP SDK and is now declared at the root. `@ai-sdk/gateway` and `@vercel/oidc` reach Vercel's gateway only for a model named by a string alone; the module always hands the SDK a model of one of its connections, so nothing is sent there.
+
 The container image is built on `node` (Debian) and run beside the official `postgres` image (PostgreSQL License). Development starts PostgreSQL from `embedded-postgres` (MIT, carrying PostgreSQL's binaries), whose releases all carry "beta" in their version ([decision 0010](decisions/0010-postgresql-in-practice.md)).
 
 ## Planned
@@ -30,8 +32,8 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 
 | Component | Used for | License | Whose | Status |
 | --- | --- | --- | --- | --- |
-| Vercel AI SDK, `ai` and `@ai-sdk/*` | Calling models (A1) | Apache-2.0 | Ours | Planned |
-| `@openrouter/ai-sdk-provider` | OpenRouter (A1) | Apache-2.0 | Ours | Planned |
+| Vercel AI SDK, `ai` and `@ai-sdk/*` | Calling models (A1) | Apache-2.0 | Ours | Installed with A1, above |
+| `@openrouter/ai-sdk-provider` | OpenRouter | Apache-2.0 | Ours | Not needed so far: A1 reaches OpenRouter through `@ai-sdk/openai-compatible` |
 | node-llama-cpp | `services/llm` (A4) | MIT | Ours | Planned |
 | sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | Planned |
 | mediasoup, mediasoup-client, libmediasoupclient | Calls (R3, R10) | ISC | Ours | Planned |

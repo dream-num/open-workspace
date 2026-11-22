@@ -6,6 +6,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { callbackSchema } from "@open-workspace/core/subscription";
 import type { AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { token, turnedOffReason } from "./module.ts";
@@ -33,8 +34,11 @@ import { token, turnedOffReason } from "./module.ts";
 /** A capability as a module contributes it: its definition and its implementation. */
 export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   definition: CapabilityDefinition;
-  /** Whether it can run now. Absent: whenever its module runs. */
-  availability?(): Availability | Promise<Availability>;
+  /**
+   * Whether it can run now for the caller, whose context says which organization asks: a use of a model that one
+   * organization turned off is off there and nowhere else. Absent: whenever its module runs.
+   */
+  availability?(context: ExecutionContext): Availability | Promise<Availability>;
   /**
    * The resources an input points at and what the call does to each, such as `read` or `edit` (core/access.ts),
    * for authorization to decide before the implementation runs. A capability whose implementation asks on its
@@ -98,8 +102,9 @@ export interface RegistryOptions {
   /**
    * Runs a capability declared `execution: "task"` as a task of the workspace's queues, once the call was checked,
    * and answers with the task to follow. The task runs it again with its own context, which carries `taskId`.
+   * `callback` is the address the caller gave to be told when the task ends (AGF-005), taken out of the input.
    */
-  defer?(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
+  defer?(id: string, input: unknown, context: ExecutionContext, options?: { callback?: string }): Promise<unknown>;
   now?(): number;
 }
 
@@ -140,10 +145,21 @@ function described(errors: ErrorObject[] | null | undefined) {
 
 const known = (state: Availability["state"]): ErrorCode => state === "ready" ? "internal" : state;
 
+/**
+ * A capability that runs as a task takes a `callback` address besides its own input (AGF-005): the registry adds it
+ * to the input's schema, so that every channel describes it, and takes it out again before the capability sees it.
+ */
+function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
+  if (definition.execution !== "task") return definition;
+  const properties = (definition.input.properties ?? {}) as Record<string, unknown>;
+  return { ...definition, input: { ...definition.input, properties: { ...properties, callback: callbackSchema } } };
+}
+
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
   // Union types (`["string", "null"]`) are how the inputs say "this or empty"; other unknown keywords are mistakes.
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
-  const entries = new Map<string, { capability: Capability; input: ValidateFunction; output: ValidateFunction }>();
+  // `definition` is the capability's as the catalog shows it: a task's input takes a callback as well.
+  const entries = new Map<string, { capability: Capability; definition: CapabilityDefinition; input: ValidateFunction; output: ValidateFunction }>();
 
   function problems(definition: CapabilityDefinition) {
     const found: string[] = [];
@@ -156,16 +172,19 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!definition.channels.length) found.push(`${id}: it names no channel`);
     if (definition.input.type !== "object") found.push(`${id}: the input is an object`);
     if (definition.kind === "query" && definition.effect !== "none") found.push(`${id}: a query changes nothing, so its effect is none`);
+    if (definition.execution === "task" && (definition.input.properties as Record<string, unknown> | undefined)?.callback) {
+      found.push(`${id}: callback is the address a task's caller is told at, which the registry adds; name the input otherwise`);
+    }
     return found;
   }
 
   const now = options.now ?? Date.now;
 
   const nothingOff: ReadonlySet<string> = new Set();
-  async function availabilityOf(capability: Capability, off: ReadonlySet<string>): Promise<Availability> {
+  async function availabilityOf(capability: Capability, off: ReadonlySet<string>, context: ExecutionContext): Promise<Availability> {
     if (off.has(capability.definition.module)) return { state: "not_enabled", reason: turnedOffReason(capability.definition.module) };
     try {
-      return (await capability.availability?.()) ?? { state: "ready" };
+      return (await capability.availability?.(context)) ?? { state: "ready" };
     } catch (error) {
       return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     }
@@ -181,35 +200,36 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   return {
     register(capabilities) {
       const found: string[] = [];
-      const compiled: [Capability, ValidateFunction, ValidateFunction][] = [];
+      const compiled: [Capability, CapabilityDefinition, ValidateFunction, ValidateFunction][] = [];
       const ids = new Set<string>();
       for (const capability of capabilities) {
         const { definition } = capability;
         const mine = problems(definition);
         if (ids.has(definition.id)) mine.push(`${definition.id}: registered twice`);
         ids.add(definition.id);
+        const shown = withCallback(definition);
         try {
-          compiled.push([capability, ajv.compile(definition.input), ajv.compile(definition.output)]);
+          compiled.push([capability, shown, ajv.compile(shown.input), ajv.compile(definition.output)]);
         } catch (error) {
           mine.push(`${definition.id}: its schema is not valid: ${error instanceof Error ? error.message : String(error)}`);
         }
         found.push(...mine);
       }
       if (found.length) throw new CapabilityRuleError(`Capabilities that break the rules of the catalog:\n  ${found.join("\n  ")}`);
-      for (const [capability, input, output] of compiled) entries.set(capability.definition.id, { capability, input, output });
+      for (const [capability, definition, input, output] of compiled) entries.set(definition.id, { capability, definition, input, output });
     },
 
-    definitions: () => [...entries.values()].map(({ capability }) => capability.definition),
+    definitions: () => [...entries.values()].map(({ definition }) => definition),
 
     async catalog(context) {
-      const allowed = [...entries.values()].filter(({ capability }) => capability.definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
+      const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
       const [off, administration] = await Promise.all([offFor(context), opened(context)]);
-      return Promise.all(allowed.map(async ({ capability }) => {
-        const channels = channelsFor(capability.definition, administration);
-        const { leftOut } = capability.definition;
+      return Promise.all(allowed.map(async ({ capability, definition }) => {
+        const channels = channelsFor(definition, administration);
+        const { leftOut } = definition;
         // A channel the caller is served on has no reason to be left out: administration opened to apps is on MCP.
         const reasons = leftOut && Object.fromEntries(Object.entries(leftOut).filter(([channel]) => !channels.includes(channel as Channel)));
-        return { ...capability.definition, channels, ...(reasons ? { leftOut: reasons } : {}), availability: await availabilityOf(capability, off) };
+        return { ...definition, channels, ...(reasons ? { leftOut: reasons } : {}), availability: await availabilityOf(capability, off, context) };
       }));
     },
 
@@ -217,7 +237,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const record = async (outcome: ExecutionRecord["outcome"]) => {
         options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
         // A query that answered is not recorded, unless it says so: the log says what was done, and what was refused.
-        const definition = entries.get(id)?.capability.definition;
+        const definition = entries.get(id)?.definition;
         if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited)) return;
         await options.audit.add({
           id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
@@ -240,20 +260,25 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   async function run(id: string, input: unknown, context: ExecutionContext): Promise<unknown> {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
-    const { capability, input: validInput, output: validOutput } = entry;
-    const { definition } = capability;
+    const { capability, definition, input: validInput, output: validOutput } = entry;
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
     if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
-    const availability = await availabilityOf(capability, await offFor(context));
+    const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
-    const given = input ?? {};
+    let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
+    // The address to tell when a task ends is the pipeline's, not the capability's.
+    let callback: string | undefined;
+    if (definition.execution === "task" && typeof (given as { callback?: unknown }).callback === "string") {
+      ({ callback, ...given } = given as { callback: string });
+      if (context.taskId || !options.defer) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
+    }
     await options.authorize?.(context, definition, capability.resources?.(given as Record<string, unknown>, context) ?? []);
     // Long work answers with its task; the task's own call, which carries its id, does the work.
-    if (definition.execution === "task" && !context.taskId && options.defer) return options.defer(id, given, context);
+    if (definition.execution === "task" && !context.taskId && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
     const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" ? options.idempotency : undefined;
     if (keyed) {
       const at = now();

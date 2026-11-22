@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
  * Organizations in a workspace with accounts (decision 0020), on the second workspace server playwright.config.ts
@@ -7,43 +8,33 @@ import { expect, test, type Page } from "@playwright/test";
  * invited before they sign in joins as they sign in; an invitation that arrives while they are signed in waits for
  * their answer, in the account menu or, for someone in no organization yet, on the page they see.
  */
-const PAGE = "http://127.0.0.1:4383";
-const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 const account = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^Account: ${name}`) });
 
 async function signInAs(page: Page, person: string) {
   // Whoever was signed in in this browser is not any more, and the page starts again.
   await page.request.post(api("sign-out"));
-  await page.goto("about:blank");
-  await page.goto(`${PAGE}/#/files`);
+  await visit(page, "#/files");
   await page.getByRole("link", { name: "Continue with Test directory" }).click();
   await expect(page.getByRole("heading", { name: "Who is signing in?" })).toBeVisible();
   await page.getByRole("link", { name: person, exact: true }).click();
 }
 
-async function call<T>(page: Page, id: string, input: object = {}): Promise<T> {
-  const response = await page.request.post(api(`capabilities/${id}`), { data: input });
-  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
-  return response.json() as Promise<T>;
-}
-
 const session = (page: Page) => page.request.get(api("session")).then((response) => response.json());
 
-/** Works in another of one's organizations, as the account menu's switcher does. */
-async function workIn(page: Page, workspace: string) {
-  expect((await page.request.put(api("session/workspace"), { data: { workspace } })).ok()).toBe(true);
-}
-
 interface Summary { id: string; name: string; role: string }
+
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
 test("a deployment's administrator makes an organization, and its owner runs it from Admin", async ({ browser }) => {
   test.setTimeout(180_000);
   const name = `Analytical Engines ${Date.now()}`;
   // Each person has a browser of their own.
-  const [hedyPage, adaPage, katherinePage] = await Promise.all([0, 1, 2].map(async () => (await browser.newContext()).newPage()));
+  const [hedyPage, adaPage] = accounts;
+  const katherinePage = await browser.newPage();
 
   // Hedy signs in: she administers the deployment, and owns its first organization.
-  await signInAs(hedyPage, "Hedy Lamarr");
   await expect(account(hedyPage, "Hedy Lamarr")).toBeVisible();
   const hedy = await session(hedyPage);
   expect(hedy.principal.scopes).toContain("admin");
@@ -72,7 +63,6 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     expect((await katherinePage.request.get(api("files"))).status()).toBe(403);
 
     // Ada works in the first organization.
-    await signInAs(adaPage, "Ada Lovelace");
     await expect(account(adaPage, "Ada Lovelace")).toBeVisible();
 
     // In Admin, under Account › Organizations, Hedy makes one and invites Ada to own it.
@@ -203,9 +193,9 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await workIn(adaPage, made.id);
     expect(await adaPage.request.get(api(`files/${doc.id}/content`)).then((response) => response.json())).toEqual({ body: "Notes" });
   } finally {
-    // The first organization lets everyone in again, as the other tests expect.
+    // Restore the first organization's admission policy for the next run.
     await workIn(hedyPage, "default");
     await call(hedyPage, "organization.organization.update", { joinPolicy: "anyone" });
-    await Promise.all([hedyPage, adaPage, katherinePage].map((page) => page.context().close()));
+    await katherinePage.close();
   }
 });

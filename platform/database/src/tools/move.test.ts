@@ -10,6 +10,7 @@ import { postgresApps } from "../postgres/apps.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
+import { postgresModels } from "../postgres/models.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
@@ -17,6 +18,7 @@ import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
+import { sqliteModels } from "../sqlite/models.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { moveToPostgres } from "./move.ts";
 
@@ -62,6 +64,19 @@ async function seeded(context: TestContext) {
   await config.put(change);
   await config.record(change);
   await config.putSecret("s", "sealed", 1, now);
+  // A connection to a model provider with its key sealed, a model as its default, a use and one call of it.
+  const models = sqliteModels(database);
+  await models.putConnection({
+    id: "c1", name: "Relay", preset: "openrouter", keyRef: "secret:00000000-0000-4000-8000-000000000001", private: false,
+    limits: { concurrency: 2, timeoutMs: 60_000 }, enabled: true, version: 1, createdAt: now, changedAt: now, changedBy: "u-ada",
+  });
+  await models.putModel({ connection: "c1", model: "small", name: "Small", capabilities: ["chat"], corrected: false, enabled: true });
+  await models.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: now, changedBy: "u-ada" });
+  await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.addUsage({
+    id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
+    model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
+  });
   database.close();
   return { directory, now };
 }
@@ -81,6 +96,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 },
     { table: "oauth_clients", rows: 1 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 1 },
+    { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
+    { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -107,6 +124,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
+  assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
+  assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());
+  assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
+  assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
+  assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

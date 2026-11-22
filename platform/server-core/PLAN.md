@@ -53,6 +53,21 @@ Proves: AT-21, AT-34.
 
 Can run beside: W6.
 
+## X1: Outside subscriptions
+
+Needs: W7, W14, K1. Decision [0038](../../docs/decisions/0038-outside-subscriptions.md).
+
+1. The contracts in `platform/core/src/subscription.ts` and the task events: done
+2. The outbox read forward from a cursor (`following`), on memory and both databases: done
+3. A task's end as an event in its transaction; a task asked for under an id given: done
+4. `callback` in the input of every capability that runs as a task, taken out by the pipeline: done
+5. `subscriptions/`: the capabilities, the queue `events.outside`, signing, where addresses may go, access before each attempt, retries, pausing, the log, the test delivery, the cursor, callbacks: done
+6. Migration 15 and the stores on both databases: done
+
+Proves: AGT-03, AGT-04 and AGT-06's callback, in `subscriptions/service.test.ts`, `apps/api/src/subscriptions.test.ts` (HTTP and MCP) and `tests/subscriptions.spec.ts`.
+
+Leaves to: X5 (Admin's developer page, on these capabilities), X6 (outside connections for flows).
+
 ## X4: Reasons in the catalog
 
 Needs: W2, W7, and the definition's `leftOut` in `platform/core`.

@@ -96,6 +96,11 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
       if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM outbox WHERE id = ?), 0)"); values.push(before); }
       return (sql(`SELECT envelope FROM outbox WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as { envelope: string }[]).map(envelopeOf);
     },
+    following: ({ workspace, after, since, limit }) => {
+      const from = after === undefined ? "" : "AND seq > COALESCE((SELECT seq FROM outbox WHERE id = ?), 0)";
+      return (sql(`SELECT envelope FROM outbox WHERE workspace_id = ? AND created_at >= ? ${from} ORDER BY seq LIMIT ?`)
+        .all(...[workspace, since, ...(after === undefined ? [] : [after]), limit]) as { envelope: string }[]).map(envelopeOf);
+    },
   }, { joins: true });
 }
 

@@ -87,14 +87,41 @@ jobs:
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
 
-  # The production build with its entry-size budget, the render page that draws covers, and the end-to-end suite
-  # with the Chrome the runner image ships, on SQLite. At night and by hand, the suite runs once more with the
-  # servers on PostgreSQL.
-  e2e:
+  # Build the workspace and its cover render page once for all three shards.
+  e2e-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm build:render
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-build
+          path: |
+            dist
+            dist-render
+          if-no-files-found: error
+          retention-days: 1
+
+  # Each runner has its own workspace servers and databases. SQLite runs on every code change; PostgreSQL
+  # runs at night and by hand.
+  e2e-shard:
+    needs: e2e-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:15
@@ -114,25 +141,37 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm build:render
-      - run: pnpm test:e2e
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-build
+      - run: pnpm test:e2e --shard=${{ matrix.shard }}/3
       # The second server, with accounts, keeps its data in the database beside the first (playwright.config.ts).
       - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c "CREATE DATABASE workspace_accounts"
       - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/3
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report
             test-results
           retention-days: 7
+
+  # Keep the required check's name stable and fail it if the build or any shard failed.
+  e2e:
+    needs: [changes, e2e-shard]
+    if: always() && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$SHARDS" = success
+        env:
+          SHARDS: ${{ needs.e2e-shard.result }}
 
   # The container image (Dockerfile): it builds from the repository as committed, starts, says it is ready, and
   # hands out the page beside its API on one port. Its layers are cached between runs.

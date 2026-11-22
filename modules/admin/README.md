@@ -31,6 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W13 | The files page that `modules/drive` contributes (Apps › Files) | done |
 | G2 | The pages of `modules/localization`: the organization's interface language, format region and time zone with their locks, the languages members may choose, translation overrides; the deployment's supported languages, fallback and font provider | planned |
 | G9 | The pages of `modules/region`: the deployment's regions, an organization's region and its residency policies | planned |
+| X5 | The developer page: the catalog of capabilities and events, the organization's apps with their grants, subscriptions with their deliveries. Builds on `workspace.subscription.*` (list, get, update to pause and resume, delete), `workspace.delivery.list` and `workspace.event.list`, which give administrators every subscription of the organization (X1, [decision 0038](../../docs/decisions/0038-outside-subscriptions.md)); the queue `events.outside` already shows in Reporting › Tasks | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -14,10 +14,12 @@
     "./event": "./src/event.ts",
     "./files": "./src/files.ts",
     "./license": "./src/license.ts",
+    "./live": "./src/live.ts",
     "./localization": "./src/localization.ts",
     "./localization-settings": "./src/localization-settings.ts",
     "./organization": "./src/organization.ts",
     "./resource": "./src/resource.ts",
+    "./subscription": "./src/subscription.ts",
     "./task": "./src/task.ts",
     "./team-drives": "./src/team-drives.ts"
   }

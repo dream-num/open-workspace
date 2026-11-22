@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { Ajv, type ValidateFunction } from "ajv";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -12,6 +13,9 @@ import type { OutboxRepository } from "./repository.ts";
  * every subscriber that wants its type, each handing as a task of the `events` queue: tried again with backoff,
  * failed in the open when it keeps failing, and tried again from Admin (AT-21). Delivery is at least once, and a
  * subscriber deduplicates by the event's id.
+ *
+ * Listeners are the other way out (K2): told of each event as soon as its change has committed, in this process,
+ * with no task and no retry. The live channel is one; what one misses, it reads from the outbox.
  */
 
 export interface Subscriber {
@@ -35,6 +39,12 @@ export interface Events {
    */
   publish<Data>(context: ExecutionContext, type: string, data: Data, options?: { subject?: string }): Promise<EventEnvelope<Data>>;
   subscribe(subscriber: Subscriber): void;
+  /**
+   * Calls `listener` with each event published in this process once the transaction it was published in has
+   * committed, in the order they committed, and never with one whose transaction failed. Best effort: nothing is
+   * tried again, and a listener that needs what it missed reads `list`. Answers the function that stops it.
+   */
+  listen(listener: (event: EventEnvelope) => void): () => void;
   /** Hands what was published to its subscribers, as tasks. Answers how many events it handed on. */
   dispatch(): Promise<number>;
   get(id: string): Promise<EventEnvelope | undefined>;
@@ -59,6 +69,44 @@ export function createEvents(options: {
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
   const declared = new Map<string, { module: string; definition: EventDefinition; valid: ValidateFunction }>();
   const subscribers = new Map<string, Subscriber>();
+  const listeners = new Set<(event: EventEnvelope) => void>();
+
+  // Events published while someone listens, waiting to be confirmed as committed.
+  let unconfirmed: EventEnvelope[] = [];
+  let confirming = false;
+  /**
+   * Confirms what was published, outside the transaction it was published in: bound here, where the bus is made,
+   * the work does not join the publisher's transaction but waits its turn behind it, since the transactions of the
+   * database take turns. A transaction of the outbox's own therefore begins only once the publisher's has ended;
+   * an event it finds was committed, and one it does not find was not.
+   */
+  const confirmLater = AsyncResource.bind(() => {
+    if (confirming) return;
+    confirming = true;
+    void (async () => {
+      try {
+        while (unconfirmed.length) {
+          const committed = await outbox.atomically(async (store) => {
+            const waiting = unconfirmed;
+            unconfirmed = [];
+            const found: EventEnvelope[] = [];
+            for (const event of waiting) if (await store.get(event.id)) found.push(event);
+            return found;
+          });
+          for (const event of committed) {
+            for (const listener of listeners) {
+              try { listener(event); } catch { /* A listener's trouble is its own. */ }
+            }
+          }
+        }
+      } catch {
+        // Best effort: what could not be confirmed is left to the outbox, where a listener reads what it missed.
+        unconfirmed = [];
+      } finally {
+        confirming = false;
+      }
+    })();
+  });
 
   tasks.defineQueue({ name: "events", concurrency: 8, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 1_000_000, organizationShare: 4 });
   tasks.define({
@@ -97,11 +145,19 @@ export function createEvents(options: {
         correlationid: context.correlationId ?? context.requestId, causationid: context.causationId ?? context.requestId,
       };
       await outbox.add(event, at);
+      if (listeners.size) {
+        unconfirmed.push(event);
+        confirmLater();
+      }
       return event;
     },
     subscribe(subscriber) {
       if (subscribers.has(subscriber.name)) throw new Error(`Two subscribers are named ${subscriber.name}.`);
       subscribers.set(subscriber.name, subscriber);
+    },
+    listen(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
     },
     async dispatch() {
       // Who wants what is asked first, outside the transaction, since a subscriber may look in its own store. Two

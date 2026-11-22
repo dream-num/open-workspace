@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { EventEnvelope } from "@open-workspace/core/event";
 
 /*
@@ -16,12 +17,28 @@ export interface OutboxRepository {
   purge(dispatchedBefore: number): Promise<void>;
   /** An organization's events, newest first. */
   list(filter: { workspace: string; type?: string; before?: string; limit: number }): Promise<EventEnvelope[]>;
+  /**
+   * An organization's events in the order they were published, oldest first, for a reader that goes on from a cursor
+   * (X1): those after the event `after`, and none published before `since`. An `after` that is not kept reads from
+   * `since`.
+   */
+  following(filter: { workspace: string; after?: string; since: number; limit: number }): Promise<EventEnvelope[]>;
+  /**
+   * Runs `change` in a transaction. Transactions take turns: one asked for outside every transaction begins once the
+   * one under way has ended, whichever repository began that one. Telling listeners after a commit relies on it (bus.ts).
+   */
   atomically<T>(change: (store: OutboxRepository) => Promise<T>): Promise<T>;
 }
 
-/** The outbox in memory, for tests and for the server without a database. */
+/**
+ * The outbox in memory, for tests and for the server without a database. Its transactions take turns, as the
+ * databases' do: one asked for while another runs begins when that one has ended, and one asked for inside a
+ * transaction is part of it.
+ */
 export function memoryOutbox(): OutboxRepository {
   let rows: { event: EventEnvelope; at: number; dispatchedAt?: number }[] = [];
+  const inside = new AsyncLocalStorage<boolean>();
+  let turn: Promise<unknown> = Promise.resolve();
   const store: OutboxRepository = {
     async add(event, at) { rows.push({ event: structuredClone(event), at }); },
     async undispatched(limit) { return rows.filter((row) => row.dispatchedAt === undefined).slice(0, limit).map((row) => structuredClone(row.event)); },
@@ -33,9 +50,18 @@ export function memoryOutbox(): OutboxRepository {
       const end = before === undefined ? mine.length : mine.findIndex((row) => row.event.id === before);
       return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((row) => structuredClone(row.event));
     },
+    async following({ workspace, after, since, limit }) {
+      const start = after === undefined ? -1 : rows.findIndex((row) => row.event.id === after);
+      return rows.slice(start + 1).filter((row) => row.event.workspace === workspace && row.at >= since).slice(0, limit).map((row) => structuredClone(row.event));
+    },
     async atomically(change) {
-      const before = structuredClone(rows);
-      try { return await change(store); } catch (error) { rows = before; throw error; }
+      if (inside.getStore()) return change(store);
+      const run = turn.then(() => inside.run(true, async () => {
+        const before = structuredClone(rows);
+        try { return await change(store); } catch (error) { rows = before; throw error; }
+      }));
+      turn = run.catch(() => undefined);
+      return run;
     },
   };
   return store;

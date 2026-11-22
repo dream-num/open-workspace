@@ -135,7 +135,7 @@ A piece of work is done when all of these hold:
 
 Work is divided into the packages of [docs/roadmap.md](docs/roadmap.md). A package has an area, dependencies, contracts and acceptance scenarios.
 
-- **One issue per package.** Every package of the roadmap has a GitHub issue made from the work package form, which carries the brief below, labeled `wp` and with its parts. It is claimed by assigning it, to the agent's account or to the person who runs the agent; a package that is assigned is not started by anyone else, and one that sees no commit for a week is asked about on its issue and then released. A bug gets an issue first, with how to see it; a small fix outside any package needs none.
+- **One issue per package.** Every package of the roadmap has a GitHub issue made from the work package form, which carries the brief below, labeled `wp` and with its parts. It is assigned by its `agent:` label, which names the lane of the agent that takes it (`agent:lead`, `agent:1`, `agent:2`, `agent:3`), and the issue says where it stands in that lane; a package is not started by anyone else, and one that sees no commit for a week is asked about on its issue and then released. A bug gets an issue first, with how to see it; a small fix outside any package needs none.
 - **One pull request per step, opened early.** The agent opens a draft pull request from its branch as soon as it has a first commit, `Part of #<issue>` until the step that finishes the package, which says `Closes #<issue>`. A large package lands in several pull requests, each one a reviewer can read at one sitting. The package's status in the roadmap changes in its pull requests: `in progress` with the branch in the first, `done` with the evidence in the last.
 - **One package, one branch, one working tree**, named `wp/<id>-<short-name>` and made with `git worktree add ../open-workspace-<id> -b wp/<id>-<short-name>`. Two agents never change the same working tree.
 - **Change only your package's parts.** A package names the parts it works in, and a part's README says what it owns. The boundary check keeps apps and modules independent, which is what lets packages run in parallel.
@@ -213,6 +213,7 @@ Everything here is written in English, like the code.
 | --- | --- | --- |
 | Type, exactly one | `wp`, `bug`, `docs`, `test`, `ci`, `dependencies`, `refactor`, `security` | `wp` for a package's issue and its pull requests |
 | Area, one or more | `area:<part>`, by the parts of the map: `area:server-core`, `area:drive`, `area:automation`, … | Every part the change touches |
+| Agent, at most one | `agent:lead`, `agent:1`, `agent:2`, `agent:3` | On a package's issue: the agent whose lane it is in, the only one that starts it |
 | State, when it holds | `question`, `blocked`, `needs-owner` | `blocked` says in the description what it waits for; `needs-owner` is a decision only the owner of the repository makes |
 | Impact, when it holds | `ui`, `breaking`, `migration` | Each asks for its part of the description above |
 

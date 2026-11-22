@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { OutboxRepository } from "./repository.ts";
 
@@ -29,10 +30,45 @@ export function outboxContract(name: string, make: () => OutboxRepository | Prom
     assert.deepEqual([await store.get("e1"), (await store.get("e3"))?.id], [undefined, "e3"], "an event handed on is forgotten once it is old; one waiting is kept");
   });
 
+  test(`${name}: a reader goes on from a cursor, oldest first, within what is kept`, async () => {
+    const store = await make();
+    for (const [index, id] of ["e1", "e2", "e3", "e4", "e5"].entries()) await store.add(event(id, index === 2 ? { workspace: "other" } : {}), (index + 1) * 10);
+    const ids = (events: EventEnvelope[]) => events.map((entry) => entry.id);
+    assert.deepEqual(ids(await store.following({ workspace: "default", since: 0, limit: 10 })), ["e1", "e2", "e4", "e5"]);
+    assert.deepEqual(ids(await store.following({ workspace: "default", after: "e2", since: 0, limit: 10 })), ["e4", "e5"]);
+    assert.deepEqual(ids(await store.following({ workspace: "default", after: "e1", since: 0, limit: 2 })), ["e2", "e4"]);
+    assert.deepEqual(ids(await store.following({ workspace: "default", since: 25, limit: 10 })), ["e4", "e5"], "nothing published before `since`");
+    assert.deepEqual(ids(await store.following({ workspace: "default", after: "e5", since: 0, limit: 10 })), []);
+    assert.deepEqual(ids(await store.following({ workspace: "other", after: "e1", since: 0, limit: 10 })), ["e3"]);
+  });
+
   test(`${name}: an event published in a transaction that fails is not there`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => { await inside.add(event("gone"), 1); throw new Error("no"); }), /no/);
     assert.equal(await store.get("gone"), undefined);
     assert.deepEqual(await store.undispatched(10), []);
+  });
+
+  test(`${name}: a transaction asked for while another runs begins once that one has ended, and sees what it kept`, async () => {
+    const store = await make();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const order: string[] = [];
+    const first = store.atomically(async (inside) => {
+      await inside.add(event("held"), 1);
+      await held;
+      order.push("the first ends");
+    });
+    await wait(20);
+    const second = store.atomically(async (inside) => {
+      order.push("the second begins");
+      return inside.get("held");
+    });
+    await wait(20);
+    order.push("released");
+    release();
+    const [, seen] = await Promise.all([first, second]);
+    assert.deepEqual(order, ["released", "the first ends", "the second begins"]);
+    assert.equal(seen?.id, "held");
   });
 }

@@ -9,6 +9,7 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
+import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { identity as accounts } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
@@ -19,24 +20,29 @@ import { serveTools } from "@open-workspace/protocol-mcp";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
-import { createEvents, EVENTS } from "@open-workspace/server-core/events";
+import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
+import { createSubscriptions, subscriptionSettings } from "@open-workspace/server-core/subscriptions";
+import { subscriptionCapabilities } from "@open-workspace/server-core/subscriptions/capabilities";
 import { taskCapabilities } from "@open-workspace/server-core/tasks/capabilities";
+import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment, readDeploymentFile } from "@open-workspace/server-core/config/loader";
 import { organizationSettings, platformSettings } from "@open-workspace/server-core/config/platform";
 import { CONFIG_REPOSITORY } from "@open-workspace/server-core/config/repository";
-import { sealedSecrets, secretKey } from "@open-workspace/server-core/config/secrets";
+import { SECRETS, sealedSecrets, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import { taskEvents } from "@open-workspace/core/task";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { serveLive } from "./live.ts";
 import { installed } from "./modules.ts";
 
 /*
@@ -72,6 +78,8 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
+  // A module made for the tests is not there at all unless the server runs for them.
+  available = available.filter((module) => !module.manifest.testing || config.testing);
   if (!databaseKinds.includes(config.database as DatabaseKind)) {
     throw new SettingError(`WORKSPACE_DATABASE=${config.database} is not a database this server has. Choose "sqlite", the default, or "postgres".`);
   }
@@ -103,12 +111,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     await database.close();
     throw new SettingError(wrong.join(" "));
   }
-  const definitions = [...platformSettings, ...organizationSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
+  const definitions = [...platformSettings, ...organizationSettings, ...subscriptionSettings, ...all.flatMap(({ manifest }) => manifest.configuration ?? [])];
+  // The server's key seals the settings' secrets, those modules keep of their own, such as the keys of connections to
+  // models, and the secrets of outside subscriptions alike.
+  const keys = sealer(() => secretKey(config.secretKey, join(config.data, "secret.key")));
+  const secrets = sealedSecrets(database.config, keys);
   let configuration;
   try {
     configuration = createConfiguration({
-      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config,
-      secrets: sealedSecrets(database.config, () => secretKey(config.secretKey, join(config.data, "secret.key"))),
+      definitions, deployment: loadDeployment(definitions, config.variables, readDeploymentFile(config.configFile)), repository: database.config, secrets,
     });
   } catch (error) {
     await database.close();
@@ -122,8 +133,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
   // runs only while the app's grant stands, with what the grant allows now (AG-04, AT-13).
+  // A task someone asked for tells of its end with an event, kept with the end (AGF-005).
+  let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff,
+    repository: database.work.tasks, modulesOff, ending: (task) => announce?.(task) ?? Promise.resolve(),
     async contextOf(task): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
@@ -140,9 +153,23 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return there && { ...context, role: there.role };
     },
   });
-  const events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
-  // The kinds of event every loaded module declares, before any of them publishes one.
+  const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
+  // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
   for (const module of [...loaded, ...(config.auth === "local" ? [] : [accounts])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  events.declare("workspace", taskEvents);
+  announce = announceEndings(events, { capabilityOf: (task) => task.kind === CAPABILITY_RUN ? (task.input as { capability?: string }).capability : undefined });
+  // Outside subscriptions and callbacks (X1): events delivered as signed webhooks, each as its subscriber may see it.
+  const subscriptions = createSubscriptions({
+    repository: database.work.subscriptions, outbox: database.work.outbox, events, tasks, sealer: keys, modulesOff, testing: config.testing,
+    authorization: () => started?.find(AUTHORIZATION),
+    delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null,
+    async roleOf(workspace, user) {
+      const memberships = started?.find(MEMBERSHIPS);
+      return memberships ? (await memberships.of(user)).find((entry) => entry.id === workspace)?.role : null;
+    },
+    privateNetworks: async () => await configuration.value<boolean>("workspace.webhooks.privateAddresses") ?? false,
+    retentionDays: async (workspace) => await configuration.value<number>("workspace.events.retentionDays", { organization: workspace }) ?? 7,
+  });
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
@@ -150,8 +177,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
     administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
-    defer: (id, input, context) => tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context,
-      context.idempotencyKey ? { idempotencyKey: `${id}:${context.idempotencyKey}`, priority: "interactive" } : { priority: "interactive" }),
+    // A caller that gave a callback address is told when the task ends: the callback is made first, for the task's id.
+    defer(id, input, context, options) {
+      const enqueue = (task?: string) => tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context, {
+        priority: "interactive", ...(task ? { id: task } : {}), ...(context.idempotencyKey ? { idempotencyKey: `${id}:${context.idempotencyKey}` } : {}),
+      });
+      return options?.callback ? subscriptions.withCallback(context, options.callback, enqueue) : enqueue();
+    },
     // What a capability says it does to each resource, the authorization service decides, before it runs (W5).
     async authorize(context, _definition, uses) {
       if (!uses.length) return;
@@ -179,7 +211,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
+    .bind(MODELS_REPOSITORY, database.models)
     .bind(CONFIG_REPOSITORY, database.config)
+    .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
@@ -300,7 +334,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   }];
   try {
-    registry.register([...own, ...taskCapabilities(tasks)]);
+    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -369,6 +403,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
   serveTools(context, registry);
+  // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
+  const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.
   const worker: Worker | undefined = config.worker === "off" ? undefined
     : startWorker({
@@ -376,6 +412,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       async purge(now) {
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);
+        await database.work.subscriptions.purge(now - 30 * DAY);
       },
     });
 
@@ -385,6 +422,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     async close() {
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;
+      // Live connections end first: the server does not close while they are open.
+      await live.close();
       await app.close();
       // What the worker started ends before the modules it runs for close.
       await worker?.stop();

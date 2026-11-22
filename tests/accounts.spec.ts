@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { api, closeAccounts, PAGE, prepareAccounts } from "./support/accounts";
 
 /*
  * A workspace with accounts. playwright.config.ts starts a second workspace server for these cases, set up to
@@ -6,10 +7,13 @@ import { expect, test, type Page } from "@playwright/test";
  * and the page in front of that server. The provider knows Ada and Grace, whom the workspace admits, and
  * Mallory, whose address is outside the domains it admits.
  */
-const PAGE = "http://127.0.0.1:4383";
 const SERVER = "http://127.0.0.1:3012";
-const api = (path: string) => `${PAGE}/workspace-api/${path}`;
 const account = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^Account: ${name}`) });
+
+test.beforeAll(async ({ browser }) => {
+  // The case exercises Ada's and Grace's sign-in flow in its own browser.
+  await closeAccounts(await prepareAccounts(browser));
+});
 
 /** Goes to the provider from the sign-in page and says there who is signing in. */
 async function signInAs(page: Page, person: string) {
@@ -121,11 +125,10 @@ test("signs people in through the directory, keeps their files apart and signs t
   ]);
   expect((await page.request.put(api(`import/${brought[1].id}/snapshot`), { data: { id: brought[1].id, body: { dataStream: "Hers\r\n" } } })).ok()).toBe(true);
 
-  // A session that ends while the page is open sends the page back to signing in at its next request.
+  // A session that ends while the page is open sends the page back to signing in by itself: the live channel is closed
+  // within seconds and says why (K2), as the page's next request would.
   expect((await page.request.post(api("sign-out"))).status()).toBe(204);
-  await page.getByRole("navigation", { name: "Drive" }).getByRole("link", { name: "Starred", exact: true }).click();
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 10_000 });
 
   // Ada comes back to what she left, and tidies up for the next run.
   await signInAs(page, "Ada Lovelace");

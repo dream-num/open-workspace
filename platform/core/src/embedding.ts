@@ -31,9 +31,11 @@ export interface EmbedSessionView { entry: EmbedEntry; access: "read" | "edit"; 
 export interface EmbedContent { snapshot: unknown; revision: number; writeMode: "snapshot" | "mutations" }
 export interface EmbedMutation { id: string; params: { unitId: string; [key: string]: unknown } }
 /** The content response selects the write path. A changed base is never silently overwritten. */
-export type EmbedWrite =
-  | { base: number; snapshot: unknown; preview?: string }
-  | { base: number; mutations: EmbedMutation[] };
+export type EmbedWrite = {
+  /** Generated once per batch. Retry the same ID with exactly the original base and input until acknowledged. */
+  changeId: string;
+  base: number;
+} & ({ snapshot: unknown; preview?: string } | { mutations: EmbedMutation[] });
 
 export const embedRoutes = {
   page: (entry: EmbedEntry) => `/embed/${entry}`,

@@ -1,12 +1,13 @@
 import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
-import { CollaborationController, CollaborationStatus, DataLoaderService, ILocalCacheService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
 import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-comment-datasource";
-import { catchError, from, map, of, switchMap } from "rxjs";
+import { catchError, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
+import { flushCollaborationCache } from "./collaboration-cache";
 import type { CollaborationState, MountOptions } from "@open-workspace/client-core/editor/session";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import type { OfficeKind } from "./kinds";
@@ -132,6 +133,8 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
   const injector = univer.__getInjector();
   const controller = injector.get(CollaborationController);
   const cache = injector.get(ILocalCacheService);
+  const cacheKey = getLocalCacheKey(unitId, injector.get(UserManagerService).getCurrentUser()?.userID);
+  const pendingCache = () => cache.saveTaskMap.has(cacheKey);
   const status = () => controller.getCollabEntity(unitId)?.state.status ?? CollaborationStatus.NOT_COLLAB;
   return {
     watch(listener) {
@@ -141,7 +144,10 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
           if (now === CollaborationStatus.SYNCED) {
             // Acknowledgement queues a write to the SDK's offline cache. Until it finishes, a reload can
             // replay an edit the server already committed. A newer status cancels this notification.
-            return from(cache.exhaustSavingTask()).pipe(map(() => "saved" as const), catchError(() => of("error" as const)));
+            if (!pendingCache()) return of("saved" as const);
+            return from(flushCollaborationCache(cache, cacheKey, Date.now() + 30_000)).pipe(
+              map(() => "saved" as const), catchError(() => of("error" as const)), startWith("saving" as const),
+            );
           }
           if (now === CollaborationStatus.NOT_COLLAB) return of("saved" as const);
           if (now === CollaborationStatus.OFFLINE) return of("offline" as const);
@@ -158,7 +164,7 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
         const now = status();
         if (now === CollaborationStatus.NOT_COLLAB) return;
         if (now === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) {
-          await cache.exhaustSavingTask();
+          await flushCollaborationCache(cache, cacheKey, deadline);
           // An edit can arrive while the cache is writing. A navigation or export must include it too.
           if (status() === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) return;
         }
@@ -168,6 +174,7 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
       }
     },
     pending: () => controller.hasWritePending(unitId),
+    pendingCache,
     // The history viewer registers its command once it has started, and not at all on phones: until it has, the
     // button says it is not available.
     get history() {

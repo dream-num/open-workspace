@@ -259,7 +259,8 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
       if (document.visibilityState === "hidden") void flushRef.current().catch(() => {});
     }
     function warnUnsaved(event: BeforeUnloadEvent) {
-      if (version > committed || engine?.collaboration?.pending()) {
+      const collaboration = engine?.collaboration;
+      if (version > committed || collaboration?.pending() || collaboration?.pendingCache?.()) {
         event.preventDefault();
         event.returnValue = true;
       }

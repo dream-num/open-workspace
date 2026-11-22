@@ -234,7 +234,13 @@ test("lets a program make documents and change what is in them, and the page sho
   // Rows past the sheet's end make it longer.
   await made("office_sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
   expect((await made("office_sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
-  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  const missingSheet = await tool("office_sheet_read", { id: book.id, sheet: "Nope" });
+  expect(missingSheet.isError).toBe(true);
+  expect(missingSheet.structuredContent).toMatchObject({
+    code: "invalid_input", message: 'There is no sheet named "Nope". The sheets are: Sheet1, Remarks.',
+    detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1", "Remarks"] } }, hint: expect.stringContaining("`office_sheet_read`"), retryable: false,
+  });
+  expect(missingSheet.content[0].text).toBe(`${missingSheet.structuredContent.message}\n\nHint: ${missingSheet.structuredContent.hint}`);
   expect(await refusal("office_sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
   expect(await refusal("office_sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
   expect(await refusal("office_sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");

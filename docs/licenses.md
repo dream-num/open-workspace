@@ -38,7 +38,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `@openrouter/ai-sdk-provider` | OpenRouter | Apache-2.0 | Ours | Not needed so far: A1 reaches OpenRouter through `@ai-sdk/openai-compatible` |
 | node-llama-cpp | `services/llm` (A4) | MIT | Ours | Planned |
 | sherpa-onnx, onnxruntime | `services/speech` (R6) | Apache-2.0, MIT | Ours | Planned |
-| mediasoup, mediasoup-client, libmediasoupclient | Calls (R3, R10) | ISC | Ours | Planned |
+| mediasoup, mediasoup-client, libmediasoupclient | Calls (R3, R10) | ISC | Ours | mediasoup-client 3.26.0 installed with R3, loaded by Meet only when a call starts, with `awaitqueue`, `fake-mediastreamtrack`, `h264-profile-level-id` (ISC), `debug`, `sdp-transform`, `supports-color`, `events` (MIT); mediasoup 3.32.2 in `services/media` alone, with its own lockfile, outside the main install, its prebuilt worker fetched by its install script; libmediasoupclient planned (R10) |
 | FFmpeg, an LGPL build | `services/recorder` (R5) | LGPL-2.1 or later, by named exception | Ours, as a program of its own | Planned |
 | OpenH264, libvpx, libopus, dav1d | Codecs in that build | BSD-2-Clause, BSD-3-Clause | Ours | Planned |
 | `matrix-js-sdk` | Chat's client (M1) | Apache-2.0 | Ours | Being verified (M1.0) |

@@ -35,6 +35,7 @@ function kindOf(dir) {
   if (top === "modules" && third === "contracts") return { kind: "contracts", side: "both", module: second };
   if (top === "modules" && third === "client") return { kind: "module client", side: "client", module: second };
   if (top === "modules" && third === "server") return { kind: "module server", side: "server", module: second };
+  if (dir === "packages/client") return { kind: "public client", side: "both" };
   if (top === "protocols") return { kind: "protocol adapter", side: "server" };
   if (top === "connectors") return { kind: "connector", side: "server" };
   if (top === "interfaces") return { kind: "interface pack", side: "client" };
@@ -50,6 +51,7 @@ const an = (word) => `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
 function refusal(from, to) {
   if (from.side !== "both" && to.side !== "both" && from.side !== to.side) return `${an(from.side)} package depends on ${an(to.side)} package`;
   const allowed = {
+    "public client": [],
     "core": [],
     "intl": ["core"],
     "contracts": ["core"],
@@ -121,7 +123,7 @@ const exported = (entry, subpath) => {
   if (typeof exports === "string") return subpath === ".";
   return Object.hasOwn(exports, subpath);
 };
-const places = ["platform", "modules", "protocols", "interfaces", "apps"].filter((directory) => existsSync(join(root, directory)));
+const places = ["platform", "modules", "protocols", "interfaces", "apps", "packages"].filter((directory) => existsSync(join(root, directory)));
 for (const file of places.flatMap((directory) => walk(directory))) {
   const from = ownerOf(file);
   if (!from) { problems.push(`${file}: code outside any package`); continue; }

@@ -1,3 +1,4 @@
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -8,18 +9,20 @@ import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { voicePolicy, voiceSettings } from "./voice-settings.ts";
+import { serveVoice } from "./voice.ts";
 
 /*
  * The only place in the workspace that calls a model (decision 0018; docs/design/models.md). It provides the
  * `ModelService` every other module asks by use, keeps the deployment's connections to providers with their sealed
  * keys and the models they offer, and each organization's choice of model for every use the loaded modules declare.
- * Admin › Apps › AI models is its client side (modules/models/client). Speech recognition holds a queue slot on the
- * chosen connection and accounts for the seconds of audio heard.
+ * Admin › Apps › AI models is its client side (modules/models/client). Voice input is speech recognition through it
+ * (V1; docs/design/voice-input.md): the voice endpoint streams what a person says to the model of a use and the text
+ * back, for the one VoiceInput every composer shares (platform/client-core/src/voice).
  */
 export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION], optional: [EVENTS], provides: [MODELS], events: modelEvents,
+    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS], provides: [MODELS], events: modelEvents,
     configuration: voiceSettings,
   },
   start(context, services) {
@@ -31,11 +34,13 @@ export const models: ServerModule = {
     const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
     const configuration = services.get(CONFIGURATION);
     const calls = createCalls({ repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy: voicePolicy(configuration, repository) });
+    const voice = serveVoice(context, { calls, uses, repository, configuration, audit: services.get(AUDIT_LOG) });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); });
     return ready.then(() => ({
-      capabilities: modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }),
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events: services.find(EVENTS), calls, uses }), ...voice.capabilities],
+      close: () => voice.close(),
     }));
   },
 };

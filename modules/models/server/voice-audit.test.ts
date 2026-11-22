@@ -27,3 +27,21 @@ test("the voice audit keeps identifiers, duration and ending and discards recogn
   assert.equal(next.outcome, "forbidden");
   assert.equal(next.operation?.connection, undefined);
 });
+
+test("terminal audit retries an uncertain commit under one ID and stops after three failed writes", async () => {
+  const store = memoryAudit();
+  const session = { id: "stable", use: "copilot.voice", engine: "server" as const };
+  const ending = { outcome: "sent" as const, seconds: 1 };
+  let attempts = 0;
+  await writeVoiceSessionAudit({ ...store, async add(record, options) {
+    attempts++;
+    await store.add(record, options);
+    if (attempts === 1) throw new Error("The commit acknowledgement was lost.");
+  } }, context, session, ending);
+  assert.equal(attempts, 2);
+  assert.equal((await store.list({ workspace: "work", limit: 10 })).length, 1);
+  attempts = 0;
+  await assert.rejects(writeVoiceSessionAudit({ ...store, async add() { attempts++; throw new Error("offline"); } }, context,
+    { ...session, id: "later" }, ending), /could not be recorded/);
+  assert.equal(attempts, 3);
+});

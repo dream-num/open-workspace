@@ -105,9 +105,11 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
 }
 
 export function sqliteAudit(database: SqliteDatabase): AuditRepository {
-  const add = database.prepare(`INSERT INTO audit_log (${auditColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insert = `INSERT INTO audit_log (${auditColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const add = database.prepare(insert);
+  const addOnce = database.prepare(`${insert} ON CONFLICT(id) DO NOTHING`);
   return repositoryOf<AuditRepository>(database, {
-    add: (record) => void add.run(...auditValues(record)),
+    add: (record, options) => void (options?.ifAbsent ? addOnce : add).run(...auditValues(record)),
     list: ({ workspace, actor, capability, outcome, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];

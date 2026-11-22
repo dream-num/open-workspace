@@ -79,6 +79,7 @@ interface Call {
   generate?: GenerateInput;
   embed?: EmbedInput;
   transcribe?: Recording;
+  selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
   signal?: AbortSignal;
@@ -272,6 +273,7 @@ export function createCalls(options: CallsOptions): Calls {
     try {
       if (call.operation === "transcribe") {
         const input = call.transcribe!;
+        call.selected?.(candidate);
         const answer = await speechFor(endpoint).transcribe({
           model: model.model, signal, ...(input.pcm ? { pcm: input.pcm } : { file: input.file! }),
           ...(input.language ? { language: input.language } : {}), ...(input.hints?.length ? { hints: input.hints } : {}),
@@ -398,7 +400,7 @@ export function createCalls(options: CallsOptions): Calls {
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
     const current: Call = {
-      operation, use, context, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
+      operation, use, context, selected, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
       ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : { transcribe: input as Recording }),
     };
@@ -408,7 +410,7 @@ export function createCalls(options: CallsOptions): Calls {
       // A model that asked to be left alone for less than the use waits is asked again once it may be; twice at most.
       for (let waited = 0; ; waited += 1) {
         const outcome = await attempt(current, candidate, index);
-        if (outcome.ok) { selected?.(candidate); return outcome.result; }
+        if (outcome.ok) return outcome.result;
         last = outcome.detail;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
         if (outcome.outcome === "cancelled") throw new WorkspaceError("unavailable", `${nameOf(use)}: ${outcome.detail}`);

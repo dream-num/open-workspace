@@ -43,3 +43,18 @@ test("only the composing person in the same organization restores drafts and que
   assert.deepEqual(ada.outbox.all(), []);
   assert.equal(ada.drafts.get("space", "root"), undefined);
 });
+
+test("a range from before the edit decides which identical mention survives", async () => {
+  const { applyInput, editMessage, readDraft, replaceText } = await import("./mentions.ts");
+  const first = { user: "grace", start: 3, length: 4 };
+  const second = { user: "other", start: 8, length: 4 };
+  const draft = { text: "🎉 @Lee @Lee", picked: [first, second] };
+  assert.deepEqual(applyInput(draft, draft.text, 7, { start: 3, end: 7, type: "insertFromPaste" }).picked, [second]);
+  assert.deepEqual(applyInput(draft, "🎉 @Lee", 3, { start: 8, end: 8, type: "deleteWordBackward" }).picked, [{ ...second, start: 3 }]);
+  const changed = replaceText(draft, 5, 6, "a");
+  assert.deepEqual(replaceText(changed, 5, 6, "e").picked, [second]);
+  assert.deepEqual(readDraft(JSON.parse('{"text":"@Lee @Lee","picked":[{"name":"Lee","user":"grace"}]}')), { text: "@Lee @Lee", picked: [] });
+  assert.deepEqual(editMessage({ ...draft, mentions: [second], everyone: false }).picked, [second]);
+  assert.deepEqual(editMessage({ text: "@all @all", mentions: [], everyone: true }).picked, []);
+  assert.deepEqual(editMessage({ text: "Hi @all", mentions: [], everyone: true }).picked, [{ start: 3, length: 4 }]);
+});

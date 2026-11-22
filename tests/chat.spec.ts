@@ -498,3 +498,84 @@ test("Chat's capabilities answer over HTTP and to MCP clients, and its events re
   expect(names).not.toContain("chat_admin_overview_get");
   expect((await tool(grace, "chat_unread_get", {})).conversations).toBeGreaterThanOrEqual(0);
 });
+
+test("CHAT-011: only mentions chosen in the composer survive drafting, formatting, copying text and editing", async () => {
+  const [hedy, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `References ${Date.now()}`, people: [ids.grace, ids.hedy] });
+  await openConversation(ada, room.id);
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  const pick = async (query: string, name: string) => {
+    await box.press("End");
+    await ada.keyboard.insertText(`@${query}`);
+    await ada.getByRole("option", { name: new RegExp(name) }).click();
+    await expect(box).toBeFocused();
+  };
+  const select = (start: number, end = start) => box.evaluate((element: HTMLTextAreaElement, selected) => {
+    element.focus();
+    element.setSelectionRange(selected.start, selected.end);
+  }, { start, end });
+  type Stored = Message & { mentions: { user: string; start: number; length: number }[]; everyone: boolean };
+  const find = async (text: string) => (await call<{ messages: Stored[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text === text);
+  const notifications = async (reader: Page, id: string) => (await call<{ message: string; reason: string }[]>(reader, "chat.notification.list")).filter((entry) => entry.message === id);
+  const name = "@Grace Hopper";
+  const literal = `🎉 ${name} @all `;
+  await box.fill(literal);
+  await pick("Gra", "Grace Hopper");
+  await pick("Gra", "Grace Hopper");
+  await openConversation(ada, room.id);
+  const twice = literal + name + " " + name + " ";
+  await expect(box).toHaveValue(twice);
+  const first = literal.length;
+  // Insert marks around one picked name. The literal name before it stays unlinked.
+  await select(first, first + name.length);
+  await ada.getByRole("button", { name: "Formatting options" }).click();
+  await ada.getByRole("button", { name: "Bold", exact: true }).click();
+  const marked = literal + "*" + name + "* " + name + " ";
+  await expect(box).toHaveValue(marked);
+  // Refuse this send on the actual API, then send the returned draft successfully.
+  await ada.route("**/capabilities/chat.message.send", async (route) => {
+    await route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), conversation: "unavailable-room" }) });
+  }, { times: 1 });
+  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(box).toHaveValue(marked);
+  await expect(ada.locator(".ch-composer").getByRole("alert")).toBeVisible();
+  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => find(marked)).toMatchObject({ everyone: false, mentions: [
+    { user: ids.grace, start: first + 1, length: name.length }, { user: ids.grace, start: marked.lastIndexOf(name), length: name.length },
+  ] });
+  const sent = (await find(marked))!;
+  await expect.poll(() => notifications(grace, sent.id)).toHaveLength(1);
+  expect(await notifications(hedy, sent.id)).toEqual([]);
+
+  // Editing an existing message restores its original positions, and cancelling returns to the separate unsent draft.
+  await box.fill("Queued ");
+  await pick("Gra", "Grace Hopper");
+  const mine = timeline(ada).locator(`article[data-message="${sent.id}"]`);
+  await mine.hover();
+  await mine.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(box).toHaveValue(marked);
+  await box.press("Escape");
+  await expect(box).toHaveValue("Queued " + name + " ");
+  await mine.hover();
+  await mine.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(box).toHaveValue(marked);
+  const last = marked.lastIndexOf(name);
+  await select(last, last + name.length);
+  await ada.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ada.url()).origin });
+  await ada.evaluate((value) => navigator.clipboard.writeText(value), name);
+  await box.press("Control+v");
+  await expect(box).toHaveValue(marked);
+  await select(first + 1, first + 1 + name.length);
+  await box.press("Backspace");
+  await ada.keyboard.insertText(name);
+  await ada.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => find(marked)).toMatchObject({ id: sent.id, mentions: [], everyone: false });
+  await expect(box).toHaveValue("Queued " + name + " ");
+  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => find("Queued " + name + " ")).toMatchObject({ mentions: [{ user: ids.grace, start: 7, length: name.length }] });
+
+  await box.fill("Attention ");
+  await pick("all", "Everyone");
+  await ada.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => find("Attention @all ")).toMatchObject({ everyone: true, mentions: [] });
+});

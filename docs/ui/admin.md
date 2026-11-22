@@ -38,6 +38,17 @@ Built 2026-11-22 with A1 from the console's structure and its pages already reco
 | Policies | Who may use Gemini, by unit | Greyed: policies and budgets come with A2 |
 | Usage | Reports › Apps usage, with Gemini's own counts | Every call newest first: when, use, who, model and connection, tokens in and out, the estimated cost, the time and the outcome with its reason; a filter by outcome and Show more |
 
+## Settings per group and group administrators (W16)
+
+Built 2026-11-22 from the [Google Workspace administrator guide](https://knowledge.workspace.google.com/admin/users/advanced/customize-service-settings-using-configuration-groups) on configuration groups and from the console's structure recorded above; not measured, for the same reason as the rest of the console.
+
+| Part | Google Admin console | Here |
+| --- | --- | --- |
+| Whom settings are for | A column beside a service's settings: the organizational units as a tree, and a Groups tab to search a configuration group; a setting shows "Inherited" or "Overridden" | A column of 240 px beside a module's settings, on the console's card (white, 1 px `#dadce0`, radius 8 px), headed "Apply to": "Whole organization", then the organization's groups, the chosen one in the navigation's blue (`#e8f0fe`, `#0b57d0`), 8 px by 16 px entries of 14/20 px. Only for modules with settings groups may set. Below 720 px it stacks above the settings |
+| A setting for a group | "Overridden" or "Inherited" under the value | "Set for Sales" or where it comes from above; "Locked by the group Sales: …" or "Locked by the organization: …", and no Change where a place above locked it. A lock with its reason is set in the row's edit state. While a row is changed, a line under it says what saving would bring about, or why it would be refused, as the server answers it |
+| Two groups that disagree | The group ranked higher wins | The stricter wins, and only limits are set per group ([decision 0047](../decisions/0047-group-settings-are-limits.md)) |
+| A group's administrators | Group managers and owners in Google Groups; delegated admin roles in the console | A section "Group administrators" on a group's page: who, who made them one and when, "Add administrator" with the people picker, and remove; a link to each module's settings for the group. A group's administrator sees Admin with Groups and their groups' settings alone |
+
 ## Manage Team Drives (W15)
 
 The [Google Workspace administrator guide](https://knowledge.workspace.google.com/admin/drive/manage-shared-drives-as-an-admin) documents the path through Apps › Google Workspace › Drive and Docs › Manage shared drives. The list filters by name and can find Drives with no managers. Each Drive has a members view with role changes and removal, and a settings view with sharing restrictions and an option to lock them against Drive managers.

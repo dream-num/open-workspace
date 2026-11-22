@@ -687,6 +687,9 @@ importers:
       '@open-workspace/transcription-server':
         specifier: workspace:*
         version: link:../../modules/transcription/server
+      '@open-workspace/translation-server':
+        specifier: workspace:*
+        version: link:../../modules/translation/server
 
   apps/cli:
     dependencies:
@@ -1164,6 +1167,15 @@ importers:
         version: link:../contracts
 
   modules/transcription/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
+  modules/translation/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*

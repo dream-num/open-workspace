@@ -122,8 +122,9 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
 
 export function postgresAudit(database: PostgresDatabase): AuditRepository {
   return repositoryOf<AuditRepository>(database, {
-    async add(on, record) {
-      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(13)})`, auditValues(record));
+    async add(on, record, options) {
+      const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
+      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(13)})${conflict}`, auditValues(record));
     },
     async list(on, { workspace, actor, capability, outcome, before, limit }) {
       const where = ["workspace_id = $1"];

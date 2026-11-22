@@ -33,7 +33,7 @@ export interface GenerateRequest {
 }
 
 /** Why a provider did not answer. `refused` and `failed` are its answer; `rate_limited` asks to come back later. */
-class ProviderFailure extends Error {
+export class ProviderFailure extends Error {
   readonly kind: "rate_limited" | "refused" | "failed" | "aborted";
   readonly status?: number;
   readonly retryAfterMs?: number;

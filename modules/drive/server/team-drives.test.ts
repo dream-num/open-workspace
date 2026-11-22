@@ -43,6 +43,27 @@ function setup() {
 const isError = (code: WorkspaceError["code"]) => (error: unknown) => error instanceof WorkspaceError && error.code === code;
 const operations = teamDriveOperations;
 
+test("a team Drive update requires a name or versioned settings over HTTP and MCP", async () => {
+  const { execute, as } = setup();
+  await execute(operations.create.id, { name: "Plans" }, as("ada"));
+  const id = "team";
+  const settings = { allowGuests: true };
+  for (const channel of ["http", "mcp"] as const) {
+    const caller = as("ada", channel);
+    await assert.rejects(execute(operations.update.id, { id }, caller), isError("invalid_input"));
+    await assert.rejects(execute(operations.update.id, { id, expectedVersion: 0 }, caller), isError("invalid_input"));
+    await assert.rejects(execute(operations.update.id, { id, settings }, caller), isError("invalid_input"));
+    await assert.rejects(execute(operations.update.id, { id, name: "Unversioned", settings }, caller), isError("invalid_input"));
+  }
+  const renamed = await execute(operations.update.id, { id, name: "Research" }, as("ada")) as TeamDrive;
+  assert.equal(renamed.name, "Research");
+  assert.equal(renamed.settingsVersion, 0);
+  const changed = await execute(operations.update.id, { id, settings, expectedVersion: 0 }, as("ada", "mcp")) as TeamDrive;
+  assert.equal(changed.name, "Research");
+  assert.equal(changed.settings.allowGuests, true);
+  assert.equal(changed.settingsVersion, 1);
+});
+
 test("team Drive settings use a version and a locked setting cannot be changed with a rename", async () => {
   const { execute, as } = setup();
   await execute(operations.create.id, { name: "Plans" }, as("ada"));

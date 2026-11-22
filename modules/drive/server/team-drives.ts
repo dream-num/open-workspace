@@ -149,6 +149,8 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
 
   async function update(input: TeamDrivePatch, context: ExecutionContext) {
     const { id, name, settings, expectedVersion } = input;
+    if (name === undefined && settings === undefined) throw new WorkspaceError("invalid_input", "Supply a name or settings.");
+    if (settings !== undefined && expectedVersion === undefined) throw new WorkspaceError("invalid_input", "Settings changes require expectedVersion.");
     const drive = await repository.atomically(async (store) => {
       let current = await findDrive(store, context, id);
       if (roleOf(current, context) !== "manager") throw managerOnly();
@@ -255,7 +257,8 @@ export function teamDriveCapabilities({ repository, announce, memberships, creat
       ...query, ...teamDriveOperations.get, description: "Reads a team Drive's settings and members. The caller must be a member of that Drive.",
     }, ({ id }, context) => detail(context, id)),
     capability<TeamDrivePatch>({
-      ...command, ...teamDriveOperations.update, description: "Changes the name or unlocked settings of a team Drive the caller manages.",
+      ...command, ...teamDriveOperations.update,
+      description: "Changes the name or unlocked settings of a team Drive the caller manages. Supply a name or settings. Settings changes require expectedVersion.",
     }, update),
     capability<{ id: string }>({
       ...command, ...teamDriveOperations.delete, effect: "destructive",

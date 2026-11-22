@@ -68,7 +68,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   async function subjectsOf(context: ExecutionContext): Promise<Subject[]> {
     if (context.actor.kind === "system") return [];
-    const groups = await options.groupsOf(context.workspace, context.actor.id).catch(() => [] as string[]);
+    const groups = await options.groupsOf(context.workspace, context.actor.id);
     return [{ kind: "user", id: context.actor.id }, ...groups.map((id): Subject => ({ kind: "group", id })),
       ...(context.role && context.role !== "guest" ? [{ kind: "members" } as Subject] : [])];
   }
@@ -261,6 +261,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
 
   return {
+    withTransactionReads: repository.withTransactionReads?.bind(repository),
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);

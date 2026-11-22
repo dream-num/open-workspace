@@ -37,7 +37,8 @@ In the workspace database, in both of its forms, every row with its workspace.
 - A module's migrations are one numbered list with the statement for each database side by side, so a step cannot exist in one and be forgotten in the other.
 - The contract tests of a repository run twice, once per database, from one file.
 - SQLite has one connection, and its work takes turns (`platform/database/src/sqlite/database.ts`). A call is one turn. A transaction keeps its turn from `BEGIN` to `COMMIT`, whatever it waits for in between, and its work uses the repository `atomically` hands it. A repository of the same database used from outside that transaction would wait for it forever, so it is refused with an error instead, and so is the transaction's own repository once the transaction has ended.
-- PostgreSQL gives a transaction a connection of its own from the pool (`postgres/database.ts`), and the rules for callers are the same. Its transactions take turns as SQLite's writers do: each takes one advisory lock when it begins and keeps it to its end, so that what it read still holds when it writes, which a save that names its revision relies on. A call outside every transaction does not wait. A finer lock, per person or per file, is for when a module needs the throughput; `testing/transactions.ts` shows what any lock has to keep.
+- PostgreSQL gives a transaction a connection of its own from the pool (`postgres/database.ts`), and the rules for callers are the same. Repository transactions use Read Committed and hold one advisory lock from the start to the end of the transaction. Statements after the lock see what the previous transaction committed. Standalone calls use the pool. Changes to grants, organization membership and group membership use repository transactions so authorization can order them alongside moves.
+- A module can open an explicit transaction read scope for authorization. Only the catalog, the current Drive policies and memberships, grants and resource settings, organization membership and groups, and effective-configuration lookups can join through that scope. The scope ends when its callback returns. Ordinary repository writes still use the repository handed to the transaction. The outbox and audit stores keep joining as before. The shared checks in `testing/transactions.ts` run against both databases.
 - The steps of the schema run in one transaction under a lock of their own, so two servers starting on one database at once run them once.
 - A deployment's database is chosen once. Moving from SQLite to PostgreSQL is `tools/move.ts`: the workspace's tables, in one transaction, into an empty database, and the rows counted on both sides. Uploaded bytes stay in the data directory, which a server on PostgreSQL keeps using.
 
@@ -50,5 +51,5 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 
 ## Open
 
-- How one transaction spans the repositories of two modules, a grant and a file for example. Today `atomically` covers one repository; on SQLite two repositories share the turns, on PostgreSQL the one lock
+- How a transaction can write to the domain repositories of two modules
 - Whether the workspace's tables move into a schema of their own in PostgreSQL, as the SDK's are in `collaboration`

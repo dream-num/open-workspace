@@ -1,0 +1,89 @@
+name: T5 measured container qualification
+on:
+  push:
+    branches: [verify/t5-images]
+permissions:
+  contents: read
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f2c1b3ad1471f710c3525f0d2c33056725581954
+          path: before
+      - uses: actions/checkout@v4
+        with:
+          ref: afb7bce0d7b24ae1b52d6afd4cc044891be6412b
+          path: after
+      - name: Measure both default production images on this runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull node:22-bookworm-slim
+          docker image inspect node:22-bookworm-slim --format '{{index .RepoDigests 0}}' | tee base.txt
+          for source in before after; do
+            docker build --pull=false -t "t5-workspace:$source" "$source"
+            docker image inspect "t5-workspace:$source" --format '{{.Size}}' | tee "$source.bytes"
+            docker run -d --init --name "workspace-$source" -p 127.0.0.1:3010:3010 "t5-workspace:$source"
+            for attempt in $(seq 1 80); do curl -fsS http://127.0.0.1:3010/workspace-api/health/ready && break; sleep 2; done
+            curl -fsS http://127.0.0.1:3010/workspace-api/health/ready
+            if [ "$source" = after ]; then
+              curl -fsS http://127.0.0.1:3010/workspace-api/server | jq -e '.modules.covers == {"ready":false,"reason":"unconfigured"}'
+              docker exec workspace-after sh -ec '
+                test ! -e /workspace/dist-render
+                ! command -v chromium && ! command -v google-chrome
+                bad=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer-core@|@puppeteer\+browsers@)" || true)
+                test -z "$bad" || { echo "$bad"; exit 1; }
+              '
+            fi
+            docker rm -f "workspace-$source"
+            docker image rm "t5-workspace:$source"
+            docker builder prune --all --force
+          done
+          python - <<'PY'
+          import os, pathlib
+          before, after = [int(pathlib.Path(p+'.bytes').read_text()) for p in ('before','after')]
+          summary = f"Base {pathlib.Path('base.txt').read_text().strip()}\n\nBefore {before:,} bytes; after {after:,} bytes; reduction {before-after:,} bytes."
+          print(summary)
+          pathlib.Path(os.environ['GITHUB_STEP_SUMMARY']).write_text(summary+'\n')
+          assert after < before
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-qualification-bytes
+          path: |
+            base.txt
+            before.bytes
+            after.bytes
+
+  renderer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: afb7bce0d7b24ae1b52d6afd4cc044891be6412b
+      - name: Build the private renderer and draw a saved sheet
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --file services/covers/Dockerfile -t t5-covers .
+          docker run -d --init --name covers -p 127.0.0.1:3020:3020 t5-covers
+          for attempt in $(seq 1 60); do curl -fsS http://127.0.0.1:3020/health/ready && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3020/health/ready | jq -e '.ready'
+          curl -fsS -H 'Content-Type: application/json' --data '{"id":"book","name":"Budget","locale":"enUS","styles":{},"sheetOrder":["one"],"sheets":{"one":{"id":"one","name":"Q1","rowCount":50,"columnCount":20,"cellData":{"0":{"0":{"v":"Travel","t":1}}}}}}' http://127.0.0.1:3020/cover/sheet -o cover.png
+          python - <<'PY'
+          import pathlib, struct
+          b = pathlib.Path('cover.png').read_bytes()
+          assert b[:8] == bytes((137,80,78,71,13,10,26,10))
+          w,h = struct.unpack('>II', b[16:24])
+          print('Rendered', len(b), 'bytes', w, 'x', h)
+          assert w >= 640 and h >= 480
+          PY
+          docker stop covers
+          test "$(docker inspect -f '{{.State.ExitCode}}' covers)" = 0
+      - if: failure()
+        run: docker logs covers || true

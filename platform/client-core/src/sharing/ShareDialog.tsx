@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { atLeast, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
+import { FILE_RESOURCE } from "@open-workspace/core/files";
 import { useSession } from "../account";
 import { callCapability, CapabilityRefusal } from "../capabilities";
 import { useT } from "../i18n";
 import type { WorkspaceFile } from "../model";
 import { errorText, Modal } from "../shell";
 import { filesChanged } from "../storage";
+import { usePeopleSearch } from "../people/directory";
+import { listKeys, PeopleList } from "../people/PeopleList";
+import { PersonName } from "../people/PersonCard";
 import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Users, X } from "../ui/icons";
 import "./sharing.css";
 
@@ -13,7 +17,8 @@ import "./sharing.css";
  * The Share dialog, after Google Drive's (W5; docs/design/permissions.md, section 9): who has access, adding
  * people and groups, general access for the whole organization, and behind the gear what people sharing may
  * do. Everything it shows and changes goes through Drive's capabilities; the server decides, and what it
- * refuses is said here in its words.
+ * refuses is said here in its words. People are found with the workspace's one picker (PE1): the directory, under
+ * who may find whom, with the file's own people and recent ones first.
  */
 
 interface AccessList {
@@ -110,16 +115,18 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
 
   /* ---- adding people ---- */
   const granted = new Set(people.map((entry) => keyOf(entry.subject)));
-  const needle = query.trim().toLowerCase();
-  const suggestions: Person[] = needle ? [
-    ...members.filter((member) => member.state === "active" && member.userId !== access?.owner)
-      .map((member): Person => ({ kind: "user", id: member.userId, name: member.name, email: member.email })),
-    ...groups.map((group): Person => ({ kind: "group", id: group.id, name: group.name, email: group.email })),
-  ].filter((entry) => !granted.has(keyOf(entry)) && !picked.some((chosen) => chosen.kind === entry.kind && chosen.id === entry.id))
-    .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle)).slice(0, 8) : [];
+  const needle = query.trim();
+  const found = usePeopleSearch(needle ? needle : undefined, { resource: { type: FILE_RESOURCE, id: file.id }, kinds: ["person", "group"], limit: 8 });
+  const suggestionEntries = found.entries.filter((entry) => entry.kind !== "agent" && entry.id !== access?.owner
+    && !granted.has(`${entry.kind === "group" ? "group" : "user"}:${entry.id}`)
+    && !picked.some((chosen) => chosen.id === entry.id && chosen.kind === (entry.kind === "group" ? "group" : "user")));
+  const suggestions: Person[] = suggestionEntries.map((entry) => ({ kind: entry.kind === "group" ? "group" : "user", id: entry.id, name: entry.name, email: entry.email }));
+  const [active, setActive] = useState(0);
+  const listId = useId();
   const add = (entry: Person) => {
     setPicked([...picked, entry]);
     setQuery("");
+    setActive(0);
     setView("adding");
     field.current?.focus();
   };
@@ -133,7 +140,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     if (done) { setPicked([]); setView("people"); }
   }
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && suggestions[0]) { event.preventDefault(); add(suggestions[0]); }
+    const current = Math.min(active, suggestions.length - 1);
+    if (suggestions.length && listKeys(event.key, suggestions.length, current, setActive, () => add(suggestions[current]), () => setQuery(""))) event.preventDefault();
     else if (event.key === "Backspace" && !query && picked.length) setPicked(picked.slice(0, -1));
   };
 
@@ -182,17 +190,16 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
           <span className="sh-avatar small" aria-hidden>{entry.kind === "group" ? <Users size={14}/> : initial(entry.name)}</span>{entry.name}
           <button type="button" aria-label={t("workspace.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button>
         </span>)}
-        <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={keys} disabled={!canShare}
+        <input ref={field} value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={keys} disabled={!canShare}
           placeholder={canShare ? t("workspace.share.addPeopleAndGroups") : t("workspace.share.cannotAddPeople")}
-          aria-label={t("workspace.share.addPeopleAndGroups")} role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"/>
+          aria-label={t("workspace.share.addPeopleAndGroups")} role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"
+          aria-controls={listId} aria-activedescendant={suggestions.length ? `${listId}-${Math.min(active, suggestions.length - 1)}` : undefined}/>
       </div>
       {view === "adding" && roleSelect(role, (next) => setRole(next as Role), t("workspace.share.roleForNew"))}
-      {suggestions.length > 0 && <ul className="sh-suggestions" role="listbox">
-        {suggestions.map((entry) => <li key={keyOf(entry)} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); add(entry); }}>
-          <span className="sh-avatar" aria-hidden>{entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
-          <span className="sh-who"><strong>{entry.name}</strong>{entry.email && <small>{entry.email}</small>}</span>
-        </li>)}
-      </ul>}
+      {suggestions.length > 0 && <div className="sh-suggestions">
+        <PeopleList id={listId} entries={suggestionEntries} active={Math.min(active, suggestions.length - 1)} onActive={setActive}
+          onPick={(entry) => add(suggestions[suggestionEntries.indexOf(entry)])} label={t("workspace.share.addPeopleAndGroups")}/>
+      </div>}
     </div>}
 
     {view === "adding" ? <>
@@ -266,7 +273,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
           const shown = person(entry.subject);
           const self = entry.subject.kind === "user" && entry.subject.id === me;
           return <li key={keyOf(entry.subject)}><span className="sh-avatar" aria-hidden>{shown.group ? <Users size={18}/> : initial(shown.name)}</span>
-            <span className="sh-who"><strong>{shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>
+            <span className="sh-who"><strong>{entry.subject.kind === "user" ? <PersonName id={entry.subject.id} name={shown.name}/> : shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>
               {shown.email && <small>{shown.email}</small>}
               {entry.inherited && <small>{t("workspace.share.fromFolder", { name: folderName(entry.inherited) })}</small>}</span>
             {entry.inherited || !(canManage || self) ? <span className="sh-fixed">{roleName(entry.role)}</span>

@@ -16,9 +16,8 @@
 .app-dialog.sh-dialog .sh-field input:disabled { background: none; color: rgb(31 31 31 / 38%); }
 .sh-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 4px; border: 1px solid #747775; border-radius: 16px; font-size: 14px; }
 .sh-chip button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: #444746; cursor: pointer; }
-.sh-suggestions { position: absolute; top: 60px; left: 0; right: 0; z-index: 2; margin: 0; padding: 8px 0; list-style: none; border-radius: 4px; background: #fff; box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%), 0 1px 2px rgb(0 0 0 / 30%); }
-.sh-suggestions li { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; }
-.sh-suggestions li:hover { background: rgb(31 31 31 / 8%); }
+/* The suggestions are the workspace's people picker (platform/client-core/src/people), on the dialog's menu surface. */
+.sh-suggestions { position: absolute; top: 60px; left: 0; right: 0; z-index: 2; margin: 0; padding: 0; border-radius: 4px; background: #fff; box-shadow: 0 2px 6px 2px rgb(0 0 0 / 15%), 0 1px 2px rgb(0 0 0 / 30%); }
 .sh-people { margin: 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; }
 .sh-people li, .sh-general { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 4px 0; }
 .sh-avatar { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #e8def8; color: #1d192b; font: 500 14px/1 "Google Sans", Roboto, sans-serif; }

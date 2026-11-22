@@ -45,6 +45,9 @@ export function memoryModels(): ModelsRepository {
         })
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
+    async audioSeconds(workspace, since) {
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since).reduce((sum, record) => sum + (record.audioSeconds ?? 0), 0);
+    },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

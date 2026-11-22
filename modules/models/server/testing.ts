@@ -98,6 +98,26 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.deepEqual((await store.usage("default", { before: 300, limit: 10 })).map((entry) => entry.id), ["u2", "u1"]);
   });
 
+  test(`${name}: speech is counted in seconds of audio, summed for an organization since a time`, async () => {
+    const store = await make();
+    const spoken = (id: string, at: number, audioSeconds: number, workspace = "default") => {
+      const entry = record(id, { at, workspace, operation: "transcribe", use: "copilot.voice", module: "copilot", audioSeconds });
+      delete entry.inputTokens;
+      delete entry.outputTokens;
+      delete entry.costMicros;
+      return entry;
+    };
+    await store.addUsage(spoken("s1", 100, 12.5));
+    await store.addUsage(spoken("s2", 200, 30));
+    await store.addUsage(spoken("s3", 300, 7.25, "other"));
+    await store.addUsage(record("u1", { at: 250 }));
+    assert.deepEqual((await store.usage("default", { limit: 10, use: "copilot.voice" }))[0], spoken("s2", 200, 30));
+    assert.equal(await store.audioSeconds("default", 0), 42.5);
+    assert.equal(await store.audioSeconds("default", 150), 30);
+    assert.equal(await store.audioSeconds("other", 0), 7.25);
+    assert.equal(await store.audioSeconds("nobody", 0), 0);
+  });
+
   test(`${name}: what is changed together is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

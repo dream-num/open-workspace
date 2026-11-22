@@ -258,7 +258,7 @@ jobs:
           docker exec workspace sh -ec '
             test ! -e /workspace/dist-render
             test -z "$(command -v chromium || command -v google-chrome || true)"
-            unexpected=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer-core@|@puppeteer\+browsers@)" || true)
+            unexpected=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer(@|-core@)|@puppeteer\+browsers@|@univer-cli\+univer-render-(runtime|page)@)" || true)
             test -z "$unexpected" || { echo "$unexpected"; exit 1; }
           '
       - name: It stops cleanly

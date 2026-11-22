@@ -6,7 +6,8 @@
   "description": "Shared Open Workflow documents and Flows operations",
   "exports": {
     ".": "./index.ts",
-    "./expression": "./expression.ts"
+    "./expression": "./expression.ts",
+    "./tree": "./tree.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

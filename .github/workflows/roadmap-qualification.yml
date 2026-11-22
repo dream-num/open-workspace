@@ -1,4 +1,4 @@
-name: C1 Copilot restored and policy fixes
+name: V1 voice input and docs
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5b31aea74b3416a7701a56f4594f45220fc38394
+          ref: 8cd8be9de1242302beb94c31097ae24282e0fd71
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 5b31aea74b3416a7701a56f4594f45220fc38394
+      - run: test "$(git rev-parse HEAD)" = 8cd8be9de1242302beb94c31097ae24282e0fd71
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/copilot.spec.ts
+        run: pnpm test:e2e tests/voice-composer.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

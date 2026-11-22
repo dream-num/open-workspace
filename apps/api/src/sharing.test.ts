@@ -16,6 +16,8 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import { localIdentity } from "@open-workspace/server-core/identity";
 import { createContext } from "@open-workspace/server-core/module";
 
@@ -29,7 +31,7 @@ async function sharing(context: TestContext) {
   const app = fastify();
   const modules = [authorization, files];
   const configuration = await memoryConfiguration(modules.flatMap((module) => module.manifest.configuration ?? []));
-  const bindings = new Bindings().bind(FILES_REPOSITORY, memoryFiles()).bind(ACCESS_REPOSITORY, memoryAccess()).bind(CONFIGURATION, configuration);
+  const bindings = new Bindings().bind(FILES_REPOSITORY, memoryFiles()).bind(ACCESS_REPOSITORY, memoryAccess()).bind(CONFIGURATION, configuration).bind(BLOB_STORAGE, memoryBlobStores());
   const host = await startModules(modules, bindings,
     createContext(readConfig({ WORKSPACE_DATA: data }), app, () => localIdentity(async () => ({ id: "default", name: "Test", role: "owner" }))));
   context.after(async () => {

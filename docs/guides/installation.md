@@ -7,9 +7,10 @@ What a server needs, which database to choose, and how to keep and move its data
 | Where | What |
 | --- | --- |
 | The database | The file catalog and the content of documents, users, their identities and sessions, sign-ins under way; the Univer Server SDK's records of documents and conversions |
-| The data directory, `WORKSPACE_DATA` (`.data` by default) | The bytes of uploaded files (`blobs/`), the files the SDK converts and makes (`files/`), and with SQLite the databases themselves |
+| The data directory, `WORKSPACE_DATA` (`.data` by default) | With local storage, uploaded bytes in `blobs/` and files the SDK converts or creates in `files/`. SQLite databases and the generated secret key also live here |
+| The S3 bucket, when selected | Drive objects under `blobs/`, SDK files under `univer/files/`, and sheet blocks from a fresh PostgreSQL collaboration database under `univer/blocks/`. All keys use the configured prefix |
 
-A server on PostgreSQL still has a data directory, for the bytes. Several servers on one database are not supported yet: they would need the bytes in shared storage (W11) and collaboration across servers.
+Shared storage works on a single server. Several servers sharing one workspace still require collaboration across servers.
 
 ## Choosing the database
 
@@ -18,6 +19,22 @@ A server on PostgreSQL still has a data directory, for the bytes. Several server
 **PostgreSQL** suits a deployment that has PostgreSQL already, wants its database looked after with the tools an operations team knows, or will run more than one server once that is supported. It needs PostgreSQL 15 or later ([platform/database/DESIGN.md](../../platform/database/DESIGN.md#settled)).
 
 The choice is made at installation ([decision 0004](../decisions/0004-postgresql.md)); moving from SQLite to PostgreSQL later is a command, below. There is no way back from PostgreSQL to SQLite.
+
+## Choosing file storage
+
+The default, `WORKSPACE_STORAGE=local`, keeps file bytes in the data directory. For S3, create a bucket for the deployment, configure access from the server, and set the following values before starting it. Startup and readiness check that the storage answers.
+
+| Variable | Value |
+| --- | --- |
+| `WORKSPACE_STORAGE` | `local` or `s3` |
+| `WORKSPACE_S3_BUCKET` | Existing bucket name, required for S3 |
+| `WORKSPACE_S3_ENDPOINT` | Optional HTTP or HTTPS address of the gateway, such as a SeaweedFS S3 endpoint |
+| `WORKSPACE_S3_REGION` | The bucket's region, default `us-east-1` |
+| `WORKSPACE_S3_PREFIX` | Optional prefix for every object the workspace stores |
+| `WORKSPACE_S3_FORCE_PATH_STYLE` | `true` to put the bucket name in the request path. This defaults to true for a custom endpoint |
+| `WORKSPACE_S3_ACCESS_KEY_ID`, `WORKSPACE_S3_SECRET_ACCESS_KEY` | A pair, supplied together through the deployment's secrets. Omit both to use the AWS SDK's credential providers |
+
+Drive and SDK file bytes use the selected store with either database. SQLite keeps sheet blocks in `collaboration.sqlite`. A fresh PostgreSQL collaboration database on S3 stores sheet blocks in the bucket and records their keys in PostgreSQL. A PostgreSQL database already using the SDK's original document tables keeps its blocks there, and reports this at startup. Keep using the same bucket and prefix for a database that references objects.
 
 ## Settings
 
@@ -114,8 +131,15 @@ For development, `pnpm postgres` starts a PostgreSQL from the `embedded-postgres
 ## Backing up
 
 - **SQLite.** Stop the server and copy the whole data directory. A copy taken while the server writes may not open.
-- **PostgreSQL.** Back up the database with the tools for it, such as `pg_dump`, and the data directory with it. The catalog names the bytes in `blobs/`, so the two are restored together.
+- **PostgreSQL.** Back up the database with the tools for it, such as `pg_dump`, and the data directory with it. Keep the database and referenced file bytes from the same backup point.
+- **S3.** Stop the server and workers before capturing a consistent database and object backup. Include the full deployment prefix and restore it with the matching database and data directory. This includes SDK files and any sheet blocks in the bucket.
 - **The secret key**, `WORKSPACE_SECRET_KEY` or the data directory's `secret.key`, is backed up with them, and kept apart from the database's copies: without it the secrets kept in the database cannot be opened.
+
+## Copying file bytes to S3
+
+Stop the server and workers. Point `WORKSPACE_DATA` at the installation's data directory and set the destination bucket, endpoint and credentials for `WORKSPACE_STORAGE=s3`. Run `pnpm storage:move` before starting the installation on the shared store.
+
+The command copies committed Drive blobs from `blobs/` and SDK files from `files/`. It reads each object back and compares its size and SHA-256 with the source, including files already present. A different object under the same key stops the move. Rerun the command after an interruption to verify completed copies and continue with missing ones. The command leaves the source directory intact. To return to the directory after new writes on S3, restore the database and bytes together from the same backup point. SQLite and existing PostgreSQL collaboration databases keep sheet blocks in their existing format.
 
 ## Moving from SQLite to PostgreSQL
 

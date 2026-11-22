@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W4, W5, W8, W11, W13, W15 (team Drives), G5, EN1 (hashes of originals, verified moves, a leaver handed over), EN2 (protected places), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W4, W5, W8, N1 (shared storage), W11, W13, W15 (team Drives), G5, EN1 (hashes of originals, verified moves, a leaver handed over), EN2 (protected places), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DRV-01 to DRV-09, AUTH-05, GLB-047, GLB-048 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md), [Drive in the default client](../../docs/ui/drive.md) |
 | Depends on | `platform/*`, `modules/authorization`, `connectors/storage` |
@@ -31,7 +31,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | implemented; transaction follow-up in [PR #128](https://github.com/dream-num/open-workspace/pull/128); populated Google Drive measurements tracked in [#5](https://github.com/dream-num/open-workspace/issues/5) |
 | W5b | Sharing with members and groups, the settings panel, the creator as manager (AT-06) | done; guests' own limits come with P1 |
 | W8 | Version history | planned |
-| W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |
+| N1 | Upload, read, copy and replace file bytes through the local or S3-compatible store. The database commits the immutable key, length and SHA-256. Legacy uploads keep their original keys. | Drive integration implemented. End-to-end storage acceptance is tracked in [#6](https://github.com/dream-num/open-workspace/issues/6). |
+| W11 | Nextcloud provider contract and read-only prototype | planned |
 | W13 | The files page in Admin: find any file, see who has access and its settings, change and lock a setting, add or remove access, hand a file over, without opening it (`server/admin.ts`, `client/AdminFiles.tsx`) | done |
 | P1 | Mounted sources through `DriveProvider` | planned |
 | G5 | Sorting by a stated collation with cursors bound to it; search per content language, original names kept (GAT-25, GAT-26) | planned |

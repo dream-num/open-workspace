@@ -134,6 +134,29 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.equal(await store.content(one, "a1"), undefined);
   });
 
+  test(`${name}: bytes are named by their key in the store of bytes, with their size and hash`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("u1", { kind: "upload" }));
+    await store.put(one, "ada", entry("u2", { kind: "upload" }));
+    await store.put(two, "grace", entry("g1", { kind: "upload" }));
+    await store.put(one, "ada", entry("s1", { kind: "sheet" }));
+    const stored = { kind: "bytes" as const, mediaType: "text/plain", blob: "u1.k1", size: 5, sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" };
+    await store.putContent(one, "u1", stored);
+    assert.deepEqual(plain(await store.content(one, "u1")), stored);
+    // Content stored before N1 names no key: its bytes are under the file's id.
+    await store.putContent(one, "u2", { kind: "bytes", mediaType: "image/png" });
+    await store.putContent(two, "g1", { kind: "bytes", blob: "g1.k1", size: 1 });
+    await store.putContent(one, "s1", { kind: "snapshot", body: "{}" });
+    assert.deepEqual((await store.referencedBlobs(["u1.k1", "u1.k0", "u2", "g1.k1", "g1", "s1", "nothing"])).sort(), ["g1.k1", "u1.k1", "u2"]);
+    const largeBatch = Array.from({ length: 35_000 }, (_, index) => `unreferenced.${index}`);
+    assert.deepEqual(await store.referencedBlobs([...largeBatch, "u1.k1", "u2"]), ["u1.k1", "u2"]);
+    await store.putContent(one, "u1", { ...stored, blob: "u1.k2" });
+    assert.deepEqual(await store.referencedBlobs(["u1.k1", "u1.k2"]), ["u1.k2"]);
+    await store.remove(one, ["u1"]);
+    assert.deepEqual(await store.referencedBlobs(["u1.k2"]), []);
+    assert.deepEqual(await store.referencedBlobs([]), []);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

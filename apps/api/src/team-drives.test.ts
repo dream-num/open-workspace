@@ -105,10 +105,13 @@ test("a team's members can only move, change, and take files according to their 
 });
 
 test("removal keeps team files in place and Admin can appoint a new manager without reading them (W15)", async (context) => {
-  const { app, call, capability, database, mcp, person } = await accountsServer(context, { WORKSPACE_TESTING: "1" });
+  const { app, call, capability, database, mcp, person } = await accountsServer(context, {
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,organization,authorization,admin",
+  });
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const hedy = await person("hedy", "admin");
+  const eve = await person("eve", "member");
   const drive = (await capability(teamDriveOperations.create.id, { name: "Reports" }, ada)).body as TeamDrive;
   const id = drive.id;
   const child = (await call("POST", routes.files, { kind: "folder", name: "2027", parentId: id }, ada)).body as FileView;
@@ -123,6 +126,25 @@ test("removal keeps team files in place and Admin can appoint a new manager with
   }, program.headers);
   assert.equal(policy.status, 200, JSON.stringify(policy.body));
   assert.equal(JSON.parse(policy.body.result.content[0].text).settings.allowViewerCopies, false);
+
+  const added = await mcp("tools/call", {
+    name: "drive_drive_member_add", arguments: { id, userId: "eve", role: "viewer" },
+  }, program.headers);
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  const withViewer = JSON.parse(added.body.result.content[0].text) as TeamDrive;
+  assert.equal(withViewer.members?.find((member) => member.userId === "eve")?.role, "viewer");
+  const grant = await capability("drive.access.grant", { id: child.id, subject: { kind: "user", id: "eve" }, role: "viewer" }, ada);
+  assert.equal(grant.status, 200, JSON.stringify(grant.body));
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).status, 200);
+
+  const removed = await mcp("tools/call", {
+    name: "drive_drive_member_remove", arguments: { id, userId: "eve" },
+  }, program.headers);
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.deepEqual(JSON.parse(removed.body.result.content[0].text), { id });
+  const grants = await database.access.grants("default", "drive.file", [child.id]);
+  assert.ok(grants.some(({ subject, role }) => subject.kind === "user" && subject.id === "eve" && role === "viewer"));
+  assert.equal((await call("GET", routes.file(child.id), undefined, eve)).status, 404);
 
   assert.equal((await capability(teamDriveOperations.removeMember.id, { id, userId: "ada" }, ada)).status, 200);
   assert.equal((await call("GET", routes.file(child.id), undefined, ada)).status, 404);

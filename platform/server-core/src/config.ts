@@ -13,6 +13,8 @@ export interface Config {
   data: string;
   /** The built render page that draws file covers (`pnpm build:render`). */
   renderPage: string;
+  /** Deployment-selected optional service that draws file covers. */
+  coversUrl?: string;
   /**
    * The built page (`pnpm build`, the `dist` folder) for the server to hand to browsers at `/`, so that one process
    * serves the whole workspace, as in the container image. Without it the server answers its API alone and the page
@@ -167,6 +169,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 3010),
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
+    coversUrl: env.WORKSPACE_COVERS_URL?.trim() || (typeof deploymentFile?.["workspace.coversUrl"] === "string" ? deploymentFile["workspace.coversUrl"].trim() : undefined),
     webRoot: env.WORKSPACE_WEB_ROOT?.trim() ? resolve(env.WORKSPACE_WEB_ROOT.trim()) : undefined,
     browserLicense: env.VITE_UNIVER_LICENSE?.trim() || BROWSER_LICENSE,
     auth: env.WORKSPACE_AUTH?.trim() || "local",

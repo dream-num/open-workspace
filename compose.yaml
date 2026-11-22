@@ -17,15 +17,29 @@ services:
     environment:
       WORKSPACE_DATABASE: postgres
       WORKSPACE_DATABASE_URL: postgres://workspace:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/workspace
+      WORKSPACE_COVERS_URL: ${WORKSPACE_COVERS_URL:-}
       WORKSPACE_URL: ${WORKSPACE_URL:-http://localhost:3010}
       # A deployment's own Univer license pair, if it has one: both or neither (docs/guides/installation.md).
       UNIVER_LICENSE: ${UNIVER_LICENSE:-}
       UNIVER_LICENSE_KEY: ${UNIVER_LICENSE_KEY:-}
     volumes:
       - workspace-data:/data
+    networks: [default, render]
     depends_on:
       postgres:
         condition: service_healthy
+
+  covers:
+    profiles: [covers]
+    build:
+      context: .
+      dockerfile: services/covers/Dockerfile
+    init: true
+    restart: unless-stopped
+    networks: [render]
+    shm_size: 256mb
+    environment:
+      VITE_UNIVER_LICENSE: ${VITE_UNIVER_LICENSE:-}
 
   # The oldest PostgreSQL the workspace supports is 15 (platform/database/DESIGN.md).
   postgres:
@@ -42,6 +56,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+
+networks:
+  render:
+    internal: true
 
 volumes:
   workspace-data:

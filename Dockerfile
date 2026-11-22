@@ -27,17 +27,16 @@ RUN pnpm install --frozen-lockfile --prefer-offline
 # A deployment's own browser license, when it has one. It is the page's, which every browser receives anyway;
 # without it the page uses the development license that comes with the repository.
 ARG VITE_UNIVER_LICENSE
-RUN pnpm build && pnpm build:render
+RUN pnpm build
 # Only what the server runs with, from the packages already fetched: no compilers, test tools or test databases.
-RUN CI=true pnpm install --frozen-lockfile --prod --offline
+RUN CI=true pnpm install --frozen-lockfile --prod --offline && rm -rf services/covers render-page
 
 FROM node:${NODE_VERSION}-bookworm-slim
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3010 \
     WORKSPACE_DATA=/data \
-    WORKSPACE_WEB_ROOT=/workspace/dist \
-    WORKSPACE_RENDER_PAGE=/workspace/dist-render
+    WORKSPACE_WEB_ROOT=/workspace/dist
 WORKDIR /workspace
 COPY --from=build --chown=node:node /workspace /workspace
 RUN mkdir -p /data && chown node:node /data

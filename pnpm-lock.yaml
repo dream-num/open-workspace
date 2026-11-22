@@ -828,8 +828,17 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/copilot/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/copilot/server:
     dependencies:
+      '@open-workspace/copilot-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core

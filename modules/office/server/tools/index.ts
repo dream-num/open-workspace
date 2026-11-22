@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { UniverInstanceType } from "@univerjs/core";
-import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema } from "@open-workspace/core/files";
@@ -8,10 +6,11 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION } from "../collaboration.ts";
-import { appendText, DocError, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
+import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
+import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
-import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, SheetError, writeRows, type Change, type Workbook } from "./sheets.ts";
+import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
 
 /*
  * The capabilities that make documents and change what is in them, for the editors built on Univer. A program
@@ -30,13 +29,6 @@ import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, S
  * change is saved to Drive conditionally, as before.
  */
 
-/** The kinds of file the Univer editors make, as the page's apps name them (modules/office/client). */
-const kinds = {
-  sheet: UniverInstanceType.UNIVER_SHEET, doc: UniverInstanceType.UNIVER_DOC, smartdoc: UniverInstanceType.UNIVER_DOC,
-  slide: UniverInstanceType.UNIVER_SLIDE, base: UniverInstanceType.UNIVER_BASE, board: UniverInstanceType.UNIVER_BOARD,
-} as const;
-type OfficeKind = keyof typeof kinds;
-
 /** A spreadsheet, as the tools open and keep it. */
 const workbooks: UnitKind<Workbook> = {
   type: kinds.sheet,
@@ -46,8 +38,6 @@ const workbooks: UnitKind<Workbook> = {
   preview: sheetPreview,
 };
 
-const present = (value: string | undefined) => value?.trim() ? value : undefined;
-const id = { type: "string", description: "The file's id, as drive.file.list gives it." };
 const sheet = { type: "string", description: "The sheet's name. Left out, it is the first sheet." };
 const rowsOfCells = { type: "array", items: { type: "array" } };
 const sheetView = {
@@ -62,36 +52,6 @@ const sheetView = {
   },
   required: ["sheets", "sheet", "range", "values"],
 };
-
-const base = { version: 1, module: "office", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
-const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
-const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
-
-/** Whether the packages that run Univer without a page are installed. A server whose packages predate them still starts. */
-function headlessAvailability(): Availability {
-  try {
-    import.meta.resolve("@univer-cli/headless-univer");
-    return { state: "ready" };
-  } catch {
-    return { state: "not_configured", reason: "The packages for working on documents are not installed. Run `pnpm install` and start the server again." };
-  }
-}
-
-/** A capability of this module. What the sheet and document helpers refuse is the caller's to fix. */
-function capability<Input>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => Promise<unknown>): Capability {
-  return {
-    definition,
-    availability: headlessAvailability,
-    async run(input, context) {
-      try {
-        return await run(input as Input, context);
-      } catch (error) {
-        if (error instanceof SheetError || error instanceof DocError) throw new WorkspaceError("invalid_input", error.message);
-        throw error;
-      }
-    },
-  };
-}
 
 export const office: ServerModule = {
   manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION] },

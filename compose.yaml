@@ -21,11 +21,25 @@ services:
       # A deployment's own Univer license pair, if it has one: both or neither (docs/guides/installation.md).
       UNIVER_LICENSE: ${UNIVER_LICENSE:-}
       UNIVER_LICENSE_KEY: ${UNIVER_LICENSE_KEY:-}
+      # File covers come from the optional covers service: start it with the profile below and set this to
+      # http://covers:3020. Left empty, files show a plain page where their cover would be.
+      WORKSPACE_COVERS_SERVICE_URL: ${WORKSPACE_COVERS_SERVICE_URL:-}
     volumes:
       - workspace-data:/data
     depends_on:
       postgres:
         condition: service_healthy
+
+  # The optional covers service (services/covers, decision 0016): a headless Chromium that draws file covers.
+  #   WORKSPACE_COVERS_SERVICE_URL=http://covers:3020 docker compose --profile covers up -d
+  covers:
+    profiles: ["covers"]
+    build:
+      context: .
+      dockerfile: services/covers/Dockerfile
+    image: open-workspace-covers
+    init: true
+    restart: unless-stopped
 
   # The oldest PostgreSQL the workspace supports is 15 (platform/database/DESIGN.md).
   postgres:

@@ -40,6 +40,16 @@ Each package below has everything it needs done. Rows in one lane touch the same
 
 Four agents take the packages, each in a lane of its own, named by the `agent:` label on the package's issue: the lead, which works through sub-agents (K2 and A1 first, then the ways in for programs, Copilot, knowledge and the Workspace Agent); Agent 1 (W15 and N1 first, then Drive, Office, Sites and several machines); Agent 2 (T6, M1.0 and R1 first, then Chat, calls, Mail and notifications); Agent 3 (G2 and F1 first, then globalization, the interface, Flows and the calendar). They share only the shared files, changed in small commits of their own. N0, and Mail after it, wait for the npm scope ([preparation.md](preparation.md)).
 
+## The first enterprise release
+
+From [the requirements on the first enterprise release](requirements-enterprise-release.md), [decision 0044](decisions/0044-protected-files-in-approved-browsers.md) and [decision 0045](decisions/0045-restore-keeps-revocations.md): a department's shared file space for the first customer, on what is built at `285231d`, with the failure paths, revocation on every way in, finance sheets opened only in approved browsers, and operations the customer's IT runs alone. These three go before the rest of their lanes.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| EN1 | What is built, accepted and finished: drafts kept on a conflict and given back on a failed save, moves run again with a report of ids, tree, hashes and snapshots, SHA-256 of every original, sessions bounded per organization and OpenID Connect back-channel logout, the three revocations checked on every way in, `no-store` for content, a leaver handed over in one step, the audit filtered and exported (ENT-001 to ENT-004, ENT-010 to ENT-015) | drive, identity, organization, authorization, office client, admin | K4, W13, W15 | EAT-04, EAT-07 to EAT-11 | planned |
+| EN2 | Protected files in approved browsers: protection on a Team Drive, folder or file; requests, WebAuthn, DBSC or a page key, approvals; bound credentials checked on every read, download, export and collaboration connection; WebAuthn again after the interval; every other way in refused; no offline editing or browser storage for protected sheets; revoking a lost browser from another; the audit (ENT-020 to ENT-028) | identity, authorization, drive, office, admin | W5, W8, W15 | EAT-02, EAT-03, EAT-05, EAT-09, EAT-12 | planned |
+| EN3 | Operations the customer's IT runs alone: `open-workspace backup` and `backup verify` while the server runs, the journal of revocations outside the machine, a restore that starts held and applies the journal again, a restore apart for drills, "why can or cannot" in Admin and the command line, and the guides tested by following them (ENT-040 to ENT-045) | server-core, database, cli, admin, guides | W7, D1, EN1 | EAT-01, EAT-06 | planned |
+
 ## Phase P0: the platform under the default suite
 
 In order. Each package keeps `pnpm verify` green and the product usable.

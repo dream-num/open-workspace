@@ -1,5 +1,5 @@
 import type { User } from "@open-workspace/core/api";
-import type { PendingInvitation, WorkspaceSummary } from "@open-workspace/core/organization";
+import type { PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
 /*
@@ -11,6 +11,8 @@ import { token } from "./module.ts";
 export interface Memberships {
   /** The organizations a person is an active member of, in the order they joined. */
   of(userId: string): Promise<WorkspaceSummary[]>;
+  /** The active organization roles of these people, read together for a membership roster. */
+  roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**
    * Called each time someone signs in, once their account is stored. Accepts what the organizations' rules accept
    * for them: invitations to their verified address, a verified domain of theirs, an organization open to everyone

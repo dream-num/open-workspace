@@ -1,4 +1,5 @@
 import type { FilesRepository, StoredContent } from "@open-workspace/drive-server/repository";
+import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import { catalogQuery, fileColumns, fileEntry, fileValues, markOf, optional, ownedEntry, type FileRow, type MarkRow } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -15,6 +16,38 @@ const put = `
 
 export function postgresFiles(database: PostgresDatabase): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
+    async createTeamDrive(on, workspace, id, creator) {
+      await on.query("INSERT INTO team_drives (workspace_id, drive_id) VALUES ($1, $2)", [workspace, id]);
+      await on.query("INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES ($1, $2, $3, 'manager')", [workspace, id, creator]);
+    },
+    async teamDrives(on, workspace, user) {
+      return (await on.query<TeamDriveRow>(`
+        SELECT d.*, f.name, f.trashed_at, m.role, m.user_id FROM team_drives d
+        JOIN files f ON f.workspace_id = d.workspace_id AND f.id = d.drive_id
+        LEFT JOIN team_drive_members m ON m.workspace_id = d.workspace_id AND m.drive_id = d.drive_id AND m.user_id = $2
+        WHERE d.workspace_id = $1 ORDER BY f.created_at, f.id
+      `, [workspace, user])).rows.map(teamDriveRow);
+    },
+    async teamDriveMembers(on, workspace, id) {
+      return (await on.query<TeamDriveMemberRow>(`
+        SELECT m.user_id AS "userId", m.role, u.name FROM team_drive_members m
+        LEFT JOIN users u ON u.id = m.user_id
+        WHERE m.workspace_id = $1 AND m.drive_id = $2 AND m.role IS NOT NULL ORDER BY m.user_id
+      `, [workspace, id])).rows.map(teamDriveMember);
+    },
+    async putTeamDriveMember(on, workspace, id, user, role) {
+      await on.query(`
+        INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (workspace_id, drive_id, user_id) DO UPDATE SET role = excluded.role
+      `, [workspace, id, user, role]);
+    },
+    async putTeamDriveSettings(on, workspace, drive) {
+      const updated = await on.query(`
+        UPDATE team_drives SET settings_json = $3, locks_json = $4, settings_version = settings_version + 1
+        WHERE workspace_id = $1 AND drive_id = $2 AND settings_version = $5
+      `, [workspace, drive.id, JSON.stringify(drive.settings), JSON.stringify(drive.locks), drive.settingsVersion]);
+      return updated.rowCount === 1;
+    },
     // In the order the entries were made, as SQLite hands them back.
     list: async (on, workspace, owner) => (await on.query<FileRow>(
       "SELECT * FROM files WHERE workspace_id = $1 AND owner = $2 ORDER BY created_at, id", [workspace, owner])).rows.map(fileEntry),

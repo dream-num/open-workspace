@@ -10,6 +10,7 @@ import { outboxContract } from "@open-workspace/server-core/events/testing";
 import { taskRepositoryContract } from "@open-workspace/server-core/tasks/testing";
 import { auditContract, idempotencyContract } from "@open-workspace/server-core/work/testing";
 import { openWorkspaceDatabase } from "../open.ts";
+import { driveMigrations } from "../schema/drive.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
@@ -114,6 +115,36 @@ test("postgres: the steps run once, also when two servers start on one database 
   opened.push(third);
   const steps = (await third.pool.query<{ id: number; name: string }>("SELECT id, name FROM schema_migrations ORDER BY id")).rows;
   assert.deepEqual(steps, [...workspaceMigrations].sort((left, right) => left.id - right.id).map(({ id, name }) => ({ id, name })));
+});
+
+test("postgres: W15 registers legacy projects without changing files or content", async () => {
+  const url = await server.database();
+  const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id < driveMigrations[0].id));
+  try {
+    const legacy = postgresFiles(original);
+    await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });
+    await legacy.put("default", "grace", { id: "sheet", name: "Budget", kind: "sheet", parentId: "team", createdAt: 1, modifiedAt: 2 });
+    await legacy.putContent("default", "sheet", { kind: "snapshot", body: "{}" });
+    await legacy.put("default", "ada", { id: "transferred", name: "Transferred", kind: "project", parentId: null, createdAt: 3, modifiedAt: 3 });
+    await legacy.setOwner("default", "transferred", "grace");
+  } finally {
+    await original.close();
+  }
+  const migrated = await openPostgres(url, workspaceMigrations);
+  try {
+    const files = postgresFiles(migrated);
+    const ada = await files.teamDrives("default", "ada");
+    const grace = await files.teamDrives("default", "grace");
+    assert.equal(ada.find(({ id }) => id === "team")?.role, "manager");
+    assert.equal(ada.find(({ id }) => id === "transferred")?.role, undefined);
+    assert.equal(grace.find(({ id }) => id === "transferred")?.role, "manager");
+    assert.deepEqual((await files.catalog("default")).map(({ id, parentId }) => ({ id, parentId })), [
+      { id: "sheet", parentId: "team" }, { id: "team", parentId: null }, { id: "transferred", parentId: null },
+    ]);
+    assert.equal((await files.content("default", "sheet"))?.body, "{}");
+  } finally {
+    await migrated.close();
+  }
 });
 
 test("postgres: times in milliseconds come back as numbers, and an entry as the page keeps it", async () => {

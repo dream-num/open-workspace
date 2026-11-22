@@ -211,6 +211,8 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
         // them. Here they set both settings that govern it, copying the content and taking a copy out.
         const lowest = (value: Role) => [takeOut?.value, copy?.value].every((each) => each !== undefined && atLeast(value, each));
         const some = (value: Role) => [takeOut?.value, copy?.value].some((each) => each !== undefined && atLeast(value, each));
+        const available = (value: Role) => [takeOut, copy].every((entry) => entry?.choices.some((choice) => choice.value === value && choice.available));
+        const limitedByDrive = takeOut?.from === "drive" || copy?.from === "drive";
         const takeOutTo = async (value: Role) => { if (await change("take_out", value)) await change("copy", value); };
         // A setting an administrator locked is shown as it is, with their reason, and cannot be changed here (W13).
         const lockedOf = (...entries: (SettingInEffect | undefined)[]) => entries.find((entry) => entry?.locked)?.locked;
@@ -227,9 +229,11 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
             onChange={(event) => void change("collaborators.invite", event.target.checked ? "editor" : "manager")}/>{t("workspace.share.editorsCanShare")}</label>
           {note(invite)}
           <h3 className="sh-small">{t("workspace.share.whoCanDownload")}</h3>
-          {box(t("workspace.share.editors"), lowest("editor"), some("editor") && !lowest("editor"), (checked) => takeOutTo(checked ? "editor" : "manager"))}
+          {box(t("workspace.share.editors"), lowest("editor"), some("editor") && !lowest("editor"), (checked) => takeOutTo(checked ? "editor" : "manager"),
+            !available(lowest("editor") ? "manager" : "editor"))}
           {box(t("workspace.share.commentersAndViewers"), lowest("viewer"), some("viewer") && !lowest("viewer"), (checked) => takeOutTo(checked ? "viewer" : "editor"),
-            !lowest("editor"))}
+            !lowest("editor") || !available(lowest("viewer") ? "editor" : "viewer"))}
+          {limitedByDrive && <small>{t("workspace.share.limitedByDrive")}</small>}
           {note(takeOut?.locked ? takeOut : copy?.locked ? copy : takeOut?.byAdministrator ? takeOut : copy, takenOutLock)}
           <h3 className="sh-small">{t("workspace.share.moreSettings")}</h3>
           {(["collaborators.view", "comment"] as AccessSetting[]).map((key) => {
@@ -253,9 +257,9 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       <h3>{t("workspace.share.peopleWithAccess")}</h3>
       {hidden ? <p className="sh-note">{hidden}</p> : <ul className="sh-people">
         {access && (() => {
-          const owner = person({ kind: "user", id: access.owner });
+          const owner = file.driveId ? { name: file.owner?.name || t("workspace.share.teamDrive"), email: undefined } : person({ kind: "user", id: access.owner });
           return <li key="owner"><span className="sh-avatar" aria-hidden>{initial(owner.name)}</span>
-            <span className="sh-who"><strong>{owner.name}{access.owner === me ? ` ${t("workspace.share.you")}` : ""}</strong>{owner.email && <small>{owner.email}</small>}</span>
+            <span className="sh-who"><strong>{owner.name}{!file.driveId && access.owner === me ? ` ${t("workspace.share.you")}` : ""}</strong>{owner.email && <small>{owner.email}</small>}</span>
             <span className="sh-fixed">{t("workspace.share.owner")}</span></li>;
         })()}
         {people.map((entry) => {

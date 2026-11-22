@@ -66,13 +66,9 @@ export const teamDriveSchema = shape({
 
 const byId = shape({ id: idSchema }, ["id"]);
 const member = shape({ id: idSchema, userId: idSchema, role: roleSchema }, ["id", "userId", "role"]);
-const driveUpdate = {
-  ...shape({
-    id: idSchema, name: nameSchema, settings: { ...shape(settingProperties, []), minProperties: 1 }, expectedVersion: versionSchema,
-  }, ["id"]),
-  anyOf: [{ required: ["name"] }, { required: ["settings", "expectedVersion"] }],
-  dependencies: { settings: ["expectedVersion"] },
-};
+const driveUpdate = shape({
+  id: idSchema, name: nameSchema, settings: { ...shape(settingProperties, []), minProperties: 1 }, expectedVersion: versionSchema,
+}, ["id"]);
 
 /** The HTTP capability route takes the same operation ids and arguments as MCP and the CLI. */
 export const teamDriveOperations = {

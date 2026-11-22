@@ -17,12 +17,22 @@ const tree = new Map<string, Placement>([
 const as = (id: string, role: WorkspaceRole = "member"): ExecutionContext => ({ workspace: "acme", role, actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r" });
 const file = (id: string) => ({ workspace: "acme", type: "drive.file", id });
 
-function setup(policy: Partial<AccessPolicy> = {}) {
+function setup(policy: Partial<AccessPolicy> = {}, placement = (id: string, _context: ExecutionContext) => tree.get(id)) {
   const authorization = createAuthorization({
     repository: memoryAccess(), groupsOf: async (_workspace, user) => user === "bob" ? ["finance"] : [],
     isMember: async (_workspace, user) => user !== "stranger", policy: async () => ({ floors: {}, shareWithMembers: true, ...policy }), now: () => 1000,
   });
-  authorization.register({ type: "drive.file", resolve: async (_workspace, ids) => new Map(ids.filter((id) => tree.has(id)).map((id) => [id, tree.get(id)!])) });
+  authorization.register({
+    type: "drive.file",
+    async resolve(_workspace, ids, context) {
+      const found = new Map<string, Placement>();
+      for (const id of ids) {
+        const entry = placement(id, context);
+        if (entry) found.set(id, entry);
+      }
+      return found;
+    },
+  });
   return authorization;
 }
 const refused = async (work: Promise<unknown>) => {
@@ -163,4 +173,80 @@ test("an administrator manages a file they have no role on, and locks a setting 
   assert.equal((await refused(authorization.check(as("grace"), file("budget"), "read"))).code, "not_found");
   assert.equal((await refused(authorization.administerGrant(hedy, file("budget"), { kind: "user", id: "stranger" }, "viewer"))).code, "invalid_input");
   assert.equal((await refused(authorization.check(hedy, file("budget"), "read"))).code, "not_found");
+});
+
+
+test("team Drive membership controls content management and applies copy ceilings to file actions (W15)", async () => {
+  const roles: Record<string, Role | undefined> = {
+    ada: "manager", bob: "editor", contributor: "editor", grace: "commenter", viewer: "viewer",
+  };
+  let removed = false;
+  const authorization = setup({}, (id, context) => {
+    if (id !== "budget") return;
+    const user = context.actor.id;
+    const manages = user === "ada";
+    const organizes = manages || user === "bob";
+    return {
+      owner: "team", parents: [],
+      boundary: {
+        id: "team", role: roles[user], hidden: user === "grace" && removed,
+        actions: { move: organizes, trash: organizes, restore: organizes, delete: manages },
+        floors: { copy: "editor", take_out: "editor" },
+        permitsGrant: async (subject) => subject.kind === "user" && subject.id in roles,
+      },
+    };
+  });
+  const budget = file("budget");
+  assert.equal((await authorization.check(as("ada"), budget, "delete")).owner, false);
+  assert.equal((await authorization.check(as("bob"), budget, "move")).role, "editor");
+  assert.equal((await refused(authorization.check(as("bob"), budget, "delete"))).code, "forbidden");
+  assert.equal((await authorization.check(as("contributor"), budget, "edit")).role, "editor");
+  assert.equal((await refused(authorization.check(as("contributor"), budget, "trash"))).code, "forbidden");
+  assert.equal((await authorization.check(as("grace"), budget, "comment")).role, "commenter");
+  assert.equal((await refused(authorization.check(as("grace"), budget, "edit"))).code, "forbidden");
+  assert.equal((await refused(authorization.check(as("viewer"), budget, "comment"))).code, "forbidden");
+  for (const action of ["copy", "duplicate", "print", "download", "export"] as const) {
+    assert.match((await refused(authorization.check(as("grace"), budget, action))).message, /its project/);
+    assert.equal((await refused(authorization.check(as("viewer"), budget, action))).code, "forbidden");
+  }
+  const explanation = await authorization.explain(as("grace"), budget);
+  assert.deepEqual(explanation.sources, [{ via: "drive", on: "team", role: "commenter" }]);
+  assert.equal(explanation.actions.download.limitedBy?.where, "team");
+  assert.equal((await refused(authorization.grant(as("ada"), budget, { kind: "user", id: "outside" }, "viewer"))).code, "forbidden");
+  await authorization.grant(as("ada"), budget, { kind: "user", id: "grace" }, "editor");
+  assert.equal((await authorization.check(as("grace"), budget, "edit")).role, "editor");
+  removed = true;
+  assert.equal((await refused(authorization.check(as("grace"), budget, "read"))).code, "not_found");
+  assert.deepEqual(await authorization.sharedWith(as("grace"), "drive.file"), []);
+});
+
+test("a team Drive can replace or revoke a creator's default manager grant (W15, DRV-02)", async () => {
+  let creatorsManage = true;
+  const authorization = setup({}, (id, context) => {
+    if (id !== "plans" && id !== "budget") return;
+    return {
+      owner: "team", parents: id === "budget" ? ["plans"] : [],
+      boundary: {
+        id: "team", role: context.actor.id === "ada" ? "manager" : "editor", creatorsManage,
+        creators: [{ resource: "plans", user: "grace", createdAt: 10 }],
+      },
+    };
+  });
+  const creator = { kind: "user", id: "grace" } as const;
+  const plans = file("plans");
+  const budget = file("budget");
+  assert.equal((await authorization.check(as("grace"), budget, "manage_access")).role, "manager");
+  assert.equal((await authorization.access(as("ada"), plans)).grants[0].role, "manager");
+  creatorsManage = false;
+  assert.equal((await refused(authorization.check(as("grace"), budget, "manage_access"))).code, "forbidden");
+  creatorsManage = true;
+  await authorization.grant(as("ada"), plans, creator, "editor");
+  assert.equal((await authorization.check(as("grace"), budget, "edit")).role, "editor");
+  assert.equal((await refused(authorization.check(as("grace"), plans, "manage_access"))).code, "forbidden");
+  creatorsManage = false;
+  await authorization.revoke(as("ada"), plans, creator);
+  creatorsManage = true;
+  assert.deepEqual((await authorization.access(as("ada"), plans)).grants, []);
+  assert.equal((await authorization.check(as("grace"), budget, "edit")).role, "editor");
+  assert.equal((await refused(authorization.check(as("grace"), budget, "manage_access"))).code, "forbidden");
 });

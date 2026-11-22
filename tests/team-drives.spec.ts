@@ -1,0 +1,149 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { FileView } from "@open-workspace/core/files";
+import type { TeamDrive } from "@open-workspace/core/team-drives";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { menuItem } from "./support/workspace";
+
+async function moveFolder(page: Page, folder: string, destination: string) {
+  await page.getByRole("gridcell", { name: folder, exact: true }).click({ button: "right" });
+  await menuItem(page, "Organize").hover();
+  await menuItem(page, "Move").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await dialog.getByRole("option", { name: destination, exact: true }).click();
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+}
+
+async function file(page: Page, id: string): Promise<FileView> {
+  const response = await page.request.get(api(`files/${id}`));
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+
+async function verifyEditorClipboard(page: Page) {
+  await page.bringToFront();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(() => navigator.clipboard.writeText("Clipboard check"));
+  expect(await clipboard()).toBe("Clipboard check");
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+
+  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+  const firstCell = { x: 76, y: 35 };
+  await grid.click({ position: firstCell });
+  await page.keyboard.press("ControlOrMeta+C");
+  expect(await clipboard()).toBe("");
+
+  const copy = page.getByRole("button", { name: "Copy", exact: true }).filter({ visible: true });
+  await expect(copy).toHaveCount(0);
+  await grid.click({ button: "right", position: firstCell });
+  await expect(copy).toBeDisabled();
+  await copy.click({ force: true });
+  expect(await clipboard()).toBe("");
+  await page.keyboard.press("Escape");
+}
+
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("a Team Drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
+  test.setTimeout(120_000);
+  const stamp = Date.now();
+  const projectName = `Research ${stamp}`;
+  const folderName = `Notes ${stamp}`;
+  const [hedy, ada, grace] = accounts;
+  const adaId: string = (await (await ada.request.get(api("session"))).json()).principal.user.id;
+  const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+  const drive = await call<TeamDrive>(ada, "drive.drive.create", { name: projectName });
+  const folder = await make(ada, "folder", folderName);
+  const document = await make(ada, "sheet", `Budget ${stamp}`, folder);
+
+  await visit(ada, "#/files");
+  await moveFolder(ada, folderName, projectName);
+  expect(await file(ada, document)).toMatchObject({ id: document, driveId: drive.id, owner: { id: drive.id, me: false } });
+  await call(ada, "drive.drive.member.remove", { id: drive.id, userId: adaId });
+  expect((await ada.request.get(api(`files/${document}`))).status()).toBe(404);
+
+  await visit(hedy, "#/admin");
+  await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage Team Drives" }).click();
+  await hedy.getByRole("searchbox", { name: "Name" }).fill(projectName);
+  await hedy.getByRole("checkbox", { name: "No managers" }).check();
+  const results = hedy.getByRole("table", { name: "Manage Team Drives" });
+  await expect(results.getByRole("row", { name: new RegExp(projectName) })).toContainText("No managers");
+  await results.getByRole("button", { name: projectName, exact: true }).click();
+  await expect(hedy.getByText("No members.", { exact: true })).toBeVisible();
+  await hedy.getByRole("combobox", { name: "Choose a person to add" }).selectOption({ label: "Grace Hopper (grace@example.com)" });
+  await hedy.getByRole("combobox", { name: "Role for the new member" }).selectOption("manager");
+  await hedy.getByRole("button", { name: "Add member" }).click();
+  await expect(hedy.getByRole("combobox", { name: "Role for Grace Hopper" })).toHaveValue("manager");
+  expect((await hedy.request.get(api(`files/${document}/content`))).status()).toBe(404);
+
+  const copySetting = "Allow viewers and commenters to download, print and copy";
+  const copies = hedy.getByRole("checkbox", { name: copySetting });
+  await copies.click();
+  await expect(copies).not.toBeChecked();
+  await hedy.getByRole("textbox", { name: `Why ${copySetting} is locked` }).fill("Keep research in the Drive");
+  await hedy.getByRole("button", { name: `Lock ${copySetting}` }).click();
+  await expect(hedy.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
+  await hedy.getByRole("button", { name: "Back to Team Drives" }).click();
+  await expect(hedy.getByText("No Team Drives match.")).toBeVisible();
+
+  const memberState = (state: "active" | "suspended") => call(hedy, "organization.member.update", { userId: graceId, state });
+  await memberState("suspended");
+  try {
+    await hedy.reload();
+    await hedy.getByRole("searchbox", { name: "Name" }).fill(projectName);
+    await hedy.getByRole("checkbox", { name: "No managers" }).check();
+    const dormant = results.getByRole("row", { name: new RegExp(projectName) });
+    await expect(dormant).toContainText("No managers");
+    await dormant.getByRole("button", { name: projectName, exact: true }).click();
+    const row = hedy.getByRole("row", { name: /Grace Hopper/ });
+    await expect(row).toContainText("Inactive");
+    await expect(row.getByRole("combobox", { name: "Role for Grace Hopper" })).toBeDisabled();
+    await expect(row.getByRole("button", { name: "Remove the access of Grace Hopper" })).toBeEnabled();
+  } finally {
+    await memberState("active");
+  }
+
+  const marker = "Restricted text";
+  expect(await call(grace, "office.sheet.write", { id: document, rows: [[marker]] })).toMatchObject({ values: [[marker]] });
+  await visit(grace, `#/project/${drive.id}`);
+  await grace.getByRole("button", { name: "Manage project" }).click();
+  const manage = grace.getByRole("dialog", { name: `Manage “${projectName}”` });
+  await expect(manage.getByRole("checkbox", { name: copySetting })).toBeDisabled();
+  await expect(manage.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
+  const creators = manage.getByRole("checkbox", { name: "Let creators manage the items they create" });
+  await creators.click();
+  await expect(creators).not.toBeChecked();
+  await manage.getByRole("combobox", { name: "Choose a person to add" }).selectOption({ label: "Ada Lovelace (ada@example.com)" });
+  await manage.getByRole("combobox", { name: "Role for the new member" }).selectOption("viewer");
+  await manage.getByRole("button", { name: "Add member" }).click();
+  await expect(manage.getByRole("combobox", { name: "Role for Ada Lovelace" })).toHaveValue("viewer");
+  expect(await file(ada, document)).toMatchObject({ driveId: drive.id, role: "viewer",
+    capabilities: { canDownload: false, canCopy: false, canPrint: false, canExport: false } });
+
+  await visit(ada, `#/file/${document}`);
+  await expect(ada.getByText("View only", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await ada.getByRole("menubar").getByRole("menuitem", { name: "File", exact: true }).click();
+  await expect(menuItem(ada, "Download")).toBeDisabled();
+  await expect(menuItem(ada, "Make a copy")).toBeDisabled();
+  await expect(menuItem(ada, "Print")).toBeDisabled();
+  await ada.keyboard.press("Escape");
+  await ada.getByRole("menubar").getByRole("menuitem", { name: "Edit", exact: true }).click();
+  await expect(menuItem(ada, "Copy")).toBeDisabled();
+  await ada.keyboard.press("Escape");
+  await verifyEditorClipboard(ada);
+  await ada.emulateMedia({ media: "print" });
+  await expect(ada.locator(".editor-shell")).toBeHidden();
+  await ada.emulateMedia({ media: "screen" });
+
+  await manage.getByRole("button", { name: "Close" }).click();
+  await moveFolder(grace, folderName, "My files");
+  const outside = await file(grace, document);
+  expect(outside.driveId).toBeUndefined();
+  expect(outside.owner.me).toBe(true);
+  expect((await ada.request.get(api(`files/${document}`))).status()).toBe(404);
+  await remove(grace, folder, drive.id);
+});

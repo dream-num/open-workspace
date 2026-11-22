@@ -118,6 +118,13 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return (await repository.membershipsOf(user)).filter((entry) => entry.state === "active")
         .map(({ workspace, name, role }) => ({ id: workspace, name, role }));
     },
+    async roles(workspace, userIds) {
+      if (!userIds.length) return new Map();
+      const wanted = new Set(userIds);
+      return new Map((await repository.members(workspace))
+        .filter(({ userId, state }) => state === "active" && wanted.has(userId))
+        .map(({ userId, role }) => [userId, role]));
+    },
     admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
       const join = async (workspace: string, as: WorkspaceRole, source: string) => {
         if (await store.member(workspace, user.id)) return false;

@@ -7,7 +7,7 @@ import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, P
 import { Fragment, useEffect, useRef, useState } from "react";
 import { translate, translateText, useLocale, type Locale } from "../i18n";
 import { useEditorFocus } from "./focus";
-import { entryLabel, groupLabel, isAvailable, reasonText, type MenuAction, type MenuGroup } from "./menu";
+import { entryLabel, groupLabel, isAvailable, reasonText, type MenuAction, type MenuGroup, type UnavailableReason } from "./menu";
 import { palette } from "./palette";
 
 /*
@@ -19,6 +19,7 @@ export type ToolEntry<C> =
     type: "button"; id: string; label: string; icon: LucideIcon; showLabel?: boolean;
     /** Absent when the tool cannot act in the current product. */
     run?: (context: C) => unknown;
+    reason?: UnavailableReason;
     /** Reflects the format at the selection. Omit for plain actions. */
     active?: (context: C) => boolean;
   }
@@ -232,10 +233,11 @@ function Modes<C>({ t, back }: Shared<C>) {
   </Menu.Root>;
 }
 
-function Button<C>({ entry, context, run, tl }: Shared<C> & { entry: Of<C, "button"> }) {
+function Button<C>({ entry, context, run, tl, locale }: Shared<C> & { entry: Of<C, "button"> }) {
   const name = tl(entry.id, entry.label);
+  const title = !entry.run && entry.reason ? `${name}: ${reasonText(entry, locale, context)}` : name;
   // Mouse down must not move focus, or the editor would lose its selection.
-  return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`} title={name} aria-label={name}
+  return <button type="button" className={`ow-tool ${entry.showLabel ? "labeled" : ""}`} title={title} aria-label={name}
     aria-pressed={entry.active ? Boolean(entry.active(context)) : undefined} disabled={!entry.run}
     onMouseDown={(event) => event.preventDefault()} onClick={() => run(() => entry.run!(context))}>
     {!entry.showLabel && <entry.icon size={20}/>}{entry.showLabel && name}

@@ -5,9 +5,10 @@ import { registerMessages } from "@open-workspace/client-core/i18n";
 registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /*
- * Drive's page in the Admin console (W13): the organization's files, for its administrators to manage without
- * opening them. The capabilities behind it (modules/drive/server/admin.ts) decide who may.
+ * Drive's pages in the Admin console let organization administrators manage files and team Drives
+ * without opening their content (W13, W15). The capabilities decide who may use them.
  */
 export const drivePages: AdminPage[] = [
   { id: "drive.files", section: "apps", name: "Files", messages: "drive", order: 20, Page: lazy(() => import("./AdminFiles")) },
+  { id: "drive.team-drives", section: "apps", name: "Manage Team Drives", messages: "drive", order: 21, Page: lazy(() => import("./AdminTeamDrives")) },
 ];

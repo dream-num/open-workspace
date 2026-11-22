@@ -41,6 +41,16 @@ Needs: W8 of `modules/office`.
 
 Proves: AT-08.
 
+## W15: Team Drive authorization
+
+Needs: W5 and W13.
+
+1. Resolve the Team Drive's membership and policy with the file's placement.
+2. Combine Drive roles and ceilings with file and folder settings, honoring explicit member removal.
+3. Make creator management a default that a manager can change or revoke, and expose the result to Office through the existing permission checks.
+
+Proves: DRV-02 and AUTH-01 to AUTH-06.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

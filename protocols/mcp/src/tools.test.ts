@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
+import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { Picture } from "@open-workspace/server-core/capabilities";
 import { annotationsOf, BadCursor, contentOf, pageOf, toolsOf, type OfferedTool } from "./tools.ts";
 
@@ -62,4 +63,14 @@ test("the tools come in pages, in the order of their names, and a page after the
   assert.deepEqual(names(second.tools).slice(0, 3), ["drive_file049x_list", "drive_file050_list", "drive_file052_list"]);
   assert.ok(!names(second.tools).includes("drive_file000a_list"), "what came before the cursor is for a fresh listing");
   assert.throws(() => pageOf(many, "not-a-cursor"), BadCursor);
+});
+
+test("published team Drive tools use object inputs without top-level combinators", () => {
+  const tools = toolsOf(Object.values(teamDriveOperations).map(({ id, input }) => entry(id, { input })));
+  for (const { name, inputSchema } of tools) {
+    assert.equal(inputSchema.type, "object", name);
+    for (const keyword of ["oneOf", "anyOf", "allOf"]) {
+      assert.ok(!Object.hasOwn(inputSchema, keyword), `${name} exposes a top-level ${keyword}`);
+    }
+  }
 });

@@ -1,13 +1,15 @@
-import { accessSettingKeys, actions, capabilityOf, roles, type AccessSetting, type Action, type FileCapabilities, type Role, type Subject } from "@open-workspace/core/access";
+import { accessSettingKeys, accessSettings, actions, atLeast, capabilityOf, fixedRole, higher, roles, settingOf, type AccessSetting, type Action, type FileCapabilities, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { isTrashed, type FileView } from "@open-workspace/core/files";
+import { isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
+import type { TeamDriveRole } from "@open-workspace/core/team-drives";
+import type { AccessBoundary, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
-import type { FileMark, FilesRepository, OwnedFile } from "./repository.ts";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { FileMark, FilesRepository, OwnedFile, StoredTeamDrive } from "./repository.ts";
 
 /*
  * Who may do what to the files (W5; docs/design/permissions.md). The catalog is the organization's; what a person
@@ -20,45 +22,123 @@ export const fileRef = (workspace: string, id: string): ResourceRef => ({ worksp
 
 export type { FileView };
 
+const driveFileRole: Record<TeamDriveRole, Role> = {
+  viewer: "viewer", commenter: "commenter", contributor: "editor", contentManager: "editor", manager: "manager",
+};
+
+function parentsOf<File extends WorkspaceFile>(byId: Map<string, File>, file: File) {
+  const parents: File[] = [];
+  const seen = new Set([file.id]);
+  for (let id = file.parentId; id && !seen.has(id);) {
+    const parent = byId.get(id);
+    if (!parent) break;
+    parents.push(parent);
+    seen.add(id);
+    id = parent.parentId;
+  }
+  return parents;
+}
+
+/** The project root is the Drive's catalog entry, and owns all entries below it. */
+export function driveIdOf(catalog: WorkspaceFile[], id: string): string | undefined {
+  const byId = new Map(catalog.map((file) => [file.id, file]));
+  const file = byId.get(id);
+  if (!file) return undefined;
+  return file.kind === "project" ? id : parentsOf(byId, file).find((parent) => parent.kind === "project")?.id;
+}
+
 /** Each file's owner and the folders above it, nearest first, from one read of the catalog. */
-export function placementsOf(catalog: OwnedFile[]): Map<string, Placement> {
+export function placementsOf(catalog: OwnedFile[], drives = new Map<string, StoredTeamDrive>(),
+  boundaryFor?: (drive: StoredTeamDrive, file: OwnedFile, parents: OwnedFile[]) => AccessBoundary): Map<string, Placement> {
   const byId = new Map(catalog.map((file) => [file.id, file]));
   return new Map(catalog.map((file) => {
-    const parents: string[] = [];
-    for (let parent = file.parentId; parent && byId.has(parent) && !parents.includes(parent); parent = byId.get(parent)!.parentId) parents.push(parent);
-    return [file.id, { owner: file.owner, parents }];
+    const parents = parentsOf(byId, file);
+    const root = file.kind === "project" ? file : parents.find((parent) => parent.kind === "project" && drives.has(parent.id));
+    const drive = root && drives.get(root.id);
+    const placement = { owner: drive?.id ?? file.owner, parents: parents.map((parent) => parent.id) };
+    return [file.id, drive && boundaryFor ? { ...placement, boundary: boundaryFor(drive, file, parents) } : placement];
   }));
 }
 
 const everything = Object.fromEntries(Object.keys(capabilityOf).map((name) => [name, true])) as unknown as FileCapabilities;
 
-export function filesAccess(repository: FilesRepository, authorization: Authorization | undefined) {
+export function filesAccess(repository: FilesRepository, authorization: Authorization | undefined, memberships?: Memberships) {
+  async function placements(caller: Caller, catalog: OwnedFile[]) {
+    if (!catalog.some((file) => file.kind === "project")) return placementsOf(catalog);
+    const drives = new Map((await repository.teamDrives(caller.workspace, caller.user)).map((drive) => [drive.id, drive]));
+    return placementsOf(catalog, drives, (drive, file, parents) => {
+      const role = drive.role && driveFileRole[drive.role];
+      const root = file.id === drive.id;
+      const manages = drive.role === "manager";
+      const organizes = manages || drive.role === "contentManager";
+      const guest = caller.context?.role === "guest";
+      const outsideOrganization = Boolean(caller.context && (!caller.context.role || caller.context.actor.kind === "system"));
+      return {
+        id: drive.id, role, hidden: drive.removed || outsideOrganization ||
+          (guest && !drive.settings.allowGuests) || (!role && !drive.settings.allowNonMembers),
+        actions: root ? { edit: manages, manage_access: manages, share: false, move: false, trash: manages, restore: manages, delete: manages }
+          : { move: organizes, trash: organizes, restore: organizes, delete: manages },
+        floors: drive.settings.allowViewerCopies ? {} : { copy: "editor", take_out: "editor" },
+        creators: [file, ...parents].filter((entry) => entry.id !== drive.id)
+          .map((entry) => ({ resource: entry.id, user: entry.owner, createdAt: entry.createdAt })),
+        creatorsManage: drive.settings.creatorsManage,
+        async permitsGrant(subject) {
+          if (root) return false;
+          if (subject.kind !== "user") return drive.settings.allowNonMembers;
+          const recipient = (await repository.teamDrives(caller.workspace, subject.id)).find((entry) => entry.id === drive.id);
+          if (!recipient || recipient.removed || (!recipient.role && !drive.settings.allowNonMembers)) return false;
+          if (drive.settings.allowGuests || !memberships) return true;
+          const organization = (await memberships.of(subject.id)).find((entry) => entry.id === caller.workspace);
+          return Boolean(organization && organization.role !== "guest");
+        },
+      };
+    });
+  }
+
   authorization?.register({
     type: FILE,
-    async resolve(workspace, ids) {
-      const all = placementsOf(await repository.catalog(workspace));
+    async resolve(workspace, ids, context) {
+      const all = await placements({ workspace, user: context.actor.id, context }, await repository.catalog(workspace));
       return new Map(ids.filter((id) => all.has(id)).map((id) => [id, all.get(id)!]));
     },
   });
   const unknown = () => new WorkspaceError("not_found", "There is no such file, or it has not been shared with you.");
 
   /** What the caller reaches of a catalog. */
-  async function reach(caller: Caller, catalog: OwnedFile[]): Promise<Map<string, Reach>> {
-    if (!authorization || !caller.context) {
-      return new Map(catalog.filter((file) => file.owner === caller.user).map((file) => [file.id, { role: "manager" as const, owner: true, capabilities: everything }]));
+  async function reach(caller: Caller, catalog: OwnedFile[], situated?: Map<string, Placement>): Promise<Map<string, Reach>> {
+    const where = situated ?? await placements(caller, catalog);
+    if (authorization && caller.context) return authorization.reach(caller.context, FILE, where);
+    const reached = new Map<string, Reach>();
+    for (const [id, { owner, boundary }] of where) {
+      if (!boundary) {
+        if (owner === caller.user) reached.set(id, { role: "manager", owner: true, capabilities: everything });
+        continue;
+      }
+      if (!boundary.role || boundary.hidden) continue;
+      const capabilities = Object.fromEntries(Object.entries(capabilityOf).map(([name, action]) => {
+        const key = settingOf(action);
+        const minimum = key ? higher(accessSettings[key].default, boundary.floors?.[key]) : fixedRole[action];
+        return [name, boundary.actions?.[action] ?? atLeast(boundary.role, minimum ?? "manager")];
+      })) as unknown as FileCapabilities;
+      reached.set(id, { role: boundary.role, owner: false, capabilities });
     }
-    return authorization.reach(caller.context, FILE, placementsOf(catalog));
+    return reached;
   }
 
-  function viewOf(caller: Caller, file: OwnedFile, reached: Map<string, Reach>, marks: Record<string, FileMark>): FileView {
-    const { owner, ownerName, starred: _starred, openedAt: _openedAt, ...entry } = file;
+  function viewOf(caller: Caller, file: OwnedFile, reached: Map<string, Reach>, marks: Record<string, FileMark>, situated: Map<string, Placement>, byId: Map<string, OwnedFile>): FileView {
+    const { owner, ownerName, driveId: _driveId, starred: _starred, openedAt: _openedAt, ...entry } = file;
     const it = reached.get(file.id)!;
+    const driveId = situated.get(file.id)?.boundary?.id;
+    const driveName = driveId && reached.has(driveId) ? byId.get(driveId)?.name : undefined;
     // A folder the person cannot see is not shown: the file is at the top of what they have (AT-06).
     const parentShown = Boolean(file.parentId && reached.has(file.parentId));
+    const shared = !parentShown && (driveId ? file.id !== driveId : owner !== caller.user);
     return {
       ...entry, parentId: parentShown ? file.parentId : null, ...marks[file.id],
-      owner: { id: owner, ...(ownerName ? { name: ownerName } : {}), me: owner === caller.user },
-      role: it.role, capabilities: it.capabilities, ...(owner !== caller.user && !parentShown ? { shared: true } : {}),
+      ...(driveId ? { driveId } : {}),
+      owner: driveId ? { id: driveId, ...(driveName ? { name: driveName } : {}), me: false }
+        : { id: owner, ...(ownerName ? { name: ownerName } : {}), me: owner === caller.user },
+      role: it.role, capabilities: it.capabilities, ...(shared ? { shared: true } : {}),
     };
   }
 
@@ -67,24 +147,32 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     /** The catalog as the caller may see it. */
     async visible(caller: Caller) {
       const catalog = await repository.catalog(caller.workspace);
-      const reached = await reach(caller, catalog);
+      const situated = await placements(caller, catalog);
+      const reached = await reach(caller, catalog, situated);
       const marks = await repository.marks(caller.workspace, caller.user);
-      const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks));
-      // A file in a folder its owner put in Trash goes with the folder, also for whoever does not see the folder.
       const byId = new Map(catalog.map((file) => [file.id, file]));
+      const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks, situated, byId));
+      // A file in a folder its owner put in Trash goes with the folder, also for whoever does not see the folder.
       return { catalog, views: views.filter((view) => isTrashed(views, view) === isTrashed(catalog, byId.get(view.id)!)) };
     },
     /** One file as the caller may see it, or `undefined`. */
     async view(caller: Caller, id: string) {
       const catalog = await repository.catalog(caller.workspace);
-      const reached = await reach(caller, catalog);
-      const file = catalog.find((entry) => entry.id === id);
-      return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user)) : undefined;
+      const situated = await placements(caller, catalog);
+      const reached = await reach(caller, catalog, situated);
+      const byId = new Map(catalog.map((file) => [file.id, file]));
+      const file = byId.get(id);
+      return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId) : undefined;
     },
     /** Refuses unless the caller may do the action to the file. */
     async check(caller: Caller, id: string, action: Action) {
       if (!authorization || !caller.context) {
-        if (!(await repository.list(caller.workspace, caller.user)).some((file) => file.id === id)) throw unknown();
+        const granted = (await reach(caller, await repository.catalog(caller.workspace))).get(id);
+        if (!granted) throw unknown();
+        const capability = Object.entries(capabilityOf).find(([, mapped]) => mapped === action)?.[0] as keyof FileCapabilities | undefined;
+        const allowed = capability ? granted.capabilities[capability]
+          : action === "restore" ? granted.capabilities.canTrash : atLeast(granted.role, "editor");
+        if (!allowed) throw new WorkspaceError("forbidden", "The project does not allow that action.");
         return;
       }
       await authorization.check(caller.context, fileRef(caller.workspace, id), action);

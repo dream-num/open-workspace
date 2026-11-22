@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import fastify from "fastify";
+import { routes } from "@open-workspace/core/api";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contextFor, createRegistry, type ExecutionRecord } from "@open-workspace/server-core/capabilities";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -36,7 +37,7 @@ async function drive(context: TestContext, options: MemoryOptions = {}, records:
   });
   const registry = createRegistry({ checkOutputs: true, onExecuted: (record) => records.push(record) });
   registry.register(host.started.flatMap(({ running }) => running.capabilities ?? []));
-  return Object.assign(registry, { app });
+  return Object.assign(registry, { app, repository: host.find(FILES_REPOSITORY)! });
 }
 const as = (id: string, workspace = "default", channel: "mcp" | "http" = "mcp") =>
   contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: workspace, name: workspace, role: "member" } }, channel);
@@ -53,6 +54,29 @@ test("with another store bound, Drive keeps its contract", async (context) => {
   assert.deepEqual((await registry.execute("drive.file.list", {}, as("ada")) as { id: string }[]).map((file) => file.id), [made.id]);
   assert.deepEqual(await registry.execute("drive.file.list", {}, as("grace")), []);
   assert.equal((await refusal(registry.execute("drive.file.read", { id: "nothing" }, as("ada")))).code, "not_found");
+});
+
+test("projects get a first manager through browser import, HTTP creation, and the folder capability", async (context) => {
+  const { app, repository, execute } = await drive(context);
+  const imported = await app.inject({
+    method: "POST", url: routes.catalogImport, payload: {
+      files: [{ id: "existing-project", kind: "project", name: "Imported", parentId: null, createdAt: 1, modifiedAt: 1 }],
+    },
+  });
+  assert.equal(imported.statusCode, 200, imported.body);
+  const created = await app.inject({
+    method: "POST", url: routes.files, payload: { kind: "project", name: "From the page", parentId: null },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const program = await execute("drive.folder.create", { name: "From a program", project: true }, as("ada")) as { id: string };
+  const copy = await execute("drive.file.copy", { id: program.id }, as("ada")) as { id: string };
+  const drives = await repository.teamDrives("default", "local-user");
+  assert.equal(drives.find(({ id }) => id === "existing-project")?.role, "manager");
+  assert.equal(drives.find(({ id }) => id === created.json().id)?.role, "manager");
+  for (const { id } of [program, copy]) {
+    assert.deepEqual((await repository.teamDriveMembers("default", id)).map(({ userId, role }) => ({ userId, role })),
+      [{ userId: "ada", role: "manager" }]);
+  }
 });
 
 test("a store that only reads offers reading and not changing, and says why", async (context) => {

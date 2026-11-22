@@ -2,12 +2,12 @@ import { accessSettingKeys, roles, type AccessSetting, type Role, type Subject }
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { ancestry, isTrashed } from "@open-workspace/core/files";
+import { ancestry } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import type { AccessList, Authorization } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf } from "@open-workspace/server-core/documents";
-import { fileRef } from "./access.ts";
+import { driveIdOf, fileRef } from "./access.ts";
 import type { Announce } from "./documents.ts";
 import type { FilesRepository, OwnedFile } from "./repository.ts";
 
@@ -27,6 +27,7 @@ export interface AdministeredFile {
   kind: string;
   owner: { id: string; name?: string };
   parentId: string | null;
+  driveId?: string;
   /** The folders above it, from the top. */
   path: { id: string; name: string }[];
   size?: number;
@@ -44,7 +45,7 @@ const fileSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, name: { type: "string" }, kind: { type: "string" },
     owner: { type: "object", required: ["id"], properties: { id: { type: "string" }, name: { type: "string" } } },
-    parentId: { type: ["string", "null"] },
+    parentId: { type: ["string", "null"] }, driveId: { type: "string" },
     path: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } },
     size: { type: "number" }, createdAt: { type: "number" }, modifiedAt: { type: "number" }, trashed: { type: "boolean" },
   },
@@ -73,10 +74,15 @@ const subjectOf = (value: { kind: string; id?: string }): Subject => {
 };
 
 function shown(file: OwnedFile, catalog: OwnedFile[]): AdministeredFile {
+  const parents = ancestry(catalog, file);
+  const drive = file.kind === "project" ? file : parents.findLast((entry) => entry.kind === "project");
+  const driveId = drive?.id;
+  const name = drive?.name ?? file.ownerName;
   return {
-    id: file.id, name: file.name, kind: file.kind, owner: { id: file.owner, ...(file.ownerName ? { name: file.ownerName } : {}) }, parentId: file.parentId,
-    path: ancestry(catalog, file).map((folder) => ({ id: folder.id, name: folder.name })),
-    ...(file.size !== undefined ? { size: file.size } : {}), createdAt: file.createdAt, modifiedAt: file.modifiedAt, trashed: isTrashed(catalog, file),
+    id: file.id, name: file.name, kind: file.kind, owner: { id: driveId ?? file.owner, ...(name ? { name } : {}) }, parentId: file.parentId,
+    ...(driveId ? { driveId } : {}),
+    path: parents.map((folder) => ({ id: folder.id, name: folder.name })),
+    ...(file.size !== undefined ? { size: file.size } : {}), createdAt: file.createdAt, modifiedAt: file.modifiedAt, trashed: Boolean(file.trashedAt || parents.some((folder) => folder.trashedAt)),
   };
 }
 
@@ -119,8 +125,8 @@ export function adminFileCapabilities(options: {
       const whose = owner?.trim().toLowerCase();
       const matching = catalog
         .filter((file) => !words || file.name.toLowerCase().includes(words))
-        .filter((file) => !whose || file.owner.toLowerCase() === whose || (file.ownerName ?? "").toLowerCase().includes(whose))
         .map((file) => shown(file, catalog))
+        .filter((file) => !whose || file.owner.id.toLowerCase() === whose || (file.owner.name ?? "").toLowerCase().includes(whose))
         .filter((file) => trashed === undefined || file.trashed === trashed)
         .sort((left, right) => right.modifiedAt - left.modifiedAt || (left.id < right.id ? -1 : 1));
       const start = after ? matching.findIndex((file) => file.id === after) + 1 : 0;
@@ -163,18 +169,21 @@ export function adminFileCapabilities(options: {
     }, ({ id: file, subject }, context) => authorization.administerRevoke(context, at(context, file), subjectOf(subject))),
     capability<{ id: string; to: string }>({
       ...change, id: "drive.admin.file.transfer",
-      description: "Hands a file, folder or project to another member of the organization, who becomes its owner; what is inside a folder stays its owners'. The previous owner keeps editing it while they belong to the organization. For a file whose owner left or cannot be reached.",
+      description: "Hands a personally owned file or folder to another member of the organization, who becomes its owner; what is inside a folder stays its owners'. The previous owner keeps editing it while they belong to the organization. For a file whose owner left or cannot be reached.",
       input: { type: "object", required: ["id", "to"], additionalProperties: false, properties: { id, to: { type: "string", description: "The new owner's id." } } },
       output: fileSchema,
     }, async ({ id: file, to }, context) => {
       administering(context);
-      const { entry } = await found(context, file);
-      if (entry.owner === to) throw new WorkspaceError("conflict", "That person owns it already.");
       if (!await options.isMember(context.workspace, to)) throw new WorkspaceError("invalid_input", "The new owner must be a member of this organization.");
-      const previous = entry.owner;
-      await repository.atomically(async (store) => {
+      const previous = await repository.atomically(async (store) => {
+        const catalog = await store.catalog(context.workspace);
+        const entry = catalog.find((candidate) => candidate.id === file);
+        if (!entry) throw new WorkspaceError("not_found", "There is no such file in this organization.");
+        if (driveIdOf(catalog, file)) throw new WorkspaceError("forbidden", "A file in a team Drive belongs to the Drive.");
+        if (entry.owner === to) throw new WorkspaceError("conflict", "That person owns it already.");
         await store.setOwner(context.workspace, file, to);
-        await announce(callerOf(context), "files.file.transferred", { id: file, kind: entry.kind, from: previous, to }, file);
+        await announce(callerOf(context), "files.file.transferred", { id: file, kind: entry.kind, from: entry.owner, to }, file);
+        return entry.owner;
       });
       // The new owner had a grant of their own, which ownership now covers; the previous owner, still here, edits.
       await authorization.administerRevoke(context, at(context, file), { kind: "user", id: to });

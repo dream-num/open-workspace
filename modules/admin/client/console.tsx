@@ -107,7 +107,9 @@ export function Overview() {
   const load = () => call(routes.capability("workspace.module.list"), {})
     .then(async (response) => {
       if (!response.ok) throw new Error(t("admin.noServer"));
-      setModules(await response.json() as Listed[]);
+      const listed = await response.json() as Listed[];
+      // The files service represents Drive here, including the Team Drive runtime and its events.
+      setModules(listed.some(({ id }) => id === "files") ? listed.filter(({ id }) => id !== "drive") : listed);
     })
     .catch((error: unknown) => setFailure(errorText(error)));
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | Done | Catalog on the server, uploads, covers on cards, safe saving | done |
 | W4 | Personal files in the organization catalog | done |
-| W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | implemented; transaction verification and reference measurements tracked in [#5](https://github.com/dream-num/open-workspace/issues/5) |
+| W15 | Team Drive membership, ownership and ceilings, subtree moves, and manager recovery in Admin | implemented; transaction follow-up in [PR #128](https://github.com/dream-num/open-workspace/pull/128); populated Google Drive measurements and naming tracked in [#5](https://github.com/dream-num/open-workspace/issues/5) |
 | W5b | Sharing with members and groups, the settings panel, the creator as manager (AT-06) | done; guests' own limits come with P1 |
 | W8 | Version history | planned |
 | W11 | Bytes through `BlobStorage`, with `connectors/storage` | planned |

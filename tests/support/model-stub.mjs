@@ -4,8 +4,9 @@
 //   GET  /v1/models              the models it offers
 //   POST /v1/chat/completions    an answer, streamed when asked; a call of the first tool offered; JSON for a schema
 //   POST /v1/embeddings          a vector for each value
-//   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 }] }: what the next
-//                                calls of a model answer instead, in order
+//   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { content: "…" }] }:
+//                                what the next calls of a model answer instead, in order; `content` is the answer's text,
+//                                JSON when a schema was asked for
 //   GET  /stub/requests          what it was asked, in order: the path, the model, when, and whether the key was right
 //   POST /stub/reset             forgets the scripts and the requests
 //
@@ -87,8 +88,8 @@ export async function startModelStub({ port = 0, key = STUB_KEY } = {}) {
       const schema = body.response_format?.json_schema?.schema;
       const tool = body.tools?.[0]?.function;
       const answered = (body.messages ?? []).some((message) => message.role === "tool");
-      const content = schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`;
-      const calls = tool && !answered && !schema ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
+      const content = typeof scripted?.content === "string" ? scripted.content : schema ? JSON.stringify(sample(schema)) : `Answer from ${body.model}: ${prompt.slice(0, 60)}`;
+      const calls = tool && !answered && !schema && typeof scripted?.content !== "string" ? [{ id: "call_1", type: "function", function: { name: tool.name, arguments: JSON.stringify(sample(tool.parameters)) } }] : undefined;
       const usage = { prompt_tokens: tokens((body.messages ?? []).map((message) => textOf(message.content)).join(" ")), completion_tokens: tokens(content) };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
       const finish = calls ? "tool_calls" : "stop";

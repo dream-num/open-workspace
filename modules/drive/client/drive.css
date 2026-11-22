@@ -198,6 +198,42 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-toast button:last-child { color: #f2f2f2 !important; }
 .dr-toast button:hover { background: rgb(255 255 255 / 10%); }
 
+/*
+ * The panel of uploads (K4), at the bottom right as Google Drive has it: a 360px card with 16px corners, a header that
+ * counts the uploads with minimize and close, the time left with Cancel, and 48px rows with a 24px progress ring that
+ * becomes a check. Laid out after Google Drive's panel and not measured: showing it there needs an upload into the
+ * owner's Drive, which would change the account (docs/ui/drive.md).
+ */
+.dr-uploads { position: fixed; z-index: 70; right: 24px; bottom: 24px; width: 360px; max-width: calc(100vw - 48px); overflow: hidden; border-radius: 16px; background: #fff; color: var(--dr-ink); box-shadow: var(--dr-elevation-menu); font: 400 14px/20px var(--dr-font); }
+.dr-up-head { display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 8px 0 20px; background: var(--dr-tonal); }
+.dr-up-head h2 { flex: 1; min-width: 0; overflow: hidden; font: 500 16px/24px var(--dr-font); text-overflow: ellipsis; white-space: nowrap; }
+.dr-up-left { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 20px; border-bottom: 1px solid var(--dr-line); color: var(--dr-variant); }
+.dr-up-ask { padding: 16px 20px 8px; border-bottom: 1px solid var(--dr-line); }
+.dr-up-ask div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.dr-up-list { max-height: 288px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.dr-up-row { display: flex; align-items: center; gap: 16px; height: 48px; padding: 0 8px 0 20px; }
+.dr-up-row:hover { background: var(--dr-state); }
+.dr-up-name { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-up-name small { overflow: hidden; color: #b3261e; font-size: 12px; line-height: 16px; text-overflow: ellipsis; }
+.dr-up-row.is-canceled .dr-up-name { color: var(--dr-variant); }
+.dr-up-state { position: relative; display: grid; place-items: center; flex: 0 0 40px; height: 40px; }
+.dr-up-state > * { grid-area: 1 / 1; }
+.dr-up-ring { rotate: -90deg; }
+.dr-up-ring circle { fill: none; stroke-width: 3; }
+.dr-up-track { stroke: var(--dr-line); }
+.dr-up-done { stroke: var(--dr-primary); stroke-linecap: round; transition: stroke-dashoffset 200ms linear; }
+.dr-up-ok { color: #188038; }
+.dr-up-error { color: #b3261e; }
+.dr-up-note { color: var(--dr-variant); font-size: 12px; }
+/* On hover, or with the keyboard inside a row, its state gives way to what can be done with it. */
+.dr-up-action { visibility: hidden; }
+.dr-up-row:is(:hover, :focus-within) .dr-up-action { visibility: visible; }
+.dr-up-row:is(:hover, :focus-within) :is(.dr-up-ring, .dr-up-ok, .dr-up-error) { visibility: hidden; }
+
+@media (max-width: 720px) {
+  .dr-uploads { right: 8px; bottom: 8px; left: 8px; width: auto; max-width: none; }
+}
+
 @media (max-width: 720px) {
   .dr { grid-template-columns: minmax(0, 1fr); }
   .dr-nav-toggle { display: inline-grid; }

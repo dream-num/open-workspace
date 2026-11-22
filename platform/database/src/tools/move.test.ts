@@ -93,7 +93,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
-    { table: "workspaces", rows: 1 }, { table: "files", rows: 4 }, { table: "file_contents", rows: 2 }, { table: "users", rows: 1 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 4 }, { table: "file_contents", rows: 2 }, { table: "file_uploads", rows: 0 }, { table: "users", rows: 1 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 0 }, { table: "workspace_group_members", rows: 0 },
@@ -105,6 +105,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "source_connections", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

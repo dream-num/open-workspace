@@ -36,7 +36,7 @@ const map = {
   MessageSquareText: "chat", Minus: "remove", MousePointer2: ["arrow_selector_tool", "near_me"], MoveVertical: "swap_vert",
   PaintBucket: "format_color_fill", PaintRoller: "format_paint", Paintbrush: "brush", Palette: "palette", PanelTop: ["toolbar", "web_asset"],
   PenLine: ["drive_file_rename_outline", "edit"], Pencil: "edit", Percent: "percent", Pi: ["function", "functions"], Pilcrow: "format_paragraph",
-  Play: "play_arrow", Plus: "add", Presentation: ["co_present", "slideshow"], Printer: "print", RectangleVertical: "crop_portrait", Redo2: "redo",
+  Play: "play_arrow", Plus: "add", RefreshCw: "refresh", Presentation: ["co_present", "slideshow"], Printer: "print", RectangleVertical: "crop_portrait", Redo2: "redo",
   RemoveFormatting: "format_clear", Replace: "find_replace", RotateCcw: ["restore_from_trash", "history"], RotateCw: ["text_rotation_angleup", "rotate_right"],
   RotateRight: "rotate_right", Rows3: "table_rows", Ruler: "straighten", Scissors: "content_cut", Search: "search",
   SeparatorHorizontal: ["insert_page_break", "horizontal_rule"], Settings: "settings", Shapes: ["shapes", "category"], ShieldCheck: "admin_panel_settings", Sigma: "functions",

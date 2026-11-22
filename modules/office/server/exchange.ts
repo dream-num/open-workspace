@@ -53,7 +53,7 @@ const settings: ConfigDefinition[] = [{
  * (dream-num/univer-collaboration-examples, examples/exchange): a collaboration Service, a File Service that
  * keeps uploads and export results, and an Exchange Service that converts files in this process. The editors
  * reach it through the routes under /universer-api, which the SDK's endpoints define. The SDK keeps its records
- * with the database the deployment chose (storage.ts); uploads and results are files in the data directory.
+ * with the database the deployment chose, and uploads and results in its store of bytes (storage.ts).
  */
 export const exchange: ServerModule = {
   manifest: {
@@ -86,7 +86,8 @@ export const exchange: ServerModule = {
     const service = new UniverCollabService({ dbAdapter: storage.database, runtime, ...(refused ? {} : { license, licenseKey }) });
     const fileService = new UniverFileService({
       database: storage.files,
-      blobStore: new LocalFileBlobStore({ directory: resolve(config.data, "files") }),
+      // The deployment's object store when it has one (N1), the data directory's `files` folder otherwise.
+      blobStore: storage.blobs ?? new LocalFileBlobStore({ directory: resolve(config.data, "files") }),
     });
     // Exports materialize documents where the collaboration service works on them.
     const exchangeService = new UniverExchangeService({ collabService: service, fileService, runtime });
@@ -227,9 +228,9 @@ export const exchange: ServerModule = {
       // A license that is in order needs no word.
       notes() {
         const { status, expiresAt } = service.license;
-        if (!refused && status === "valid") return [];
+        if (!refused && status === "valid") return storage.notes ?? [];
         const state = refused ? `not accepted (${refused})` : status === "expired" ? `expired${expiresAt ? ` since ${expiresAt.slice(0, 10)}` : ""}` : "not accepted";
-        return [development
+        return [...storage.notes ?? [], development
           ? `The Univer development license that comes with the repository is ${state}, so exports run on the free tier. Run \`pnpm license:sync\` for the current one and start the server again.`
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },

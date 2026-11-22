@@ -25,7 +25,9 @@ In the workspace database, in both of its forms, every row with its workspace.
 - `files`, `file_content`: exist
 - `team_drives` and `team_drive_members` (W15). Both are keyed by organization and the existing project id. The project catalog entry keeps its name, kind, path and dates. The migration appoints its recorded owner as the first manager. This is the creator unless an administrator transferred the project before the migration. Policy and locks are versioned together. A removed Drive member keeps a row without a role so a direct or inherited file grant cannot silently restore their access.
 - `file_versions` (file, revision, snapshot ref, by, at): W8
-- Bytes in `BlobStorage`
+- Bytes in `BlobStorage`: `file_contents` names their key, size and SHA-256 (migration 20, N1, [decision 0047](../../docs/decisions/0047-bytes-behind-blob-storage.md))
+- `file_uploads` (file, person, size, offset, announced SHA-256, the store's pending state, expiry): uploads under way, migration 21, K4
+- `source_connections` (person, kind, address, account, sealed secret): connections to outside sources, migration 22, W11
 
 ## How it works
 
@@ -55,6 +57,11 @@ Follows Google Drive, measured: the side column, the list and grid, the file men
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+## Resumable uploads (K4)
+
+As Google's resumable protocol: `POST …/uploads` with the size (and a SHA-256 if the uploader has one) begins a session of a week; each part is a `PUT` with `Content-Range`, answered with the session and the offset the store kept; a part that does not start there is refused with 409 and the offset; `GET` says where to go on from, `DELETE` gives the upload up. Parts are 8 MiB by default (`files.uploadChunkMegabytes`, as Google Cloud Storage recommends) and a whole number of the store's own parts. The bytes are a pending object of the store; the last part commits them, verified, and they become the content in the transaction that ends the session. Each part checks again that the caller may edit the file. The page sends parts with `XMLHttpRequest` for their progress, and after a failure pauses 1, 2, 4 … 32 seconds, asks the offset, and goes on.
+
 ## Open
 
 - Storage quotas; retention of the trash
+- Several uploads at once. Google Drive sends a few files side by side; the page sends one after another for now, which keeps the order of a folder upload and the server's load simple.

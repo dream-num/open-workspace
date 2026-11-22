@@ -1,4 +1,5 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { StoredConnection, StoredContent, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -124,7 +125,104 @@ export const filesMigrations: Migration[] = [{
     ALTER TABLE file_contents ADD CONSTRAINT file_contents_of_file
       FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE;
   `,
+}, {
+  // N1: bytes are kept in the deployment's store of bytes under a key written once, with their size and SHA-256 as
+  // they arrived. A row from before names no key, and its bytes stay under the file's id.
+  id: 20,
+  name: "keys of the store of bytes",
+  sqlite: `
+    ALTER TABLE file_contents ADD COLUMN blob_key TEXT;
+    ALTER TABLE file_contents ADD COLUMN size INTEGER;
+    ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
+    CREATE INDEX file_contents_blob ON file_contents (blob_key);
+  `,
+  postgres: `
+    ALTER TABLE file_contents ADD COLUMN blob_key TEXT;
+    ALTER TABLE file_contents ADD COLUMN size BIGINT;
+    ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
+    CREATE INDEX file_contents_blob ON file_contents (blob_key);
+  `,
+}, {
+  // K4: an upload sent in parts, which the next request, or another process, goes on with from where it was.
+  id: 21,
+  name: "uploads under way",
+  sqlite: uploadsTable("INTEGER"),
+  postgres: uploadsTable("BIGINT"),
+}, {
+  // W11: each person's connections to outside sources of files, with the reference of their sealed secret.
+  id: 22,
+  name: "connections to outside sources",
+  sqlite: connectionsTable("INTEGER"),
+  postgres: connectionsTable("BIGINT"),
 }];
+
+/** A row of `source_connections`, as both databases hand it back. */
+export interface ConnectionRow { id: string; user_id: string; kind: string; address: string; account: string; name: string | null; secret_ref: string; created_at: number }
+export const connectionOf = (row: ConnectionRow): StoredConnection => ({
+  id: row.id, user: row.user_id, kind: row.kind, address: row.address, account: row.account, ...(row.name ? { name: row.name } : {}), secret: row.secret_ref, createdAt: row.created_at,
+});
+export const connectionValues = (workspace: string, connection: StoredConnection) => [
+  workspace, connection.id, connection.user, connection.kind, connection.address, connection.account, connection.name ?? null, connection.secret, connection.createdAt,
+];
+
+/** A row of `file_uploads`, as both databases hand it back. */
+export interface UploadRow {
+  workspace_id: string; id: string; file_id: string; user_id: string; size: number; kept: number; sha256: string | null; state: string; created_at: number; expires_at: number;
+}
+export const uploadOf = (row: UploadRow): StoredUpload => ({
+  id: row.id, fileId: row.file_id, user: row.user_id, size: row.size, offset: row.kept, ...(row.sha256 ? { sha256: row.sha256 } : {}),
+  state: JSON.parse(row.state), createdAt: row.created_at, expiresAt: row.expires_at,
+});
+export const uploadValues = (workspace: string, upload: StoredUpload) => [
+  workspace, upload.id, upload.fileId, upload.user, upload.size, upload.offset, upload.sha256 ?? null, JSON.stringify(upload.state), upload.createdAt, upload.expiresAt,
+];
+
+function connectionsTable(integer: string) {
+  return `
+    CREATE TABLE source_connections (
+      workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      address TEXT NOT NULL,
+      account TEXT NOT NULL,
+      name TEXT,
+      secret_ref TEXT NOT NULL,
+      created_at ${integer} NOT NULL
+    );
+    CREATE INDEX source_connections_person ON source_connections (workspace_id, user_id);
+  `;
+}
+
+function uploadsTable(integer: string) {
+  return `
+    CREATE TABLE file_uploads (
+      workspace_id TEXT NOT NULL,
+      id TEXT PRIMARY KEY,
+      file_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      size ${integer} NOT NULL,
+      kept ${integer} NOT NULL,
+      sha256 TEXT,
+      state TEXT NOT NULL,
+      created_at ${integer} NOT NULL,
+      expires_at ${integer} NOT NULL,
+      FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX file_uploads_expiry ON file_uploads (expires_at);
+  `;
+}
+
+/** A row of `file_contents`, as both databases hand it back. */
+export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
+export const contentColumns = "kind, body, media_type, blob_key, size, sha256";
+export const storedContent = (row: ContentRow): StoredContent => ({
+  kind: row.kind, body: optional(row.body), mediaType: optional(row.media_type), blob: optional(row.blob_key), size: optional(row.size), sha256: optional(row.sha256),
+});
+export const contentValues = (stored: StoredContent) =>
+  [stored.kind, stored.body ?? null, stored.mediaType ?? null, stored.blob ?? null, stored.size ?? null, stored.sha256 ?? null];
+/** Keys without a dot are files' ids: the bytes of content stored before N1, which names no key. */
+export const legacyKeys = (keys: string[]) => keys.filter((key) => !key.includes("."));
 
 /** A row of `files`, as both databases hand it back. */
 export interface FileRow {

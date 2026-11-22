@@ -8,7 +8,8 @@
     "./covers": "./covers/index.ts",
     "./exchange": "./exchange.ts",
     "./storage": "./storage.ts",
-    "./tools": "./tools/index.ts"
+    "./tools": "./tools/index.ts",
+    "./worktree": "./worktree.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
@@ -30,6 +31,11 @@
         "from": "./tools",
         "export": "office",
         "order": 40
+      },
+      {
+        "from": "./worktree",
+        "export": "worktree",
+        "order": 45
       }
     ]
   }

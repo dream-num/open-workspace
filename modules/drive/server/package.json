@@ -10,10 +10,12 @@
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts",
-    "./access": "./access.ts"
+    "./access": "./access.ts",
+    "./sources": "./sources.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/drive-contracts": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {
@@ -25,6 +27,11 @@
       {
         "export": "teamDrives",
         "order": 31
+      },
+      {
+        "from": "./sources",
+        "export": "sources",
+        "order": 32
       }
     ]
   }

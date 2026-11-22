@@ -30,3 +30,26 @@ test("half a server pair stops the server instead of mixing two licenses", () =>
   assert.throws(() => readConfig({ UNIVER_LICENSE: "license" }), /are a pair/);
   assert.throws(() => readConfig({ UNIVER_LICENSE_KEY: "key" }), /are a pair/);
 });
+
+/* Where the bytes of files are kept (N1). */
+
+test("bytes stay in the data directory unless an object store is chosen", () => {
+  assert.deepEqual(readConfig({}).storage, { kind: "local" });
+  assert.throws(() => readConfig({ WORKSPACE_STORAGE: "nas" }), /not one of local and s3/);
+});
+
+test("an object store needs its bucket, and takes its key pair whole", () => {
+  assert.throws(() => readConfig({ WORKSPACE_STORAGE: "s3" }), /WORKSPACE_S3_BUCKET/);
+  assert.throws(() => readConfig({ WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_ACCESS_KEY_ID: "id" }), /are a pair/);
+  assert.deepEqual(readConfig({
+    WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_ENDPOINT: "http://127.0.0.1:8333", WORKSPACE_S3_PREFIX: "/workspace/",
+    WORKSPACE_S3_ACCESS_KEY_ID: "id", WORKSPACE_S3_SECRET_ACCESS_KEY: "secret",
+  }).storage, {
+    kind: "s3",
+    s3: { endpoint: "http://127.0.0.1:8333", region: "us-east-1", bucket: "files", prefix: "workspace", pathStyle: true, accessKeyId: "id", secretAccessKey: "secret" },
+  });
+  // Amazon S3 itself: the bucket in the host name, the key pair found where AWS's tools look.
+  const amazon = readConfig({ WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_REGION: "eu-central-1" }).storage;
+  assert.deepEqual(amazon, { kind: "s3", s3: { endpoint: undefined, region: "eu-central-1", bucket: "files", prefix: undefined, pathStyle: false, accessKeyId: undefined, secretAccessKey: undefined } });
+  assert.equal((readConfig({ WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "b", WORKSPACE_S3_ENDPOINT: "http://x", WORKSPACE_S3_PATH_STYLE: "false" }).storage as { s3: { pathStyle: boolean } }).s3.pathStyle, false);
+});

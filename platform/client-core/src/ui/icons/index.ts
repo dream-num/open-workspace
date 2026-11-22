@@ -137,6 +137,7 @@ export { Pi } from "./Pi";
 export { Pilcrow } from "./Pilcrow";
 export { Play } from "./Play";
 export { Plus } from "./Plus";
+export { RefreshCw } from "./RefreshCw";
 export { Presentation } from "./Presentation";
 export { Printer } from "./Printer";
 export { RectangleVertical } from "./RectangleVertical";

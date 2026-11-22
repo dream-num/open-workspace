@@ -6,12 +6,14 @@ import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collabor
 import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
 import { SQLiteHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-sqlite";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
+import { univerFileBlobs, type CollaborationObjects } from "../objects.ts";
 
 /**
  * The Univer Server SDK's storage beside the workspace's SQLite database: its own file, `collaboration.sqlite`,
- * which the SDK creates, upgrades and backs up itself.
+ * which the SDK creates, upgrades and backs up itself. With an object store (N1), the files the SDK converts are
+ * objects in it; the blocks of sheets stay in the file, as the SDK has no adapter that puts them beside SQLite.
  */
-export async function sqliteCollaboration(directory: string): Promise<CollaborationStorage & { close(): Promise<void> }> {
+export async function sqliteCollaboration(directory: string, objects?: CollaborationObjects): Promise<CollaborationStorage & { close(): Promise<void> }> {
   // This file sits directly in the data directory, where it was before the server had modules.
   await mkdir(directory, { recursive: true });
   const filename = resolve(directory, "collaboration.sqlite");
@@ -22,7 +24,7 @@ export async function sqliteCollaboration(directory: string): Promise<Collaborat
   const history = new SQLiteHistoryDatabaseAdapter({ filename });
   const comments = new SQLiteCommentDatabaseAdapter({ filename });
   return {
-    database, files: new SQLiteFileDatabaseAdapter({ filename }), history, comments,
+    database, files: new SQLiteFileDatabaseAdapter({ filename }), history, comments, ...(objects ? { blobs: univerFileBlobs(objects) } : {}),
     close: async () => { await comments.dispose(); await history.dispose(); await database.dispose(); },
   };
 }

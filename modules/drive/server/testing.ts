@@ -134,6 +134,66 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.equal(await store.content(one, "a1"), undefined);
   });
 
+  test(`${name}: bytes are named by their key in the store of bytes, with their size and hash`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("u1", { kind: "upload" }));
+    await store.put(one, "ada", entry("u2", { kind: "upload" }));
+    await store.put(two, "grace", entry("g1", { kind: "upload" }));
+    await store.put(one, "ada", entry("s1", { kind: "sheet" }));
+    const stored = { kind: "bytes" as const, mediaType: "text/plain", blob: "u1.k1", size: 5, sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" };
+    await store.putContent(one, "u1", stored);
+    assert.deepEqual(plain(await store.content(one, "u1")), stored);
+    // Content stored before N1 names no key: its bytes are under the file's id.
+    await store.putContent(one, "u2", { kind: "bytes", mediaType: "image/png" });
+    await store.putContent(two, "g1", { kind: "bytes", blob: "g1.k1", size: 1 });
+    await store.putContent(one, "s1", { kind: "snapshot", body: "{}" });
+    assert.deepEqual((await store.referencedBlobs(["u1.k1", "u1.k0", "u2", "g1.k1", "g1", "s1", "nothing"])).sort(), ["g1.k1", "u1.k1", "u2"]);
+    await store.putContent(one, "u1", { ...stored, blob: "u1.k2" });
+    assert.deepEqual(await store.referencedBlobs(["u1.k1", "u1.k2"]), ["u1.k2"]);
+    await store.remove(one, ["u1"]);
+    assert.deepEqual(await store.referencedBlobs(["u1.k2"]), []);
+    assert.deepEqual(await store.referencedBlobs([]), []);
+  });
+
+  test(`${name}: an upload under way is kept in its organization, advanced only from where it was, and goes with its file`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("u1", { kind: "upload" }));
+    await store.put(two, "grace", entry("g1", { kind: "upload" }));
+    const upload = { id: "up1", fileId: "u1", user: "ada", size: 100, offset: 0, sha256: "ab", state: { key: "u1.k", offset: 0, store: { id: "p1" } }, createdAt: 1, expiresAt: 1000 };
+    await store.putUpload(one, upload);
+    await store.putUpload(one, { ...upload, id: "forged", fileId: "g1" });
+    assert.deepEqual(plain(await store.upload(one, "up1")), upload);
+    assert.equal(await store.upload(two, "up1"), undefined, "another organization does not find it");
+    assert.equal(await store.upload(one, "forged"), undefined, "nor is one kept on another organization's file");
+    assert.equal(await store.advanceUpload(one, "up1", 10, 50, upload.state), false, "it was not at 10");
+    assert.equal(await store.advanceUpload(two, "up1", 0, 50, upload.state), false);
+    const state = { key: "u1.k", offset: 50, store: { id: "p1", parts: [1] } };
+    assert.equal(await store.advanceUpload(one, "up1", 0, 50, state), true);
+    assert.deepEqual(plain(await store.upload(one, "up1")), { ...upload, offset: 50, state });
+    assert.deepEqual((await store.expiredUploads(500)).map(({ id }) => id), []);
+    assert.deepEqual((await store.expiredUploads(2000)).map(({ id, workspace }) => ({ id, workspace })), [{ id: "up1", workspace: one }]);
+    await store.removeUpload(two, "up1");
+    assert.ok(await store.upload(one, "up1"), "another organization does not remove it");
+    await store.remove(one, ["u1"]);
+    assert.equal(await store.upload(one, "up1"), undefined, "it goes with its file");
+    await store.putUpload(one, { ...upload, id: "up2", fileId: "u1" });
+    assert.equal(await store.upload(one, "up2"), undefined);
+  });
+
+  test(`${name}: a connection to an outside source is its person's own, in their organization`, async () => {
+    const store = await make();
+    const connection = { id: "c1", user: "ada", kind: "nextcloud", address: "https://cloud.example.com", account: "ada.l", name: "Ada L.", secret: "secret:1", createdAt: 1 };
+    await store.putConnection(one, connection);
+    await store.putConnection(one, { ...connection, id: "c2", user: "grace", account: "grace", createdAt: 2 });
+    assert.deepEqual(plain(await store.connections(one, "ada")), [connection]);
+    assert.deepEqual(await store.connections(two, "ada"), []);
+    assert.equal(await store.removeConnection(one, "grace", "c1"), false, "nobody else removes it");
+    assert.equal(await store.removeConnection(two, "ada", "c1"), false);
+    assert.equal(await store.removeConnection(one, "ada", "c1"), true);
+    assert.deepEqual(await store.connections(one, "ada"), []);
+    assert.equal((await store.connections(one, "grace")).length, 1);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

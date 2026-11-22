@@ -1,5 +1,5 @@
 import type { ICommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-service";
-import type { IFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-service";
+import type { IFileBlobStore, IFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-service";
 import type { IHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-service";
 import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
 import { token } from "@open-workspace/server-core/module";
@@ -9,7 +9,9 @@ import { token } from "@open-workspace/server-core/module";
  * and the records of the files it converts:
  * the SDK's own adapters for the database the deployment chose (WORKSPACE_DATABASE). They live with that
  * database (platform/database/src/sqlite/collaboration.ts, postgres/collaboration.ts), so this module chooses
- * nothing about storage; the server entry binds the answer. The uploads and results themselves stay on disk.
+ * nothing about storage; the server entry binds the answer. With an object store (WORKSPACE_STORAGE=s3, N1) the
+ * uploads and results go there too, and on PostgreSQL the blocks of sheets; otherwise they are files in the data
+ * directory.
  */
 export interface CollaborationStorage {
   database: IDatabaseAdapter;
@@ -18,6 +20,10 @@ export interface CollaborationStorage {
   history: IHistoryDatabaseAdapter;
   /** Comment threads: their text and state. Their anchors are in the documents. */
   comments: ICommentDatabaseAdapter;
+  /** Where the files the SDK converts are kept, when not in the data directory's `files` folder. */
+  blobs?: IFileBlobStore;
+  /** What the deployment's administrator should know of where the SDK keeps its data. */
+  notes?: string[];
 }
 
 export const COLLABORATION_STORAGE = token<CollaborationStorage>("exchange.collaboration-storage", "where the Univer Server SDK keeps documents and file records");

@@ -37,7 +37,13 @@ Follows the Google Admin console: the left navigation, the cards of the home pag
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+## The developer page (X5)
+
+Apps › Developers (`client/developer.tsx`), a tab each, every list a capability the page calls as the administrator: the catalog (`GET /workspace-api/capabilities`, with the ways in each is served on, the reason for each one left out, whether it can run now, and on opening a row its description, effect, scopes and schemas; a link to the OpenAPI description), the events (`workspace.eventtype.list`, each with whether the organization has its module on and its data's schema), the apps (`identity.client.list` with the subscriptions each keeps; with accounts only), and the subscriptions (`workspace.subscription.list`, and for the one opened `workspace.delivery.list`, `workspace.subscription.test` and `.update` to pause and resume).
+
 ## Open
+
+- Where the developer page sits: Google's console has no such page; its API controls are under Security, and Google Cloud's consoles have "APIs & Services". It is under Apps, beside the services it describes, as "Developers"; the owner may prefer Security.
 
 - Which roles see which pages, once organizations have administrators of their own (W4, W5)
 - Pages and actions a module contributes beyond its settings, such as "test this connection" (ADM-02); the contribution point is made with the first module that needs one

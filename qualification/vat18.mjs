@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 
 const wait = ms => new Promise(r=>setTimeout(r,ms));
 const file = process.env.VAT18_LOG;
@@ -12,17 +12,26 @@ const output = file.replace(/orca\.log$/, "speech-evidence.txt");
 const evidence = [];
 const child = fork(resolve("tests/support/voice-server.mjs"), { execArgv:["--experimental-strip-types"], stdio:["ignore","inherit","inherit","ipc"] });
 let browser, proxy;
-async function heard(phase, offset) {
-  const started = performance.now();
-  do {
-    const log = (await readFile(file,"utf8")).slice(offset);
-    const line = log.split("\n").find(line => /SPEECH OUTPUT/i.test(line) && line.toLowerCase().includes(phase.toLowerCase()));
-    if (line) { const result = phase + " <= " + line.trim(); console.log(result); evidence.push(result); return; }
-    await wait(125);
-  } while (performance.now()-started < 12000);
-  throw Error("Orca did not announce " + phase);
+// Drive the states through the public UI. Orca buffers its debug file, so read speech only after a normal shutdown.
+async function checkSpeech() {
+  execFileSync("orca", ["--quit"], { timeout: 15000 });
+  const wanted = ["Opening microphone", "Listening", "Transcribing", "Transcript ready to review", "Opening microphone", "Listening", "Voice input cancelled"];
+  let lines = [];
+  for (let i=0;i<40;i++) {
+    const log=await readFile(file,"utf8");
+    lines=log.split("\n").filter(line=>/SPEECH OUTPUT/i.test(line));
+    if(lines.some(l=>l.includes("Voice input cancelled"))) break;
+    await wait(200);
+  }
+  let n=0;
+  for(const state of wanted) {
+    const pos=lines.findIndex((line,index)=>index>=n && line.toLowerCase().includes(state.toLowerCase()));
+    assert.notEqual(pos,-1,"No Orca speech output for "+state);
+    n=pos+1;
+    const result=state+" <= "+lines[pos].trim();
+    console.log(result); evidence.push(result);
+  }
 }
-const cursor=async()=>(await readFile(file,"utf8")).length;
 try {
   const [{origin,speech}] = await once(child,"message");
   const call=async(id,input)=>{const r=await fetch(origin+"/workspace-api/capabilities/"+id,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});const b=await r.json();assert.equal(r.status,200,JSON.stringify(b));return b;};
@@ -54,22 +63,27 @@ try {
   console.log("AT-SPI desktop:",execFileSync("/usr/bin/python3",["-c","import pyatspi; d=pyatspi.Registry.getDesktop(0); print([c.name for c in d])"],{encoding:"utf8"}).trim());
   console.log("Active X window:",execFileSync("xdotool",["getactivewindow","getwindowname"],{encoding:"utf8"}).trim());
   const key=keys=>execFileSync("xdotool",["key","--clearmodifiers",keys]);
-  const start=await cursor();
+  const status=page.getByRole("status");
+  const state=async(value)=>{await expect(status).toHaveText(value,{timeout:10000});console.log("Workspace state:",value);};
   key("ctrl+shift+s");
-  await heard("Opening microphone",start);
-  await heard("Listening",start);
-  await wait(1300);
-  const end=await cursor();
+  await state("Opening microphone");
+  await state("Listening");
+  await wait(1800);
   key("ctrl+shift+s");
-  await heard("Transcribing",end);
-  await heard("Transcript ready to review",end);
+  await state("Transcribing");
+  await state("Transcript ready to review");
   assert.match(await page.getByRole("textbox").inputValue(),/Synthetic example/i);
   assert.equal(await page.getByRole("listitem").count(),0);
-  const again=await cursor();
-  key("ctrl+shift+s");await heard("Listening",again);
-  const cancel=await cursor();
-  key("Escape");await heard("Voice input cancelled",cancel);
+  await wait(2200);
+  key("ctrl+shift+s");
+  await state("Opening microphone");
+  await state("Listening");
+  await wait(1500);
+  key("Escape"); await state("Voice input cancelled");
   assert.equal(await page.getByRole("listitem").count(),0);
+  await wait(1800);
+  await checkSpeech();
+
 } finally {
   await writeFile(output,evidence.join("\n")+"\n");
   if (browser) await browser.close();

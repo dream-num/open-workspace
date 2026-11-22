@@ -1,0 +1,32 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { LocaleTag } from "@open-workspace/core/localization";
+import type { NotificationRequest } from "@open-workspace/core/notification";
+import { token } from "./module.ts";
+
+/*
+ * Telling people (K3). A module that has something to tell someone names this port under `optional` and hands it what
+ * happened: a message id of its own catalog with typed parameters, the recipients, and a key that is the same however
+ * often it asks. The notifications module keeps it, shows it in each recipient's list in their language and time zone,
+ * and sends it to their phones. A module that only publishes events is listened to instead where the notifications
+ * module knows the event (`<module>.mention.created`, PEO-006); the port is for everything else.
+ *
+ * Called inside a repository's `atomically`, a notification is kept with that change or not at all, as an event is:
+ * nothing here reads another module's store.
+ */
+export interface Notifications {
+  /**
+   * The texts a module's notifications are rendered from, by language: ICU messages under ids in the module's
+   * namespace, English (`en-US`) complete and the other languages beside it. Called once, while the module starts.
+   */
+  catalog(module: string, messages: Record<LocaleTag, Record<string, string>>): void;
+  /**
+   * Tells each recipient once per `key`. Answers the people a notification was kept for now: not those told under
+   * this key before, and not those who turned the app's notifications off.
+   */
+  notify(context: ExecutionContext, request: NotificationRequest): Promise<{ told: string[] }>;
+  /** Takes back what was told under `key` and not read yet, as when a message is removed: gone from the lists, nothing more sent. */
+  withdraw(context: ExecutionContext, key: string): Promise<void>;
+}
+
+/** The notifications module provides it. */
+export const NOTIFICATIONS = token<Notifications>("workspace.notifications", "telling people, in their list and on their phones");

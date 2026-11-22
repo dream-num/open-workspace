@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
-import { serveTools } from "@open-workspace/protocol-mcp";
+import { createResultStore, loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -67,6 +68,7 @@ import { installed, serviceLabels } from "./modules.ts";
  * modules.ts). Accounts are loaded by WORKSPACE_AUTH, not by this list.
  */
 export { installed };
+export const { version } = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string };
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -300,7 +302,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     return reply.code(404).header("Cache-Control", "no-store").send({ message: "Not found." });
   });
   // Collects the schema of every route declared from here on into one description of the interface.
-  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
+  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version } } });
   let identity: Identity | undefined;
   const context = createContext(config, app, () => identity!, modulesOff, localize);
   // The SDK's own HTTP transport and WebSocket endpoints bypass Fastify's route hooks.
@@ -321,6 +323,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     }
     return report;
   }
+
+  // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
+  const guidance = loadSkills(version);
+  const results = createResultStore();
 
   // The host's own capabilities: what the server can do, and which modules it has.
   const hostQuery: CapabilityDefinition = {
@@ -399,7 +405,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   }];
   try {
-    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
+    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -469,7 +475,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
-  serveTools(context, registry);
+  serveTools(context, registry, { version, ...guidance, results });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.

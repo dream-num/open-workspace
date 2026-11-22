@@ -8,6 +8,7 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "extensions": "node --experimental-strip-types scripts/extensions.ts",
     "dev": "node scripts/dev.mjs",
     "dev:web": "vite",
     "build:client": "node --experimental-strip-types scripts/build-client.ts",

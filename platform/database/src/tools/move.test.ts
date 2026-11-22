@@ -130,7 +130,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
-    { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 },
+    { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);

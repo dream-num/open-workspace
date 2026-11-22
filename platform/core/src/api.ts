@@ -1,3 +1,4 @@
+import type { ExtensionManifest } from "./extensions.ts";
 /*
  * What the page and the workspace server say to each other, written once and used by both: the page through
  * platform/client-core/src/server.ts, the server from server/. Only types and plain constants live here, in syntax Node
@@ -176,6 +177,8 @@ export interface Session {
    * the server refuses their capabilities whatever the page shows.
    */
   servicesOff?: string[];
+  /** Enabled deployment extensions for the signed-in organization. */
+  extensions?: ExtensionManifest[];
 }
 
 /**

@@ -1,0 +1,76 @@
+# Embed the workspace in a portal
+
+A portal can show a file picker and open an Office editor without sending a person through the workspace home page. The picker lists only the resource IDs the portal requested and the signed-in person can still read. The editor opens one of those resources with read or edit access. Picking a file returns its reference. A separate editor grant authorizes opening it.
+
+## Enable the portal
+
+In the organization's Admin settings, set **Embedded portal origins** to the exact origins of the portals that may embed this workspace. For example, use `https://portal.example`. An origin contains the scheme, host and optional port. Use HTTPS in deployment. For local development a loopback HTTP origin such as `http://127.0.0.1:4100` works. The default list is empty.
+
+Sign the person in to the workspace from the portal using the existing [OAuth integration](accounts.md). Keep their workspace access token on the portal server. Give each user their own authorization. A business record can identify the resources to request, while Drive still checks the person's permission to each resource.
+
+## Issue a grant on the portal server
+
+The following function uses the public TypeScript client. The portal's authenticated request handler supplies the current person's workspace token and the file IDs from that person's business record. Return the grant to the same portal session with `Cache-Control: no-store`.
+
+```ts
+import { createWorkspaceClient } from "@open-workspace/client";
+
+async function pickerGrant(accessToken: string, documentIds: string[]) {
+  const workspace = createWorkspaceClient({
+    baseUrl: "https://workspace.example",
+    headers: { Authorization: "Bearer " + accessToken },
+  });
+  return workspace.call("workspace.embed.issue", {
+    audience: "https://portal.example",
+    entry: "picker",
+    access: "read",
+    resourceIds: documentIds,
+    lifetimeSeconds: 120,
+  });
+}
+```
+
+For an editor, issue a new grant with `entry: "editor"`, one resource ID and `access: "read"` or `"edit"`. Editing requires the person's write scope and current permission to edit the file. The grant lasts at most ten minutes. Request a fresh one when it expires. Each grant is issued without an idempotency key because saved command results cannot contain frame credentials.
+
+## Mount the frame in the portal page
+
+The workspace frame sends a ready message. The portal delivers the grant directly to the expected frame at the exact workspace origin. The token stays in page memory. Configure the portal's Content Security Policy to permit its workspace origin in `frame-src`.
+
+```js
+function mountWorkspaceFrame(container, workspaceOrigin, grant, handle) {
+  const protocol = "open-workspace.embed.v1";
+  if (grant.audience !== location.origin) throw new Error("Grant belongs to another portal.");
+  const frame = document.createElement("iframe");
+  frame.title = grant.entry === "picker" ? "Choose a workspace file" : "Workspace editor";
+  const entryUrl = new URL("/embed/" + grant.entry + "/", workspaceOrigin);
+  entryUrl.searchParams.set("parent", location.origin);
+
+  function receive(event) {
+    if (event.origin !== workspaceOrigin || event.source !== frame.contentWindow) return;
+    const message = event.data;
+    if (message?.protocol !== protocol) return;
+    if (message.type === "ready" && message.entry === grant.entry) {
+      frame.contentWindow.postMessage({ protocol, type: "open", token: grant.token }, workspaceOrigin);
+    } else if (message.type === "picked" || message.type === "saved" || message.type === "cancelled") {
+      handle(message);
+    }
+  }
+  window.addEventListener("message", receive);
+  frame.src = entryUrl.href;
+  container.append(frame);
+  return () => {
+    window.removeEventListener("message", receive);
+    frame.remove();
+  };
+}
+```
+
+Use the workspace's canonical origin as `workspaceOrigin`, for example `https://workspace.example`. Mount the frame directly in the top-level portal page. Give it an appropriate width and height in the portal's layout. A `picked` message carries `resource.workspace`, `resource.type` and `resource.id`. A `saved` message carries the resource reference and its confirmed revision. Remove the listener and frame when the picker closes or the user changes accounts.
+
+## What survives a permission change
+
+Every frame request rechecks the organization's portal policy, the person's membership, any OAuth delegation and Drive authorization. Removing a shared file from the person's permissions removes it from the picker. Withdrawing edit access prevents another save. An organization can remove a portal origin to stop access through its existing grants.
+
+Collaborated documents submit changes to the same Office changeset service as the workspace editor. Installations without collaboration save through Drive using the revision the editor opened. A stale save reports a conflict, and the current revision can be read again. When an acknowledgement is lost, the frame retries the same change ID, base and payload. The server returns the original revision, including when another workspace server handles the retry.
+
+The browser acceptance case in `tests/embed.spec.ts` starts a portal on a separate origin. The API cases in `apps/api/src/embedding.test.ts` exercise SQLite and PostgreSQL. The public client can be built and packed locally as described in [its guide](../../packages/client/README.md).

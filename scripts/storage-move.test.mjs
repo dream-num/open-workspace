@@ -23,6 +23,8 @@ test("storage:move verifies existing Drive and SDK files under their stable keys
   await writeFile(join(directory, "blobs", "legacy-id"), "original");
   await writeFile(join(directory, "blobs", "empty-id"), "");
   await writeFile(join(directory, "blobs", ".pending", "upload"), "incomplete");
+  const oldUpload = "legacy-id.40000000-0000-4000-8000-000000000001.part";
+  await writeFile(join(directory, "blobs", oldUpload), "unfinished PUT");
   const env = { ...process.env, WORKSPACE_DATA: directory, WORKSPACE_STORAGE: "s3",
     WORKSPACE_S3_ENDPOINT: gateway.url, WORKSPACE_S3_REGION: "us-east-1", WORKSPACE_S3_BUCKET: "workspace",
     WORKSPACE_S3_PREFIX: "example", WORKSPACE_S3_FORCE_PATH_STYLE: "true",
@@ -33,18 +35,20 @@ test("storage:move verifies existing Drive and SDK files under their stable keys
 
   await mkdir(join(directory, "files"));
   await writeFile(join(directory, "files", "sdk-id"), "document");
+  await writeFile(join(directory, "files", oldUpload), "sdk");
   const resumed = (await move()).stdout;
   assert.match(resumed, /blobs verified: 0 copied \(0 bytes\), 2 already present/);
-  assert.match(resumed, /files verified: 1 copied \(8 bytes\), 0 already present/);
-  assert.deepEqual(gateway.objects("workspace"), { "example/blobs/empty-id": 0, "example/blobs/legacy-id": 8, "example/univer/files/sdk-id": 8 });
+  assert.match(resumed, /files verified: 2 copied \(11 bytes\), 0 already present/);
+  assert.deepEqual(gateway.objects("workspace"), { "example/blobs/empty-id": 0, "example/blobs/legacy-id": 8, "example/univer/files/sdk-id": 8, [`example/univer/files/${oldUpload}`]: 3 });
   assert.equal(await readFile(join(directory, "blobs", "legacy-id"), "utf8"), "original");
   assert.equal(await readFile(join(directory, "files", "sdk-id"), "utf8"), "document");
+  assert.equal(await readFile(join(directory, "blobs", oldUpload), "utf8"), "unfinished PUT");
 
   // Different bytes at the same key and size must not count as a successful migration.
   await writeFile(join(directory, "blobs", "legacy-id"), "conflict");
   await assert.rejects(move(), (error) => error.code === 1 && error.stderr.includes("Verification failed for destination blob legacy-id"));
   await writeFile(join(directory, "blobs", "legacy-id"), "original");
-  assert.match((await move()).stdout, /files verified: 0 copied \(0 bytes\), 1 already present/);
+  assert.match((await move()).stdout, /files verified: 0 copied \(0 bytes\), 2 already present/);
 });
 
 test("a destination returning different bytes after commit fails readback", async (t) => {
@@ -54,5 +58,5 @@ test("a destination returning different bytes after commit fails readback", asyn
   await writeFile(join(directory, "blobs", "file-id"), "good");
   const local = localBlobStores(directory);
   const target = { ...local.area("destination"), async read() { return Readable.from([Buffer.from("oops")]); } };
-  await assert.rejects(moveBytes(local.area("blobs"), target), /Verification failed for destination blob file-id/);
+  await assert.rejects(moveBytes("blobs", local.area("blobs"), target), /Verification failed for destination blob file-id/);
 });

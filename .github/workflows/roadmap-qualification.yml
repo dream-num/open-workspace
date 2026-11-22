@@ -1,4 +1,4 @@
-name: Organization glossary storage and authorization on both databases
+name: T5 browser-free application, optional rendering and standalone work
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 54deeba344fa66527d5df07a50495477063d8eff
+          ref: c014219f459ec0d3d14330c7eac3b24e649de3e6
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 54deeba344fa66527d5df07a50495477063d8eff
+      - run: test "$(git rev-parse HEAD)" = c014219f459ec0d3d14330c7eac3b24e649de3e6
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/language-and-region.spec.ts tests/programs.spec.ts
+        run: pnpm test:e2e tests/covers.spec.ts tests/exchange.spec.ts tests/office-tools.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

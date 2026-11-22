@@ -59,7 +59,7 @@ test("a visible Drive card acquires its cover when the provider returns after tw
     await route.fulfill({ response, json: status });
   });
   // A local PNG keeps the provider's timing deterministic. The enabled-service case above draws the real file.
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jNZkAAAAASUVORK5CYII=", "base64");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
   await page.route("**/workspace-api/cover/sheet", (route) => route.fulfill({ contentType: "image/png", body: png }));
   await page.goto("/");
   const card = cell(page, "Budget");
@@ -67,5 +67,7 @@ test("a visible Drive card acquires its cover when the provider returns after tw
   const initial = probes;
   await expect.poll(() => probes, { timeout: 12_000 }).toBeGreaterThan(initial);
   ready = true;
-  await expect(card.locator("img.file-cover")).toBeVisible({ timeout: 25_000 });
+  const image = card.locator("img.file-cover");
+  await expect(image).toBeVisible({ timeout: 25_000 });
+  expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(16);
 });

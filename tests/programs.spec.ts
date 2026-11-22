@@ -24,7 +24,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization"]);
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "sites"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -55,6 +55,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     "recording_permission_check",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
+    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_preview_create",
+    "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update", "sites_proposal_accept",
+    "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject", "sites_release_list", "sites_release_publish", "sites_release_restore",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());

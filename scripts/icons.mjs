@@ -47,6 +47,9 @@ const map = {
   TextCursorInput: ["input", "text_fields"], Trash2: "delete", Type: "text_fields", Underline: "format_underlined", Undo2: "undo",
   UnfoldVertical: "format_line_spacing", Ungroup: ["ad_group_off", "ad_group"], UserPlus: "person_add", Video: "videocam", Volume2: "volume_up",
   WholeWord: ["match_word", "text_fields"], WrapText: "wrap_text", X: "close", ZoomIn: "zoom_in",
+  // Mail, as Gmail draws it.
+  Inbox: "inbox", Send: "send", Paperclip: "attach_file", Reply: "reply", ReplyAll: "reply_all", Forward: "forward", Archive: "archive", Report: "report",
+  MarkUnread: "mark_email_unread", Minimize: "minimize", OpenInFull: "open_in_full", CloseFullscreen: "close_fullscreen", Refresh: "refresh", ChevronLeft: "chevron_left",
 };
 /** Icons the code also draws solid, as a folder in a list is. */
 const solid = ["Folder", "FolderClosed"];

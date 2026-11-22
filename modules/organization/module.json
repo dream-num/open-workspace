@@ -1,6 +1,6 @@
 {
   "name": "Organizations",
-  "description": "Workspaces and who belongs to them: members, groups, invitations and guests.",
+  "description": "Workspaces and who belongs to them: members, groups and their administrators, invitations and guests, and the directory every app finds people in.",
   "order": 2,
   "core": true,
   "requires": [
@@ -9,7 +9,7 @@
   "translations": {
     "zh-CN": {
       "name": "组织",
-      "description": "工作区及其成员：成员、群组、邀请和访客。"
+      "description": "工作区及其成员：成员、群组及其管理员、邀请和访客，以及各应用查找人员所用的目录。"
     }
   }
 }

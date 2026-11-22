@@ -314,9 +314,10 @@ test("sites push sends a folder as the draft based on the version it last made, 
       uploads.set(id, Buffer.alloc(0));
       return answer(201, { id });
     }
+    if (pathname.endsWith("/upload-1")) return answer(200, { id: "upload-1", savedAt: 3 });
     if (pathname.endsWith("/bytes")) {
       uploads.set(pathname.split("/").at(-2)!, Buffer.from(init.body as Uint8Array));
-      return answer(200, {});
+      return answer(200, { savedAt: 3 });
     }
     if (pathname.endsWith("/drive.file.trash")) { trashed.push(body.id); return answer(200, {}); }
     if (pathname === "/workspace-api/capabilities/sites.project.get") return answer(200, { id: body.site, version });
@@ -342,7 +343,7 @@ test("sites push sends a folder as the draft based on the version it last made, 
   assert.match(err.pop()!, /--site/);
   assert.equal(await run("sites", "push", folder, "--site", "s1"), 0);
   assert.match(out.pop()!, /^Sent 2 files as version 5 of the draft\. Preview: .*\/#\/sites\/preview\/s1\/5$/);
-  assert.deepEqual(sent[0].files, [{ path: "index.html", content: "<h1>Plans</h1>" }, { path: "logo.png", driveFile: "upload-1" }]);
+  assert.deepEqual(sent[0].files, [{ path: "index.html", content: "<h1>Plans</h1>" }, { path: "logo.png", driveFile: "upload-1", sha256: "0f4636c78f65d3639ece5a064b5ae753e3408614a14fb18ab4d7540d2c248543" }]);
   assert.deepEqual(uploads.get("upload-1"), readFileSync(join(folder, "logo.png")));
   assert.equal(sent[0].baseVersion, 4);
   const record = JSON.parse(readFileSync(join(folder, ".open-workspace-site.json"), "utf8"));

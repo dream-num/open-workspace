@@ -48,11 +48,14 @@ const navigationSchema: JsonSchema = {
 };
 const fileInput: JsonSchema = {
   type: "object", required: ["path"], additionalProperties: false,
+  oneOf: [{ required: ["content"], not: { anyOf: [{ required: ["driveFile"] }, { required: ["sha256"] }] } },
+    { required: ["driveFile"], not: { anyOf: [{ required: ["content"] }, { required: ["encoding"] }] } }],
   properties: {
     path: { type: "string", description: "Relative to the Site, such as index.html, css/site.css or images/logo.png." },
     driveFile: { type: "string", minLength: 1, description: "An existing Drive picture, video or audio file. Its revision is retained when the draft changes." },
+    sha256: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Require these exact Drive bytes when submitting this file." },
     content: { type: "string", description: "The file's text, or its bytes in base64 when encoding is base64." },
-    encoding: { enum: ["utf8", "base64"], description: "utf8, the default, for text; base64 for pictures and other bytes." },
+    encoding: { enum: ["utf8", "base64"], description: "utf8, the default, for text; base64 for non-media bytes." },
   },
 };
 const settingsInput: JsonSchema = {
@@ -61,7 +64,7 @@ const settingsInput: JsonSchema = {
 };
 const fileSchema: JsonSchema = {
   type: "object", required: ["path", "size", "type", "hash"],
-  properties: { path: { type: "string" }, size: { type: "integer" }, type: { type: "string" }, hash: { type: "string", description: "SHA-256 of its bytes." } },
+  properties: { path: { type: "string" }, size: { type: "integer" }, type: { type: "string" }, driveFile: { type: "string", description: "The source of a media reference in an editable draft." }, hash: { type: "string", description: "SHA-256 of its bytes." } },
 };
 const releaseSchema: JsonSchema = {
   type: "object", required: ["id", "site", "number", "version", "publishedAt", "publishedBy", "mode"],
@@ -287,7 +290,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }, ({ site: id }, context) => view(context, id)),
     capability<{ site: string; path: string; version?: number }>({
       ...query, id: "sites.file.read",
-      description: "Reads one file of a Site's draft, as it is now or at a version: its text, or its bytes in base64 for anything that is not text. For the Site's editors and publishers. sites.project.get lists the paths.",
+      description: "Reads one file of a Site's draft, as it is now or at a version: its text, its non-media bytes in base64, or an authorized Drive media reference. For the Site's editors and publishers. sites.project.get lists the paths.",
       input: {
         type: "object", required: ["site", "path"], additionalProperties: false,
         properties: { site, path: { type: "string" }, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } },

@@ -72,7 +72,8 @@ export function siteAssets(documents: Documents, authorization: Authorization, b
           let value: Partial<SiteFileInput>;
           try { value = JSON.parse(line); } catch { throw new WorkspaceError("invalid_input", "A draft upload contains one JSON file descriptor per line."); }
           if (!value || typeof value.path !== "string" || (typeof value.content === "string") === (typeof value.driveFile === "string") ||
-              (value.encoding && !["utf8", "base64"].includes(value.encoding))) {
+              (value.encoding !== undefined && (value.driveFile !== undefined || !["utf8", "base64"].includes(value.encoding))) ||
+              ("sha256" in value && (typeof value.driveFile !== "string" || typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)))) {
             throw new WorkspaceError("invalid_input", "Each draft upload entry needs a path and either content or a Drive file.");
           }
           files.push(value as SiteFileInput);

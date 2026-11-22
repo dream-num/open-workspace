@@ -548,9 +548,9 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
 
 /** What `sites push` keeps in a folder it sent: the Site and the draft version it made, the base of the next push. */
 const SITE_RECORD = ".open-workspace-site.json";
-type MediaRecord = { sha256: string; id: string };
+type MediaRecord = { sha256: string; id: string; revision?: number };
 type SiteRecord = { site: string; version: number; server?: string; workspace?: string; media?: Record<string, MediaRecord> };
-type SiteInput = { path: string; content: string; encoding?: "base64" } | { path: string; driveFile: string };
+type SiteInput = { path: string; content: string; encoding?: "base64" } | { path: string; driveFile: string; sha256: string };
 /** Files a Site's folder holds that are never sent: the record above, and what tools and editors leave there. */
 const unsent = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules");
 const textual = new Set([".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".md", ".svg", ".xml", ".csv", ".map"]);
@@ -596,9 +596,20 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
     if (/^(image|audio|video)\//.test(type)) {
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const previous = sameSite && record.server ? record.media?.[path] : undefined;
-      const id = previous?.sha256 === sha256 ? previous.id : (await uploadBytes(terminal, session, basename(path), type, bytes)).id;
-      media[path] = { sha256, id };
-      files.push({ path, driveFile: id });
+      let remote = previous?.sha256 === sha256 ? previous : undefined;
+      if (remote) {
+        const entry = await call(terminal, session, routes.file(remote.id));
+        const file = entry.body as { savedAt?: number; createdAt?: number; trashedAt?: number };
+        if (!entry.ok && entry.status !== 404 && entry.status !== 403) throw refused("Reading the previous Drive upload", entry.status, entry.body);
+        if (!entry.ok || file.trashedAt || (file.savedAt ?? file.createdAt) !== remote.revision) remote = undefined;
+      }
+      if (!remote) {
+        const uploaded = await uploadBytes(terminal, session, basename(path), type, bytes);
+        const file = uploaded.body as { savedAt?: number; createdAt?: number };
+        remote = { sha256, id: uploaded.id, revision: file.savedAt ?? file.createdAt };
+      }
+      media[path] = remote;
+      files.push({ path, driveFile: remote.id, sha256 });
     } else {
       const text = textual.has(extension);
       files.push({ path, content: bytes.toString(text ? "utf8" : "base64"), ...(text ? {} : { encoding: "base64" as const }) });

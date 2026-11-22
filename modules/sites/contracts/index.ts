@@ -33,9 +33,9 @@ export interface SiteFile {
   driveFile?: string;
 }
 
-/** A file as a person or a program sends it. Text is sent as it is; pictures and other bytes in base64. */
+/** A file as a person or a program sends it. Media references a Drive file. Inline text is UTF-8 and other inline bytes use base64. */
 export type SiteFileInput = { path: string; content: string; encoding?: "utf8" | "base64"; driveFile?: never }
-  | { path: string; driveFile: string; content?: never; encoding?: never };
+  | { path: string; driveFile: string; sha256?: string; content?: never; encoding?: never };
 
 /** The colors and the font a Site is drawn in, handed to its pages as CSS custom properties through the bridge. */
 export interface SiteTheme {

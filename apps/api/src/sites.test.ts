@@ -199,7 +199,7 @@ test(`${database}: a Site is made, changed from a version over HTTP and MCP, pre
 });
 
 test(`${database}: larger uploads and Drive media retain the released revision under the Site's sharing`, async (context) => {
-  const { person, capability, call, frame, fetchOnOrigin } = await server(context, database);
+  const { person, capability, call, frame, fetchOnOrigin, database: storage } = await server(context, database);
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const eve = await person("eve", "member");
@@ -216,6 +216,8 @@ test(`${database}: larger uploads and Drive media retain the released revision u
   };
   const site = (await capability("sites.project.create", { name: "Media" }, ada)).body.id;
   const image = await upload("logo.svg", "image/svg+xml", "<svg>first revision</svg>");
+  const original = (await storage.files.content("default", image))!.blob!;
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 1, put: [{ path: "logo.svg", driveFile: image, sha256: "0".repeat(64) }] }, ada)).status, 412);
   const files = [{ path: "index.html", content: "<img src='logo.svg'>" }, { path: "logo.svg", driveFile: image }];
   const manifest = await upload("draft.ndjson", "application/x-ndjson", files.map((file) => JSON.stringify(file)).join("\n"));
   assert.equal((await capability("admin.setting.change", { key: "sites.draftFiles", value: 1, expectedVersion: 0 }, admin)).status, 200);
@@ -238,6 +240,7 @@ test(`${database}: larger uploads and Drive media retain the released revision u
   assert.equal((await fetchOnOrigin(url)).body, "<svg>first revision</svg>");
   const second = await capability("sites.release.publish", { site }, ada);
   assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.deepEqual(await storage.files.referencedBlobs([original]), [original], "Drive retains the previous release after the source changed");
   const nextFrame = await frame({ site }, eve);
   assert.equal((await fetchOnOrigin(new URL("logo.svg", nextFrame.body.url).href)).body, "<svg>second revision</svg>");
   const restored = await capability("sites.release.restore", { site, release: released.body.release.id }, ada);

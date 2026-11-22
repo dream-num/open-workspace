@@ -166,7 +166,9 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
       if ((typeof input.driveFile === "string") === (typeof input.content === "string")) throw new WorkspaceError("invalid_input", "A file needs either inline content or a Drive file ID.");
       if (typeof input.driveFile === "string") {
         if (!assets) throw new WorkspaceError("not_configured", "Drive media are unavailable.");
-        incoming.push(await assets.prepare(context, input.path, input.driveFile));
+        const media = await assets.prepare(context, input.path, input.driveFile);
+        if (input.sha256 && input.sha256 !== media.file.hash) throw new WorkspaceError("precondition_failed", `Drive media at ${input.path} changed. Submit the matching file again.`);
+        incoming.push(media);
       } else {
         const type = siteFileType(input.path);
         if (mediaType(type)) throw new WorkspaceError("invalid_input", "Upload media to Drive and send its file ID.");
@@ -261,7 +263,7 @@ export function drafts({ repository, events, assets, now = Date.now }: DraftsOpt
     // Read file metadata and hash older Drive content before starting the workspace transaction.
     // Pinning below compares the exact storage key inside that transaction.
     const selected = "version" in what ? await version(context.workspace, id, what.version) : undefined;
-    const updatedMedia = [];
+    const updatedMedia: Awaited<ReturnType<SiteAssets["prepare"]>>[] = [];
     if (selected && assets) for (const file of selected.files) {
       if (file.driveFile) updatedMedia.push(await assets.prepare(context, file.path, file.driveFile));
     }

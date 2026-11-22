@@ -24,7 +24,7 @@ function cells(plan: TranslationText, workbook: IWorkbookData) {
         if (!cell || cell.f != null || cell.si != null || cell.ft != null || cell.fd || cell.ref != null || cell.xf != null) continue;
         // STRING (1) and FORCE_STRING (4) are the SDK's text cell types. Old snapshots can omit the type.
         if (cell.t != null && cell.t !== 1 && cell.t !== 4) continue;
-        richText(plan, cell.p, cell.v, value => { cell.v = value; });
+        richText(plan, cell.p ?? undefined, cell.v, value => { cell.v = value; });
       }
     }
   }

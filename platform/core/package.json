@@ -15,6 +15,7 @@
     "./embedding": "./src/embedding.ts",
     "./errors": "./src/errors.ts",
     "./event": "./src/event.ts",
+    "./extensions": "./src/extensions.ts",
     "./files": "./src/files.ts",
     "./license": "./src/license.ts",
     "./live": "./src/live.ts",

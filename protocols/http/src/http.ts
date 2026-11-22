@@ -1,7 +1,11 @@
+import type { FastifyReply } from "fastify";
 import { routes } from "@open-workspace/core/api";
-import { isWorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import { errorBody, isWorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
+import { statusOf } from "./describe.ts";
+
+export { describeCapabilities, exampleOf, refusalsOf, statusOf, type OpenApiDocument } from "./describe.ts";
 
 /*
  * The capabilities over HTTP. Each capability that names the channel `http` gets a route of its own,
@@ -14,13 +18,17 @@ import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/modu
  * only how a request becomes a call and an answer becomes a response.
  */
 
-/** The status each kind of refusal is sent with. */
-export const statusOf: Record<ErrorCode, number> = {
-  invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412,
-  unsupported: 501, not_enabled: 403, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
-};
+const signIn = (): ErrorBody => errorBody({ code: "unauthenticated", message: "Sign in to use the workspace.", hint: "Sign in, or sign in again: an access token runs out and can be taken back." });
 
-const refusal = (code: ErrorCode, message: string): ErrorBody => ({ code, message });
+/**
+ * A refusal as HTTP sends it: the status of its kind, the body with whatever it carries (AGF-019), and Retry-After when
+ * it says how long to wait.
+ */
+function refuse(reply: FastifyReply, error: Pick<ErrorBody, "code" | "message"> & Partial<ErrorBody>) {
+  const body = errorBody(error);
+  if (body.retryAfter !== undefined) reply.header("Retry-After", String(Math.max(0, Math.ceil(body.retryAfter))));
+  return reply.code(statusOf[body.code]).send(body);
+}
 
 /** What an Idempotency-Key may be. */
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
@@ -30,12 +38,12 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
     schema: { summary: "The capabilities the caller may use", description: "Each with its schemas, the channels it is served over, and whether it can run now.", tags: ["capabilities"] },
   }, async (request, reply) => {
     const principal = await identify(request.raw);
-    if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+    if (!principal) return reply.code(401).send(signIn());
     try {
       return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
-      return reply.code(statusOf[error.code]).send(refusal(error.code, error.message));
+      return refuse(reply, error);
     }
   });
 
@@ -47,18 +55,20 @@ export function serveCapabilities({ app, identify }: ServerContext, registry: Ca
       validatorCompiler: () => (data) => ({ value: data }),
     }, async (request, reply) => {
       const principal = await identify(request.raw);
-      if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
+      if (!principal) return reply.code(401).send(signIn());
       try {
         // A program that may send a command twice names it with a key; the second answer is the first's (decision 0021).
         const key = request.headers["idempotency-key"];
         const keyed = typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? { idempotencyKey: key } : {};
-        if (key !== undefined && !keyed.idempotencyKey) return reply.code(400).send(refusal("invalid_input", "An Idempotency-Key is 1 to 200 letters, digits and the marks - _ . : /."));
+        if (key !== undefined && !keyed.idempotencyKey) {
+          return refuse(reply, { code: "invalid_input", message: "An Idempotency-Key is 1 to 200 letters, digits and the marks - _ . : /.", detail: { fields: ["Idempotency-Key"] } });
+        }
         const output = await registry.execute(definition.id, request.body ?? {}, { ...contextFor(principal, "http", request.id), ...keyed });
         if (output instanceof Picture) return reply.type(output.mimeType).send(Buffer.from(output.bytes));
         return reply.type("application/json").send(JSON.stringify(output ?? null));
       } catch (error) {
         if (!isWorkspaceError(error)) throw error;
-        return reply.code(statusOf[error.code]).send(refusal(error.code, error.message));
+        return refuse(reply, error);
       }
     });
   }

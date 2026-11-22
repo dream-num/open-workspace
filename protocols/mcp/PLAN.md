@@ -32,6 +32,16 @@ Needs: W2, W7, and the definition's `openWorld` and `leftOut` in `platform/core`
 
 Proves: AGT-01, through HTTP and MCP (`apps/api/src/catalog.test.ts`, `tests/programs.spec.ts`).
 
+## X7: Ways in for agents (done)
+
+Needs: X4, K1.
+
+1. Toolsets with `core` by default, chosen in the address (`toolsets.ts`) — done
+2. The server's instructions and skills, versioned with it, by the skills extension, as resources and as `workspace.skill.*` (`skills.ts`, `skills/`) — done
+3. Refusals as tool results with the error as structured content; `idempotencyKey` on commands; answers cut with a cursor (`tools.ts`, `results.ts`) — done
+
+Proves: AGT-12, AGT-14, AGT-15, AGT-16 and the skills through the server with accounts (`apps/api/src/agents.test.ts`), the parts in `src/agents.test.ts`, the page in `tests/agents.spec.ts`; AGT-13 is the command line's.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

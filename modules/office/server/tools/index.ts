@@ -88,7 +88,8 @@ function capability<Input>(definition: CapabilityDefinition, run: (input: Input,
       try {
         return await run(input as Input, context);
       } catch (error) {
-        if (error instanceof SheetError || error instanceof DocError) throw new WorkspaceError("invalid_input", error.message);
+        if (error instanceof SheetError) throw new WorkspaceError("invalid_input", error.message, error.advice ?? {});
+        if (error instanceof DocError) throw new WorkspaceError("invalid_input", error.message);
         throw error;
       }
     },

@@ -1,0 +1,41 @@
+name: Release
+
+# What each release publishes for programs (X3, AGF-007, docs/design/clients.md): the OpenAPI description of the HTTP
+# API, the definitions of the events, and the TypeScript client generated from the description, packed for the public
+# registry. They are attached to the release; nothing is published to a registry from here.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  describe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # A server with every module and accounts on, as `pnpm check` reads it.
+      - run: node scripts/modules.mjs
+      - run: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/describe.mjs --out dist/release
+      - run: node --experimental-strip-types --no-warnings=ExperimentalWarning protocols/http-client/build.ts --description dist/release/openapi.json
+      - run: pnpm pack --pack-destination ../../dist/release
+        working-directory: protocols/http-client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-for-programs
+          path: dist/release
+          if-no-files-found: error
+      - if: github.event_name == 'release'
+        run: gh release upload "$TAG" dist/release/openapi.json dist/release/events.json dist/release/open-workspace-client-*.tgz --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}

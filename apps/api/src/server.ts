@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
@@ -15,8 +16,8 @@ import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository"
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
-import { serveCapabilities } from "@open-workspace/protocol-http";
-import { serveTools } from "@open-workspace/protocol-mcp";
+import { describeCapabilities, serveCapabilities, type OpenApiDocument } from "@open-workspace/protocol-http";
+import { loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
@@ -64,6 +65,9 @@ import { installed } from "./modules.ts";
 export { installed };
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** This server's version: the repository's, which each release names. The description of the API and MCP carry it. */
+export const version = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 /** The kind of task that runs a capability declared `execution: "task"`. */
 const CAPABILITY_RUN = "workspace.capability.run";
@@ -242,7 +246,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
   // Collects the schema of every route declared from here on into one description of the interface.
-  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
+  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version } } });
   let identity: Identity | undefined;
   const context = createContext(config, app, () => identity!, modulesOff, localize);
 
@@ -260,6 +264,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     }
     return report;
   }
+
+  // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
+  const guidance = loadSkills(version);
 
   // The host's own capabilities: what the server can do, and which modules it has.
   const hostQuery: CapabilityDefinition = {
@@ -305,6 +312,34 @@ export async function compose(config: Config, available: ServerModule[] = instal
       }));
     },
   }, {
+    // The catalog of events beside the catalog of capabilities (AGF-010): what subscriptions, flows and `events tail`
+    // can follow, with the schema of each one's data, for programs and for Admin's developer page (X5).
+    definition: {
+      ...hostQuery, id: "workspace.eventtype.list",
+      description: "Lists the kinds of event this server's modules declare: each type with its version, what happened, the resource it is about, the JSON Schema of its data, and whether the caller's organization has its module on. Subscriptions, flows and events tail follow these types.",
+      leftOut: { automation: "Not a step of flows: it lists the events flows start from, for the people and programs that make them." },
+      input: { type: "object", additionalProperties: false, properties: { module: { type: "string", description: "Only the events of this module, by its id." } } },
+      output: {
+        type: "array",
+        items: {
+          type: "object", required: ["type", "module", "version", "description", "data", "on"],
+          properties: {
+            type: { type: "string" }, module: { type: "string" }, version: { type: "integer" }, description: { type: "string" },
+            resource: { type: "string", description: "The type of resource it is about, when it is about one." },
+            data: { type: "object", description: "The JSON Schema of the event's data." },
+            on: { type: "boolean", description: "Whether the caller's organization has its module on: off, nothing of it is delivered." },
+          },
+        },
+      },
+    },
+    run: async (input, context) => {
+      const off = await modulesOff(context.workspace);
+      const { module } = input as { module?: string };
+      return events.definitions().map((event) => ({ ...event, module: event.type.split(".")[0] }))
+        .filter((event) => !module || event.module === module)
+        .map(({ type, module: owner, version, description, resource, data }) => ({ type, module: owner, version, description, ...(resource ? { resource } : {}), data, on: !off.has(owner) }));
+    },
+  }, {
     // Per-organization enablement (EXT-11): the deployment loads the code, an organization's administrators decide
     // whether its people have it. The setting is the organization's own, changed with the version it was read at.
     definition: {
@@ -336,7 +371,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   }];
   try {
-    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
+    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -369,7 +404,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const off = workspace ? [...await modulesOff(workspace)] : [];
     return reply.header("Cache-Control", "no-store").send(off.length ? { ...session, servicesOff: off } : session);
   });
-  app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
+  // The routes' description, completed with what each capability is, its refusals and its examples (X3).
+  let description: OpenApiDocument | undefined;
+  app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => description ??= describeCapabilities(app.swagger() as unknown as OpenApiDocument, registry.definitions(), version));
 
   // The link to a file, as people share it and apps claim it: the page opens it as its kind wants.
   app.get<{ Params: { id: string } }>(routes.fileLink(":id"), {
@@ -404,7 +441,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
-  serveTools(context, registry);
+  serveTools(context, registry, { version, ...guidance });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.

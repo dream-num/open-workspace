@@ -15,7 +15,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(["/workspace-api/server", "/workspace-api/cover/{unit}", "/workspace-api/mcp"]));
 
   // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
-  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp";
+  // Every toolset, so that the list is every tool (the address without it lists the core ones, AGF-017).
+  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp?toolsets=all";
   const call = async (method: string, params: object) => (await request.post(endpoint, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
@@ -40,7 +41,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
       expect(inputSchema, `${name} exposes a top-level ${keyword}`).not.toHaveProperty(keyword);
     }
   }
-  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_eventtype_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
@@ -52,7 +53,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
-      "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());
+      "delivery_list", "event_list"].map((name) => `workspace_${name}`),
+    // The skills, and the rest of an answer cut for its length, are the host's too (X7).
+    "workspace_skill_list", "workspace_skill_get", "workspace_result_continue"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
@@ -92,7 +95,9 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   expect(create).toMatchObject({ module: "drive", kind: "command", effect: "write", channels: ["http", "mcp", "cli", "automation"], availability: { state: "ready" } });
   // MCP's tool, the HTTP route and the description of the interface carry that one schema.
   const tools = (await mcp("tools/list")).result.tools;
-  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema).toEqual(create.input);
+  // A command's tool also takes the idempotency key an agent sends it again with (AGF-019).
+  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema)
+    .toEqual({ ...create.input, properties: { ...create.input.properties, idempotencyKey: expect.objectContaining({ type: "string" }) } });
   const described = await (await request.get(`${SERVER}/workspace-api/openapi.json`)).json();
   expect(described.paths["/workspace-api/capabilities/drive.folder.create"].post.requestBody.content["application/json"].schema).toMatchObject({ required: ["name"] });
 
@@ -110,12 +115,12 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   // there, so a refusal says nothing of what exists.
   const refused = await http("drive.folder.create", { name: "Lost", folder: "no-such-folder" });
   expect(refused.status()).toBe(404);
-  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
+  expect(await refused.json()).toMatchObject({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
   expect((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Lost", folder: "no-such-folder" } })).result)
     .toMatchObject({ isError: true, content: [{ text: "There is no such file, or it has not been shared with you." }] });
   const invalid = await http("drive.folder.create", { project: "yes" });
   expect(invalid.status()).toBe(400);
-  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean." });
+  expect(await invalid.json()).toMatchObject({ code: "invalid_input", message: "name is needed. project must be boolean.", detail: { fields: ["name", "project"] }, retryable: false });
   expect((await http("drive.file.read", { id: "no-such-file" })).status()).toBe(404);
 });
 
@@ -218,7 +223,9 @@ test("lets a program make documents and change what is in them, and the page sho
   // Rows past the sheet's end make it longer.
   await made("office_sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
   expect((await made("office_sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
-  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  // A sheet that is not there names the sheets there are, and says what to call first (AGF-019).
+  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.\n\n'
+    + "Hint: Read the workbook with `office_sheet_read` and the file's id alone first: it lists the sheets there are. Then use one of those names.");
   expect(await refusal("office_sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
   expect(await refusal("office_sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
   expect(await refusal("office_sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");
@@ -278,7 +285,7 @@ test("lets a program make documents and change what is in them, and the page sho
 test("lists every capability on every way in, or says why it leaves one out (AGT-01)", async ({ request }) => {
   type Entry = { id: string; effect: string; idempotent: boolean; openWorld: boolean; channels: string[]; leftOut?: Record<string, string>; availability: { state: string } };
   type Tool = { name: string; annotations: Record<string, boolean> };
-  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
 

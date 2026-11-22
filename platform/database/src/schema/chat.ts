@@ -37,6 +37,7 @@ const tables = (big: string) => `
     PRIMARY KEY (workspace_id, id)
   );
   CREATE UNIQUE INDEX chat_conversations_direct ON chat_conversations (workspace_id, direct_key) WHERE direct_key IS NOT NULL;
+  CREATE INDEX chat_conversations_room ON chat_conversations (workspace_id, room_id);
   CREATE TABLE chat_members (
     workspace_id TEXT NOT NULL,
     conversation_id TEXT NOT NULL,
@@ -241,6 +242,10 @@ export const chatStatements: ChatStatements = {
     const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && conversationRow(row);
   },
+  *conversationByRoom(workspace, room) {
+    const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND room_id = ?", workspace, room);
+    return row && conversationRow(row);
+  },
   *direct(workspace, key) {
     const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND direct_key = ?", workspace, key);
     return row && conversationRow(row);
@@ -301,7 +306,8 @@ export const chatStatements: ChatStatements = {
   },
   *messagesByEvents(workspace, eventIds) {
     if (!eventIds.length) return [];
-    return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND event_id IN (${list(eventIds)}) ORDER BY position`, workspace, ...eventIds)).map(messageRow);
+    return (yield q(`SELECT * FROM chat_messages WHERE workspace_id = ? AND (event_id IN (${list(eventIds)}) OR edit_event IN (${list(eventIds)})) ORDER BY position`,
+      workspace, ...eventIds, ...eventIds)).map(messageRow);
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,

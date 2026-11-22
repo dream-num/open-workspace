@@ -89,6 +89,8 @@ export interface ChatRepository {
   atomically<T>(change: (store: ChatRepository) => Promise<T>): Promise<T>;
 
   conversation(workspace: string, id: string): Promise<StoredConversation | undefined>;
+  /** The conversation a provider's room carries. */
+  conversationByRoom(workspace: string, room: string): Promise<StoredConversation | undefined>;
   /** The direct message of two people, by its key. */
   direct(workspace: string, key: string): Promise<StoredConversation | undefined>;
   putConversation(entry: StoredConversation): Promise<void>;
@@ -110,6 +112,7 @@ export interface ChatRepository {
   nextPosition(workspace: string): Promise<number>;
   message(workspace: string, id: string): Promise<StoredMessage | undefined>;
   messageByEvent(workspace: string, eventId: string): Promise<StoredMessage | undefined>;
+  /** The messages these events wrote or last edited. */
   messagesByEvents(workspace: string, eventIds: string[]): Promise<StoredMessage[]>;
   /** Adds or replaces a message, with its mentions and files. */
   putMessage(entry: StoredMessage): Promise<void>;

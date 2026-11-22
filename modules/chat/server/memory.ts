@@ -45,6 +45,7 @@ export function memoryChat(): ChatRepository {
     const repository: ChatRepository = {
       atomically: async (change) => change(repository),
       conversation: async (workspace, id) => copy(t().conversations.get(key(workspace, id))),
+      conversationByRoom: async (workspace, room) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.room === room)),
       direct: async (workspace, directKey) => copy([...t().conversations.values()].find((entry) => entry.workspace === workspace && entry.directKey === directKey)),
       async putConversation(entry) {
         const clash = [...t().conversations.values()].find((other) => other.workspace === entry.workspace && entry.directKey && other.directKey === entry.directKey && other.id !== entry.id);
@@ -70,7 +71,8 @@ export function memoryChat(): ChatRepository {
       },
       message: async (workspace, id) => copy(t().messages.get(key(workspace, id))),
       messageByEvent: async (workspace, eventId) => copy(messagesOf(workspace).find((entry) => entry.eventId === eventId)),
-      messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId))),
+      messagesByEvents: async (workspace, eventIds) => copy(messagesOf(workspace).filter((entry) => eventIds.includes(entry.eventId) || (entry.editEvent && eventIds.includes(entry.editEvent)))
+        .sort((left, right) => left.position - right.position)),
       async putMessage(entry) {
         const clash = messagesOf(entry.workspace).find((other) => other.eventId === entry.eventId && other.id !== entry.id);
         if (clash) throw new Error("UNIQUE constraint failed: chat_messages.event_id");

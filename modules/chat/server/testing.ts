@@ -33,6 +33,8 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.conversation("default", "c1"), conversation("c1", { description: "Plans", room: "!r1", settings: { membersMayAdd: false, everyone: "managers" } }));
     assert.equal(await store.conversation("other", "c1"), undefined);
     assert.equal((await store.direct("default", "ada|grace"))?.id, "d1");
+    assert.equal((await store.conversationByRoom("default", "!r1"))?.id, "c1");
+    assert.equal(await store.conversationByRoom("other", "!r1"), undefined);
     await assert.rejects(store.putConversation(conversation("d2", { kind: "direct", directKey: "ada|grace" })));
     assert.deepEqual((await store.discoverable("default")).map((entry) => entry.id), ["s2", "s1"]);
     await store.putConversation(conversation("s1", { discoverable: true, deletedAt: 5 }));
@@ -64,7 +66,9 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putMessage(message("n1", 8, { eventId: "notice:n1", notice: { kind: "added", by: "ada", people: ["grace"], history: { mode: "none" } } }));
     assert.deepEqual(await store.message("default", "r1"), message("r1", 6, { thread: "m2", sender: "grace", mentions: ["ada"] }));
     assert.equal((await store.messageByEvent("default", "$m3"))?.id, "m3");
-    assert.deepEqual((await store.messagesByEvents("default", ["$m1", "$m4", "$nothing"])).map((entry) => entry.id).sort(), ["m1", "m4"]);
+    assert.deepEqual((await store.messagesByEvents("default", ["$m1", "$m4", "$nothing"])).map((entry) => entry.id), ["m1", "m4"]);
+    await store.putMessage(message("m3", 3, { editedAt: 31, editEvent: "$m3-edit" }));
+    assert.deepEqual((await store.messagesByEvents("default", ["$m3-edit"])).map((entry) => entry.id), ["m3"]);
     await assert.rejects(store.putMessage(message("x", 9, { eventId: "$m1" })));
     const page = (query: Partial<Parameters<ChatRepository["timeline"]>[2]>) =>
       store.timeline("default", "c1", { thread: "", from: 0, limit: 10, order: "desc", ...query }).then((found) => found.map((entry) => entry.id));

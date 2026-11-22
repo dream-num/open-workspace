@@ -125,11 +125,10 @@ test("signs people in through the directory, keeps their files apart and signs t
   ]);
   expect((await page.request.put(api(`import/${brought[1].id}/snapshot`), { data: { id: brought[1].id, body: { dataStream: "Hers\r\n" } } })).ok()).toBe(true);
 
-  // A session that ends while the page is open sends the page back to signing in at its next request.
+  // A session that ends while the page is open sends the page back to signing in by itself: the live channel is closed
+  // within seconds and says why (K2), as the page's next request would.
   expect((await page.request.post(api("sign-out"))).status()).toBe(204);
-  await page.getByRole("navigation", { name: "Drive" }).getByRole("link", { name: "Starred", exact: true }).click();
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 10_000 });
 
   // Ada comes back to what she left, and tidies up for the next run.
   await signInAs(page, "Ada Lovelace");

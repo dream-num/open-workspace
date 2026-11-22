@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W1, U2, W10, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), PE1 (`PeoplePicker`, `PersonCard`, [decision 0030](../../docs/decisions/0030-people-and-mentions.md)), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W1, U2, W10, K2, G3, G5, V1 (`VoiceInput`, [design](../../docs/design/voice-input.md)), PE1 (`PeoplePicker`, `PersonCard`, [decision 0030](../../docs/decisions/0030-people-and-mentions.md)), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | MOD-02, EXT-02, EXT-04, COP-03, GLB-019, GLB-026, GLB-044 to GLB-046 |
 | Read first | [Architecture, sections 13 and 18](../../docs/architecture.md#18-the-default-client), [The default client](../../docs/ui/README.md) |
 | Depends on | `platform/core` |
-| Today | `platform/client-core/src/`. Every app's page starts with the product bar (`home/ProductBar.tsx`); an app that is planned gets the page that says what is coming (`home/PlannedApp.tsx`) and is greyed in the launcher. The form factor (`formFactor.ts`) picks each app's, kind's and editor's part for phones, and the editor shell keeps one row on a phone; `admin.ts` is where modules register their Admin pages, and `capabilities.ts` how a page calls a capability. With accounts, the account menu names the organization one works in, switches to another and answers invitations, and `NoOrganization.tsx` is the page of someone signed in who belongs to none. Files on a workspace server carry the person's role and capabilities (`model.ts`: `can`, `isMine`); `sharing/ShareDialog.tsx` is Google's Share dialog, loaded when first opened, and the editor shell keeps someone who may not edit from saving and says so with a View only pill (W5). |
+| Today | `platform/client-core/src/`. Every app's page starts with the product bar (`home/ProductBar.tsx`); an app that is planned gets the page that says what is coming (`home/PlannedApp.tsx`) and is greyed in the launcher. The form factor (`formFactor.ts`) picks each app's, kind's and editor's part for phones, and the editor shell keeps one row on a phone; `admin.ts` is where modules register their Admin pages, and `capabilities.ts` how a page calls a capability. With accounts, the account menu names the organization one works in, switches to another and answers invitations, and `NoOrganization.tsx` is the page of someone signed in who belongs to none. Files on a workspace server carry the person's role and capabilities (`model.ts`: `can`, `isMine`); `sharing/ShareDialog.tsx` is Google's Share dialog, loaded when first opened, and the editor shell keeps someone who may not edit from saving and says so with a View only pill (W5). On a workspace server the page keeps one live channel (`live.ts`, the connection in `live/channel.ts` loaded with the first listener, K2): the frame reads the catalog again when `files.file.*` arrives, so Drive's lists and the editor shell follow what others change; without a server the tabs of a browser tell each other through a `BroadcastChannel`. |
 
 ## Owns
 
@@ -19,6 +19,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - Contribution points: navigation, file menu, resource type, opener, context provider
 - The shared people picker with its @ for any text input, and the person card, which every app uses instead of its own
 - The storage facade and the API client
+- The live channel in the page: `connectLive`, `liveChannel` and `useLiveEvents`
 
 ## Offers to others
 
@@ -32,6 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W5 | Shows and hides by the capabilities that come with each file | planned |
 | U2 | What an interface pack is built against: `InterfacePack`, the command catalog, the frames' places, the list of the components' class names | planned |
 | W10 | Entry points for an embedded file picker and editor (AT-02) | planned |
+| K2 | The live channel: `connectLive()` with reconnecting, a growing pause and resuming after the last event; `useLiveEvents(types, handler, onReset)`; Drive's lists and the editor shell refresh on `files.file.*` | done |
 | C1 | The context provider contribution point | planned |
 | G3 | Texts as message ids from the module catalogs; the language chosen from the resolved context, not the browser | message ids done (G3.1, `src/i18n`); the language still comes from the browser until G2 |
 | G5 | Logical direction, isolation of mixed text, IME composition, lengths in graphemes, the bundled fonts (GAT-23, GAT-24) | planned |

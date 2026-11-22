@@ -1,3 +1,4 @@
+import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { flowEvents, type FlowDocument, type FlowRunError, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
@@ -172,6 +173,8 @@ export function startRunner(options: RunnerOptions) {
       }
       const revision = await repository.revision(kept.workspace, kept.flow, kept.revision);
       if (!revision) return { state: (await end(kept, "failed", { code: "not_found", message: "The revision this run was started with is no longer kept." })).state };
+      const malformed = workflowSchemaError(revision.definition);
+      if (malformed) return { state: (await end(kept, "failed", { code: "invalid_input", message: `The saved flow revision is invalid: ${malformed.pointer} ${malformed.message}.` })).state };
       let run: DocumentRun = { ...kept, state: "running", task: task.id };
       await repository.atomically(async (store) => {
         await store.putDocumentRun(run);

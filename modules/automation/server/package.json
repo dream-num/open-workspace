@@ -15,7 +15,10 @@
   "dependencies": {
     "@open-workspace/automation-contracts": "workspace:*",
     "@open-workspace/core": "workspace:*",
-    "@open-workspace/server-core": "workspace:*"
+    "@open-workspace/server-core": "workspace:*",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "yaml": "2.9.1"
   },
   "openWorkspace": {
     "server": [

@@ -78,7 +78,7 @@ Still open from before and independent of the list above:
 
 | Id | Package | Area | Status |
 | --- | --- | --- | --- |
-| T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | planned |
+| T1 | Tools for the content of presentations, smart tables and whiteboards; an export tool that puts the result in Drive | office module | in progress on `wp/t1-document-content` ([#157](https://github.com/dream-num/open-workspace/pull/157)) |
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
 | T3 | Opening a file does not save it. A spreadsheet works its formulas out again when it opens and reported that as an edit, so the page saved it: the file's date moved when it was only looked at, and with the file open in two tabs the first could not save. A change now counts from the moment the person has done something on the page | editor shell | done |
 | T5 | Heavy parts of today under [decision 0016](decisions/0016-heavy-work-optional-and-queued.md): conversion and the document tools onto W14's queue, the headless Chromium that draws covers into an optional service, so the main install carries no browser | office module, `services/` | planned |

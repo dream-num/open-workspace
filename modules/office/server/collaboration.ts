@@ -20,6 +20,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { token } from "@open-workspace/server-core/module";
+import type { ToolChange, toolChanges } from "./tool-changes.ts";
+import { presentationExportSource } from "./presentation-export.ts";
 
 /*
  * The documents of the editors on the Univer Server SDK's collaboration (W8; DOC-01 to DOC-05). A file of an
@@ -55,7 +57,7 @@ export interface Collaboration {
    * A change a program made, as the mutations it ran: submitted as one changeset by the caller, as any participant's
    * change is. The service transforms it over what others confirmed since `baseRevision`. Answers the new revision.
    */
-  submit(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number): Promise<number>;
+  submit(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number, change?: ToolChange): Promise<number>;
 }
 
 export const COLLABORATION = token<Collaboration>("office.collaboration", "the documents of the editors, through the collaboration service");
@@ -86,6 +88,7 @@ const capabilityFor: Partial<Record<Action, keyof FileCapabilities>> = {
 };
 
 export interface CollaborationOptions {
+  toolChanges?: ReturnType<typeof toolChanges>;
   service: UniverCollabService;
   endpoint: UniverCollabEndpoint;
   history: UniverHistoryService;
@@ -320,19 +323,23 @@ export function setUpCollaboration(options: CollaborationOptions) {
       const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 }, { userID: caller.user, customData: { context: caller.context } });
       return { snapshot: await dataOf(type, loaded), revision: loaded.targetRevision, kind: file.kind };
     },
-    async submit(caller, id, mutations, baseRevision) {
+    async submit(caller, id, mutations, baseRevision, change) {
       if (!mutations.length) return baseRevision;
       const { type } = await collaboration.open(caller, id);
-      const memberID = `program:${randomUUID()}`;
+      const notification = change && caller.context && await options.toolChanges?.prepare(caller.context, id, baseRevision, change);
+      const memberID = notification?.sid ?? `program:${randomUUID()}`;
       const changeset = parseChangesetToProtocol({
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,
       });
       const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context } });
       if (result.status === "rejected" || result.status === "retry") {
+        await notification?.cancel().catch(log);
         if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);
         throw new WorkspaceError("conflict", `The change could not be made: ${result.error.message}`);
       }
+      // The SDK commitment already succeeded. The durable intent retries an unavailable outbox without editing twice.
+      await notification?.publish(result.changeset.revision).catch(log);
       return result.changeset.revision;
     },
   };
@@ -396,7 +403,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
   }
 
   return {
-    collaboration, allowed,
+    collaboration, allowed, exportSource: presentationExportSource(service, materializer),
     async close() {
       clearInterval(sweep);
       for (const [unitID, { timer, by }] of waiting) {

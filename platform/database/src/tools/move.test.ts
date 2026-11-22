@@ -10,7 +10,10 @@ import { postgresApps } from "../postgres/apps.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
+import { postgresMeet } from "../postgres/meet.ts";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresRecording } from "../postgres/recording.ts";
+import { postgresRtc } from "../postgres/rtc.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
@@ -18,7 +21,10 @@ import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
+import { sqliteMeet } from "../sqlite/meet.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteRecording } from "../sqlite/recording.ts";
+import { sqliteRtc } from "../sqlite/rtc.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { moveToPostgres } from "./move.ts";
 
@@ -84,6 +90,24 @@ async function seeded(context: TestContext) {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
   });
+  // A meeting held once, with a participant on a device, a track, a message and a recording of it.
+  const rtc = sqliteRtc(database);
+  await rtc.putCall({
+    id: "call", workspace: "default", originType: "meet.meeting", originId: "meeting", mode: "meeting", state: "active", createdBy: "u-ada", createdAt: now, startedAt: now,
+    policy: { locked: false, publish: { audio: "everyone", video: "everyone", screen: "hosts" }, endsWithStarter: false }, policyRevision: 2, revision: 4, media: { provider: "mediasoup", node: "n1", room: "room", epoch: 1 },
+  });
+  await rtc.putInvitation({ workspace: "default", call: "call", invitee: "u-grace", inviteeName: "Grace", invitedBy: "u-ada", state: "offered", offeredAt: now, expiresAt: now + 45_000 });
+  await rtc.putParticipant({
+    id: "participant", workspace: "default", call: "call", user: "u-ada", name: "Ada", role: "host", admission: "admitted", source: "meeting.host", reason: "Hosts the meeting",
+    joinedAt: now, stopped: { audio: false, video: false, screen: false }, revision: 1,
+  });
+  await rtc.putEndpoint({ id: "endpoint", workspace: "default", call: "call", participant: "participant", user: "u-ada", clientKind: "page", mode: "publish", state: "connected", connectionEpoch: 1, createdAt: now, seenAt: now });
+  await rtc.putTrack({ id: "track", workspace: "default", call: "call", endpoint: "endpoint", participant: "participant", source: "microphone", kind: "audio", handle: "h", mediaEpoch: 1, state: "live", createdAt: now });
+  await rtc.useGrant("grant", "default", now + 60_000, now);
+  const meet = sqliteMeet(database);
+  await meet.putMeeting({ id: "meeting", workspace: "default", code: "abc-defg-hij", host: "u-ada", cohosts: [], invitees: ["u-grace"], timeZone: "Europe/London", access: "trusted", guests: true, createdBy: "u-ada", createdAt: now, revision: 1 });
+  await meet.putMessage({ id: "message", workspace: "default", meeting: "meeting", call: "call", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
+  await sqliteRecording(database).putRecording({ id: "recording", workspace: "default", call: "call", mode: "audio", state: "recording", startedBy: "u-ada", access: { owner: "u-ada", grants: [] }, requestedAt: now, startedAt: now, revision: 2 });
   database.close();
   return { directory, now };
 }
@@ -105,6 +129,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "oauth_tokens", rows: 1 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 1 }, { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
+    { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 1 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 }, { table: "rtc_tracks", rows: 1 },
+    { table: "rtc_grants", rows: 1 }, { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 }, { table: "recording_recordings", rows: 1 },
   ]);
 
   const source = openDatabase(directory, workspaceMigrations);
@@ -138,6 +164,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
   assert.deepEqual(await modelsMoved.usage("default", { limit: 10 }), await modelsBefore.usage("default", { limit: 10 }));
+  const [rtcBefore, rtcMoved] = [sqliteRtc(source), postgresRtc(target)];
+  assert.deepEqual(await rtcMoved.call("default", "call"), await rtcBefore.call("default", "call"));
+  assert.deepEqual(await rtcMoved.participants("default", "call"), await rtcBefore.participants("default", "call"));
+  assert.deepEqual(await rtcMoved.tracks("default", "call"), await rtcBefore.tracks("default", "call"));
+  assert.equal(await rtcMoved.useGrant("grant", "default", now + 60_000, now), false, "a grant used before the move stays used");
+  assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meetingByCode("abc-defg-hij"));
+  assert.deepEqual(await postgresRecording(target).recordingsOf("default", "call"), await sqliteRecording(source).recordingsOf("default", "call"));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

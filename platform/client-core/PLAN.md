@@ -36,7 +36,9 @@ Acceptance: AT-02 in `tests/embed.spec.ts`. The visual reference comparison is t
 
 A composer passes its transcription use ID, editor reference and `onText` callback to `VoiceInput` from `@open-workspace/client-core/voice`. The callback receives the complete edited input, the ending (`send` or `review`) and the cursor. Copilot and Chat can attach their usual send paths in V2 and V3.
 
-`tests/voice-composer.spec.ts` loads a production bundle in Chromium and streams synthetic microphone input through a composed Workspace server to a local speech provider. It checks permission denial and revocation, mixed Chinese and Latin text, keyboard actions, touch cancellation, silence, connection loss and the duration limit. The signed-in reference comparison at 1440 × 900 and 390 × 844 and a screen-reader check remain open.
+`tests/voice-composer.spec.ts` loads a production bundle in Chromium and streams synthetic microphone input through a composed Workspace server to a local speech provider. It checks permission denial and revocation, mixed Chinese and Latin text, keyboard actions, touch cancellation, silence, connection loss and the duration limit. The signed-in Google reference comparison at 1440 × 900 and 390 × 844 remains open.
+
+VAT-18 was exercised on Ubuntu 24.04 with Orca 46.1, AT-SPI and headed Chrome 157. Native X11 keyboard input started and stopped recording, including after Chrome returned focus to the document body. Orca announced opening, listening, transcribing, review, cancellation, sending, the duration limit, network loss, microphone interruption or refusal, and refusal by configuration, policy or budget. The test used synthetic audio, a local provider and an emulated missing-device error. The trace includes the reader's actual speech output. [Reproducible qualification and job log](https://github.com/dream-num/open-workspace/actions/runs/45081356086/job/137390005509).
 
 ## Every step
 

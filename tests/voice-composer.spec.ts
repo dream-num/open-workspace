@@ -169,6 +169,35 @@ test("Enter activates the focused Cancel or Review button, and only sends direct
   }
 });
 
+test("the recording keeps its keyboard shortcuts when the browser returns focus to the page", async ({ page }) => {
+  await ready(page);
+  const field = page.getByRole("textbox");
+  await field.fill("Draft");
+  await field.press("Control+Shift+s");
+  await expect(page.locator(".ow-voice-words")).not.toBeEmpty({ timeout: 12000 });
+  await field.evaluate(input => input.blur());
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.keyboard.press("Control+Shift+s");
+  await expect(page.getByRole("status")).toHaveText("Transcript ready to review");
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+
+  await field.press("Control+Shift+s");
+  await expect(page.getByRole("status")).toHaveText("Listening");
+  await page.evaluate(() => {
+    const other = document.createElement("button");
+    other.textContent = "Outside the composer";
+    document.body.append(other);
+    other.focus();
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("status")).toHaveText("Listening");
+  await field.focus();
+  await field.evaluate(input => input.blur());
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("status")).toHaveText("Voice input cancelled");
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+});
+
 test("silence sends only when enabled, explicit Send sends once", async ({ page }) => {
   test.slow();
   await synthesized(page);

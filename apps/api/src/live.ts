@@ -7,7 +7,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Events } from "@open-workspace/server-core/events";
 import { createLiveHub, type LiveHub } from "@open-workspace/server-core/events/live";
 import type { ServerContext } from "@open-workspace/server-core/module";
-import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
+import { acceptWebSocket, closeCodes, fromOwnPage, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 
 /*
  * The live channel's endpoint (K2; platform/core/src/live.ts): GET /workspace-api/live, upgraded to a WebSocket on
@@ -20,20 +20,6 @@ import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-wor
 const RECHECK_MS = 2_000;
 /** How long a shutdown waits for clients to answer the closing handshake. */
 const CLOSING_MS = 1_000;
-
-/**
- * Whether a browser's request comes from the workspace's own page: the address the deployment names, or the one the
- * request was sent to. A WebSocket is not held back by the browser's rules for other sites, so a page elsewhere
- * could otherwise read what a workspace of one's own, which has no sign-in, sends. Programs send no origin.
- */
-function fromOwnPage(request: IncomingMessage, page: string | undefined) {
-  const origin = request.headers.origin;
-  if (!origin) return true;
-  if (origin === page) return true;
-  const host = URL.canParse(origin) ? new URL(origin).host : undefined;
-  const forwarded = String(request.headers["x-forwarded-host"] ?? "").split(",")[0].trim();
-  return Boolean(host && (host === request.headers.host || host === forwarded));
-}
 
 const pathOf = (url = "") => url.split("?")[0];
 

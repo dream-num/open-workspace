@@ -6,8 +6,8 @@ import type { Duplex } from "node:stream";
 
 /*
  * The server's side of a WebSocket (RFC 6455), on a connection the HTTP server hands over with its `upgrade` event:
- * text messages, pings, and the closing handshake. No extension is agreed on, binary messages are refused, and a
- * message has a size limit. It is the workspace's own because the platform has no WebSocket server among its
+ * text messages, pings, and the closing handshake. No extension is agreed on, binary messages are refused unless the
+ * endpoint asks for them (voice input's audio), and a message has a size limit. It is the workspace's own because the platform has no WebSocket server among its
  * dependencies (the Univer SDK brings one for collaboration alone), and what a channel of short JSON messages needs
  * is this much.
  */
@@ -27,10 +27,15 @@ export interface WebSocketOptions {
   protocols?: readonly string[];
   /** The largest message a client may send, in bytes. */
   maxMessageBytes?: number;
+  /** Accepts binary messages, each as a `binary` event. Without it one ends the connection: the channel speaks text. */
+  binary?: boolean;
 }
 
-/** One accepted connection. `message` carries each text message; `close` comes once, with the code and the reason. */
-export class WebSocketConnection extends EventEmitter<{ message: [text: string]; pong: []; close: [code: number, reason: string] }> {
+/**
+ * One accepted connection. `message` carries each text message, `binary` each binary one where the endpoint accepts
+ * them; `close` comes once, with the code and the reason.
+ */
+export class WebSocketConnection extends EventEmitter<{ message: [text: string]; binary: [data: Buffer]; pong: []; close: [code: number, reason: string] }> {
   /** The subprotocol agreed on, or "" when none was. */
   readonly protocol: string;
   #socket: Duplex;
@@ -107,7 +112,8 @@ export class WebSocketConnection extends EventEmitter<{ message: [text: string];
       this.#socket.end();
       this.#cutLater();
     } else if (this.#state === "open") {
-      this.emit("message", payload.toString("utf8"));
+      if (opcode === BINARY) this.emit("binary", payload);
+      else this.emit("message", payload.toString("utf8"));
     }
   }
 
@@ -124,6 +130,19 @@ export class WebSocketConnection extends EventEmitter<{ message: [text: string];
     clearTimeout(this.#timer);
     this.emit("close", this.#received?.code ?? 1006, this.#received?.reason ?? "");
   }
+}
+
+/**
+ * Whether a browser's request comes from the workspace's own page: the address the deployment names, or the one the
+ * request was sent to. A WebSocket is not held back by the browser's rules for other sites, so an endpoint that
+ * trusts the session cookie asks this before it accepts one. Programs send no origin.
+ */
+export function fromOwnPage(request: IncomingMessage, page: string | undefined) {
+  const origin = request.headers.origin;
+  if (!origin || origin === page) return true;
+  const host = URL.canParse(origin) ? new URL(origin).host : undefined;
+  const forwarded = String(request.headers["x-forwarded-host"] ?? "").split(",")[0].trim();
+  return Boolean(host && (host === request.headers.host || host === forwarded));
 }
 
 /** The codes an endpoint may put in a close frame (RFC 6455, section 7.4). */
@@ -180,6 +199,7 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex, head: 
   // The parts of a message that came in several frames, and their length so far.
   let parts: Buffer[] | undefined;
   let partsLength = 0;
+  let partsBinary = false;
   let failed = false;
   const fail = (code: number, reason: string) => { failed = true; websocket.fail(code, reason); };
 
@@ -213,16 +233,18 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex, head: 
       for (let index = 0; index < payload.length; index++) payload[index] ^= mask[index & 3];
       pending = pending.subarray(at + 4 + length);
 
-      if (opcode === BINARY) return fail(closeCodes.unsupportedData, "This channel speaks text.");
-      if (opcode === TEXT || opcode === CONTINUATION) {
-        if (opcode === TEXT && parts) return fail(closeCodes.protocolError, "A message began before the last one ended.");
+      if (opcode === BINARY && !options.binary) return fail(closeCodes.unsupportedData, "This channel speaks text.");
+      if (opcode === TEXT || opcode === BINARY || opcode === CONTINUATION) {
+        if (opcode !== CONTINUATION && parts) return fail(closeCodes.protocolError, "A message began before the last one ended.");
         if (opcode === CONTINUATION && !parts) return fail(closeCodes.protocolError, "A continuation came without a message to continue.");
+        if (opcode !== CONTINUATION) partsBinary = opcode === BINARY;
         parts = [...parts ?? [], payload];
         partsLength += length;
         if (!fin) continue;
         const message = parts.length === 1 ? parts[0] : Buffer.concat(parts);
         parts = undefined;
         partsLength = 0;
+        if (partsBinary) { websocket.received(BINARY, message); continue; }
         if (!isWhole(message)) return fail(closeCodes.invalidData, "A text message is UTF-8.");
         websocket.received(TEXT, message);
       } else if (opcode === CLOSE || opcode === PING || opcode === PONG) {

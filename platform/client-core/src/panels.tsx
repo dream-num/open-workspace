@@ -15,19 +15,26 @@ import { X } from "./ui/icons";
 const panelled = (session: ReturnType<typeof useSession>) => apps().filter((app) => app.panel && app.state !== "planned" && !turnedOff(app, session?.servicesOff)
   && (!app.scope || session?.principal?.scopes.includes(app.scope) || (app.scope === "admin" && administers(session?.principal?.workspace?.role))));
 
-/** One panel open at a time, across the page: a header drawn again keeps it. */
-let opened: string | undefined;
+/**
+ * One panel open at a time, across the page: a header drawn again for the same app keeps it, and going to another
+ * app closes it, as a panel belongs beside the page it was opened on.
+ */
+let opened: { panel: string; beside: string } | undefined;
 const listeners = new Set<(id: string | undefined) => void>();
-export function openPanel(id: string | undefined) {
-  opened = id;
+export function openPanel(id: string | undefined, beside = opened?.beside ?? "") {
+  opened = id ? { panel: id, beside } : undefined;
   for (const listener of listeners) listener(id);
 }
 
 export function AppPanels({ current }: { current: string }) {
   const t = useT();
   const session = useSession();
-  const [open, setOpen] = useState(opened);
-  useEffect(() => { listeners.add(setOpen); return () => { listeners.delete(setOpen); }; }, []);
+  const [open, setOpen] = useState(opened?.beside === current ? opened.panel : undefined);
+  useEffect(() => {
+    if (opened && opened.beside !== current) openPanel(undefined);
+    listeners.add(setOpen);
+    return () => { listeners.delete(setOpen); };
+  }, [current]);
   useEffect(() => {
     if (!open) return;
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") openPanel(undefined); };
@@ -40,7 +47,7 @@ export function AppPanels({ current }: { current: string }) {
   return <>
     {offered.map((app) => <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
       aria-pressed={open === app.id} aria-controls={open === app.id ? `ow-panel-${app.id}` : undefined}
-      onClick={() => openPanel(open === app.id ? undefined : app.id)}><ProductIcon kind={app.id} size={24}/></button>)}
+      onClick={() => openPanel(open === app.id ? undefined : app.id, current)}><ProductIcon kind={app.id} size={24}/></button>)}
     {shown?.panel && <aside id={`ow-panel-${shown.id}`} className="ow-panel" aria-label={appName(shown)}>
       <header className="ow-panel-head">
         <ProductIcon kind={shown.id} size={24}/><h2>{appName(shown)}</h2>

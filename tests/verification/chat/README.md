@@ -34,6 +34,7 @@ In a second terminal, set `scratch` to the scratch directory path used by Node. 
 ```sh
 node "$scratch/probe-policy.mts"
 node "$scratch/probe-sdk.mts"
+node "$scratch/probe-controlled-search.mts"
 node "$scratch/probe-search-stream.mts" search
 node "$scratch/probe-search-stream.mts" prepare
 node "$scratch/probe-search-stream.mts" stage
@@ -42,7 +43,25 @@ node "$scratch/probe-search-stream.mts" resume
 
 - The policy probe seeds 25 earlier messages and checks the timeline and the 0, 20 and 25 message grants. The pinned version reports `directPreJoin: 0`, `directSearchResults: 0` and `directSearchCount: 25` on the `late_history` line. This is the failed acceptance condition. The other lines report guest permissions, native suspension and room and device revocation.
 - The SDK probe checks live thread order, receipts on another device, reactions, editing, redaction, mentions and exactly-once delivery after explicit retries.
+- The controlled-search probe starts and closes a separate loopback ingress. Its Chat endpoint returns 0, 20 or 25 earlier messages according to the fixture's Workspace grant, includes the two later messages, and returns an opaque next-page cursor when there are more authorized hits. It exercises the real Tuwunel HTTP search API, checks room membership before returning results, and denies raw Matrix search at the ingress, unauthenticated requests, other rooms, and cursor reuse after a room kick. The default setup checks the route boundary. Use the private-origin setup below to exercise origin isolation as well.
 - Search should return 1,050 distinct messages across three private rooms. The replay commands must run in separate processes. `stage` persists the synthetic effects without advancing the cursor, then `resume` checks that replay leaves one audit record and one notification.
+
+## Repeat controlled search with a private origin
+
+Run this separate setup on Linux or inside WSL2. Stop any default probe server first so port 18008 is free. Prepare the scratch directory with Linux Node. With the homeserver running, use a second Linux terminal and set `scratch` and `server_dir` to the same paths.
+
+```sh
+scratch="$(node tests/verification/chat/prepare.mts --private-origin)"
+server_dir="$(mktemp -d)"
+cd "$server_dir"
+SSL_CERT_FILE="$scratch/ca.pem" /path/to/tuwunel --config "$scratch/tuwunel.toml"
+```
+
+```sh
+M1_PROBE_SOCKET="$server_dir/tuwunel.sock" node "$scratch/probe-controlled-search.mts"
+```
+
+The origin speaks HTTP through the Unix socket in the private server directory. The probe checks that the usual homeserver TCP endpoint refuses the connection and runs the same search authorization tests through its separate TCP ingress. The expected output includes `originTransport: "unix-socket"` and `originTcpRefused: true`. This setup exercises a local private origin. A deployment with a separate or existing homeserver still needs to verify its network boundary.
 
 ## Restore the cold backup
 

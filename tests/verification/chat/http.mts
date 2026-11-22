@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { loadEnvFile } from "node:process";
 import { fileURLToPath } from "node:url";
 
 loadEnvFile(fileURLToPath(new URL("./.env.local", import.meta.url)));
 export const base = "http://127.0.0.1:18008";
+const socketPath = process.env.M1_PROBE_SOCKET;
 export function fixtureCredential(name) {
   const value = process.env[name];
   if (!value) throw new Error("Missing fixture setting " + name);
@@ -12,11 +14,29 @@ export function fixtureCredential(name) {
 }
 
 export async function matrix(method, path, actor, input) {
-  const response = await fetch(base + path, {
-    method, headers: { ...(actor ? { Authorization: "Bearer " + actor.access_token } : {}), ...(input === undefined ? {} : { "Content-Type": "application/json" }) },
-    ...(input === undefined ? {} : { body: JSON.stringify(input) }),
-    signal: AbortSignal.timeout(12000),
-  });
+  const body = input === undefined ? undefined : JSON.stringify(input);
+  const headers = {
+    ...(actor ? { Authorization: "Bearer " + actor.access_token } : {}),
+    ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+  };
+  const signal = AbortSignal.timeout(12000);
+  if (socketPath) {
+    return await new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const outgoing = request({ socketPath, method, path, headers, signal }, (incoming) => {
+        let data = "";
+        incoming.setEncoding("utf8");
+        incoming.on("data", (chunk) => { data += chunk; });
+        incoming.once("error", reject);
+        incoming.once("end", () => {
+          try { resolve({ status: incoming.statusCode ?? 502, body: JSON.parse(data) }); }
+          catch (error) { reject(error); }
+        });
+      });
+      outgoing.once("error", reject);
+      outgoing.end(body);
+    });
+  }
+  const response = await fetch(base + path, { method, headers, body, signal });
   return { status: response.status, body: await response.json() };
 }
 export function passed(result, operation) {

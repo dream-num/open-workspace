@@ -6,12 +6,15 @@ import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 
 const scratch = mkdtempSync(join(tmpdir(), "open-workspace-chat-"));
-for (const name of ["http.mts", "probe-policy.mts", "probe-restore.mts", "probe-sdk.mts", "probe-search-stream.mts", "lazy"]) {
+for (const name of ["http.mts", "probe-policy.mts", "probe-restore.mts", "probe-sdk.mts", "probe-search-stream.mts", "probe-controlled-search.mts", "lazy"]) {
   cpSync(fileURLToPath(new URL(name, import.meta.url)), join(scratch, name), { recursive: true });
 }
 
 const registrationToken = randomBytes(32).toString("hex");
 const jwtKey = randomBytes(32).toString("hex");
+const listener = process.argv.includes("--private-origin")
+  ? 'unix_socket_path = "./tuwunel.sock"'
+  : 'address = ["127.0.0.1"]\nport = 18008';
 writeFileSync(join(scratch, ".env.local"), [
   "M1_PROBE_REGISTRATION_TOKEN=" + registrationToken,
   "M1_PROBE_JWT_KEY=" + jwtKey,
@@ -23,8 +26,7 @@ server_name = "m1.test"
 database_path = "./data"
 
 [global.http.listen]
-address = ["127.0.0.1"]
-port = 18008
+${listener}
 
 [global.federation]
 enable = false

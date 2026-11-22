@@ -1,6 +1,6 @@
 # Calls (RTC)
 
-Voice and video calls that Chat and Meet share: calls and their state, invitations and ringing, participants admitted by the rules of what each call was started from, endpoints and publishing seats, join grants, the signaling gateway, and the client of the optional media service that forwards the media ([requirements](../../docs/requirements-rtc-meet.md), [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md), [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md), [decision 0048](../../docs/decisions/0048-calls-in-the-core-a-port-and-meet.md)).
+Voice and video calls that Chat and Meet share: calls and their state, invitations and ringing, participants admitted by the rules of what each call was started from, endpoints and publishing seats, join grants, the signaling gateway, and the client of the optional media service that forwards the media ([requirements](../../docs/requirements-rtc-meet.md), [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md), [decision 0016](../../docs/decisions/0016-heavy-work-optional-and-queued.md), [decision 0049](../../docs/decisions/0049-calls-in-the-core-a-port-and-meet.md)).
 
 Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md).
 

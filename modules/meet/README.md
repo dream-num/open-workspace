@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | COM-01, COM-04, COM-08, GLB-028, GLB-050; RTC-001, RTC-002, RTC-009, RTC-012, RTC-022, RTC-026, RTC-057 ([calls, Meet and meeting records](../../docs/requirements-rtc-meet.md)) |
 | Read first | [The requirements on calls](../../docs/requirements-rtc-meet.md), [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md), [decision 0006](../../docs/decisions/0006-chat-and-meet-built-here.md), [Google Meet, measured](../../docs/ui/meet.md) |
 | Depends on | `modules/rtc` through the `CALLS` port, `modules/organization`, `modules/authorization`; `modules/calendar` for scheduled meetings, when it is installed; `modules/chat` only for the card that starts a meeting from a conversation |
-| Today | R2 built on `wp/r1-calls`: meetings with a code, their access, guests and co-hosts, held on RTC's calls; calls from Meet's Calls; the chat of a call; the page following Google Meet (home, green room, call, panels, ringing) with its phone part and the WebRTC session over mediasoup-client (decision 0048). Scheduling in Calendar waits for L1, captions for live transcription |
+| Today | R2 built on `wp/r1-calls`: meetings with a code, their access, guests and co-hosts, held on RTC's calls; calls from Meet's Calls; the chat of a call; the page following Google Meet (home, green room, call, panels, ringing) with its phone part and the WebRTC session over mediasoup-client (decision 0049). Scheduling in Calendar waits for L1, captions for live transcription |
 
 ## Owns
 

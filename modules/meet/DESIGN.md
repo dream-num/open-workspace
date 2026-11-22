@@ -8,7 +8,7 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
-The call types are the core's (`platform/core/src/call.ts`); Meet reaches calls through the `CALLS` port ([decision 0048](../../docs/decisions/0048-calls-in-the-core-a-port-and-meet.md)). A meeting, as `meet.meeting.get` answers it: its id and code, title, host, co-hosts and people invited, start, end, time zone and repeating rule, access and guests, the caller's standing in it, and the call that holds it now.
+The call types are the core's (`platform/core/src/call.ts`); Meet reaches calls through the `CALLS` port ([decision 0049](../../docs/decisions/0049-calls-in-the-core-a-port-and-meet.md)). A meeting, as `meet.meeting.get` answers it: its id and code, title, host, co-hosts and people invited, start, end, time zone and repeating rule, access and guests, the caller's standing in it, and the call that holds it now.
 
 ## Data
 

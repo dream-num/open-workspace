@@ -1,0 +1,58 @@
+name: T5 connected and default Drive cards
+on:
+  push:
+    branches: [verify/t5-ui]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  drive:
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: afb7bce0d7b24ae1b52d6afd4cc044891be6412b
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-build
+          run-id: 45083863597
+          github-token: ${{ github.token }}
+      - if: matrix.database == 'postgres'
+        run: |
+          psql postgres://workspace:workspace@127.0.0.1:5432/workspace -c 'CREATE DATABASE workspace_accounts'
+          echo 'WORKSPACE_DATABASE=postgres' >> "$GITHUB_ENV"
+          echo 'WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace' >> "$GITHUB_ENV"
+      - name: Drive retains its file icon with no cover service
+        run: pnpm test:e2e tests/covers.spec.ts --retries=0
+      - name: Drive uses live Chromium and recovers when its provider returns
+        env:
+          WORKSPACE_COVERS_URL: http://127.0.0.1:3020
+          WORKSPACE_TEST_EXPECT_COVERS: ready
+        run: |
+          pnpm --dir services/covers install --ignore-workspace --frozen-lockfile
+          UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types services/covers/main.ts &
+          renderer_pid=$!
+          trap 'kill "$renderer_pid" || true' EXIT
+          for attempt in $(seq 1 30); do curl -fsS "$WORKSPACE_COVERS_URL/health/ready" && break; sleep 1; done
+          curl -fsS "$WORKSPACE_COVERS_URL/health/ready"
+          pnpm test:e2e tests/covers.spec.ts --retries=0

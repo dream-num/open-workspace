@@ -20,7 +20,7 @@ import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -29,7 +29,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import type { UnitAction } from "@univerjs/protocol";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
-import { queuedConversions } from "./conversions.ts";
+import { queuedBoardExports, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 
 /**
@@ -150,6 +150,10 @@ export const exchange: ServerModule = {
     transport.register(new UniverFileEndpoint(fileService));
     // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
     const conversions = tasks ? queuedConversions(exchangeService, tasks, { concurrency: workers || 2 }) : exchangeService;
+    // The board's conversion waits in the same queue, for as long as a document tool waits for its turn.
+    const boardToPptx = async (board: unknown) => new Uint8Array(await exportToBuffer(board as IBoardData, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX }));
+    const waitSeconds = await configuration.value<number>("office.documents.waitSeconds") ?? 30;
+    const boardExports = tasks ? queuedBoardExports(tasks, boardToPptx, { waitMs: waitSeconds * 1000 }) : (board: unknown) => boardToPptx(board);
     transport.register(new UniverExchangeEndpoint(conversions));
     transport.attach(http);
 
@@ -211,10 +215,12 @@ export const exchange: ServerModule = {
         return reply.code(403).send({ message: "Exporting this whiteboard is not allowed by its settings." });
       }
       try {
-        const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
+        const pptx = await boardExports(request.body, context);
         return reply.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
       } catch (error) {
-        return reply.code(422).send({ message: error instanceof Error ? error.message : String(error) });
+        // A queue with no room for it is the server's trouble for a while; anything else is the content's.
+        const busy = error instanceof WorkspaceError && (error.code === "unavailable" || error.code === "rate_limited");
+        return reply.code(busy ? 503 : 422).send({ message: error instanceof Error ? error.message : String(error) });
       }
     });
 

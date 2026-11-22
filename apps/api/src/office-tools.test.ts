@@ -262,3 +262,21 @@ test("a call that finds no room in the documents queue gives its place up and ch
   assert.ok(!files.some((file) => file.name === "Never"));
   assert.deepEqual((await http("workspace.task.list", {}) as { kind: string; state: string }[]).map((task) => [task.kind, task.state]), [["office.document.create", "cancelled"]]);
 });
+
+test("a whiteboard's PowerPoint download is a conversion of the exchange queue (T5)", async (context) => {
+  const { http, call, made } = await workspace(context);
+  const board = await made("board", "Flow");
+  await http("office.board.add", { id: board, items: [{ type: "sticky", text: "Start" }] });
+  const content = (await call("GET", `/workspace-api/files/${board}/content`)).body;
+  let snapshot = content;
+  // Drive's copy follows collaboration a moment later.
+  for (let tries = 0; tries < 40 && !JSON.stringify(snapshot ?? "").includes("Start"); tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    snapshot = (await call("GET", `/workspace-api/files/${board}/content`)).body;
+  }
+  const answer = await call("POST", "/workspace-api/export/board", snapshot);
+  assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 300));
+  assert.equal(answer.headers["content-type"], "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  const conversions = (await http("workspace.task.list", {}) as { kind: string; queue: string; state: string }[]).filter((task) => task.queue === "exchange");
+  assert.deepEqual(conversions.map((task) => [task.kind, task.state]), [["exchange.board.export", "done"]]);
+});

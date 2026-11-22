@@ -23,6 +23,8 @@ import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, re
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { drivePages } from "./pages";
+import { cancel as cancelUploads, clear as clearUploads, enqueue, retry as retryUpload, useUploads } from "./transfers";
+import { UploadPanel } from "./UploadPanel";
 import "./drive.css";
 
 
@@ -162,6 +164,7 @@ export function Drive({ route, files }: AppPageProps) {
   const folderInput = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const anchor = useRef<string | undefined>(undefined);
+  const uploads = useUploads();
 
   // A folder or a project page lists what the container holds; both are addressed by the container's ID.
   const inside = page === "folder" || page === "project";
@@ -240,12 +243,12 @@ export function Drive({ route, files }: AppPageProps) {
   function create(kind: Kind) {
     return perform(async () => open(await createFile(kind, parentId, { name: t(describe(kind).title) })));
   }
-  async function upload(uploads: File[], paths?: Map<File, string[]>) {
+  async function upload(chosen: File[], paths?: Map<File, string[]>) {
     // Converting needs the workspace server when the file opens, so without it the files are kept as they are.
-    const convert = readPreference("convert-uploads") === "on" && uploads.some((blob) => convertsOnUpload(blob.name))
+    const convert = readPreference("convert-uploads") === "on" && chosen.some((blob) => convertsOnUpload(blob.name))
       && Boolean((await serverStatus(true))?.ok);
     const folders = new Map<string, string | null>([["", parentId]]);
-    for (const blob of uploads) {
+    for (const blob of chosen) {
       // A folder upload recreates the folders of the files' relative paths under the current location.
       let location = "";
       for (const segment of paths?.get(blob) ?? []) {
@@ -255,22 +258,26 @@ export function Drive({ route, files }: AppPageProps) {
       }
       const target = folders.get(location)!;
       const editor = convert ? convertsOnUpload(blob.name) : undefined;
-      if (editor) await createFile(editor, target, { name: blob.name.replace(/\.[^.]+$/, "") || blob.name, blob, importName: blob.name });
+      if (editor) enqueue(blob, target, { editor });
       else {
         const viewer = viewerFor({ name: blob.name, mediaType: blob.type });
         // The pictures are drawn by a module of their own, loaded only when something is uploaded.
         const pictures = viewer === "image" || viewer === "video" ? await import("@open-workspace/client-core/thumbnails") : undefined;
-        await createFile("upload", target, { name: blob.name, blob,
-          preview: viewer === "image" ? await pictures?.imageThumbnail(blob) : viewer === "video" ? await pictures?.videoThumbnail(blob) : undefined });
+        enqueue(blob, target, { preview: viewer === "image" ? await pictures?.imageThumbnail(blob) : viewer === "video" ? await pictures?.videoThumbnail(blob) : undefined });
       }
     }
   }
   function receive(list: FileList | null, folder = false) {
-    const uploads = Array.from(list ?? []).filter((file) => !file.name.startsWith("."));
-    if (!uploads.length) return;
-    const paths = folder ? new Map(uploads.map((file) => [file, file.webkitRelativePath.split("/").slice(0, -1)])) : undefined;
-    void perform(() => upload(uploads, paths),
-      uploads.length === 1 ? t("drive.fileUploaded") : t("drive.filesUploaded", { count: uploads.length }));
+    const chosen = Array.from(list ?? []).filter((file) => !file.name.startsWith("."));
+    if (!chosen.length) return;
+    const paths = folder ? new Map(chosen.map((file) => [file, file.webkitRelativePath.split("/").slice(0, -1)])) : undefined;
+    // Each file's progress is in the panel of uploads; what goes wrong before any file starts is said here.
+    void perform(() => upload(chosen, paths));
+  }
+  /** Where an uploaded file went: its folder, or My files. */
+  function showUpload(item: { folder?: string | null }) {
+    const folder = item.folder ? files.find((file) => file.id === item.folder) : undefined;
+    window.location.hash = folder ? filePath(folder) : "#/files";
   }
   function openWith(file: WorkspaceFile, kind: Kind) {
     return perform(async () => {
@@ -729,6 +736,7 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={folderInput} type="file" multiple hidden aria-label={t("drive.folderUpload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
     {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => setMenu(undefined)}/></Suspense>}
+    <UploadPanel items={uploads} onCancel={cancelUploads} onRetry={retryUpload} onShow={showUpload} onClear={clearUploads}/>
     {notice && <div className="dr-toast" role="status"><span>{notice.text}</span>
       {notice.undo && <button type="button" onClick={() => { const undo = notice.undo!; setNotice(undefined); void perform(undo); }}>{t("drive.undo")}</button>}
       <button type="button" aria-label={t("drive.close")} onClick={() => setNotice(undefined)}><X size={18}/></button></div>}

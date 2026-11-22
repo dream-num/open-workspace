@@ -66,6 +66,9 @@ Decisions so far:
 | [0038](decisions/0038-outside-subscriptions.md) | Outside subscriptions: the host's capabilities, owned by an app's grant or an administrator; a task per delivery on the queue `events.outside`; access asked as the owner before each attempt; retries over a day and a half, then paused; public https addresses only, against server-side request forgery; callbacks as subscriptions made before their task; a cursor over what the organization keeps |
 | [0039](decisions/0039-controlled-chat-search.md) | Workspace owns Chat search and its history grants, with Matrix/Tuwunel behind a private origin and a controlled SDK ingress |
 | [0040](decisions/0040-team-drive-ownership.md) | Team Drive ownership follows the catalog ancestry, with stable file IDs and atomic transfer to a personal owner when moving out |
+| [0041](decisions/0041-agent-runtime-pi.md) | The agent runtime is pi-agent-core, behind `AgentProvider`, with every model call through the models module and capabilities as its only tools |
+| [0042](decisions/0042-agent-permissions.md) | What an agent may do is set at four levels, the deployment, the organization, a group and the person, each above the next, and the strictest rule wins |
+| [0043](decisions/0043-agent-faces-and-names.md) | The agents' faces are robots and creatures drawn from CC0 styles with a seed of their own; their names come from lists per language |
 
 ## Rules
 

@@ -369,10 +369,12 @@ export const chatStatements: ChatStatements = {
     return (yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) RETURNING *`, workspace, ...ids)).map(messageRow);
   },
   *timeline(workspace, conversation, { thread, from, before, after, limit, order }) {
-    const where = ["workspace_id = ?", "conversation_id = ?", "thread_id = ?", "position >= ?"];
-    const values: unknown[] = [workspace, conversation, thread, from];
+    // Seek to the tighter lower bound. Giving SQLite both can make it scan from the
+    // member's first visible position even when the client is catching up near the tail.
+    const seekAfter = after !== undefined && after >= from;
+    const where = ["workspace_id = ?", "conversation_id = ?", "thread_id = ?", seekAfter ? "position > ?" : "position >= ?"];
+    const values: unknown[] = [workspace, conversation, thread, seekAfter ? after : from];
     if (before !== undefined) { where.push("position < ?"); values.push(before); }
-    if (after !== undefined) { where.push("position > ?"); values.push(after); }
     return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`, ...values, limit)).map(messageRow);
   },
   *threads(workspace, conversation, roots, from) {

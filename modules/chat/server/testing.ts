@@ -98,6 +98,9 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await page({ before: 4, limit: 2 }), ["m3", "m2"]);
     assert.deepEqual(await page({ after: 2, order: "asc", limit: 2 }), ["m3", "m4"]);
     assert.deepEqual(await page({ from: 3, before: 6 }), ["m5", "m4", "m3"]);
+    assert.deepEqual(await page({ from: 3, after: 1, before: 5, order: "asc" }), ["m3", "m4"]);
+    assert.deepEqual(await page({ from: 3, after: 3, before: 5 }), ["m4"]);
+    assert.deepEqual(await page({ from: 3, after: 4, before: 5 }), []);
     assert.deepEqual(await page({ thread: "m2", order: "asc" }), ["r1", "r2"]);
     assert.deepEqual(await store.threads("default", "c1", ["m2", "m3"], 0), [{ root: "m2", replies: 1, lastAt: 60, lastPosition: 6, repliers: ["grace"] }]);
     assert.deepEqual((await store.withFiles("default", "c1", { from: 0, limit: 5 })).map((entry) => entry.files), [["f1", "f2"]]);

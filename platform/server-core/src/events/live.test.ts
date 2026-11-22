@@ -212,6 +212,27 @@ test("a live event waits for earlier replay before asking for its current read d
   assert.deepEqual(ada.end.events(), ["earlier", "later"]);
 });
 
+test("one live reader's pending read decision does not delay another reader", async () => {
+  let enter!: () => void;
+  let release!: () => void;
+  const checking = new Promise<void>((resolve) => { enter = resolve; });
+  const answer = new Promise<void>((resolve) => { release = resolve; });
+  const { publish, readable, connect } = workspace({ async beforeCheck(_resource, context) {
+    if (context.actor.id === "ada") { enter(); await answer; }
+  } });
+  readable.add("ada:n1").add("grace:n1");
+  const ada = connect(person("ada"));
+  const grace = connect(person("grace"));
+  for (const tab of [ada, grace]) tab.say({ type: "subscribe", types: ["notes.*"] });
+  await publish("ada", "notes.note.changed", "first", "n1");
+  await checking;
+  await publish("ada", "notes.note.changed", "second", "n1");
+  await settle();
+  try { assert.deepEqual(grace.end.events(), ["first", "second"]); } finally { release(); }
+  await settle();
+  assert.deepEqual(ada.end.events(), ["first", "second"]);
+});
+
 test("unsubscribing cancels replay and live deliveries still waiting for a read decision", async () => {
   for (const mode of ["replay", "live"] as const) {
     let enter!: () => void;

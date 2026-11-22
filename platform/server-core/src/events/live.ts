@@ -138,6 +138,17 @@ export function createLiveHub(options: {
   const principalKey = ({ principal }: Connection) =>
     [principal.user.id, principal.workspace?.role ?? "", principal.scopes.join(" "), principal.via?.grant ?? ""].join("\n");
 
+  function grouped<Key>(connections: Connection[], by: (connection: Connection) => Key) {
+    const groups = new Map<Key, Connection[]>();
+    for (const connection of connections) {
+      const key = by(connection);
+      const group = groups.get(key);
+      if (group) group.push(connection);
+      else groups.set(key, [connection]);
+    }
+    return groups.values();
+  }
+
   async function mayRead(authorization: Authorization, context: ExecutionContext, resource: ResourceRef) {
     try {
       await authorization.check(context, resource, "read");
@@ -158,11 +169,9 @@ export function createLiveHub(options: {
     // Without the service nobody's access to anyone else's resource can be known: only the one who caused it hears it.
     if (!authorization) return new Set(candidates.filter((connection) => connection.principal.user.id === event.actorid));
     const ref: ResourceRef = { workspace: event.workspace, type: resource, id: event.subject };
-    const groups = new Map<string, Connection[]>();
-    for (const connection of candidates) groups.set(principalKey(connection), [...groups.get(principalKey(connection)) ?? [], connection]);
     const readers = new Set<Connection>();
     // One question per principal, all at once (AUTH-09).
-    await Promise.all([...groups.values()].map(async (group) => {
+    await Promise.all([...grouped(candidates, principalKey)].map(async (group) => {
       if (await mayRead(authorization, group[0].context, ref)) {
         for (const connection of group) readers.add(connection);
       }
@@ -217,20 +226,17 @@ export function createLiveHub(options: {
   }
 
   function deliver(event: EventEnvelope) {
-    const groups = new Map<Promise<void>, Connection[]>();
-    for (const connection of connections) {
-      if (connection.workspace !== event.workspace || !typeMatches(connection.types, event.type)) continue;
-      const group = groups.get(connection.queue);
-      if (group) group.push(connection);
-      else groups.set(connection.queue, [connection]);
-    }
-    for (const group of groups.values()) {
-      enqueue(group, async () => {
-        const candidates = group.filter((connection) => !connection.closed && typeMatches(connection.types, event.type));
-        if (!candidates.length) return;
-        const readers = await readersOf(event, candidates);
-        for (const connection of readers) sendEvent(connection, event);
-      });
+    const interested = [...connections].filter((connection) => connection.workspace === event.workspace && typeMatches(connection.types, event.type));
+    // Each principal progresses as soon as its own read decision is ready.
+    for (const principal of grouped(interested, principalKey)) {
+      for (const group of grouped(principal, (connection) => connection.queue)) {
+        enqueue(group, async () => {
+          const candidates = group.filter((connection) => !connection.closed && typeMatches(connection.types, event.type));
+          if (!candidates.length) return;
+          const readers = await readersOf(event, candidates);
+          for (const connection of readers) sendEvent(connection, event);
+        });
+      }
     }
   }
 

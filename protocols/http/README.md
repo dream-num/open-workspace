@@ -27,7 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | --- | --- | --- |
 | W2 | Routes come from capability definitions | done |
 | W5 | The page's routes go through the pipeline, keeping their addresses | planned |
-| X3 | Describe capabilities for generated clients, with responses, errors, examples and pagination | in progress |
+| X3 | Describe capabilities for the [generated client](../../packages/client/README.md), with responses, errors, examples and pagination | in progress. CI packs the client and document and passes AGT-09 on SQLite and PostgreSQL; public release is pending. |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

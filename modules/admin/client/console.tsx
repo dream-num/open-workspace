@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { routes } from "@open-workspace/core/api";
 import { sessionEnded } from "@open-workspace/client-core/account";
 import type { AdminPage, AdminSection } from "@open-workspace/client-core/admin";
-import { translateText, useT } from "@open-workspace/client-core/i18n";
+import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 
 /*
@@ -82,15 +82,7 @@ export function Planned({ entry }: { entry: Entry }) {
 }
 
 /** A module as the host's list of modules answers it. */
-interface Listed { id: string; version: string; state: "running" | "not_loaded" | "planned"; on?: boolean; essential?: boolean }
-
-const serviceNames: Record<string, string> = {
-  exchange: "Office import and export", covers: "File covers", files: "Drive", office: "Document tools", admin: "Admin console",
-  identity: "Accounts", organization: "Organizations", authorization: "Permissions", localization: "Language and region", region: "Data regions",
-  media: "Image and video editors", mail: "Mail", calendar: "Calendar", chat: "Chat", meet: "Meet", contacts: "Contacts", sites: "Sites",
-  automation: "Flows", copilot: "Copilot", models: "AI models", modelsfixture: "AI models test fixture",
-};
-const serviceName = (id: string) => translateText(`admin.service.${id}`, serviceNames[id] ?? id);
+interface Listed { id: string; name?: string; translations?: Record<string, string>; version: string; state: "running" | "not_loaded" | "planned"; on?: boolean; essential?: boolean }
 
 const call = (address: string, input: object) => fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store" });
 
@@ -101,6 +93,8 @@ const call = (address: string, input: object) => fetch(address, { method: "POST"
  */
 export function Overview() {
   const t = useT();
+  const locale = useLocale();
+  const serviceName = (module: Listed) => module.translations?.[locale] ?? module.name ?? module.id;
   const [modules, setModules] = useState<Listed[]>();
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState<string>();
@@ -138,12 +132,12 @@ export function Overview() {
     {modules && <table className="ad-table">
       <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.organization")}</th><th>{t("admin.overview.version")}</th></tr></thead>
       <tbody>
-        {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left.id).localeCompare(serviceName(right.id))).map((module) =>
+        {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left).localeCompare(serviceName(right))).map((module) =>
           <tr key={module.id} className={module.state === "planned" ? "planned" : undefined}>
-            <td>{serviceName(module.id)}</td>
+            <td>{serviceName(module)}</td>
             <td><span className={`ad-status ${module.state}`}>{t(`admin.status.${module.state}`)}</span></td>
             <td>{module.state === "running" && <label className="ad-switch" title={module.essential ? t("admin.overview.essential") : undefined}>
-              <input type="checkbox" role="switch" aria-label={t("admin.overview.turn", { service: serviceName(module.id) })}
+              <input type="checkbox" role="switch" aria-label={t("admin.overview.turn", { service: serviceName(module) })}
                 checked={module.on !== false} disabled={module.essential || busy !== undefined} onChange={(event) => void turn(module, event.target.checked)}/>
               <span>{module.on === false ? t("admin.overview.offForEveryone") : t("admin.overview.onForEveryone")}</span>
             </label>}</td>

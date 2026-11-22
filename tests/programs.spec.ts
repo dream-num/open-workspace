@@ -24,7 +24,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization"]);
+  // Chat, without a message server here, can only say so (AT-20).
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "chat"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -49,6 +50,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     "automation_flow_create", "automation_flow_list", "automation_flow_update", "automation_flow_delete", "automation_run_list",
+    // Chat without a message server offers only the tool that says so (AT-20).
+    "chat_status_get",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
@@ -59,10 +62,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // The server runs for the tests, so it has the models module's fixture too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
     .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "admin running", "organization running", "authorization running",
-      "localization running", "models running", "modelsfixture running", "automation running"]);
+      "localization running", "chat running", "models running", "modelsfixture running", "automation running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "calendar", "chat", "meet", "contacts", "sites"]));
+    .toEqual(expect.arrayContaining(["mail", "calendar", "meet", "contacts", "sites"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

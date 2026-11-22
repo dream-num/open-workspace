@@ -1,0 +1,463 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { openProduct } from "./support/workspace";
+
+/*
+ * Chat (M1; docs/requirements-chat.md), on the server with accounts, whose organization has a homeserver: Tuwunel
+ * where the pinned release can be fetched and run here, the Matrix stand-in otherwise (tests/support/matrix.mjs). Ada,
+ * Grace and Hedy are members; Katherine is made a guest of the organization for the guests' cases. The server of one's
+ * own has no homeserver, which is AT-20. Each case makes conversations of its own, named with the time.
+ */
+
+interface Conversation { id: string; name: string }
+interface Message { id: string; text: string; thread?: string }
+
+const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
+const chatNav = (page: Page) => page.getByRole("navigation", { name: "Chat" });
+const timeline = (page: Page) => page.getByRole("log", { name: "Messages" });
+const thread = (page: Page) => page.getByRole("complementary", { name: "Thread" });
+// A message the server has, not one still waiting on the device, which is named "Sending" or "Not sent".
+const message = (scope: Page | Locator, text: string) => scope.getByRole("article", { name: /^Message from / }).filter({ hasText: text });
+async function openConversation(page: Page, conversation: string, route = "") {
+  await visit(page, `#/chat/c/${conversation}${route}`);
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+}
+async function send(page: Page, text: string, field = "Message") {
+  const box = page.getByRole("textbox", { name: field, exact: true });
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+let accounts: Page[];
+let ids: Record<"hedy" | "ada" | "grace" | "katherine", string>;
+test.beforeAll(async ({ browser }) => {
+  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper", "Katherine Johnson");
+  const [hedy, ada, grace, katherine] = accounts;
+  ids = { hedy: await idOf(hedy), ada: await idOf(ada), grace: await idOf(grace), katherine: await idOf(katherine) };
+});
+test.afterAll(async () => {
+  // Katherine leaves as the member she came in as, for the cases of other files.
+  if (accounts?.[0] && ids?.katherine) await call(accounts[0], "organization.member.update", { userId: ids.katherine, role: "member" }).catch(() => {});
+  await closeAccounts(accounts ?? []);
+});
+
+test("AT-20: without a message server Chat says it is not set up, and the files work as before", async ({ page }) => {
+  await openProduct(page, "Chat");
+  await expect(page.getByRole("heading", { name: "Chat isn't set up" })).toBeVisible();
+  await expect(page.getByText("An administrator sets one in Admin › Apps › Chat.")).toBeVisible();
+  await page.goto("/#/files");
+  await expect(page.getByRole("navigation", { name: "Drive" })).toBeVisible();
+});
+
+test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone's width keeps the timeline's place", async () => {
+  test.setTimeout(180_000);
+  const [, ada, grace] = accounts;
+  const name = `Launch ${Date.now()}`;
+  // Ada makes the space from New chat, as in Google Chat.
+  await visit(ada, "#/chat");
+  await chatNav(ada).getByRole("button", { name: "New chat" }).click();
+  await ada.getByRole("button", { name: "Create a space" }).click();
+  const dialog = ada.getByRole("dialog", { name: "Create a space" });
+  await dialog.getByLabel("Space name").fill(name);
+  await dialog.getByRole("textbox", { name: "Add people by name or email" }).fill("Grace");
+  await dialog.getByRole("option", { name: /Grace Hopper/ }).click();
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(ada.getByRole("heading", { name, exact: true })).toBeVisible();
+  const room = /#\/chat\/c\/([^/]+)/.exec(ada.url())![1];
+  for (let index = 0; index < 15; index++) await call(ada, "chat.message.send", { conversation: room, text: `Earlier ${index}` });
+  await send(ada, "Ship on Friday?");
+  await expect(message(timeline(ada), "Ship on Friday?")).toBeVisible();
+
+  // Grace sees it live, opens the thread beside the timeline and answers; each sees the other's replies in order.
+  await openConversation(grace, room);
+  await expect(message(timeline(grace), "Ship on Friday?")).toBeVisible();
+  await message(timeline(grace), "Ship on Friday?").hover();
+  await message(timeline(grace), "Ship on Friday?").getByRole("button", { name: "Reply in thread" }).click();
+  await expect(thread(grace)).toBeVisible();
+  await send(grace, "Yes, after the review", "Reply in thread");
+  await expect(message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ })).toBeVisible();
+  await message(timeline(ada), "Ship on Friday?").getByRole("link", { name: /1 reply/ }).click();
+  await expect(message(thread(ada), "Yes, after the review")).toBeVisible();
+  await send(ada, "Review is Thursday", "Reply in thread");
+  await expect(message(thread(grace), "Review is Thursday")).toBeVisible();
+  await send(grace, "Then Friday it is", "Reply in thread");
+  for (const page of [ada, grace]) {
+    await expect(thread(page).getByRole("article")).toHaveText([/Ship on Friday\?/, /Yes, after the review/, /Review is Thursday/, /Then Friday it is/]);
+  }
+
+  // On a phone's width the thread is a view of its own; going back finds the timeline where it was (CAT-21).
+  for (let index = 0; index < 25; index++) await call(grace, "chat.message.send", { conversation: room, text: `Later ${index}` });
+  await grace.setViewportSize({ width: 390, height: 800 });
+  await openConversation(grace, room);
+  const log = timeline(grace);
+  const replies = message(log, "Ship on Friday?").getByRole("link", { name: /3 replies/ });
+  await replies.scrollIntoViewIfNeeded();
+  const before = await log.evaluate((element) => element.scrollTop);
+  expect(before).toBeLessThan(await log.evaluate((element) => element.scrollHeight - element.clientHeight - 100));
+  await replies.click();
+  await expect(thread(grace)).toBeVisible();
+  await thread(grace).getByRole("link", { name: "Close thread" }).click();
+  await expect(thread(grace)).toHaveCount(0);
+  expect(Math.abs(await log.evaluate((element) => element.scrollTop) - before)).toBeLessThan(5);
+  await grace.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("CAT-10, CAT-11 and CAT-12: a mention on a reply with a workbook leads to the reply, the workbook, and back to the thread", async () => {
+  test.setTimeout(240_000);
+  const [, ada, grace] = accounts;
+  const stamp = Date.now();
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Budget ${stamp}`, people: [ids.grace] });
+  const book = await make(ada, "sheet", `Q3 budget ${stamp}`);
+  const root = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Budget review" });
+  await call(ada, "chat.file.grant", { conversation: room.id, files: [book], to: "conversation", role: "editor" });
+  const reply = await call<Message>(ada, "chat.message.send", {
+    conversation: room.id, thread: root.id, text: `@Grace Hopper the workbook ${stamp}`, files: [book], mentions: [{ user: ids.grace, start: 0, length: 13 }],
+  });
+  // The notification names the reply; opening it shows the conversation, the thread and that reply (CAT-10).
+  const told = async () => (await call<{ conversation: string; thread?: string; message: string }[]>(grace, "chat.notification.list")).find((entry) => entry.message === reply.id);
+  await expect.poll(async () => { const found = await told(); return found && [found.conversation, found.thread]; }).toEqual([room.id, root.id]);
+  await visit(grace, "#/chat/mentions");
+  await grace.getByRole("link", { name: new RegExp(`the workbook ${stamp}`) }).click();
+  await expect(thread(grace)).toBeVisible();
+  const shown = message(thread(grace), `the workbook ${stamp}`);
+  await expect(shown).toBeVisible();
+  await expect(shown.getByRole("group", { name: `File: Q3 budget ${stamp}` })).toBeVisible();
+
+  // A reply started and left unsent comes back after the workbook (CAT-12).
+  await thread(grace).getByRole("textbox", { name: "Reply in thread" }).fill("Looking now");
+  await shown.getByRole("link", { name: /Q3 budget/ }).click();
+  await expect(grace.getByRole("link", { name: "Back to thread" })).toBeVisible();
+  await grace.goBack();
+  await expect(thread(grace)).toBeVisible();
+  await expect(thread(grace).getByRole("textbox", { name: "Reply in thread" })).toHaveValue("Looking now");
+
+  // The workbook is the original; after a reload Back to thread still finds the reply, and the answer goes there (CAT-11).
+  await shown.getByRole("link", { name: /Q3 budget/ }).click();
+  await expect(grace).toHaveURL(new RegExp(`#/file/${book}\\?from=`));
+  await grace.reload();
+  await expect(grace.getByRole("textbox", { name: "File name" })).toHaveValue(`Q3 budget ${stamp}`);
+  await grace.getByRole("link", { name: "Back to thread" }).click();
+  await expect(thread(grace)).toBeVisible();
+  await expect(shown).toBeVisible();
+  await thread(grace).getByRole("textbox", { name: "Reply in thread" }).fill("Numbers look right");
+  await thread(grace).getByRole("textbox", { name: "Reply in thread" }).press("Enter");
+  const replies = await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: room.id, thread: root.id });
+  await expect.poll(async () => (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: room.id, thread: root.id })).messages.map((entry) => entry.text))
+    .toContain("Numbers look right");
+  expect(replies.messages[0].thread).toBe(root.id);
+  await remove(ada, book);
+});
+
+test("CAT-13 and CAT-14: unread replies of two threads stay apart, and the launcher counts the conversation once", async () => {
+  test.setTimeout(180_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Threads ${Date.now()}`, people: [ids.grace] });
+  const first = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Topic one" });
+  const second = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Topic two" });
+  for (const root of [first, second]) {
+    await call(grace, "chat.thread.follow", { conversation: room.id, thread: root.id, following: true });
+    await call(ada, "chat.message.send", { conversation: room.id, thread: root.id, text: `A reply to ${root.text}` });
+  }
+  // Grace reads the main timeline: the replies stay unread, and the launcher counts the conversation once (CAT-14).
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "Topic one").getByLabel("1 unread reply")).toBeVisible();
+  await expect(message(timeline(grace), "Topic two").getByLabel("1 unread reply")).toBeVisible();
+  const link = chatNav(grace).getByRole("link", { name: new RegExp(room.name) });
+  await expect(link.getByLabel("2 threads with unread replies")).toBeVisible();
+  await grace.getByLabel("Apps").click();
+  const unread = await call<{ conversations: number }>(grace, "chat.unread.get");
+  await expect(grace.locator(".apps-card").getByRole("link", { name: /Chat/ }).getByLabel(`${unread.conversations} unread`)).toBeVisible();
+  await grace.keyboard.press("Escape");
+  // Opening one thread leaves the other unread, and the thread badge stays (CAT-13).
+  await message(timeline(grace), "Topic one").getByRole("link", { name: /1 reply/ }).click();
+  await expect(message(thread(grace), "A reply to Topic one")).toBeVisible();
+  await expect(link.getByLabel("1 thread with unread replies")).toBeVisible();
+  await expect(message(timeline(grace), "Topic two").getByLabel("1 unread reply")).toBeVisible();
+  await expect(message(timeline(grace), "Topic one").getByLabel("1 unread reply")).toHaveCount(0);
+});
+
+test("CAT-04: a message written offline is sent once the connection returns, and arrives once", async () => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "direct", people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const text = `Written on the train ${Date.now()}`;
+  await ada.context().setOffline(true);
+  await send(ada, text);
+  await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toBeVisible();
+  await ada.context().setOffline(false);
+  await expect(message(timeline(ada), text)).toBeVisible();
+  await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
+  const page = await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id, limit: 200 });
+  expect(page.messages.filter((entry) => entry.text === text)).toHaveLength(1);
+});
+
+test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the conversation, uploaded into Drive, and taken away", async () => {
+  test.setTimeout(240_000);
+  const [, ada, grace, katherine] = accounts;
+  const stamp = Date.now();
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Files ${stamp}`, people: [ids.grace, ids.katherine] });
+  const notes = await make(ada, "doc", `Notes ${stamp}`);
+  const attach = async (name: string) => {
+    await ada.getByRole("button", { name: "Add from Drive" }).click();
+    await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("option", { name }).click();
+    await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("button", { name: "Insert" }).click();
+  };
+  // Ada adds the document from Drive; before it goes she is told who cannot open it, and sends it without sharing.
+  await openConversation(ada, room.id);
+  await attach(`Notes ${stamp}`);
+  await send(ada, "Please read");
+  let check = ada.getByRole("dialog", { name: "Some people can't open these files" });
+  await expect(check).toContainText("2 people can't open");
+  await check.getByRole("radio", { name: "Don't share" }).check();
+  await check.getByRole("button", { name: "Send without sharing" }).click();
+  // Grace sees the card restricted, with nothing of the file, not even its name (CAT-15).
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "Please read").getByRole("group", { name: "You don't have access to this file" })).toBeVisible();
+  await expect(timeline(grace)).not.toContainText(`Notes ${stamp}`);
+
+  // Sent again and shared with the conversation, the card opens for its members, and for no one who leaves (CAT-16).
+  await attach(`Notes ${stamp}`);
+  await send(ada, "Now you can");
+  check = ada.getByRole("dialog", { name: "Some people can't open these files" });
+  await check.getByRole("radio", { name: /Share with this conversation/ }).check();
+  await check.getByRole("button", { name: "Share and send" }).click();
+  await expect(message(timeline(grace), "Now you can").getByRole("group", { name: `File: Notes ${stamp}` })).toBeVisible();
+  expect((await katherine.request.get(api(`files/${notes}/content`))).ok()).toBe(true);
+  await call(katherine, "chat.conversation.leave", { conversation: room.id });
+  expect((await katherine.request.get(api(`files/${notes}/content`))).status()).toBe(404);
+
+  // A file from the computer and a pasted screenshot both go into Ada's Drive, in the space's folder, as cards (CAT-17).
+  await ada.locator("input[type=file]").setInputFiles({ name: `plan-${stamp}.txt`, mimeType: "text/plain", buffer: Buffer.from("the plan") });
+  await expect(ada.getByText(`plan-${stamp}.txt`)).toBeVisible();
+  await ada.getByRole("textbox", { name: "Message", exact: true }).evaluate((field) => {
+    const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (char) => char.charCodeAt(0));
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "", { type: "image/png" }));
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(ada.locator(".ch-attached")).toContainText("Pasted image");
+  await expect(ada.locator(".ch-attached")).not.toContainText("Uploading");
+  await send(ada, "Two more");
+  check = ada.getByRole("dialog", { name: "Some people can't open these files" });
+  await check.getByRole("radio", { name: /Share with this conversation/ }).check();
+  await check.getByRole("button", { name: "Share and send" }).click();
+  await expect(message(timeline(ada), "Two more").getByRole("group")).toHaveCount(2);
+  const { folder } = await call<{ folder: string }>(ada, "chat.upload.prepare", { conversation: room.id });
+  const drive = await (await ada.request.get(api("files"))).json() as { id: string; name: string; parentId: string | null }[];
+  expect(drive.filter((file) => file.parentId === folder).map((file) => file.name))
+    .toEqual(expect.arrayContaining([`plan-${stamp}.txt`, expect.stringMatching(/^Pasted image/)]));
+  const kept = drive.find((file) => file.id === folder)!;
+  expect([kept.name, drive.find((file) => file.id === kept.parentId)?.name]).toEqual([`Files ${stamp}`, "Chat"]);
+  await expect(message(timeline(grace), "Two more").getByRole("img", { name: /Pasted image/ })).toBeVisible();
+
+  // Taken away in Drive: the card turns restricted, and the file does not open (CAT-18).
+  await call(ada, "drive.access.revoke", { id: notes, subject: { kind: "chat.conversation", id: room.id } });
+  await openConversation(grace, room.id);
+  await expect(message(timeline(grace), "Now you can").getByRole("group", { name: "You don't have access to this file" })).toBeVisible();
+  await visit(grace, `#/file/${notes}`);
+  await expect(grace.getByRole("heading", { name: "File unavailable" })).toBeVisible();
+  await remove(ada, notes);
+});
+
+test("CAT-19 and CAT-20: back from a file to a removed message, a removed thread, and a conversation one left", async () => {
+  test.setTimeout(180_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Gone ${Date.now()}`, people: [ids.grace] });
+  const root = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "The root" });
+  const card = await call<Message>(ada, "chat.message.send", { conversation: room.id, thread: root.id, text: "The card" });
+  const back = `#/chat/c/${room.id}/t/${root.id}/m/${card.id}`;
+  // The message with the card is removed: Back to thread opens the surviving thread (CAT-20).
+  await call(ada, "chat.message.remove", { conversation: room.id, message: card.id });
+  await visit(grace, back);
+  await expect(thread(grace)).toBeVisible();
+  await expect(grace.getByRole("status").filter({ hasText: "That message was removed." })).toBeVisible();
+  // Then the thread's root: the conversation, with the reason.
+  await call(ada, "chat.message.remove", { conversation: room.id, message: root.id });
+  await visit(grace, back);
+  await expect(grace.getByRole("status").filter({ hasText: "The message that started the thread was removed." })).toBeVisible();
+  await expect(thread(grace)).toHaveCount(0);
+  // Removed from the conversation while the file was open, Back to thread shows the conversation's restricted state (CAT-19).
+  await call(ada, "chat.member.remove", { conversation: room.id, user: ids.grace });
+  await visit(grace, back);
+  await expect(grace.getByRole("heading", { name: "You can't open this conversation" })).toBeVisible();
+  await expect(grace.getByText("The root")).toHaveCount(0);
+});
+
+test("CAT-25: a message is edited and removed in the page, and the thread under a removed root stays readable", async () => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Edits ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  await send(ada, "Frist draft");
+  const mine = message(timeline(ada), "Frist draft");
+  await mine.hover();
+  await mine.getByRole("button", { name: "Edit" }).click();
+  await ada.getByRole("textbox", { name: "Message", exact: true }).fill("*First* draft");
+  await ada.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
+  const edited = message(timeline(ada), "First draft");
+  await expect(edited.getByText("Edited")).toBeVisible();
+  await expect(edited.locator("strong")).toHaveText("First");
+  const root = (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text === "*First* draft")!;
+  await call(grace, "chat.message.send", { conversation: room.id, thread: root.id, text: "Under the draft" });
+  await edited.hover();
+  await edited.getByRole("button", { name: "Remove" }).click();
+  await expect(timeline(ada).getByText("Message removed")).toBeVisible();
+  await openConversation(grace, room.id);
+  await timeline(grace).getByRole("link", { name: /1 reply/ }).click();
+  await expect(message(thread(grace), "Under the draft")).toBeVisible();
+});
+
+test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they may not do, and guests turned off", async () => {
+  test.setTimeout(300_000);
+  const [hedy, ada, grace, katherine] = accounts;
+  await call(hedy, "organization.member.update", { userId: ids.katherine, role: "guest" });
+  // Hedy administers the organization; each setting is changed against the version she read.
+  const set = async (key: string, value: unknown) => {
+    const current = (await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" })).find((entry) => entry.key === key)?.own?.version ?? 0;
+    await call(hedy, "admin.setting.change", { key, ...(value === undefined ? {} : { value }), expectedVersion: current });
+  };
+  const sheet = await make(ada, "sheet", `Rates ${Date.now()}`);
+  try {
+    // The largest history is 50, and guests are given none, locked (CAT-26).
+    await set("chat.history.maxCount", 50);
+    await set("chat.history.guestMode", "none");
+    await set("chat.history.guestLocked", true);
+    const name = `Partners ${Date.now()}`;
+    const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name, people: [ids.grace], allowsGuests: true });
+    await call(ada, "chat.message.send", { conversation: room.id, text: "Before the guest" });
+    await openConversation(ada, room.id);
+    await ada.getByRole("button", { name: "Add people" }).click();
+    const add = ada.getByRole("dialog", { name: "Add people" });
+    await add.getByRole("textbox", { name: "Add people by name or email" }).fill("Katherine");
+    await add.getByRole("option", { name: /Katherine Johnson/ }).click();
+    await expect(add.getByRole("radio")).toHaveCount(1);
+    await expect(add.getByText("No earlier messages")).toBeVisible();
+    await add.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(add).toHaveCount(0);
+    await ada.getByRole("button", { name: "Add people" }).click();
+    await add.getByRole("textbox", { name: "Add people by name or email" }).fill("Hedy");
+    await add.getByRole("option", { name: /Hedy Lamarr/ }).click();
+    await expect(add.getByRole("spinbutton", { name: "Number of messages" })).toHaveAttribute("max", "50");
+    await add.getByRole("button", { name: "Cancel" }).click();
+
+    // The guest sees the space marked External, posts and replies (CAT-30).
+    await openConversation(katherine, room.id);
+    await expect(katherine.getByText("This conversation includes people outside your organization.")).toBeVisible();
+    await expect(message(timeline(katherine), "Before the guest")).toHaveCount(0);
+    await send(katherine, "Hello from outside");
+    await expect(message(timeline(ada), "Hello from outside").getByText("External")).toBeVisible();
+    const posted = (await call<{ messages: Message[] }>(katherine, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text === "Hello from outside")!;
+    await call(katherine, "chat.message.send", { conversation: room.id, thread: posted.id, text: "And a reply" });
+
+    // Each thing a guest may not do is refused with the reason (CAT-31).
+    await expect(katherine.getByRole("button", { name: "Add people" })).toBeDisabled();
+    await expect(katherine.getByRole("button", { name: "Add people" })).toHaveAttribute("title", "Guests can't do this.");
+    const refused = async (id: string, input: object) => {
+      const answer = await katherine.request.post(api(`capabilities/${id}`), { data: input });
+      expect(answer.status()).toBe(403);
+      return (await answer.json()).message as string;
+    };
+    expect(await refused("chat.member.add", { conversation: room.id, people: [ids.hedy] })).toBe("Guests can't add people.");
+    expect(await refused("chat.conversation.update", { conversation: room.id, name: "Ours" })).toBe("Guests can't rename a space.");
+    expect(await refused("chat.message.send", { conversation: room.id, text: "@all hi", everyone: true })).toBe("Guests can't mention everyone.");
+    const view = await call<{ may: Record<string, { allowed: boolean; reason?: string }> }>(katherine, "chat.conversation.get", { conversation: room.id });
+    expect([view.may.enableApps, view.may.startTask]).toEqual([
+      { allowed: false, reason: "Guests can't add apps.", why: "guest" }, { allowed: false, reason: "Guests can't start agent tasks.", why: "guest" }]);
+    await katherine.getByRole("button", { name: "More options" }).click();
+    await expect(katherine.getByRole("button", { name: "Apps & integrations" })).toBeDisabled();
+    await katherine.keyboard.press("Escape");
+
+    // A member sends a file: the External warning shows before the grant, and the guest gets no more than viewing (CAT-32).
+    await ada.getByRole("button", { name: "Add from Drive" }).click();
+    await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("option", { name: /Rates/ }).click();
+    await ada.getByRole("dialog", { name: "Add from Drive" }).getByRole("button", { name: "Insert" }).click();
+    await send(ada, "Our rates");
+    const warning = ada.getByRole("dialog", { name: "Sharing with people outside your organization" });
+    await expect(warning.getByRole("alert")).toContainText("people outside your organization");
+    await warning.getByRole("radio", { name: /Share with this conversation/ }).check();
+    await warning.getByRole("combobox", { name: "Access" }).selectOption("editor");
+    await warning.getByRole("button", { name: "Share and send" }).click();
+    await expect(message(timeline(ada), "Our rates").getByRole("group", { name: /File: Rates/ })).toBeVisible();
+    const explained = await call<{ role: string }>(katherine, "drive.access.explain", { id: sheet });
+    expect(explained.role).toBe("viewer");
+    expect((await call<{ role: string }>(grace, "drive.access.explain", { id: sheet })).role).toBe("editor");
+
+    // Guests turned off: the guest loses Chat at once; the members keep the conversation (CAT-33).
+    await set("chat.guests.allowed", false);
+    expect((await katherine.request.post(api("capabilities/chat.message.list"), { data: { conversation: room.id } })).status()).toBe(403);
+    await visit(katherine, `#/chat/c/${room.id}`);
+    await expect(katherine.getByRole("heading", { name: "You can't open this conversation" })).toBeVisible();
+    await openConversation(grace, room.id);
+    await expect(message(timeline(grace), "Hello from outside")).toBeVisible();
+  } finally {
+    for (const key of ["chat.guests.allowed", "chat.history.maxCount", "chat.history.guestMode", "chat.history.guestLocked"]) await set(key, undefined).catch(() => {});
+    await call(hedy, "organization.member.update", { userId: ids.katherine, role: "member" }).catch(() => {});
+    await remove(ada, sheet);
+  }
+});
+
+test("CAT-40: search finds what the reader may read, opens it in its thread, and Back keeps the query", async () => {
+  test.setTimeout(120_000);
+  const [, ada, grace] = accounts;
+  const word = `zephyr${Date.now()}`;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Search ${word}`, people: [ids.grace] });
+  const root = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: `Plan ${word}` });
+  await call(ada, "chat.message.send", { conversation: room.id, thread: root.id, text: `Reply ${word}` });
+  const hidden = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Private ${word}`, people: [] });
+  await call(ada, "chat.message.send", { conversation: hidden.id, text: `Secret ${word}` });
+  await visit(grace, "#/chat");
+  await grace.getByRole("searchbox", { name: "Search in chat" }).fill(word);
+  await grace.getByRole("searchbox", { name: "Search in chat" }).press("Enter");
+  const results = grace.getByRole("list", { name: "Search results" });
+  await expect(results.getByRole("link")).toHaveCount(2);
+  await expect(results).not.toContainText("Secret");
+  await results.getByRole("link", { name: /Reply/ }).click();
+  await expect(message(thread(grace), `Reply ${word}`)).toBeVisible();
+  await grace.goBack();
+  await expect(grace.getByRole("textbox", { name: "Words" })).toHaveValue(word);
+  await expect(results.getByRole("link")).toHaveCount(2);
+});
+
+test("CAT-42: Admin shows the message server and the conversations with their members, never their text", async () => {
+  test.setTimeout(120_000);
+  const [hedy, ada] = accounts;
+  const secret = `Confidential ${Date.now()}`;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Audit ${Date.now()}`, people: [ids.grace] });
+  await call(ada, "chat.message.send", { conversation: room.id, text: secret });
+  await visit(hedy, "#/admin/p/chat.overview");
+  await expect(hedy.getByRole("heading", { name: "Google Chat" })).toBeVisible();
+  await expect(hedy.getByText("Running")).toBeVisible();
+  await expect(hedy.getByRole("table", { name: "Conversations" }).getByRole("row", { name: new RegExp(room.name) })).toBeVisible();
+  await expect(hedy.getByText(secret)).toHaveCount(0);
+});
+
+test("Chat's capabilities answer over HTTP and to MCP clients, and its events reach the live channel", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "group", people: [ids.grace, ids.hedy] });
+  const rpc = async (page: Page, method: string, params: object) => (await (await page.request.post(api("mcp"), {
+    headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
+  })).json()).result;
+  const tool = async (page: Page, name: string, input: object) => {
+    const answer = await rpc(page, "tools/call", { name, arguments: input }) as { isError?: boolean; content: { text: string }[] };
+    expect(answer.isError, answer.content[0].text).toBeFalsy();
+    return JSON.parse(answer.content[0].text);
+  };
+  // A program posts in the conversation over MCP; the members read it over HTTP, and the page is told of it live.
+  await openConversation(grace, room.id);
+  const sent = await tool(ada, "chat_message_send", { conversation: room.id, text: "From a program", id: `program-${Date.now()}` });
+  expect(sent.text).toBe("From a program");
+  await expect(message(timeline(grace), "From a program")).toBeVisible();
+  const listed = await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id });
+  expect(listed.messages.map((entry) => entry.text)).toContain("From a program");
+  const names: string[] = [];
+  for (let cursor: string | undefined, first = true; first || cursor; first = false) {
+    const page = await rpc(ada, "tools/list", cursor ? { cursor } : {}) as { tools: { name: string }[]; nextCursor?: string };
+    names.push(...page.tools.map((entry) => entry.name));
+    cursor = page.nextCursor;
+  }
+  expect(names).toEqual(expect.arrayContaining(["chat_conversation_list", "chat_message_send", "chat_message_search", "chat_read_mark", "chat_unread_get"]));
+  // Administering Chat is for people in Admin and the command line, not for assistants.
+  expect(names).not.toContain("chat_admin_overview_get");
+  expect((await tool(grace, "chat_unread_get", {})).conversations).toBeGreaterThanOrEqual(0);
+});

@@ -86,7 +86,7 @@ A flow is shared as a file: someone it is shared with sees and copies its defini
 Admin › Apps › Flows: whether people may make flows, which modules' starters and steps they may use, outside connections (X6), limits (runs per day, steps per run, loop size, AI steps per run), the organization's flows and their service principals, and every flow that is on with its owner and its last runs, which an administrator can pause without reading what it touches.
 
 **FLW-042 P0 Programs and agents**
-Flows are capabilities like any other (AGF-001): `automation.flow.create`, `get`, `update`, `verify`, `turnOn`, `turnOff`, `run`, `automation.run.list`, `get`, `resume`, `cancel`; their changes and runs are events. An agent drafts and verifies a flow over MCP, and a person turns it on.
+Flows use the same lowercase capability ids as other modules (AGF-001). Under `automation.flow` they offer `create`, `get`, `update`, `verify`, `turnon`, `turnoff`, `run` and `delete`. Under `automation.run` they offer `list`, `get`, `resume` and `cancel`. Their changes and runs are events. An agent drafts and verifies a flow over MCP, and a person turns it on.
 
 ## 3. Non-functional requirements
 

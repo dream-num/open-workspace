@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AG-06, AG-07, AG-08, EVT-04, EVT-06, GLB-030, GLB-032; [FLW-001 to FLW-053](../../docs/requirements-flows.md) |
 | Read first | [Automation](../../docs/design/automation.md) |
 | Depends on | `platform/server-core` (events, tasks, the capability registry); later `modules/authorization`, `modules/drive` |
-| Today | `server/`: flows of one starter and one step, both from the registry, kept in both databases (migration 9); runs as tasks of the `automation` queue, as the flow's owner, through the pipeline with the flow and event as the idempotency key; loops stopped by the chain of work and a pace of 30 runs a minute ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). `automation.flow.*` and `automation.run.list` over HTTP and MCP. No builder and no page yet (F1). |
+| Today | `server/`: flows of one starter and one step, both from the registry, kept in both databases (migration 9); runs as tasks of the `automation` queue, as the flow's owner, through the pipeline with the flow and event as the idempotency key; loops stopped by the chain of work and a pace of 30 runs a minute ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)). The W7 operations are available over HTTP, MCP and the CLI. `contracts/` defines F1's Open Workflow documents, operations and events for the upcoming server and client. |
 
 ## Owns
 
@@ -28,7 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | W7 | One starter from a module's event running a capability of another, with loop control (AT-33, AT-34) | done |
-| F1 | The Flows app and its client; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history and Activity; failures people can act on (FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12) | planned |
+| F1 | The Flows app and its client; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history and Activity; failures people can act on (FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12) | in progress. The document, capability and event contracts are defined. |
 | F2 | Describing a flow in words; AI steps (Ask, Extract, Summarize, Classify, Write, Decide); Discover's templates; running from Copilot with @ (FAT-02, FAT-07, FAT-09, FAT-10) | planned |
 | F3 | Durable runs with Temporal's semantics on the workspace's queues: waits, approvals, schedules, resuming from a failed step; organization flows | planned |
 | F4 | Smart tables, outside connections, agents over A2A | planned |

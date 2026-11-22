@@ -235,7 +235,7 @@ From [the requirements on Flows](requirements-flows.md), [design/automation.md](
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
-| F1 | The Flows app: the launcher entry and the panel in every app, Discover, My flows, Activity; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history; failures people can act on; the Admin page | `modules/automation` with its client, drive | W5, W7, W14 | FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12 | planned |
+| F1 | The Flows app: the launcher entry and the panel in every app, Discover, My flows, Activity; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history; failures people can act on; the Admin page | `modules/automation` with its client, drive | W5, W7, W14 | FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12 | in progress. The Open Workflow document, capability and event contracts are defined. |
 | F2 | Describing a flow in words; AI steps, Decide among them; templates; running from Copilot with @ | `modules/automation` | F1, A1 | FAT-02, FAT-07, FAT-09, FAT-10 | planned |
 | F3 | Durable runs: waits, approvals, schedules with G4's zones, resuming from a failed step; organization flows with service principals | `modules/automation` | F1, G4 | Scenarios of its own for EVT-04 | planned |
 | F4 | Starters and steps from smart tables; outside connections and callbacks (X6); agents over A2A | `modules/automation` | F3, X1 | AGT-10, AGT-11 | planned |

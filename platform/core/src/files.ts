@@ -84,6 +84,27 @@ export interface FileAccess {
 }
 export type FileView = WorkspaceFile & FileAccess;
 
+/**
+ * A resumable upload of a file's bytes (K4), as Google Drive's uploader sends a file: in parts, each answered with how
+ * much the server has kept, so that one broken off goes on from there rather than from the start.
+ */
+export interface UploadSession {
+  id: string;
+  fileId: string;
+  /** The whole file, in bytes. */
+  size: number;
+  /** How many bytes the server has kept: the next part starts here. */
+  offset: number;
+  /** The size of the parts to send: each but the last a whole one. A part of another size may be kept only in part. */
+  chunkSize: number;
+  /** Until when the upload can go on; after that it is given up and its bytes removed. */
+  expiresAt: number;
+  /** Once the last part arrived: the file with its bytes. */
+  file?: FileView;
+}
+/** The header a part names its bytes with: `bytes <first>-<last>/<size>`, as RFC 9110 writes a range. */
+export const UPLOAD_RANGE = "Content-Range";
+
 /** A change the catalog refuses, in words for the person who asked for it. */
 export class CatalogError extends Error {}
 

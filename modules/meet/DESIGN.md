@@ -8,33 +8,27 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
-
-```ts
-interface Meeting { ref: ResourceRef; code: string; host: Id<"user">; occurrence?: ResourceRef; allow: { guests: boolean; recording: boolean } }
-
-// Each time a meeting is held, Meet asks modules/rtc for a CallSession whose origin is the meeting.
-// The media provider, RtcProvider, is rtc's (requirements, 8.1), not Meet's.
-```
+The call types are the core's (`platform/core/src/call.ts`); Meet reaches calls through the `CALLS` port ([decision 0048](../../docs/decisions/0048-calls-in-the-core-a-port-and-meet.md)). A meeting, as `meet.meeting.get` answers it: its id and code, title, host, co-hosts and people invited, start, end, time zone and repeating rule, access and guests, the caller's standing in it, and the call that holds it now.
 
 ## Data
 
-In the workspace database, in both of its forms, every row with its workspace.
-
-- `meetings`, `meeting_hosts`, `meeting_invitations` (meeting, user or guest, state)
-- Calls, participants and endpoints are rtc's tables; recordings are the recording module's
+Migration 121, both databases: `meet_meetings` (the code unique across the deployment, because a link carries the code alone) and `meet_messages` (the chat of each call). Calls, participants and endpoints are RTC's; recordings are the recording module's.
 
 ## How it works
 
-- Joining turns the meeting's rules (invitation, guests, waiting room) into rtc's `AdmissionDecision`; signaling and media are rtc's, over its WebSocket and its media service, with TURN for networks that block UDP.
-- Who may join is decided by the meeting; who may open a file shown in it is decided by the file.
+- **Admission.** Meet registers the rules of `meet.meeting`: the host and co-hosts come in as hosts, people invited come in, members come in by the meeting's access (`trusted`, Google Meet's default for an organization; `open`; `restricted`, where others ask), and the organization's guests ask, where the meeting lets guests in. RTC asks these rules at every join and adds the call's own (removal, the lock). A change of access or guests revisits the running call: whoever is no longer let in is removed, down to the media.
+- **Each time it is held.** Joining a meeting with no running call opens one; the call ends when everyone has gone and its grace has passed, or a host ends it. The next join opens a new call, so a meeting held weekly has a call each week (RTC-009).
+- **Calls.** Meet's Calls rings members as calls of origin `meet.call`, which only the people rung may join.
+- **Chat.** A message is kept with the call it was written in and read by its participants; `meet.message.posted` reaches them on the live channel.
+- **Files.** Nothing in a meeting grants access to a file or a conversation; each is shared on its own.
 
 ## Interface
 
-Follows Google Meet: the lobby before joining, the grid of people, the bar of controls at the bottom, the side panel for people and chat.
+Follows Google Meet, as [docs/ui/meet.md](../../docs/ui/meet.md) records it: the home page with its rail of Meetings and Calls, the code field and New meeting; the green room with one's preview, the devices and Join now or Ask to join; the call with its tiles, the bar of microphone, camera, captions, raise hand, present, more options and leave, and the panels of meeting details, people, in-call messages and host controls; the incoming call card. On a phone the same page is one column, with a switch between cameras. Captions, presenting from the green room and scheduling in Calendar are disabled, each with its reason.
 
-The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
+The page's call (`client/call/session.ts`) is a mediasoup-client session over the signaling protocol: it sets up its transports, publishes the microphone and camera as the person left them, receives each track of the others and resumes it once ready, restarts ICE on a failed transport, and sets everything up again after a reconnection or a new media epoch, showing that it reconnects.
 
 ## Open
 
-- Nothing of Meet's own yet; the open points of calls are in [decision 0015](../../docs/decisions/0015-calls-meetings-and-minutes.md#open)
+- The second pill of Google Meet's top bar is left out; New meeting holds for later, now, and Schedule in Calendar (disabled until L1).
+- The live captions of Google Meet's bar wait for live transcription, which the requirements leave to a streaming provider of its own (section 8.3).

@@ -8,12 +8,13 @@ The packages are the roadmap's R1 to R10 ([requirements](../../docs/requirements
 
 Needs: R1 (the contracts and the actions of `modules/rtc`), W4, W5; with R3 for the media.
 
-1. Instant meetings with a link; joining as a member or a guest; the waiting room
-2. Scheduled meetings, tied to the calendar module when it is installed
-3. Hosts and co-hosts, and their controls through `rtc.participant.*`
-4. The interface that follows Google Meet, measured in [ui/meet.md](../../docs/ui/meet.md), and its phone part
+- [x] Instant meetings with a link; joining as a member or a guest; the waiting room
+- [ ] Scheduled meetings, tied to the calendar module when it is installed: a meeting keeps a start, an end, a time zone and a repeating rule already; Calendar's side waits for L1, and the home page's Schedule in Calendar is disabled with that reason
+- [x] Hosts and co-hosts, and their controls through `rtc.participant.*` and `rtc.call.update`
+- [x] The interface that follows Google Meet, recorded in [ui/meet.md](../../docs/ui/meet.md), and its phone part; Calls with ringing; the chat of a call
+- [x] The page's WebRTC session over mediasoup-client (R3), devices and reconnection (R4)
 
-Proves: RAT-05, RAT-07, RAT-33, RAT-34.
+Proves: RAT-05, RAT-07, RAT-33, RAT-34 (`tests/calls.spec.ts`, `apps/api/src/calls.test.ts`).
 
 ## R5 to R7: A meeting's records
 

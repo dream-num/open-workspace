@@ -23,6 +23,11 @@ function settings(context: TestContext, env: Record<string, string>) {
   return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...env });
 }
 
+test("choosing S3 requires a bound object store before a workspace starts", async (context) => {
+  const config = settings(context, { WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files" });
+  await assert.rejects(compose(config, []), /S3 storage connector/);
+});
+
 test("the host starts without Office and Drive, and offers what it has (AT-25)", async (context) => {
   const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
   context.after(() => server.close());

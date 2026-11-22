@@ -79,6 +79,7 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
+  if (config.storage.kind === "s3") throw new Error("The S3 storage connector is not installed in this server.");
   // A module made for the tests is not there at all unless the server runs for them.
   available = available.filter((module) => !module.manifest.testing || config.testing);
   if (!databaseKinds.includes(config.database as DatabaseKind)) {

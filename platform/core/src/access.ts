@@ -42,8 +42,15 @@ export const fixedRole: Partial<Record<Action, Role>> = {
 export const settingOf = (action: Action): AccessSetting | undefined =>
   accessSettingKeys.find((key) => (accessSettings[key].governs as readonly Action[]).includes(action));
 
-/** Who a grant names: a person, a group of the organization, or everyone who is a member of it. */
-export type Subject = { kind: "user"; id: string } | { kind: "group"; id: string } | { kind: "members" };
+/**
+ * Who a grant names: a person, a group of the organization, or everyone who is a member of it; or a set of people a
+ * module keeps, named `<module>.<type>`, such as the members of a Chat conversation, whom a grant reaches while they
+ * belong to it (decision 0026).
+ */
+export type Subject = { kind: "user"; id: string } | { kind: "group"; id: string } | { kind: "members" } | { kind: ModuleSubjectKind; id: string };
+/** The kind of a subject a module provides: `<module>.<type>`. */
+export type ModuleSubjectKind = `${string}.${string}`;
+export const isModuleSubject = (subject: Subject): subject is { kind: ModuleSubjectKind; id: string } => subject.kind.includes(".");
 
 export interface Grant {
   resource: ResourceRef;

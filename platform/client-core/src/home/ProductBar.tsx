@@ -3,6 +3,7 @@ import { AccountMenu } from "../AccountMenu";
 import { appName, type AppManifest } from "../apps";
 import { useLocale, useT } from "../i18n";
 import { chooseInterfaceLocale, interfaceLocales } from "../localization";
+import { AppPanels } from "../panels";
 import { AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
 import "./home.css";
@@ -34,6 +35,7 @@ export function ProductBar({ app, search }: {
     <div className="ph-bar-end">
       {other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
         onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
+      <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
       <AccountMenu/>
     </div>

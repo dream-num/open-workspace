@@ -15,6 +15,7 @@ export function places({ workspace, user }: LocalizationSubject): ConfigContext 
 export const offeredLanguages = (setting: EffectiveSetting) => (setting.value as string[]).filter((tag) => availableLanguages.includes(tag));
 const traceSource = (source: ConfigLayer | "device") => source === "default" ? "product" : source === "file" || source === "environment" ? "deployment" : source;
 type Skipped = NonNullable<ResolutionTrace["skipped"]>;
+const MAX_DERIVED_CONTEXTS = 64;
 
 async function uiLanguage(reader: ConfigReader, at: ConfigContext, setting: EffectiveSetting, choices: string[], policy: EffectiveSetting, fallback: EffectiveSetting) {
   let selected = setting;
@@ -69,6 +70,18 @@ function preference<T>(setting: EffectiveSetting, own: StoredSettingState, value
 }
 
 export function createPreferences(configuration: ConfigurationService) {
+  // Reuse runtime-derived fields by their effective values. Each call still reads the policies and their revisions.
+  const contexts = new Map<string, ReturnType<typeof deriveContext>>();
+  function derive(uiLocale: string, formatLocale: string, timeZone: string) {
+    const key = JSON.stringify([uiLocale, formatLocale, timeZone]);
+    const cached = contexts.get(key);
+    if (cached) return cached;
+    const result = deriveContext({ uiLocale, formatLocale, timeZone });
+    contexts.set(key, result);
+    if (contexts.size > MAX_DERIVED_CONTEXTS) contexts.delete(contexts.keys().next().value!);
+    return result;
+  }
+
   return async (subject: LocalizationSubject, deviceTimeZone?: string): Promise<LocalizationPreferencesView & LocalizationResolution> => {
     const at = places(subject);
     const reader = await configuration.snapshot(at);
@@ -83,16 +96,17 @@ export function createPreferences(configuration: ConfigurationService) {
     const source = deviceZone ? "device" : zone.source;
     const revision = createHash("sha256").update(JSON.stringify([policy, language, region, zone, follow, fallback, selected.value,
       organizationVersions, ownLanguage.version, ownRegion.version, ownZone.version, ownFollow.version])).digest("hex");
-    const { context, trace } = deriveContext({ uiLocale: String(selected.value), formatLocale: String(region.value), timeZone: deviceZone ?? String(zone.value), configRevision: revision });
+    const derived = derive(String(selected.value), String(region.value), deviceZone ?? String(zone.value));
+    const context = Object.freeze({ ...derived.context, configRevision: revision });
     return {
-      workspace: subject.workspace, context: Object.freeze(context), allowedUiLocales,
+      workspace: subject.workspace, context, allowedUiLocales,
       preferences: {
         uiLocale: preference(selected, ownLanguage, context.uiLocale), formatLocale: preference(region, ownRegion, context.formatLocale),
         timeZone: { ...preference(zone, ownZone, context.timeZone, source), ...(deviceZone ? { configured: String(zone.value) } : {}) },
         followDevice: preference(follow, ownFollow, Boolean(follow.value)),
       },
       trace: [traceOf("uiLocale", selected, ownLanguage, selected.source, selected.skipped), traceOf("formatLocale", region, ownRegion),
-        traceOf("timeZone", { ...zone, value: context.timeZone }, ownZone, source), ...trace],
+        traceOf("timeZone", { ...zone, value: context.timeZone }, ownZone, source), ...derived.trace.map((entry) => ({ ...entry }))],
     };
   };
 }

@@ -92,6 +92,16 @@ test("two organizations and an MCP caller resolve independently, and stale admin
   assert.equal(switched.workspace, "other");
   assert.equal(switched.preferences.uiLocale.own, undefined);
   assert.equal(switched.context.timeZone, "America/New_York");
+
+  // The cached runtime details still carry the current version when a saved value matches the inherited one.
+  const saved = await capability(update, { expectedWorkspace: "other", changes: {
+    timeZone: { value: switched.context.timeZone, expectedVersion: switched.preferences.timeZone.version },
+  } }, ada);
+  assert.equal(saved.status, 200);
+  const current = (await capability(get, {}, ada)).body;
+  assert.notEqual(current.context.configRevision, switched.context.configRevision);
+  assert.deepEqual(current.context, { ...switched.context, configRevision: current.context.configRevision });
+  assert.equal(current.preferences.timeZone.source, "user");
 });
 
 async function localServer(context: TestContext, variables: Record<string, string>, available = installed) {

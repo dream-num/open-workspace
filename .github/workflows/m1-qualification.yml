@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aed0f8c0e784f715bc382878dc62da4b985914ed
+          ref: ce35a3b2fbbf78501a5fd8a1ecfc29b44415e8c3
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           git rev-parse HEAD
           node --version
           pnpm --version
-          test "$(git rev-parse HEAD)" = aed0f8c0e784f715bc382878dc62da4b985914ed
+          test "$(git rev-parse HEAD)" = ce35a3b2fbbf78501a5fd8a1ecfc29b44415e8c3
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify

@@ -84,7 +84,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       const there = files.get(id);
       if (!there || there.workspace !== workspace) return false;
-      there.owner = owner;
+      files.set(id, { ...there, owner });
       return true;
     },
     async taken(ids) {

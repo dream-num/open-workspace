@@ -58,7 +58,7 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
   });
   await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, office, admin, organization, authorization, automation, or none.");
+    assert.equal(error.message, "WORKSPACE_MODULES names nonsense, which this server does not have. It has exchange, covers, files, drive, office, admin, organization, authorization, automation, or none.");
     return true;
   });
 });

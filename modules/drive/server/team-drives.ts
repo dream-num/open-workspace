@@ -1,0 +1,279 @@
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
+import { administers } from "@open-workspace/core/organization";
+import {
+  teamDriveEvents, teamDriveOperations, teamDriveSchema, teamDriveSettingKeys, type TeamDrive,
+  type TeamDriveMember, type TeamDriveMemberChange, type TeamDrivePatch, type TeamDriveRole, type TeamDriveSetting,
+} from "@open-workspace/core/team-drives";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Caller } from "@open-workspace/server-core/documents";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Announce } from "./documents.ts";
+import type { FilesRepository, StoredTeamDrive } from "./repository.ts";
+
+interface TeamDriveOptions {
+  repository: FilesRepository;
+  announce: Announce;
+  memberships?: Memberships;
+  create(caller: Caller, name: string): Promise<WorkspaceFile>;
+}
+
+interface MemberReference { id: string; userId: string }
+interface AdminSetting {
+  id: string;
+  key: TeamDriveSetting;
+  value: boolean;
+  expectedVersion: number;
+  /** Leave the lock as it is, remove it, or replace its reason. */
+  lock?: string | null;
+}
+
+const base = { version: 1, module: "drive", execution: "inline", channels: ["http", "mcp", "automation"] } as const;
+const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
+const command = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
+const admin = { channels: ["http"], administrative: true, audited: true } as const;
+const adminDriveSchema = {
+  ...teamDriveSchema, properties: { ...teamDriveSchema.properties, trashedAt: { type: "number" } },
+};
+const settingInput = {
+  type: "object", additionalProperties: false, required: ["id", "key", "value", "expectedVersion"],
+  properties: {
+    id: { type: "string", minLength: 1 }, key: { enum: [...teamDriveSettingKeys] }, value: { type: "boolean" },
+    expectedVersion: { type: "integer", minimum: 0 }, lock: { type: ["string", "null"], pattern: "\\S" },
+  },
+} as const;
+const notFound = () => new WorkspaceError("not_found", "That team Drive is unavailable.");
+const managerOnly = () => new WorkspaceError("forbidden", "Only a manager of this team Drive can do that.");
+const changedSettings = () => new WorkspaceError("conflict", "The team Drive settings have changed. Reload them and try again.");
+const requireAdmin = (context: ExecutionContext) => {
+  if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators can manage its team Drives from Admin.");
+};
+
+function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRole | undefined {
+  if (drive.removed || !context.role || context.actor.kind === "system") return undefined;
+  if (context.role === "guest" && !drive.settings.allowGuests) return undefined;
+  return drive.role;
+}
+
+/** Root membership and policy changes use the catalog transaction and never pass through a file-content operation. */
+export function teamDriveCapabilities({ repository, announce, memberships, create }: TeamDriveOptions): Capability[] {
+  const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
+    definition, run,
+    availability: () => definition.kind === "command" && repository.readOnly
+      ? { state: "unsupported", reason: "The store this workspace keeps its files in only reads." }
+      : { state: "ready" },
+  } as Capability);
+
+  async function findDrive(store: FilesRepository, context: ExecutionContext, id: string, options: { fromAdmin?: boolean; includeTrash?: boolean } = {}) {
+    const { fromAdmin, includeTrash } = options;
+    if (fromAdmin) requireAdmin(context);
+    const drive = (await store.teamDrives(context.workspace, context.actor.id)).find((row) => row.id === id);
+    if (!drive || (!fromAdmin && (!roleOf(drive, context) || (!includeTrash && drive.trashedAt !== undefined)))) throw notFound();
+    return drive;
+  }
+
+  function summary(context: ExecutionContext, drive: StoredTeamDrive, fromAdmin = false): TeamDrive & { trashedAt?: number } {
+    const { id, name, settings, settingsVersion, locks, trashedAt } = drive;
+    const role = roleOf(drive, context);
+    return { id, name, settings, settingsVersion, locks, ...(role ? { role } : {}), ...(fromAdmin && trashedAt !== undefined ? { trashedAt } : {}) };
+  }
+
+  async function workspaceRole(workspace: string, userId: string) {
+    return (await memberships?.of(userId))?.find((organization) => organization.id === workspace)?.role;
+  }
+
+  /** List effective members, looking up each account once even when it belongs to several of the listed Drives. */
+  async function withMembers(context: ExecutionContext, drives: StoredTeamDrive[], fromAdmin = false) {
+    const members = await Promise.all(drives.map(({ id }) => repository.teamDriveMembers(context.workspace, id)));
+    const users = new Set(members.flatMap((list) => list.map(({ userId }) => userId)));
+    const roles = new Map(await Promise.all([...users].map(async (userId) => [userId, await workspaceRole(context.workspace, userId)] as const)));
+    const active = (member: TeamDriveMember, drive: StoredTeamDrive) => {
+      if (!memberships) return true;
+      const role = roles.get(member.userId);
+      return role !== undefined && (role !== "guest" || drive.settings.allowGuests);
+    };
+    return drives.map((drive, index) => ({ ...summary(context, drive, fromAdmin), members: members[index].filter((member) => active(member, drive)) }));
+  }
+
+  async function list(context: ExecutionContext, fromAdmin = false) {
+    if (fromAdmin) requireAdmin(context);
+    const drives = await repository.teamDrives(context.workspace, context.actor.id);
+    if (fromAdmin) return withMembers(context, drives, true);
+    return drives.filter((drive) => drive.trashedAt === undefined && roleOf(drive, context)).map((drive) => summary(context, drive));
+  }
+
+  async function detail(context: ExecutionContext, id: string, fromAdmin = false) {
+    const drive = await findDrive(repository, context, id, { fromAdmin });
+    const [result] = await withMembers(context, [drive], fromAdmin);
+    return result;
+  }
+
+  async function changeEntry(store: FilesRepository, context: ExecutionContext, id: string, patch: FilePatch) {
+    const entry = planUpdate(await store.catalog(context.workspace), id, patch, Date.now());
+    const caller = callerOf(context);
+    await store.put(context.workspace, caller.user, entry);
+    await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(patch) }, id);
+    return entry;
+  }
+
+  async function notifyChange(context: ExecutionContext, id: string, fields: Array<"name" | "settings" | "members" | "trashedAt">) {
+    if (fields.length) await announce(callerOf(context), teamDriveEvents.changed.type, { id, fields }, id);
+  }
+
+  async function storeSettings(store: FilesRepository, context: ExecutionContext, drive: StoredTeamDrive, expectedVersion: number | undefined) {
+    if (expectedVersion !== drive.settingsVersion || !await store.putTeamDriveSettings(context.workspace, drive)) throw changedSettings();
+    return { ...drive, settingsVersion: drive.settingsVersion + 1 };
+  }
+
+  async function update(input: TeamDrivePatch, context: ExecutionContext) {
+    const { id, name, settings, expectedVersion } = input;
+    const drive = await repository.atomically(async (store) => {
+      let current = await findDrive(store, context, id);
+      if (roleOf(current, context) !== "manager") throw managerOnly();
+      const changed: Array<"name" | "settings"> = [];
+      if (settings) {
+        for (const key of teamDriveSettingKeys) {
+          if (settings[key] !== undefined && settings[key] !== current.settings[key] && current.locks[key]) {
+            throw new WorkspaceError("forbidden", `An administrator locked this setting: ${current.locks[key].reason}`);
+          }
+        }
+        current = await storeSettings(store, context, { ...current, settings: { ...current.settings, ...settings } }, expectedVersion);
+        changed.push("settings");
+      }
+      if (name !== undefined && name.trim() !== current.name) {
+        const entry = await changeEntry(store, context, id, { name: name.trim() });
+        current = { ...current, name: entry.name };
+        changed.push("name");
+      }
+      await notifyChange(context, id, changed);
+      return current;
+    });
+    if (!roleOf(drive, context)) return summary(context, drive);
+    const [result] = await withMembers(context, [drive]);
+    return result;
+  }
+
+  async function archive(context: ExecutionContext, id: string) {
+    await repository.atomically(async (store) => {
+      const drive = await findDrive(store, context, id, { includeTrash: true });
+      if (roleOf(drive, context) !== "manager") throw managerOnly();
+      if (drive.trashedAt !== undefined) return;
+      await changeEntry(store, context, id, { trashedAt: Date.now() });
+      await notifyChange(context, id, ["trashedAt"]);
+    });
+    return { id };
+  }
+
+  async function setMember(input: TeamDriveMemberChange, context: ExecutionContext, action: "add" | "update", fromAdmin = false) {
+    const { id, userId, role } = input;
+    // Check membership outside the catalog transaction. A suspension also blocks the account when it tries to use a grant.
+    if (fromAdmin) requireAdmin(context);
+    if (fromAdmin && userId === context.actor.id) throw new WorkspaceError("forbidden", "An administrator cannot grant themselves access from Admin.");
+    const inWorkspace = await workspaceRole(context.workspace, userId);
+    const drive = await repository.atomically(async (store) => {
+      const current = await findDrive(store, context, id, { fromAdmin });
+      if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();
+      if (!inWorkspace) throw new WorkspaceError("invalid_input", "Choose an active member of this organization.");
+      if (inWorkspace === "guest" && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "This team Drive does not allow organization guests.");
+      const previous = (await store.teamDriveMembers(context.workspace, id)).find((entry) => entry.userId === userId);
+      if (previous?.role === role) return current;
+      if (previous && action === "add") throw new WorkspaceError("conflict", "That person is already a member of this team Drive. Change their role instead.");
+      if (!previous && action === "update") throw new WorkspaceError("not_found", "That person is not a member of this team Drive.");
+      await store.putTeamDriveMember(context.workspace, id, userId, role);
+      if (previous) {
+        await notifyChange(context, id, ["members"]);
+      } else {
+        await announce(callerOf(context), teamDriveEvents.memberAdded.type, { id, userId, role }, id);
+      }
+      return userId === context.actor.id ? { ...current, role } : current;
+    });
+    const [result] = await withMembers(context, [drive], fromAdmin);
+    return result;
+  }
+
+  async function removeMember({ id, userId }: MemberReference, context: ExecutionContext, fromAdmin = false) {
+    await repository.atomically(async (store) => {
+      const drive = await findDrive(store, context, id, { fromAdmin });
+      if (!fromAdmin && userId !== context.actor.id && roleOf(drive, context) !== "manager") throw managerOnly();
+      const members = await store.teamDriveMembers(context.workspace, id);
+      if (!members.some((member) => member.userId === userId)) return;
+      await store.putTeamDriveMember(context.workspace, id, userId, null);
+      await announce(callerOf(context), teamDriveEvents.memberRemoved.type, { id, userId }, id);
+    });
+    return { id };
+  }
+
+  async function adminSetting({ id, key, value, expectedVersion, lock }: AdminSetting, context: ExecutionContext) {
+    const drive = await repository.atomically(async (store) => {
+      const current = await findDrive(store, context, id, { fromAdmin: true });
+      const locks = { ...current.locks };
+      if (lock === null) delete locks[key];
+      if (typeof lock === "string") locks[key] = { reason: lock.trim(), by: context.actor.id, at: Date.now() };
+      const result = await storeSettings(store, context, { ...current, locks, settings: { ...current.settings, [key]: value } }, expectedVersion);
+      await notifyChange(context, id, ["settings"]);
+      return result;
+    });
+    const [result] = await withMembers(context, [drive], true);
+    return result;
+  }
+
+  return [
+    capability<{ name: string }>({
+      ...command, ...teamDriveOperations.create, idempotent: false,
+      description: "Creates a team Drive owned by the organization and makes the caller its first manager.",
+    }, async ({ name }, context) => {
+      if (!context.role || context.role === "guest" || context.actor.kind === "system") {
+        throw new WorkspaceError("forbidden", "Only members of an organization can create a team Drive.");
+      }
+      const entry = await create(callerOf(context), name.trim());
+      return detail(context, entry.id);
+    }),
+    capability({ ...query, ...teamDriveOperations.list, description: "Lists the team Drives the caller is a member of." }, (_input, context) => list(context)),
+    capability<{ id: string }>({
+      ...query, ...teamDriveOperations.get, description: "Reads a team Drive's settings and members. The caller must be a member of that Drive.",
+    }, ({ id }, context) => detail(context, id)),
+    capability<TeamDrivePatch>({
+      ...command, ...teamDriveOperations.update, description: "Changes the name or unlocked settings of a team Drive the caller manages.",
+    }, update),
+    capability<{ id: string }>({
+      ...command, ...teamDriveOperations.delete, effect: "destructive",
+      description: "Moves a team Drive the caller manages into Trash, keeping its files and membership for restoration.",
+    }, ({ id }, context) => archive(context, id)),
+    capability<TeamDriveMemberChange>({
+      ...command, ...teamDriveOperations.addMember, description: "Adds a member to a team Drive the caller manages.",
+    }, (input, context) => setMember(input, context, "add")),
+    capability<TeamDriveMemberChange>({
+      ...command, ...teamDriveOperations.updateMember, description: "Changes a member's role in a team Drive the caller manages.",
+    }, (input, context) => setMember(input, context, "update")),
+    capability<MemberReference>({
+      ...command, ...teamDriveOperations.removeMember, description: "Leaves a team Drive or removes a member from a team Drive the caller manages.",
+    }, removeMember),
+
+    capability({
+      ...query, ...admin, ...teamDriveOperations.list, id: "drive.admin.drive.list", output: { type: "array", items: adminDriveSchema },
+      description: "Lists the organization's team Drives and their effective members for Admin. This does not open any files.",
+    }, (_input, context) => list(context, true)),
+    capability<{ id: string }>({
+      ...query, ...admin, ...teamDriveOperations.get, id: "drive.admin.drive.get", output: adminDriveSchema,
+      description: "Shows a team Drive's members, settings, and locks to its organization administrator without opening any files.",
+    }, ({ id }, context) => detail(context, id, true)),
+    capability<TeamDriveMemberChange>({
+      ...command, ...admin, ...teamDriveOperations.addMember, id: "drive.admin.drive.member.add", output: adminDriveSchema,
+      description: "Adds a member from Admin, including appointing a manager to a team Drive that has none.",
+    }, (input, context) => setMember(input, context, "add", true)),
+    capability<TeamDriveMemberChange>({
+      ...command, ...admin, ...teamDriveOperations.updateMember, id: "drive.admin.drive.member.update", output: adminDriveSchema,
+      description: "Changes the role of a team Drive member from Admin.",
+    }, (input, context) => setMember(input, context, "update", true)),
+    capability<MemberReference>({
+      ...command, ...admin, ...teamDriveOperations.removeMember, id: "drive.admin.drive.member.remove",
+      description: "Revokes a team Drive membership from Admin.",
+    }, (input, context) => removeMember(input, context, true)),
+    capability<AdminSetting>({
+      ...command, ...admin, id: "drive.admin.drive.setting.change", input: settingInput, output: adminDriveSchema,
+      description: "Sets a team Drive policy from Admin and optionally locks it with a reason or removes its lock.",
+    }, adminSetting),
+  ];
+}

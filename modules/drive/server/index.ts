@@ -6,10 +6,11 @@ import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import {
-  CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, planUpdate,
+  CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
@@ -20,10 +21,12 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import type { FastifyRequest } from "fastify";
-import { accessCapabilities, fileRef, filesAccess, FILE } from "./access.ts";
+import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
 import { adminFileCapabilities } from "./admin.ts";
 import { documentsOf, type Announce } from "./documents.ts";
-import { putNewFile } from "./projects.ts";
+import { planChange, prepareMove } from "./moves.ts";
+import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
+import { teamDriveCapabilities } from "./team-drives.ts";
 import { FILES_REPOSITORY, type OwnedFile } from "./repository.ts";
 
 /*
@@ -76,16 +79,19 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS], provides: [DOCUMENTS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS], provides: [DOCUMENTS, CREATE_TEAM_DRIVE],
     configuration: settings, events: fileEvents,
   },
   async start({ app, config, allow, directory }, services) {
     const repository = services.get(FILES_REPOSITORY);
     const configuration = services.get(CONFIGURATION);
     const events = services.find(EVENTS);
+    const declaredTeamEvents = new Set(events?.definitions().map(({ type }) => type));
     // Called inside the change's transaction, so the event is kept exactly when the change is.
     const announce: Announce = async (caller, type, data, subject) => {
-      if (events && caller.context) await events.publish(caller.context, type, data, { subject });
+      if (events && caller.context && (!type.startsWith("drive.drive.") || declaredTeamEvents.has(type))) {
+        await events.publish(caller.context, type, data, { subject });
+      }
     };
     /**
      * Passes bytes on until there are more than `limit`, and then lets the rest go by unwritten, so that the request
@@ -102,15 +108,20 @@ export const files: ServerModule = {
       return Object.assign(stream, { over: () => seen > limit });
     };
     const authorization = services.find(AUTHORIZATION);
-    const access = filesAccess(repository, authorization);
+    const memberships = services.find(MEMBERSHIPS);
+    const access = filesAccess(repository, authorization, memberships);
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
     services.provide(DOCUMENTS, documentsOf(repository, announce, access));
+    services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     const blobs = await directory("blobs");
     const blob = (id: string) => resolve(blobs, id);
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
-      return (await repository.catalog(caller.workspace)).find((file) => file.id === id)!;
+      const catalog = await repository.catalog(caller.workspace);
+      const file = catalog.find((entry) => entry.id === id);
+      if (!file) throw new WorkspaceError("not_found", "There is no such file.");
+      return { ...file, driveId: driveIdOf(catalog, id) };
     };
     /** Where something made from a file goes: next to it, when the caller may add to its folder; at the top of their files otherwise. */
     const besides = async (caller: Caller, source: OwnedFile) => source.parentId && await access.may(caller, source.parentId, "create_child") ? source.parentId : null;
@@ -128,11 +139,9 @@ export const files: ServerModule = {
       const { starred, openedAt, ...fields } = patch;
       const marking = "starred" in patch || "openedAt" in patch;
       await access.check(caller, id, "read");
-      if ("parentId" in fields) {
-        await access.check(caller, id, "move");
-        if (fields.parentId) await access.check(caller, fields.parentId, "create_child");
-      }
       if ("trashedAt" in fields) await access.check(caller, id, fields.trashedAt ? "trash" : "restore");
+      const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
+        ? await prepareMove(repository, access, caller, id, fields) : undefined;
       if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) await access.check(caller, id, "edit");
       await repository.atomically(async (store) => {
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
@@ -142,9 +151,13 @@ export const files: ServerModule = {
         if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
           throw new CatalogError("A project cannot be converted to or from another kind.");
         }
-        const entry = planUpdate(catalog, id, fields, Date.now());
+        const entry = planChange(catalog, id, fields, Date.now());
+        if (move) await move(store, catalog, entry);
+        else if (entry.parentId !== previous?.parentId) throw new WorkspaceError("conflict", "The file moved. Try the change again.");
         await store.put(workspace, user, entry);
         await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
+        const driveFields = Object.keys(fields).filter((field) => field === "name" || field === "trashedAt");
+        if (entry.kind === "project" && driveFields.length) await announce(caller, teamDriveEvents.changed.type, { id, fields: driveFields }, id);
       });
       return (await access.view(caller, id))!;
     }
@@ -153,6 +166,7 @@ export const files: ServerModule = {
       return repository.atomically(async (store) => {
         const entry = planCreate(await store.catalog(caller.workspace), input, Date.now());
         await putNewFile(store, caller, entry);
+        if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id: entry.id }, entry.id);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
@@ -183,6 +197,7 @@ export const files: ServerModule = {
           const entry = { ...plan(await store.catalog(workspace), id), parentId };
           if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a project.");
           await putNewFile(store, caller, entry);
+          if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
           if (stored) await store.putContent(workspace, id, stored);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
           return entry;
@@ -245,11 +260,18 @@ export const files: ServerModule = {
           const cap = capped(limit);
           await pipeline(request.body, cap, target);
           if (cap.over()) return reply.code(413).send({ message: `The file is larger than ${megabytes} MB, the largest this workspace takes.` });
-          await rename(arriving, blob(id));
-          const entry: WorkspaceFile = file.kind === "upload" ? { ...file, size: target.bytesWritten } : file;
+          await access.check(caller, id, "edit");
           await repository.atomically(async (store) => {
+            const catalog = await store.catalog(workspace);
+            const current = catalog.find((entry) => entry.id === id);
+            // A completed upload keeps the entry's current metadata. It must not put a moved file back in its old folder.
+            if (!current || current.parentId !== file.parentId || current.kind !== file.kind || driveIdOf(catalog, id) !== file.driveId) {
+              throw new WorkspaceError("conflict", "The file moved or changed kind during the upload. Try again.");
+            }
+            await rename(arriving, blob(id));
+            const entry = current.kind === "upload" ? { ...current, size: target.bytesWritten } : current;
             await store.put(workspace, user, entry);
-            await store.putContent(workspace, id, { kind: "bytes", mediaType: file.mediaType });
+            await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType });
             await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
           });
           return reply.send(await access.view(caller, id));
@@ -314,6 +336,7 @@ export const files: ServerModule = {
         // A file that was never opened has nothing saved yet. That is an answer, not a failure.
         reply.header("Cache-Control", "no-store").header(CONTENT_REVISION, contentRevision(file));
         if (!stored) return reply.code(204).send();
+        if (file.driveId) await access.check(caller, file.id, "download");
         reply.header(CONTENT_KIND, stored.kind);
         return stored.kind === "snapshot" ? reply.type("application/json").send(stored.body)
           : reply.type(stored.mediaType || "application/octet-stream").send(createReadStream(blob(file.id)));
@@ -369,21 +392,29 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const { workspace, user } = caller;
-        if (request.body.files.some((file) => !new RegExp(ID).test(String(file.id)))) return reply.code(400).send({ message: "A file has an id that cannot be stored." });
+        const imported = new Set(request.body.files.map((file) => file.id));
+        const validId = new RegExp(ID);
+        if (imported.size !== request.body.files.length || request.body.files.some(({ id }) => typeof id !== "string" || !validId.test(id))) {
+          throw new WorkspaceError("invalid_input", "Each file in the import needs a unique, valid id.");
+        }
+        if (request.body.files.some((file) => file.parentId && !imported.has(file.parentId))) {
+          throw new WorkspaceError("invalid_input", "A catalog can only import files under a folder included in the import.");
+        }
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
-        const ids: Record<string, string> = {};
+        const ids = new Map<string, string>();
         await repository.atomically(async (store) => {
           if ((await store.list(workspace, user)).length) throw new CatalogError("This workspace already has files.");
-          for (const id of await store.taken(request.body.files.map((file) => file.id))) ids[id] = randomUUID();
+          for (const id of await store.taken([...imported])) ids.set(id, randomUUID());
           for (const file of request.body.files) {
-            const id = ids[file.id] ?? file.id;
-            await putNewFile(store, caller, { ...file, id, parentId: file.parentId && (ids[file.parentId] ?? file.parentId) });
+            const id = ids.get(file.id) ?? file.id;
+            await putNewFile(store, caller, { ...file, id, parentId: file.parentId ? ids.get(file.parentId) ?? file.parentId : null });
+            if (file.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
             // The browser kept the stars and the openings with the files; here they are the person's marks.
             if (file.starred || file.openedAt) await store.putMark(workspace, user, id, { ...(file.starred ? { starred: true } : {}), ...(file.openedAt ? { openedAt: file.openedAt } : {}) });
           }
         });
-        return reply.send({ ids });
+        return reply.send({ ids: Object.fromEntries(ids) });
       });
 
       scope.put<WithId & { Body: unknown }>(routes.importedSnapshot(":id"), {
@@ -432,13 +463,13 @@ export const files: ServerModule = {
           type: "array",
           items: {
             type: "object", required: ["id", "name", "kind", "parentId", "modifiedAt", "mine", "role"],
-            properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] } },
+            properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] } },
           },
         },
       }, async (_input, context) => {
         const { views } = await access.visible(callerOf(context));
         return views.filter((file) => !isTrashed(views, file))
-          .map(({ id, name, kind, parentId, modifiedAt, owner, role }) => ({ id, name, kind, parentId, modifiedAt, mine: owner.me, role }));
+          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role }));
       }),
       capability<{ id: string }>({
         ...query, id: "drive.file.read",
@@ -449,6 +480,7 @@ export const files: ServerModule = {
         const file = await allowed(callerOf(context), id, "read");
         const stored = await repository.content(context.workspace, file.id);
         if (!stored) return `${file.name} has no content yet: it has not been opened since it was made.`;
+        if (file.driveId) await access.check(callerOf(context), file.id, "download");
         if (stored.kind === "snapshot") return stored.body ?? "";
         if (READABLE.test(stored.mediaType ?? "") && (file.size ?? Infinity) <= READABLE_SIZE) return readFile(blob(file.id), "utf8");
         return `${file.name} is a ${stored.mediaType || "binary"} file of ${file.size ?? "unknown"} bytes. Its content is not text.`;
@@ -522,12 +554,35 @@ export const files: ServerModule = {
       }),
     ];
     if (authorization) {
-      const memberships = services.find(MEMBERSHIPS);
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
         repository, authorization, announce,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
     }
     return { status: (): ModuleStatus["files"] => ({ ready: true }), capabilities };
+  },
+};
+
+
+// The legacy files module keeps its setting and event names. Drive owns the W15 namespace and uses
+// the same project creation port, so existing files-only deployments can keep their module selection.
+export const teamDrives: ServerModule = {
+  manifest: {
+    id: "drive", version: "0.1.0", platform: 1, essential: true,
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS],
+    events: Object.values(teamDriveEvents),
+  },
+  start(_context, services) {
+    const events = services.find(EVENTS);
+    return {
+      capabilities: teamDriveCapabilities({
+        repository: services.get(FILES_REPOSITORY),
+        create: services.get(CREATE_TEAM_DRIVE),
+        memberships: services.find(MEMBERSHIPS),
+        announce: async (caller, type, data, subject) => {
+          if (events && caller.context) await events.publish(caller.context, type, data, { subject });
+        },
+      }),
+    };
   },
 };

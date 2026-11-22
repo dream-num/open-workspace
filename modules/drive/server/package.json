@@ -21,6 +21,10 @@
       {
         "export": "files",
         "order": 30
+      },
+      {
+        "export": "teamDrives",
+        "order": 31
       }
     ]
   }

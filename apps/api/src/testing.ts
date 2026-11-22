@@ -45,7 +45,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
   async function organization(id: string, name: string) {
     await database.organization.putOrganization({ id, name, joinPolicy: "invitation", createdAt: Date.now(), createdBy: "test" });
   }
-  const call = async (method: "GET" | "POST" | "PUT", url: string, payload?: object | string, headers: Headers = {}) => {
+  const call = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object | string, headers: Headers = {}) => {
     const response = await server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...headers } });
     return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") ? JSON.parse(response.body) : response.body };
   };

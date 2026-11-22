@@ -1,6 +1,6 @@
 # Automation: flows across modules
 
-Status: design, written on 2026-11-20. Nothing of it is built. The engine's first step is work package W7; everything a person sees is P1.
+Status: design, written on 2026-11-20. Built: W7's engine, and F1 and F2 (the Flows app, flows as files, the checks, test runs, runs that resume, AI steps, describing a flow, templates), as [modules/automation](../../modules/automation/README.md) says; durable waits, approvals, schedules and organization flows (F3) are not.
 
 This is the detail of the architecture's [section 15](../architecture.md#15-agents-mcp-and-automation) and [section 16](../architecture.md#16-events) for automation. It answers AG-06, AG-07 and AG-08, EVT-04 and EVT-06 of the [requirements](../requirements.md), and AT-33 and AT-34. The requirements describe the engine: triggers, conditions and actions come from the capability registry. They do not describe what a person works with. For that the reference is Google Workspace Studio, which grew out of Workspace Flows.
 
@@ -20,7 +20,7 @@ Google has a third product, AppSheet Automation, for processes driven by the rec
 | Layer | Written as |
 | --- | --- |
 | A flow | Data: a definition checked by the same JSON Schemas the TypeScript types come from. Nobody writes code to make a flow |
-| An expression inside a flow, for a condition or for filling an input | JavaScript's expression syntax, limited to reading earlier steps' outputs, comparing, arithmetic and a fixed list of functions. The engine has its own evaluator for it and never hands it to `eval`. A proposal, settled in step F1 |
+| An expression inside a flow, for a condition or for filling an input | The DSL's jq, in the subset a flow needs: reading earlier steps' outputs, comparing, arithmetic, building values and a fixed list of functions. The module has its own interpreter for it and never hands it to `eval` ([decision 0047](../decisions/0047-flows-expressions-drawing-and-checks.md)) |
 | A Workspace Script | Plain JavaScript or TypeScript, not a dialect. It is given two things: Univer's Facade for what is inside a document, and a typed client for the workspace's capabilities, generated from the registry |
 
 The same Facade code then runs in three places: in the editor in the browser, in the headless Univer on the server, which the document tools use today, and later in the isolated script runtime. It is also what Univer's skills teach an assistant to write, so a script written by an assistant and one written by a person are the same thing and run the same way.

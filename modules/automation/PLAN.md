@@ -14,16 +14,22 @@ Proves: AT-33, AT-34.
 
 Needs: W5, W7, W14.
 
-1. The document types and the capability and event schemas in `contracts/`. Next are file revisions, the migration on both databases and validation against the DSL and the registry.
-2. The builder: steps with forms from input schemas
-3. Runs and their history
+1. The document types and the capability and event schemas in `contracts/`. Done: `contracts/index.ts`
+2. File revisions, the migration on both databases, and validation against the DSL subset and the registry. Done: `server/repository.ts`, migration 70, `server/verify.ts`, `registry.check` in server-core
+3. The builder: the flowchart drawn from the definition, steps with forms from input schemas, chips for variables. Done: `contracts/tree.ts`, `client/Chart.tsx`, `client/StepPanel.tsx`, `client/Editor.tsx`
+4. Runs and their history: test runs, resume, failing and pausing, Activity, Admin. Done: `server/runner.ts`, `client/Run.tsx`, `client/Home.tsx`, `client/AdminFlows.tsx`
+
+Proves: FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12 (`apps/api/src/flows.test.ts`, `tests/flows.spec.ts`).
 
 ## F2: Words and AI
 
 Needs: F1.
 
-1. A model drafts a definition from the capabilities the person can see; the person confirms
-2. AI steps with a declared output
+1. A model drafts a definition from the capabilities the person can see; the person confirms. Done: `automation.flow.draft` in `server/ai.ts`
+2. AI steps with a declared output. Done: `automation.ai.*` in `server/ai.ts`
+3. Templates. Done: `server/templates.ts`
+
+Proves: FAT-02, FAT-07, FAT-09, FAT-10 (`apps/api/src/flows-ai.test.ts`, `tests/flows.spec.ts`).
 
 ## F3: Durable
 

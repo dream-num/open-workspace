@@ -1,3 +1,5 @@
+import { extensionModule } from "@open-workspace/server-core/extension-module";
+import { extensionInstallations } from "@open-workspace/server-core/extension-installation";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -83,6 +85,11 @@ export interface WorkspaceServer {
 }
 
 export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
+  const installations = await extensionInstallations(config.data);
+  const extensions = installations.filter(entry => entry.state === "enabled").map(entry => entry.manifest);
+  const reserved = new Set(["workspace", "accounts", ...available.map(module => module.manifest.id)]);
+  for (const extension of extensions) if (reserved.has(extension.id)) throw new SettingError("Extension ID " + extension.id + " is reserved by the host.");
+  available = [...available, ...extensions.map(extensionModule)];
   // A module made for the tests is not there at all unless the server runs for them.
   available = available.filter((module) => !module.manifest.testing || config.testing);
   if (!databaseKinds.includes(config.database as DatabaseKind)) {
@@ -91,7 +98,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (config.database === "postgres" && !config.databaseUrl) {
     throw new SettingError("WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL, the address of its database, such as postgres://workspace:…@db.example.com:5432/workspace.");
   }
-  const unknown = (config.modules ?? []).filter((id) => !available.some((module) => module.manifest.id === id));
+  const installedIds = new Set(installations.map(entry => entry.manifest.id));
+  const unknown = (config.modules ?? []).filter((id) => !available.some((module) => module.manifest.id === id) && !installedIds.has(id));
   if (unknown.length) {
     throw new SettingError(`WORKSPACE_MODULES names ${unknown.join(", ")}, which this server does not have. It has ${available.filter((module) => module.manifest.state !== "planned").map((module) => module.manifest.id).join(", ")}, or none.`);
   }
@@ -405,7 +413,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const session: Session = await identity!.session(request.raw);
     const workspace = session.principal?.workspace?.id;
     const off = workspace ? [...await modulesOff(workspace)] : [];
-    return reply.header("Cache-Control", "no-store").send(off.length ? { ...session, servicesOff: off } : session);
+    const visible = workspace ? extensions.filter(extension => !off.includes(extension.id) && loaded.some(module => module.manifest.id === extension.id)) : [];
+    return reply.header("Cache-Control", "no-store").send({ ...session, ...(off.length ? { servicesOff: off } : {}), ...(visible.length ? { extensions: visible } : {}) });
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
 

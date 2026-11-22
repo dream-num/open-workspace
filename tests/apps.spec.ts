@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { expect, test } from "@playwright/test";
-import { api, call, openTheOrganization, PAGE, signInAs, visit, workIn } from "./support/accounts";
+import { expect, test, type Page } from "@playwright/test";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
  * Apps and programs signing in (K1; modules/identity/server/apps.ts), on the server with accounts. Grace gives an
@@ -11,13 +11,14 @@ import { api, call, openTheOrganization, PAGE, signInAs, visit, workIn } from ".
 const CALLBACK = "http://127.0.0.1:53999/callback";
 const form = (values: Record<string, string>) => ({ headers: { "Content-Type": "application/x-www-form-urlencoded" }, data: new URLSearchParams(values).toString() });
 
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
 test("Grace allows an app on the consent screen, it works as her, and stops once she removes it; a program signs in with a device code (K1)", async ({ browser }) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
-  const [hedy, grace] = await Promise.all([0, 1].map(async () => (await browser.newContext()).newPage()));
-  await openTheOrganization(hedy);
-  await signInAs(grace, "Grace Hopper");
-  await workIn(grace);
+  const [hedy, grace] = accounts;
 
   // The app registers itself and sends Grace's browser to the workspace with a PKCE challenge.
   const registered = await grace.request.post(api("oauth/register"), { data: { client_name: `Notes app ${stamp}`, redirect_uris: [CALLBACK] } });

@@ -18,7 +18,14 @@ const MOST_CELLS = 20_000;
 const MOST_ROWS = 1_048_576;
 const MOST_COLUMNS = 16_384;
 
-export class SheetError extends Error {}
+export class SheetError extends Error {
+  /** What is at fault and what to do, for an agent (AGF-019): the field, the values it may take, the call to make first. */
+  readonly advice?: { detail: { fields: string[]; allowed?: Record<string, unknown[]> }; hint?: string };
+  constructor(message: string, advice?: SheetError["advice"]) {
+    super(message);
+    if (advice) this.advice = advice;
+  }
+}
 
 export const columnName = (index: number): string => index < 26
   ? String.fromCharCode(65 + index) : columnName(Math.floor(index / 26) - 1) + String.fromCharCode(65 + index % 26);
@@ -56,7 +63,13 @@ export function openWorkbook(api: FUniver, id: string, name: string, snapshot: u
 function sheetNamed(workbook: Workbook, name: string | undefined): Worksheet {
   if (name === undefined) return workbook.getSheets()[0] ?? workbook.getActiveSheet();
   const sheet = workbook.getSheetByName(name);
-  if (!sheet) throw new SheetError(`There is no sheet named "${name}". The sheets are: ${workbook.getSheets().map((entry) => entry.getSheetName()).join(", ")}.`);
+  if (!sheet) {
+    const names = workbook.getSheets().map((entry) => entry.getSheetName());
+    throw new SheetError(`There is no sheet named "${name}". The sheets are: ${names.join(", ")}.`, {
+      detail: { fields: ["sheet"], allowed: { sheet: names } },
+      hint: "Read the workbook with `office.sheet.read` and the file's id alone first: it lists the sheets there are. Then use one of those names.",
+    });
+  }
   return sheet;
 }
 

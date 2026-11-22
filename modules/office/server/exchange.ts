@@ -204,6 +204,12 @@ export const exchange: ServerModule = {
         body: { type: "object" },
       },
     }, async (request, reply) => {
+      const context = asked(request);
+      const id = request.body.id;
+      if (typeof id === "string" && documents && await documents.entry(context.workspace, id)
+        && !await documents.allowed({ workspace: context.workspace, user: context.actor.id, context }, id, "export")) {
+        return reply.code(403).send({ message: "Exporting this whiteboard is not allowed by its settings." });
+      }
       try {
         const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
         return reply.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));

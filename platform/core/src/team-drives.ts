@@ -66,13 +66,9 @@ export const teamDriveSchema = shape({
 
 const byId = shape({ id: idSchema }, ["id"]);
 const member = shape({ id: idSchema, userId: idSchema, role: roleSchema }, ["id", "userId", "role"]);
-const driveUpdate = {
-  ...shape({
-    id: idSchema, name: nameSchema, settings: { ...shape(settingProperties, []), minProperties: 1 }, expectedVersion: versionSchema,
-  }, ["id"]),
-  anyOf: [{ required: ["name"] }, { required: ["settings", "expectedVersion"] }],
-  dependencies: { settings: ["expectedVersion"] },
-};
+const driveUpdate = shape({
+  id: idSchema, name: nameSchema, settings: { ...shape(settingProperties, []), minProperties: 1 }, expectedVersion: versionSchema,
+}, ["id"]);
 
 /** The HTTP capability route takes the same operation ids and arguments as MCP and the CLI. */
 export const teamDriveOperations = {
@@ -94,7 +90,7 @@ export const teamDriveEvents = {
   created: event("drive.drive.created", "An organization created a team Drive.", byId),
   changed: event("drive.drive.changed", "The settings, name, membership role, or trash state of a team Drive changed.",
     shape({ id: idSchema, fields: { type: "array", items: { enum: ["name", "settings", "members", "trashedAt"] }, minItems: 1, uniqueItems: true } }, ["id", "fields"])),
-  memberAdded: event("drive.drive.member.added", "A person joined a team Drive.", member),
+  memberAdded: event("drive.drive.member.added", "A person joined a team Drive, with the role they were given in it.", member),
   memberRemoved: event("drive.drive.member.removed", "A person's membership of a team Drive ended.",
     shape({ id: idSchema, userId: idSchema }, ["id", "userId"])),
 } as const satisfies Record<string, EventDefinition>;

@@ -3,7 +3,7 @@ import { ExchangeFormat } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
-import { googleTheme } from "./theme";
+import { editorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
@@ -28,7 +28,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
   const { univer, univerAPI } = createUniver({
-    theme: googleTheme,
+    ...editorTheme(),
     locale: type,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together))) : sheetPresets(container, Boolean(together)),

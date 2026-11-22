@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import { AccountMenu } from "../AccountMenu";
 import { appName, type AppManifest } from "../apps";
-import { setLocale, useLocale, useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
+import { chooseInterfaceLocale, interfaceLocales } from "../localization";
 import { AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
 import "./home.css";
@@ -17,6 +18,7 @@ export function ProductBar({ app, search }: {
 }) {
   const t = useT();
   const locale = useLocale();
+  const other = interfaceLocales().find((choice) => choice !== locale);
   const field = useRef<HTMLInputElement>(null);
   return <header className="ph-bar">
     <div className="ph-bar-start">
@@ -30,8 +32,8 @@ export function ProductBar({ app, search }: {
         onClick={() => { search.onChange(""); field.current?.focus(); }}><X size={22}/></button>}
     </form> : <div/>}
     <div className="ph-bar-end">
-      <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
-        onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}>{locale === "zh-CN" ? "EN" : "中文"}</button>
+      {other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
+        onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
       <AppsLauncher current={app.id}/>
       <AccountMenu/>
     </div>

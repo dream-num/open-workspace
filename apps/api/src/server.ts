@@ -36,6 +36,7 @@ import { CONFIGURATION, createConfiguration } from "@open-workspace/server-core/
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { manifestProblems } from "@open-workspace/server-core/manifest";
 import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-workspace/server-core/identity";
+import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
@@ -130,13 +131,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const essential = new Set(["workspace", ...all.filter(({ manifest }) => manifest.essential).map(({ manifest }) => manifest.id)]);
   const modulesOff = async (workspace: string): Promise<ReadonlySet<string>> =>
     new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id)));
+  const localize: LocalizationResolver = async (subject) => await started?.find(LOCALIZATION)?.resolve(subject) ?? productLocalization;
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
   // runs only while the app's grant stands, with what the grant allows now (AG-04, AT-13).
   // A task someone asked for tells of its end with an event, kept with the end (AGF-005).
   let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff, ending: (task) => announce?.(task) ?? Promise.resolve(),
+    repository: database.work.tasks, modulesOff, localize, ending: (task) => announce?.(task) ?? Promise.resolve(),
     async contextOf(task): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
@@ -173,7 +175,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
-    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency, modulesOff,
+    checkOutputs: config.testing, audit: database.work.audit, idempotency: database.work.idempotency, modulesOff, localize,
     // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
     administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
@@ -242,7 +244,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Collects the schema of every route declared from here on into one description of the interface.
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
   let identity: Identity | undefined;
-  const context = createContext(config, app, () => identity!, modulesOff);
+  const context = createContext(config, app, () => identity!, modulesOff, localize);
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
     await database.close();

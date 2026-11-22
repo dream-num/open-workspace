@@ -104,14 +104,15 @@ export const taskColumns = "id, workspace_id, kind, queue, priority, state, inpu
 export const taskValues = (task: TaskRecord) => [
   task.id, task.workspace, task.kind, task.queue, task.priority === "interactive" ? 0 : 1, task.state, json(task.input) ?? "null", json(task.output), json(task.error),
   task.attempts, task.maxAttempts, task.runAfter, task.leaseUntil ?? null, task.leaseOwner ?? null, task.idempotencyKey ?? null,
-  json(task.actor), json(task.scopes), task.requestId, task.correlationId, task.waitingFor ?? null, task.cancelRequested ? 1 : 0,
+  json({ ...task.actor, localization: task.localization }), json(task.scopes), task.requestId, task.correlationId, task.waitingFor ?? null, task.cancelRequested ? 1 : 0,
   task.createdAt, task.startedAt ?? null, task.endedAt ?? null, task.grantId ?? null,
 ];
 export function taskRow(row: TaskRow): TaskRecord {
+  const { localization, ...actor } = JSON.parse(row.actor) as Actor & Pick<TaskRecord, "localization">;
   const task: TaskRecord = {
     id: row.id, workspace: row.workspace_id, kind: row.kind, queue: row.queue, priority: row.priority === 0 ? "interactive" : "batch", state: row.state as TaskState,
     input: JSON.parse(row.input), attempts: row.attempts, maxAttempts: row.max_attempts, runAfter: row.run_after,
-    actor: JSON.parse(row.actor) as Actor, scopes: JSON.parse(row.scopes), requestId: row.request_id, correlationId: row.correlation_id,
+    actor, ...(localization ? { localization } : {}), scopes: JSON.parse(row.scopes), requestId: row.request_id, correlationId: row.correlation_id,
     cancelRequested: Boolean(row.cancel_requested), createdAt: row.created_at,
   };
   const optional = {

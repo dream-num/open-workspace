@@ -54,7 +54,9 @@ const show = (locale: Locale) => {
 show(current);
 
 export const getLocale = () => current;
-const chainOf = (locale: Locale) => fallbackChain(locale, everyLanguage, FALLBACK_LANGUAGE);
+let catalogFallback = FALLBACK_LANGUAGE;
+export const setCatalogFallback = (locale: Locale) => { if (locales.includes(locale)) catalogFallback = locale; };
+const chainOf = (locale: Locale) => fallbackChain(locale, everyLanguage, catalogFallback);
 
 /**
  * Fetches what a language needs: the message formatter, and the catalogs of every module registered so far along
@@ -90,16 +92,31 @@ let asked = 0;
 
 /** Switches the language once its texts are here, so that the page never flashes in English first (GLB-022). */
 export function setLocale(locale: Locale) {
-  if (locale === current || !locales.includes(locale)) return;
+  void applyLocale(locale, true);
+}
+
+/** Applies the language of a signed-in session without changing its browser's sign-in preference. */
+export async function applyLocale(locale: Locale, remember = false) {
+  if (!locales.includes(locale)) return;
   const request = ++asked;
-  void loadLocale(locale).catch(() => {}).then(() => {
-    // A later choice wins over an earlier one whose texts arrived late.
-    if (request !== asked) return;
-    current = locale;
-    localStorage.setItem(STORAGE_KEY, locale);
-    show(locale);
-    listeners.forEach((listener) => listener());
-  });
+  await loadLocale(locale).catch(() => {});
+  // A later choice wins over an earlier one whose texts arrived late.
+  if (request !== asked) return;
+  activateLocale(locale, remember);
+}
+
+export function applyLoadedLocale(locale: Locale) {
+  if (!locales.includes(locale)) return;
+  asked++;
+  activateLocale(locale, false);
+}
+
+function activateLocale(locale: Locale, remember: boolean) {
+  if (remember) localStorage.setItem(STORAGE_KEY, locale);
+  if (current === locale) return;
+  current = locale;
+  show(locale);
+  listeners.forEach((listener) => listener());
 }
 
 /** Chinese sets a space between its characters and a Latin word or a number next to them, as in "New PDF" written in Chinese. */

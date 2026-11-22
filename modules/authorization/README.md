@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | W5, W8, in the [roadmap](../../docs/roadmap.md) |
+| Work packages | W5, W8, W13, W15, in the [roadmap](../../docs/roadmap.md) |
 | Requirements | AUTH-01 to AUTH-13 |
 | Read first | [Permissions on files and documents](../../docs/design/permissions.md) |
 | Depends on | `platform/server-core`, `modules/organization` |
-| Today | Running (W5). `server/` is the module: the service of `platform/server-core/src/authorization.ts` over a repository of grants and settings (`grants`, `resource_settings` in both databases, migration 10), the organization's floors and whether a file may be shared with all members as configuration, and the event `authorization.access.changed`. Drive registers its files and asks on every way in; the pipeline asks for capabilities that name their resources. The collaboration service asks it on every way in (W8). An organization's administrators manage a resource without a role on it, and lock its settings against its managers (W13). |
+| Today | Running (W5). `server/` is the module: the service of `platform/server-core/src/authorization.ts` over a repository of grants and settings (`grants`, `resource_settings` in both databases, migration 10), the organization's floors and whether a file may be shared with all members as configuration, and the event `authorization.access.changed`. Drive registers its files and asks on every way in; the pipeline asks for capabilities that name their resources. The collaboration service asks it on every way in (W8). An organization's administrators manage a resource without a role on it, and lock its settings against its managers (W13). The Drive resolver supplies a W15 access boundary. Drive membership, exclusions, action overrides and ceilings are applied by the same service to catalog, document and editor requests. |
 
 ## Owns
 
@@ -32,6 +32,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | W5b | Settings with folder ceilings and policy floors; explanation; with `modules/drive` | done |
 | W8 | Checks in the collaboration service on reading and on every change | done |
 | W13 | The organization's administrators manage a resource without a role on it: see its access, put their value on a setting and lock it, give and take roles (`administer*`, migration 13) | done |
+| W15 | Team Drive roles, revocation, creator grants and ceilings (DRV-02, AUTH-01 to AUTH-06) | done |
 | P1 | Links for anyone, expiry, access requests, policy extensions (AUTH-12) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

@@ -1,6 +1,6 @@
 # Localization: technical design
 
-How this part is built. What it owns and where it stands is in [README.md](README.md); the steps are in [PLAN.md](PLAN.md). Nothing here is built.
+How this part is built. What it owns and where it stands is in [README.md](README.md). The steps are in [PLAN.md](PLAN.md).
 
 ## Shape
 
@@ -8,15 +8,12 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 ## Contracts
 
-A sketch of the shape, not a published interface. Names are settled when the step that builds them starts.
+The [settings contracts](../../platform/core/src/localization-settings.ts) define the personal capabilities and the versioned change event. The `LOCALIZATION` token takes an organization and optional person and returns a context. Admin uses its existing configuration capabilities for organization defaults and deployment reads. The catalog design below belongs to G3.2.
 
 ```ts
 interface MessageCatalogManifest {
   module: string; contractVersion: number; locale: LocaleTag;
   hash: string; release: string; state: "complete" | "partial" | "fallback";
-}
-interface ILocalizationService {
-  resolve(subject: { organization: string; user?: string; installation?: string }): { context: LocalizationContext; trace: ResolutionTrace[] };
 }
 ```
 
@@ -24,7 +21,10 @@ interface ILocalizationService {
 
 - Each field is resolved on its own: person, installation, organization, deployment, product. A lock stops the layers below it. A field the person never set is inherited, not copied.
 - Details that the person did not set (calendar, numbering system, week rule) come from the format region that results, so changing the region does not leave stale details behind.
-- The context is resolved once per request from the verified session, and stored with a task when it is queued.
+- Each localization resolution reads the stored settings and their versions from one database snapshot. The resolver reuses the runtime-derived details for the same language, format region and time zone in a bounded cache.
+- Personal settings are scoped to the verified organization and person together. Each preference change set checks its versions and writes its history and one outbox event in the same transaction. Clearing an override keeps only its version so a stale write still conflicts.
+- The context is resolved from the verified session and stored in the task's existing actor metadata when it is queued. The worker checks the actor's permissions again and uses the stored context. Tasks saved before G2 use the product defaults.
+- The device zone is an input to personal display when the saved mode is on and the time zone is open. The request and task context uses the configured zone. The sign-in page gets the deployment's public language list and Settings offers device suggestions for fields the caller has never set.
 - A pack is published atomically with its hash; clients cache by organization and version, so an old load never replaces a newer language.
 - Univer's texts are not in these catalogs. The office module hands Univer the interface language, and Univer loads its own pack.
 

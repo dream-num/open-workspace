@@ -10,14 +10,28 @@ import { token } from "./module.ts";
  * tools, the tasks (AUTH-07). A refusal for want of any role says nothing of whether the resource exists.
  */
 
+/** A role or ceiling inherited from a container with its own membership. */
+export interface AccessBoundary {
+  id: string;
+  role?: Role;
+  /** The caller is outside the container's policy, even if an old file grant still exists. */
+  hidden?: boolean;
+  actions?: Partial<Record<Action, boolean>>;
+  floors?: Partial<Record<AccessSetting, Role>>;
+  /** Manager grants supplied at creation until a manager replaces or removes them. */
+  creators?: { resource: string; user: string; createdAt: number }[];
+  creatorsManage?: boolean;
+  permitsGrant?(subject: Subject): Promise<boolean>;
+}
+
 /** Where a resource sits: who owns it and the folders above it, nearest first. */
-export interface Placement { owner: string; parents: string[] }
+export interface Placement { owner: string; parents: string[]; boundary?: AccessBoundary }
 
 export interface ResourceResolver {
   /** `<module>.<type>`, such as `drive.file`. */
   type: string;
   /** The placement of each of these resources of the organization that exists. */
-  resolve(workspace: string, ids: string[]): Promise<Map<string, Placement>>;
+  resolve(workspace: string, ids: string[], context: ExecutionContext): Promise<Map<string, Placement>>;
 }
 
 /** One resource as a caller may reach it: their role and what they may do. */

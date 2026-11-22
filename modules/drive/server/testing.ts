@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultTeamDriveSettings } from "@open-workspace/core/team-drives";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { FilesRepository } from "./repository.ts";
 
@@ -16,6 +17,34 @@ const entry = (id: string, more: Partial<WorkspaceFile> = {}): WorkspaceFile =>
 export function filesRepositoryContract(name: string, make: () => FilesRepository | Promise<FilesRepository>) {
   // Two organizations every store knows: the database's first one, and one the test made.
   const [one, two] = ["default", "other"];
+
+  test(`${name}: team Drive membership and policy stay in their organization`, async () => {
+    const store = await make();
+    await store.atomically(async (inside) => {
+      await inside.put(one, "ada", entry("team", { kind: "project" }));
+      await inside.createTeamDrive(one, "team", "ada");
+    });
+    const [drive] = await store.teamDrives(one, "ada");
+    assert.equal(drive.role, "manager");
+    assert.deepEqual(drive.settings, defaultTeamDriveSettings);
+    assert.deepEqual(await store.teamDrives(two, "ada"), []);
+
+    await store.putTeamDriveMember(one, "team", "grace", "contributor");
+    assert.equal((await store.teamDrives(one, "grace"))[0].role, "contributor");
+    await store.putTeamDriveMember(one, "team", "grace", null);
+    assert.equal((await store.teamDrives(one, "grace"))[0].removed, true);
+    assert.deepEqual((await store.teamDriveMembers(one, "team")).map(({ userId, role }) => ({ userId, role })),
+      [{ userId: "ada", role: "manager" }]);
+
+    const changed = { ...drive, settings: { ...drive.settings, allowViewerCopies: false } };
+    assert.equal(await store.putTeamDriveSettings(two, changed), false);
+    assert.equal(await store.putTeamDriveSettings(one, changed), true);
+    assert.equal(await store.putTeamDriveSettings(one, drive), false, "a stale update cannot loosen a ceiling");
+    assert.equal((await store.teamDrives(one, "ada"))[0].settings.allowViewerCopies, false);
+    await store.remove(one, ["team"]);
+    assert.deepEqual(await store.teamDrives(one, "ada"), []);
+    assert.deepEqual(await store.teamDriveMembers(one, "team"), []);
+  });
 
   test(`${name}: an entry is its owner's, in its organization`, async () => {
     const store = await make();

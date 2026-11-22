@@ -4,6 +4,7 @@ import { appById, appName, appOfKind, homeApp, kindById, pageFor, turnedOff, vie
 import { useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { useLiveEvents } from "./live";
+import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
 import { listFiles, subscribe } from "./storage";
@@ -24,6 +25,7 @@ const FILE_EVENTS = ["files.file.*"];
  * it to someone who has not signed in: they get the sign-in page, and come back to the address they asked for.
  */
 export function Workspace() {
+  const localized = Boolean(useLocalizationPreferences());
   const t = useT();
   const form = useFormFactor();
   const [route, setRoute] = useState(getRoute);
@@ -37,6 +39,13 @@ export function Workspace() {
   const known = who !== undefined && !mustSignIn && !outside;
 
   const reloading = useRef<() => void>(undefined);
+  useEffect(() => {
+    if (!localized) return;
+    const refresh = () => void refreshLocalization().catch(() => {});
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [localized]);
+
   useEffect(() => {
     if (!known) return;
     let pass = 0;

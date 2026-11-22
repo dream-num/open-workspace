@@ -3,6 +3,7 @@ import type { SignInMethod } from "@open-workspace/core/api";
 import { signInAddress, takeSignInError } from "./account";
 import { homeApp } from "./apps";
 import { getLocale, localeNames, setLocale, useT } from "./i18n";
+import { interfaceLocales } from "./localization";
 import { ProductIcon } from "./shell";
 import { CircleAlert } from "./ui/icons";
 
@@ -15,7 +16,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const t = useT();
   const [error] = useState(takeSignInError);
   const ways = methods.filter((method) => method.start);
-  const other = getLocale() === "zh-CN" ? "en-US" : "zh-CN";
+  const other = interfaceLocales().find((locale) => locale !== getLocale());
   return <main className="sign-in">
     <div className="sign-in-card">
       <div>
@@ -30,7 +31,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
       </div>
     </div>
     <footer className="sign-in-foot">
-      <button type="button" lang={other} onClick={() => setLocale(other)}>{localeNames[other]}</button>
+      {other && <button type="button" lang={other} onClick={() => setLocale(other)}>{localeNames[other]}</button>}
     </footer>
   </main>;
 }

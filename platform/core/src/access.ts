@@ -71,8 +71,8 @@ export const capabilityOf: Record<keyof FileCapabilities, Action> = {
 export interface AccessExplanation {
   role: Role | null;
   owner: boolean;
-  sources: { via: "owner" | "direct" | "group" | "members" | "folder"; on: string; role: Role; subject?: Subject }[];
-  actions: Record<Action, { allowed: boolean; limitedBy?: { kind: "role" | "setting" | "policy"; setting?: AccessSetting; where?: string; needs?: Role } }>;
+  sources: { via: "owner" | "direct" | "group" | "members" | "folder" | "drive"; on: string; role: Role; subject?: Subject }[];
+  actions: Record<Action, { allowed: boolean; limitedBy?: { kind: "role" | "setting" | "policy" | "drive"; setting?: AccessSetting; where?: string; needs?: Role } }>;
 }
 
 /** A setting as it is in effect on one file: its own value, and what limits it. */
@@ -80,8 +80,8 @@ export interface SettingInEffect {
   key: AccessSetting;
   value: Role;
   /** Where the value in effect comes from. */
-  from: "default" | "document" | "folder" | "policy";
-  /** The folder whose ceiling applies. */
+  from: "default" | "document" | "folder" | "drive" | "policy";
+  /** The folder or Drive whose ceiling applies. */
   where?: string;
   /** The file's own value, when it has one. */
   own?: Role;
@@ -90,5 +90,5 @@ export interface SettingInEffect {
   /** A lock an administrator put on the setting: the file's managers cannot change it until it is lifted (W13). */
   locked?: { reason: string; by: string; at: number };
   version: number;
-  choices: { value: Role; available: boolean; excludedBy?: "folder" | "policy" }[];
+  choices: { value: Role; available: boolean; excludedBy?: "folder" | "drive" | "policy" }[];
 }

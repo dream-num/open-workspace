@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/localization-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The personal language and region settings page",
+  "exports": { ".": "./manifest.tsx" },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": { "client": [{ "export": "localizationSettings", "order": 115 }] }
+}

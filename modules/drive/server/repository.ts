@@ -1,4 +1,5 @@
 import type { ContentKind } from "@open-workspace/core/api";
+import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
 
@@ -18,7 +19,19 @@ export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
 /** One person's own marks on a file, which nobody else sees (W5). */
 export interface FileMark { starred?: boolean; openedAt?: number }
 
+/** The Drive's policy and the queried user's membership, including an explicit removal. */
+export type StoredTeamDrive = Omit<TeamDrive, "members"> & { trashedAt?: number; removed: boolean };
+
 export interface FilesRepository {
+  /** Registers a newly created project and appoints its first manager in the same transaction. */
+  createTeamDrive(workspace: string, id: string, creator: string): Promise<void>;
+  /** Each Drive of the organization, with the queried user's role and removal state. */
+  teamDrives(workspace: string, user: string): Promise<StoredTeamDrive[]>;
+  teamDriveMembers(workspace: string, id: string): Promise<TeamDriveMember[]>;
+  /** A removed member is kept without a role, so inherited grants cannot silently let them back in. */
+  putTeamDriveMember(workspace: string, id: string, user: string, role: TeamDriveMember["role"] | null): Promise<void>;
+  /** Advances the version only if the caller used the current settings. */
+  putTeamDriveSettings(workspace: string, drive: Pick<TeamDrive, "id" | "settings" | "locks" | "settingsVersion">): Promise<boolean>;
   /** One person's own files in one organization. */
   list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
   /** Every file of an organization, whoever's it is, with its owner and the owner's name. */

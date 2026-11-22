@@ -1,3 +1,6 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { isEmbedOrigin } from "@open-workspace/core/embedding";
+import type { ServerConfigDefinition } from "./values.ts";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 
 /*
@@ -46,10 +49,14 @@ export const platformSettings: ConfigDefinition[] = [
  * server runs: which of the deployment's services its people have (EXT-11), and whether apps over MCP may
  * administer it (ADM-06).
  */
-export const organizationSettings: ConfigDefinition[] = [{
+export const organizationSettings: ServerConfigDefinition[] = [{
   key: "workspace.embedOrigins", version: 1, type: "list", label: "Embedded portal origins",
   description: "Exact HTTPS origins that may host this organization's embedded picker and editor. A local development server may use a loopback HTTP origin.",
   default: [], scopes: ["organization"], effect: "live",
+  normalize(value) {
+    if (!Array.isArray(value) || !value.every(isEmbedOrigin)) throw new WorkspaceError("invalid_input", "Each portal must be an exact HTTPS origin, or a loopback HTTP origin for local development.");
+    return value;
+  },
 }, {
   key: "workspace.servicesOff", version: 1, type: "list", label: "Services turned off",
   description: "The services the organization's people do not have, by module id, such as chat. Their capabilities are refused, their apps leave the launcher and their tasks stop. The services every other one stands on cannot be turned off; Admin's overview shows which.",

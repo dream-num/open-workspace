@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { embedRoutes, type EmbedRequest } from "@open-workspace/core/embedding";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { installed } from "./server.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
 const audience = "https://portal.example";
@@ -18,7 +19,11 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const allow = (value: string[], expectedVersion: number) => capability("admin.setting.change", { key: "workspace.embedOrigins", value, expectedVersion }, ada);
 
     assert.equal((await issue(select([]))).status, 403);
+    assert.equal((await allow(["*"], 0)).status, 400);
     assert.equal((await allow([audience], 0)).status, 200);
+    const fleeting = await issue({ ...select([]), lifetimeSeconds: 1 });
+    assert.equal(fleeting.status, 200);
+    assert.equal((await issue(select([]), { ...ada, "idempotency-key": "new-frame" })).status, 400);
     const file = (await capability("office.document.create", { kind: "sheet", name: "A budget", rows: [["Value"], [5]] }, ada)).body;
     assert.ok(file.id, JSON.stringify(file));
     const editor: EmbedRequest = { entry: "editor", access: "edit", resourceIds: [file.id], audience };
@@ -64,7 +69,39 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.ok(grant);
     await database.apps.revokeGrant(grant.id, Date.now());
     assert.equal((await call("GET", embedRoutes.session, undefined, delegated)).status, 403);
+    const remaining = fleeting.body.expiresAt - Date.now();
+    if (remaining >= 0) await new Promise(resolve => setTimeout(resolve, remaining + 5));
+    assert.equal((await call("GET", embedRoutes.session, undefined, frame(fleeting.body.token))).status, 401);
     assert.equal((await allow([], 1)).status, 200);
     assert.equal((await call("GET", embedRoutes.content, undefined, writable)).status, 403);
+  });
+}
+
+for (const kind of ["sqlite", "postgres"] as const) {
+  test(`${kind}: an embedded editor without collaboration checks the saved base and keeps the first edit`, async t => {
+    const postgres = kind === "postgres" ? await startTestPostgres() : undefined;
+    const url = await postgres?.database();
+    const { capability, call, person } = await accountsServer(t, url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {},
+      installed.filter(module => module.manifest.id !== "exchange"));
+    if (postgres) t.after(() => postgres.stop());
+    const owner = await person("owner", "owner");
+    assert.equal((await capability("admin.setting.change", { key: "workspace.embedOrigins", expectedVersion: 0, value: [audience] }, owner)).status, 200);
+    const made = await capability("office.document.create", { kind: "sheet", name: "Independent", rows: [["Start"]] }, owner);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const { id } = made.body;
+    const grant = await capability("workspace.embed.issue", { audience, entry: "editor", access: "edit", resourceIds: [id] }, owner);
+    assert.equal(grant.status, 200);
+    const headers = { ...bearer(grant.body.token), "x-workspace-embed-audience": audience };
+    const content = (await call("GET", embedRoutes.content, undefined, headers)).body;
+    assert.equal(content.writeMode, "snapshot");
+    const snapshot = content.snapshot, sheet = snapshot.sheetOrder[0];
+    snapshot.sheets[sheet].cellData[0][0].v = "First edit";
+    const saved = await call("PUT", embedRoutes.content, { snapshot, base: content.revision }, headers);
+    assert.equal(saved.status, 200);
+    snapshot.sheets[sheet].cellData[0][0].v = "Stale edit";
+    assert.equal((await call("PUT", embedRoutes.content, { snapshot, base: content.revision }, headers)).status, 409);
+    const current = (await call("GET", embedRoutes.content, undefined, headers)).body;
+    assert.equal(current.revision, saved.body.revision);
+    assert.equal(current.snapshot.sheets[sheet].cellData[0][0].v, "First edit");
   });
 }

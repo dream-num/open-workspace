@@ -1,3 +1,4 @@
+import type { EmbedRecord } from "@open-workspace/server-core/embedding";
 import type { Migration } from "./migration.ts";
 
 const tables = (time: string) => `
@@ -16,7 +17,7 @@ export const embeddingMigration: Migration = {
   id: 73, name: "short-lived sessions for embedded workspace entries", sqlite: tables("INTEGER"), postgres: tables("BIGINT"),
 };
 export interface EmbedRow { workspace_id: string; expires_at: number; subject: string; request: string; grant_id: string | null }
-export const fromEmbedRow = (row: EmbedRow) => ({
+export const fromEmbedRow = (row: EmbedRow): EmbedRecord => ({
   workspace: row.workspace_id, expiresAt: row.expires_at, actor: JSON.parse(row.subject),
   request: JSON.parse(row.request), ...(row.grant_id ? { grantId: row.grant_id } : {}),
 });

@@ -38,7 +38,7 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
 
   const headless = new Map(tools.filter((tool) => tool.definition.execution !== "task").map((tool) => [tool.definition.id, tool]));
   const canRead = async (file: string, context: ExecutionContext) => {
-    if (!await documents.allowed(callerOf(context), file, "read")) throw new WorkspaceError("forbidden", "You no longer have access to this document.");
+    if (!await documents.find(callerOf(context), file)) throw new WorkspaceError("forbidden", "You no longer have access to this document.");
   };
   const result = async (id: string, context: ExecutionContext, scope: "read" | "write" = "read") => {
     const owned = await tasks.ownedTask(id, context, scope);
@@ -48,7 +48,7 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     await canRead(saved.file, context);
     return saved.output;
   };
-  async function submit(capability: string, input: Record<string, unknown>, caller: ExecutionContext) {
+  async function submit(capability: string, input: Record<string, unknown>, caller: ExecutionContext, retryFailed = false) {
     const tool = headless.get(capability);
     if (!tool) throw new WorkspaceError("invalid_input", "Choose an installed headless Office document tool.");
     const { refusal } = await registry.check(capability, input, caller);
@@ -56,9 +56,15 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     if (typeof input.id === "string" && !await documents.allowed(callerOf(caller), input.id, tool.definition.kind === "query" ? "read" : "edit")) {
       throw new WorkspaceError("forbidden", "You do not have the access this document tool requires.");
     }
+    if (capability === "office.document.create" && typeof input.folder === "string" && !await documents.allowed(callerOf(caller), input.folder, "create_child")) {
+      throw new WorkspaceError("forbidden", "You cannot create a document in this folder.");
+    }
     const id = jobId(capability, input, caller);
-    return (await tasks.enqueue(capability, { input, channel: caller.channel }, caller,
-      { priority: caller.channel === "automation" ? "batch" : "interactive", ...(id ? { id, idempotencyKey: id } : {}) })).id;
+    const job = await tasks.enqueue(capability, { input, channel: caller.channel }, caller,
+      { priority: caller.channel === "automation" ? "batch" : "interactive", ...(id ? { id, idempotencyKey: id } : {}) });
+    // A fresh invocation after a transient error can resume its rollback-safe task with the original key.
+    if (id && retryFailed && job.state === "failed") await tasks.retry(job.id);
+    return job.id;
   }
   const wrapped = tools.map((tool) => {
     const { definition } = tool;
@@ -91,7 +97,7 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
       },
       async run(input: Record<string, unknown>, context: ExecutionContext) {
         if (definition.id === "office.document.create" && input.rows === undefined && !input.text) return tool.run(input, context);
-        const id = await submit(definition.id, input, definition.kind === "query" ? { ...context, idempotencyKey: undefined } : context);
+        const id = await submit(definition.id, input, definition.kind === "query" ? { ...context, idempotencyKey: undefined } : context, true);
         await waitForTask(tasks, id);
         return result(id, context, definition.kind === "command" ? "write" : "read");
       },
@@ -99,6 +105,11 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
   });
   return [...wrapped, {
     definition: officeJobCapabilities.submit,
+    async resumePending(given, caller) {
+      const id = jobId(String(given.capability), given.input as Record<string, unknown>, caller);
+      const existing = id && await tasks.ownedTask(id, caller);
+      return existing && existing.kind === given.capability ? { output: { id } } : undefined;
+    },
     async authorizeResult(_given, caller, output) {
       if (!await tasks.ownedTask((output as { id: string }).id, caller)) throw new WorkspaceError("forbidden", "This task belongs to another caller or app grant.");
     },

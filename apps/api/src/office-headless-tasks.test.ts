@@ -75,10 +75,31 @@ for (const database of ["sqlite", "postgres"] as const) {
 for (const database of ["sqlite", "postgres"] as const) {
   test(`an Office job can be submitted and cancelled with the worker offline (${database})`, async (context) => {
     const pgServer = database === "postgres" ? await startTestPostgres() : undefined;
+    const url = await pgServer?.database();
+    const { capability, person, data } = await accountsServer(context, { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: url ?? "", WORKSPACE_WORKER: "off" });
     if (pgServer) context.after(() => pgServer.stop());
-    const { capability, person } = await accountsServer(context, { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: await pgServer?.database() ?? "", WORKSPACE_WORKER: "off" });
     const ada = await person("ada", "member");
-    const accepted = await capability("office.tool.submit", { capability: "office.document.create", input: { kind: "doc", name: "Draft", text: "Waiting for a worker" } }, ada);
+    const caller = { ...ada, "idempotency-key": "waiting-office-job" };
+    const input = { capability: "office.document.create", input: { kind: "doc", name: "Draft", text: "Waiting for a worker" } };
+    const sqlite = url ? undefined : new DatabaseSync(join(data, "workspace.sqlite"));
+    const client = url ? new pg.Client({ connectionString: url }) : undefined;
+    await client?.connect();
+    try {
+      // The queue row is committed, but the API cannot finish its submission receipt.
+      if (client) {
+        await client.query(`CREATE FUNCTION lose_submit_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN IF NEW.capability = 'office.tool.submit' AND NEW.state = 'done' THEN RAISE EXCEPTION 'lost submission receipt'; END IF; RETURN NEW; END $$`);
+        await client.query("CREATE TRIGGER lose_receipt BEFORE UPDATE ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION lose_submit_receipt()");
+      } else sqlite!.exec("CREATE TRIGGER lose_receipt BEFORE UPDATE ON idempotency_keys WHEN NEW.capability='office.tool.submit' AND NEW.state='done' BEGIN SELECT RAISE(ABORT, 'lost submission receipt'); END");
+      assert.equal((await capability("office.tool.submit", input, caller)).status, 500);
+      if (client) await client.query("DROP TRIGGER lose_receipt ON idempotency_keys");
+      else sqlite!.exec("DROP TRIGGER lose_receipt");
+    } finally { sqlite?.close(); await client?.end(); }
+    const already = (await capability("workspace.task.list", { states: ["queued"] }, ada)).body as TaskView[];
+    const queued = already.filter((task) => task.kind === "office.document.create");
+    assert.equal(queued.length, 1);
+    const accepted = await capability("office.tool.submit", input, caller);
+    assert.equal(accepted.body.id, queued[0].id);
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
     const id = accepted.body.id;
     assert.deepEqual(Object.keys(accepted.body), ["id"]);
@@ -91,8 +112,8 @@ for (const database of ["sqlite", "postgres"] as const) {
 
   test(`Office job content requires its original user and app grant plus current file access (${database})`, async (context) => {
     const pgServer = database === "postgres" ? await startTestPostgres() : undefined;
-    if (pgServer) context.after(() => pgServer.stop());
     const { capability, app, person } = await accountsServer(context, { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: await pgServer?.database() ?? "", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+    if (pgServer) context.after(() => pgServer.stop());
     const ada = await person("ada", "member"), grace = await person("grace", "member"), admin = await person("admin", "admin");
     const first = await app("Assistant One", grace, "read");
     const second = await app("Assistant Two", grace, "read");

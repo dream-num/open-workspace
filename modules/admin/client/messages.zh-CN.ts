@@ -1,5 +1,11 @@
 // Admin's messages in Simplified Chinese.
 export default {
+  "admin.groupPolicies": "群组政策",
+  "admin.setting.copilot.agentExternalActions.label": "智能体在工作区外的操作",
+  "admin.setting.copilot.agentExternalActions.description": "选择智能体在工作区外执行操作时应遵循的规则：禁止、先询问或允许。",
+  "admin.setting.copilot.agentExternalActions.option.forbidden": "禁止",
+  "admin.setting.copilot.agentExternalActions.option.ask": "先询问",
+  "admin.setting.copilot.agentExternalActions.option.allowed": "允许",
   "admin.deploymentLanguages": "部署的语言和地区",
   "admin.organizationLanguages": "组织的语言和地区",
   "admin.settingLockReason": "为成员锁定并注明原因",

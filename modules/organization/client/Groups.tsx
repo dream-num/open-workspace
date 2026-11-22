@@ -1,3 +1,4 @@
+import { groupAdminCapabilities, type GroupAdministrator } from "@open-workspace/core/group-administration";
 import { useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -11,9 +12,15 @@ const here = "#/admin/p/organization.groups";
  * Directory › Groups: the organization's groups, and one group with its members at `#/admin/p/organization.groups/<id>`.
  * A group holds people and other groups; sharing with a group reaches everyone in it, however deep (W5).
  */
-export default function Groups({ route }: AdminPageProps) {
+export default function Groups({ route, delegatedGroup }: AdminPageProps) {
+  const t = useT();
+  if (delegatedGroup) return <>
+    <a className="og-back" href={here}><ArrowLeft size={18}/>{t("organization.groups.title")}</a>
+    <Heading title={delegatedGroup.name}/>
+    <Administrators key={delegatedGroup.id} groupId={delegatedGroup.id}/>
+  </>;
   const id = route.split("/")[0];
-  return id ? <GroupPage id={decodeURIComponent(id)}/> : <GroupList/>;
+  return id ? <GroupPage key={id} id={decodeURIComponent(id)}/> : <GroupList/>;
 }
 
 function GroupList() {
@@ -115,10 +122,50 @@ function GroupPage({ id }: { id: string }) {
           </td>}
         </tr>)}</tbody>
       </table>)}
+    {group && reader.administers && <Administrators groupId={id} people={people.answer ?? []}/>}
     {editing && group && <GroupDialog group={group} onClose={() => setEditing(false)} onSaved={reload}/>}
     {deleting && group && <FormDialog title={t("organization.groups.deleteTitle", { name: group.name })} action={t("organization.groups.delete")} destructive
       onClose={() => setDeleting(false)} onSubmit={() => capability("organization.group.delete", { id }).then(() => { location.hash = here; })}>
       <p>{t("organization.groups.deleteLead")}</p>
     </FormDialog>}
   </>;
+}
+
+function Administrators({ groupId, people }: { groupId: string; people?: Member[] }) {
+  const t = useT();
+  const refusal = useRefusal();
+  const roster = useAnswer<GroupAdministrator[]>(groupAdminCapabilities.list.id, { groupId });
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const candidates = people?.filter((member) => member.state === "active" && member.role !== "guest"
+    && !roster.answer?.some((admin) => admin.userId === member.userId));
+  async function change(id: string, userId: string) {
+    setBusy(true); setError("");
+    try { await capability(id, { groupId, userId }); setSelected(""); roster.reload(); }
+    catch (failure) { setError(refusal(failure)); }
+    finally { setBusy(false); }
+  }
+  return <section aria-label={t("organization.groups.administrators")}>
+    <h2>{t("organization.groups.administrators")}</h2>
+    <Failure text={error || roster.failure}/>
+    {!roster.failure && roster.answer && <>
+      {candidates && <form className="og-inline" onSubmit={(event) => {
+        event.preventDefault(); if (selected) void change(groupAdminCapabilities.add.id, selected);
+      }}>
+        <select className="ad-input" aria-label={t("organization.groups.chooseAdmin")} value={selected} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">{t("organization.groups.chooseAdmin")}</option>
+          {candidates.map((member) => <option key={member.userId} value={member.userId}>{member.email ? member.name + " (" + member.email + ")" : member.name}</option>)}
+        </select>
+        <button className="ad-button" disabled={!selected || busy}>{t("organization.groups.grant")}</button>
+      </form>}
+      {roster.answer.length ? <table className="ad-table og-table" aria-label={t("organization.groups.administrators")}>
+        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th>
+          {people && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
+        <tbody>{roster.answer.map((admin) => <tr key={admin.userId}><td>{admin.name}</td><td>{admin.email ?? "—"}</td>
+          {people && <td><button className="ad-button" disabled={busy} onClick={() => void change(groupAdminCapabilities.remove.id, admin.userId)}>
+            {t("organization.groups.revoke", { name: admin.name })}</button></td>}</tr>)}</tbody>
+      </table> : <p className="ad-message">{t("organization.groups.noAdministrators")}</p>}
+    </>}
+  </section>;
 }

@@ -1,5 +1,11 @@
 // Admin's messages in English, their source (ICU MessageFormat).
 export default {
+  "admin.groupPolicies": "Group policies",
+  "admin.setting.copilot.agentExternalActions.label": "Agent actions outside the workspace",
+  "admin.setting.copilot.agentExternalActions.description": "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.",
+  "admin.setting.copilot.agentExternalActions.option.forbidden": "Forbidden",
+  "admin.setting.copilot.agentExternalActions.option.ask": "Ask first",
+  "admin.setting.copilot.agentExternalActions.option.allowed": "Allowed",
   "admin.deploymentLanguages": "Deployment language and region",
   "admin.organizationLanguages": "Organization language and region",
   "admin.settingLockReason": "Lock for members with a reason",

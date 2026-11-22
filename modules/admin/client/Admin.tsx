@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import { administers } from "@open-workspace/core/organization";
+import { useAdministeredGroups } from "@open-workspace/client-core/group-administration";
 import { useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections } from "@open-workspace/client-core/admin";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -54,7 +56,7 @@ function shown(setting: Setting, value: ConfigValue | undefined, t: (id: string,
   if (value === undefined) return t("admin.notSet");
   if (typeof value === "boolean") return value ? t("admin.on") : t("admin.off");
   if (Array.isArray(value)) return value.length ? value.join(", ") : t("admin.none");
-  return String(value);
+  return setting.type === "enum" ? translateText(`admin.setting.${setting.key}.option.${value}`, String(value)) : String(value);
 }
 
 /** Where a value in effect comes from, as the row says it. */
@@ -78,7 +80,7 @@ function Field({ setting, value, onChange }: { setting: Setting; value: string; 
   }
   if (setting.type === "enum") {
     return <select className="ad-input" aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
-      {setting.options?.map((option) => <option key={option} value={option}>{option}</option>)}
+      {setting.options?.map((option) => <option key={option} value={option}>{translateText(`admin.setting.${setting.key}.option.${option}`, option)}</option>)}
     </select>;
   }
   const kind = setting.type === "integer" || setting.type === "number" ? "number" : setting.type === "secret" ? "password" : setting.type === "url" ? "url" : "text";
@@ -99,7 +101,7 @@ function fromText(setting: Setting, text: string): unknown {
   return text;
 }
 
-function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved: () => void; workspace?: string }) {
+function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting; onSaved: () => void; workspace?: string; groupId?: string }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(() => asText(setting));
@@ -109,14 +111,16 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
   const { effective, own } = setting;
   const localization = setting.module === "localization";
   // A lock from this organization applies to its members. An administrator can still change it.
-  const editable = Boolean(own) && setting.scopes.includes("organization") && (!effective.locked || effective.locked.by === "organization");
+  const scope = groupId ? "group" : "organization";
+  const editable = Boolean(own) && setting.scopes.includes(scope) && (!effective.locked || effective.locked.by === scope);
+  const canLock = localization || setting.scopes.includes("group");
   const kept = Boolean(own && (own.value !== undefined || own.set));
 
   async function save(change: { value?: unknown; lock?: string | null }) {
     setBusy(true);
     setError(undefined);
     try {
-      await capability("admin.setting.change", { key: setting.key, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace });
+      await capability("admin.setting.change", { key: setting.key, groupId, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace });
       setEditing(false);
       onSaved();
     } catch (failure) {
@@ -130,7 +134,7 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
     const value = fromText(setting, text);
     // An empty secret field leaves the secret as it is.
     if (setting.type === "secret" && !text) { setEditing(false); return; }
-    void save(localization ? { value: text === asText(setting) && own?.value === undefined ? undefined : value, lock: lock.trim() || null } : { value });
+    void save(canLock ? { value: text === asText(setting) && own?.value === undefined ? undefined : value, lock: lock.trim() || null } : { value });
   };
 
   return <section className="ad-setting" aria-labelledby={`${setting.key}-label`}>
@@ -157,7 +161,7 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
       </>}
       {editing && <form className="ad-edit" onSubmit={submit}>
         <Field setting={setting} value={text} onChange={setText}/>
-        {localization && <label className="ad-hint">{t("admin.settingLockReason")}
+        {canLock && <label className="ad-hint">{t("admin.settingLockReason")}
           <input className="ad-input" value={lock} onChange={(event) => setLock(event.target.value)}/>
         </label>}
         {setting.type === "secret" && <p className="ad-hint">{t("admin.secretHint")}</p>}
@@ -191,7 +195,7 @@ function DeploymentLanguage() {
   </>;
 }
 
-export default function Admin({ app, route }: AppPageProps) {
+function OrganizationConsole({ app, route }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
   const [settings, setSettings] = useState<Setting[]>();
@@ -261,6 +265,7 @@ export default function Admin({ app, route }: AppPageProps) {
           : pageId === overview.id ? <Overview/>
           : page ? <Planned entry={page}/>
           : <p className="ad-message">{t("admin.noPage")}</p>)}
+        {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
         {deploymentLanguages && !words && <DeploymentLanguage/>}
         {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>
           <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
@@ -273,4 +278,71 @@ export default function Admin({ app, route }: AppPageProps) {
       </main>
     </div>
   </div>;
+}
+
+const groupPath = "/admin/p/organization.groups";
+const groupPageId = groupPath.slice("/admin/p/".length);
+
+function groupFromRoute(route: string) {
+  if (!route.startsWith(groupPath + "/")) return undefined;
+  const encoded = route.slice(groupPath.length + 1);
+  if (!encoded || encoded.includes("/")) return undefined;
+  try { return decodeURIComponent(encoded); } catch { return undefined; }
+}
+
+function GroupPolicy({ groupId, workspace }: { groupId: string; workspace?: string }) {
+  const t = useT();
+  const [settings, setSettings] = useState<Setting[]>();
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void capability<Setting[]>("admin.setting.list", { scope: "group", groupId }).then(
+      (result) => { if (current) { setSettings(result); setError(""); } },
+      (failure: unknown) => { if (current) { setSettings(undefined); setError(errorText(failure)); } },
+    );
+    return () => { current = false; };
+  }, [groupId, revision]);
+  return <section aria-label={t("admin.groupPolicies")}><h2>{t("admin.groupPolicies")}</h2>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+    {settings?.map((setting) => <SettingRow key={setting.key + ":" + setting.own?.version} setting={setting} workspace={workspace}
+      groupId={groupId} onSaved={() => setRevision((previous) => previous + 1)}/>)}
+  </section>;
+}
+
+function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { identity?: string; workspace?: string }) {
+  const t = useT();
+  const grants = useAdministeredGroups(identity);
+  const directory = adminPages().find((page) => page.id === groupPageId);
+  const normalized = route.replace(/\/$/, "");
+  const group = grants?.groups.find(({ id }) => id === groupFromRoute(normalized));
+  const index = normalized === "/admin" || normalized === groupPath;
+  const title = t("organization.groups.title");
+  return <div className="ph ad-shell"><ProductBar app={app}/>
+    <div className="ad-body">
+      {directory && Boolean(grants?.groups.length) && <nav className="ad-nav" aria-label={t("admin.navigation")}>
+        <div className="ad-nav-section"><h2>{sectionName("directory")}</h2>
+          <a href={`#${groupPath}`} aria-current={index ? "page" : undefined}>{title}</a></div>
+      </nav>}
+      <main className="ad-main">
+        {identity && !grants ? <p role="status">{t("admin.loading")}</p>
+          : !directory || !grants?.groups.length || (!index && !group) ? <p role="alert">{t("admin.notAdministrator")}</p>
+          : group ? <><directory.Page key={group.id} route={encodeURIComponent(group.id)} delegatedGroup={group}/>
+              <GroupPolicy key={group.id} groupId={group.id} workspace={workspace}/></>
+          : <><h1>{title}</h1><ul>{grants.groups.map((item) => <li key={item.id}><a href={`#${groupPath}/${encodeURIComponent(item.id)}`}>{item.name}</a></li>)}</ul></>}
+      </main>
+    </div>
+  </div>;
+}
+
+export default function Admin(props: AppPageProps) {
+  const who = useSession();
+  const t = useT();
+  if (who === undefined) return <div className="ph ad-shell"><ProductBar app={props.app}/><p role="status">{t("admin.loading")}</p></div>;
+  const principal = who?.principal;
+  if (!principal || principal.scopes.includes("admin") || administers(principal.workspace?.role))
+    return <OrganizationConsole key={principal?.workspace?.id} {...props}/>;
+  const workspace = principal.workspace;
+  const identity = workspace && workspace.role !== "guest" ? JSON.stringify([workspace.id, principal.user.id]) : undefined;
+  return <DelegatedConsole key={identity} {...props} identity={identity} workspace={workspace?.id}/>;
 }

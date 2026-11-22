@@ -9,6 +9,7 @@
     "./FileDetails": "./src/FileDetails.tsx",
     "./Miniature": "./src/Miniature.tsx",
     "./account": "./src/account.ts",
+    "./group-administration": "./src/group-administration.ts",
     "./admin": "./src/admin.ts",
     "./apps": "./src/apps.ts",
     "./capabilities": "./src/capabilities.ts",

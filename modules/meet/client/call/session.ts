@@ -131,6 +131,8 @@ export class CallSession {
           if (opened.media.state === "ready") await this.#setUpMedia(opened.media.rtpCapabilities, opened.snapshot.producers);
           resolve();
         } catch (error) {
+          // A connection that closed while opening is joined again by #lost; only a refusal on an open one fails the call.
+          if (ws.readyState !== WebSocket.OPEN) return resolve();
           reject(error);
           this.#set({ phase: "failed", reason: error instanceof Error ? error.message : String(error) });
         }
@@ -225,7 +227,9 @@ export class CallSession {
       }
       case "media.rebuild":
         // The media service lost the room: everything is set up again under the new epoch, through a new session on the
-        // same endpoint, which answers the room's capabilities (RTC-020). The interruption shows as reconnecting.
+        // same endpoint, which answers the room's capabilities (RTC-020). The interruption shows as reconnecting. An
+        // epoch this side has already set up is not set up twice.
+        if ((notice.payload.mediaEpoch as number) <= this.state.mediaEpoch && this.state.media.state === "ready") return;
         this.#set({ mediaEpoch: notice.payload.mediaEpoch as number, media: { state: "connecting" } });
         this.#ws?.close();
         return;

@@ -10,7 +10,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 
 const definition = (id: string, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
   id, version: 1, module: "modelsfixture", kind: "command", effect: "external", idempotent: false, execution: "inline",
-  channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] }, description, input, output,
+  channels: ["http", "mcp", "cli", "automation"], openWorld: true, requires: { scopes: ["write"] }, description, input, output,
 });
 
 export const modelsFixture: ServerModule = {

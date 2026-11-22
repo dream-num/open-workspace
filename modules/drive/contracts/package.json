@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/drive-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What Drive's connectors answer: the sources of files outside the workspace",
+  "exports": {
+    "./sources": "./sources.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

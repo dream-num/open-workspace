@@ -492,3 +492,47 @@ test("an encrypted whole recording is refused upon headers alone, before the cli
   assert.deepEqual(answer, { status: 403, voice: "device_only" });
   assert.equal((await asked()).filter(entry => entry.path === "/v1/audio/transcriptions").length, 0);
 });
+
+test("the two listening places belong to the same person across organizations, with each audit and device end scoped to its own tenant", async context => {
+  const { person, organization, database, call } = await accountsServer(context, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "admin,models,modelsfixture" });
+  const ada = await person("ada", "owner");
+  await organization("second", "Second");
+  await database.organization.putMember("second", "ada", "owner", "active", "test", Date.now());
+  const start = () => call("POST", VOICE_SESSIONS_ROUTE, { use: USE, encrypted: true, recognizers: ["device"] }, ada);
+  const select = async (workspace: string) => assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace }, ada)).status, 200);
+  await select("default");
+  const first = (await start()).body;
+  await select("second");
+  const second = (await start()).body;
+  assert.deepEqual((await start()).body.detail, { voice: "too_many" });
+  const end = (id: string) => call("POST", voiceSessionEndRoute(id), { outcome: "sent", seconds: 1 }, ada);
+  assert.equal((await end(first.session)).status, 404);
+  assert.equal((await end(second.session)).status, 200);
+  await select("default");
+  assert.equal((await end(first.session)).status, 200);
+  for (const [workspace, session] of [["default", first.session], ["second", second.session]]) {
+    const rows = await database.work.audit.list({ workspace, capability: "models.voice.session", limit: 5 });
+    assert.deepEqual(rows.map(row => row.id), [session]);
+  }
+});
+
+test("a queued microphone accepts five seconds while opening; a further PCM frame is refused before the engine hears it", async context => {
+  const { start, connect, listen, usage } = await localServer(context);
+  await connect("openai-compatible", "whisper-1", { limits: { concurrency: 1, timeoutMs: 120000 } });
+  const held = await listen((await start()).body);
+  await held.until("ready");
+  const excess = await listen((await start()).body);
+  excess.say(5.1);
+  assert.match((await excess.until("error")).message, /before the speech engine was ready/);
+  await excess.ended;
+  const exact = await listen((await start()).body);
+  exact.say(5);
+  held.send({ type: "cancel" });
+  await held.ended;
+  await exact.until("ready");
+  exact.send({ type: "stop" });
+  assert.equal((await exact.until("done")).seconds, 5);
+  await exact.ended;
+  assert.equal((await usage()).filter(row => row.audioSeconds === 5).length, 1);
+  assert.deepEqual((await asked()).filter(row => row.path === "/v1/audio/transcriptions").map(row => row.seconds), [5]);
+});

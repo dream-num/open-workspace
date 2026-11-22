@@ -189,7 +189,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     const choices = await voiceChoices(configuration, context, request.purpose);
     const { engine, partials } = await choose(use, context, choices, request);
     sweep();
-    if (listening(context.actor.id, context.workspace) >= VOICE_LIMITS.sessions) throw tooMany();
+    if (listening(context.actor.id) >= VOICE_LIMITS.sessions) throw tooMany();
     const language = request.language ?? choices.language ?? context.localization?.uiLocale ?? "en-US";
     const session: Session = {
       id: randomUUID(), user: context.actor.id, workspace: context.workspace, use, engine, context, language, purpose: request.purpose, hints: request.hints ?? [], maxSeconds: choices.maxSeconds,
@@ -210,7 +210,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
   }
 
   /** The sessions one person has listening now. A ticket not redeemed yet is not one; redeeming it asks again. */
-  const listening = (user: string, workspace: string) => [...sessions.values()].filter((session) => session.user === user && session.workspace === workspace && session.open && !session.ended).length;
+  const listening = (user: string) => [...sessions.values()].filter((session) => session.user === user && session.open && !session.ended).length;
   const tooMany = () => new VoiceRefused("too_many", `Voice input is already listening in ${VOICE_LIMITS.sessions} places for you. Finish one of them first.`);
 
   /** What voice input is for the caller and one use, without starting anything. */
@@ -264,6 +264,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     let ending: VoiceEnding | undefined;
     let limit = false;
     const early: Buffer[] = [];
+    let earlyBytes = 0;
     const seconds = () => secondsOf(bytes, VOICE_AUDIO.sampleRate);
     let idle = setTimeout(() => fail("invalid_input", "No `start` came."), idleMs);
     const waitForAudio = () => { clearTimeout(idle); idle = setTimeout(() => fail("unavailable", "No audio arrived for a while, so voice input stopped."), idleMs); };
@@ -308,7 +309,17 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
     }
 
     function hear(data: Buffer) {
-      if (state === "opening") { early.push(data); bytes += data.byteLength; return checkPace(); }
+      if (!data.byteLength) return;
+      if (data.byteLength % 2) return fail("invalid_input", "A PCM frame needs complete 16-bit samples.");
+      if (state === "opening") {
+        earlyBytes += data.byteLength;
+        if (earlyBytes > VOICE_LIMITS.startSeconds * VOICE_AUDIO.bytesPerSecond) {
+          early.length = 0;
+          return fail("invalid_input", "Too much audio arrived before the speech engine was ready.");
+        }
+        early.push(data);
+        return;
+      }
       if (state !== "listening") return;
       bytes += data.byteLength;
       if (!checkPace()) return;
@@ -333,7 +344,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
       if (!found || found.ended || found.expiresAt <= now() || found.user !== principal!.user.id || found.workspace !== principal!.workspace!.id || found.context.delegation?.grant !== principal!.via?.grant) {
         return fail("forbidden", "This voice input session cannot be opened: its ticket was used, ran out, or was made for someone else. Start again.");
       }
-      if (listening(found.user, found.workspace) >= VOICE_LIMITS.sessions) {
+      if (listening(found.user) >= VOICE_LIMITS.sessions) {
         const refusal = tooMany();
         return fail(refusal.code, refusal.message, "too_many");
       }

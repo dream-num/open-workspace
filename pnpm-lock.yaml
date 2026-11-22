@@ -1037,6 +1037,9 @@ importers:
       '@open-workspace/intl':
         specifier: workspace:*
         version: link:../../../platform/intl
+      '@open-workspace/sites-contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   modules/sites/contracts:
     dependencies:

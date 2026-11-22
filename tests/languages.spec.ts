@@ -39,11 +39,18 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
   // The apps that are planned: the launcher's names and what each page says is coming.
-  for (const app of ["mail", "meet", "chat", "contacts", "calendar", "sites"]) {
+  for (const app of ["mail", "meet", "chat", "contacts", "sites"]) {
     await page.goto(`/#/${app}`);
     await expect(page.locator(".ph-planned h1")).toContainText("即将推出");
     for (const entry of await missing(page)) found.set(entry.id, entry);
   }
+  // Calendar, its week and the dialog that makes an event.
+  await page.goto("/#/calendar/r/week/2026/11/16");
+  await expect(page.locator(".cal-title")).toBeVisible();
+  await page.getByRole("button", { name: "创建", exact: true }).click();
+  await page.getByRole("menuitem", { name: "活动", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "新活动" })).toBeVisible();
+  for (const entry of await missing(page)) found.set(entry.id, entry);
   for (const [kind, cards] of kinds) {
     for (let card = 0; card < cards; card++) {
       await page.goto(`/#/${kind}`);

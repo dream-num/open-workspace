@@ -18,6 +18,13 @@ Needs: X1 of `platform/server-core`.
 
 Proves: AGT-03, AGT-04, AGT-06's callback.
 
+## T5: Heavy work off the request (done)
+
+1. The document tools on the `documents` queue and the board's conversion on `exchange`, both waited for by their requests: done, in `modules/office/server`
+2. Covers in the optional service `services/covers`, which the worker does not run: done
+
+Proves: `apps/api/src/office-tools.test.ts`, `apps/api/src/covers.test.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

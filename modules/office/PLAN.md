@@ -2,13 +2,21 @@
 
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
-## T1: More tools
+## T1: More tools (done)
 
-1. Tools for presentations, smart tables and whiteboards; an export tool that puts its result in Drive
+1. Tools for presentations, smart tables and whiteboards; an export tool that puts its result in Drive: done (`office.slide.*`, `office.base.*`, `office.board.*`, `office.document.export`, with the events `office.document.changed` and `office.document.exported`)
 
-Proves: Tool tests.
+Proves: Tool tests over HTTP and MCP (`apps/api/src/office-tools.test.ts`), and what the editors open (`tests/office-tools.spec.ts`).
 
 Can run beside: Anything.
+
+## T5: Heavy work under decision 0016 (done)
+
+1. The document tools as tasks of the `documents` queue the call waits for, their answers sealed for the caller: done
+2. The board's PowerPoint conversion as a task of the `exchange` queue, beside the other conversions: done
+3. The headless Chromium of covers in the optional service `services/covers`, reached by `covers.serviceUrl`, with a plain page where it is not set; the end-to-end tests start it: done
+
+Proves: `apps/api/src/office-tools.test.ts` (the queue), `apps/api/src/covers.test.ts` and `services/covers/src/server.test.ts` (covers), `tests/covers.spec.ts` and `tests/office-tools.spec.ts` against the service.
 
 ## W5c: Editors follow capabilities (done, with W8)
 

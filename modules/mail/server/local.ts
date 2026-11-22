@@ -174,15 +174,17 @@ export interface LocalInstance { address: string; ports: LocalPorts }
 export async function startLocal(workspace: string, options: LocalOptions, admin: { login: string; secret: string }, ports?: LocalPorts): Promise<LocalInstance> {
   await mkdir(options.directory, { recursive: true });
   const words = await program(options);
-  const chosen: LocalPorts = ports ?? { port: await freePort(), recoveryPort: await freePort(), smtpPort: await freePort(), imapPort: await freePort() };
+  const ready = join(options.directory, "listeners");
+  // The listeners are kept in Stalwart's own store once made: an instance set up before keeps their ports.
+  const kept = JSON.parse(await readFile(ready, "utf8").catch(() => "null")) as LocalPorts | null;
+  const chosen: LocalPorts = kept ?? ports ?? { port: await freePort(), recoveryPort: await freePort(), smtpPort: await freePort(), imapPort: await freePort() };
   const config = join(options.directory, "config.json");
   if (!existsSync(config)) {
     await writeFile(`${config}.part`, JSON.stringify({ "@type": "Sqlite", path: join(options.directory, "data", "stalwart.db") }, null, 2));
     await mkdir(join(options.directory, "data"), { recursive: true });
     await rename(`${config}.part`, config);
   }
-  const ready = join(options.directory, "listeners");
-  if (!existsSync(ready)) {
+  if (!kept) {
     const recovery = await start(workspace, words, options.directory, chosen.port, admin, true, chosen.recoveryPort);
     await stalwartAdmin({ address: recovery, ...admin }).listen([
       { name: "http-local", protocol: "http", bind: `127.0.0.1:${chosen.port}` },

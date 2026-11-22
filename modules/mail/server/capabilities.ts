@@ -3,6 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { deliveryStatuses, folderRoles, providerKinds, searchConditions, type MailQuery, type SendInput } from "@open-workspace/mail-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Bindings } from "./bindings.ts";
 import type { Instances } from "./instance.ts";
 import type { MailService } from "./service.ts";
 
@@ -114,7 +115,7 @@ const adminChange = { ...admin, kind: "command", effect: "external", idempotent:
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 const base64Of = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-export function mailCapabilities(service: MailService, instances: Instances): Capability[] {
+export function mailCapabilities(service: MailService, instances: Instances, bindings: Bindings): Capability[] {
   return [
     capability({
       ...look, id: "mail.mailbox.list",
@@ -214,6 +215,13 @@ export function mailCapabilities(service: MailService, instances: Instances): Ca
       return { type: file.type, size: file.bytes.byteLength, base64: base64Of(file.bytes) };
     }),
 
+    capability<{ mailbox: string; blob: string }>({
+      ...look, id: "mail.attachment.message",
+      description: "Reads a message attached to another as an .eml file: its sender, recipients, date, cleaned body, held-back remote pictures and its own attachments, each readable with mail.attachment.get under the outer message's authorization.",
+      input: { type: "object", required: ["mailbox", "blob"], additionalProperties: false, properties: { mailbox: mailboxField, blob: string("The attached message's blobId.") } },
+      output: messageSchema,
+    }, (input, context) => service.attachedMessage(context, input.mailbox, input.blob)),
+
     capability<{ mailbox: string; name: string; type?: string; base64: string }>({
       ...change, idempotent: false, id: "mail.attachment.upload",
       description: "Uploads a file to attach to a message of a mailbox the caller may send as, given in base64, up to 25 MB. Answers the attachment to name in mail.message.send or mail.draft.save. A .msg file saved from Outlook goes on unchanged.",
@@ -225,6 +233,43 @@ export function mailCapabilities(service: MailService, instances: Instances): Ca
       const type = input.type || typeFromName(input.name);
       return { blobId: await service.upload(context, input.mailbox, bytes, type), name: input.name, type, size: bytes.byteLength };
     }),
+
+    // Mailboxes people bring (E3).
+    capability<{ provider: "gmail" | "microsoft"; origin?: string }>({
+      ...change, idempotent: false, id: "mail.binding.start",
+      description: "Starts binding the caller's Gmail or Microsoft 365 mailbox: answers the address at Google or Microsoft where they sign in and consent, through the application their organization registered; they come back to Web Mail with the mailbox in the menu of mailboxes. The workspace keeps its access sealed and never shows it.",
+      input: { type: "object", required: ["provider"], additionalProperties: false, properties: { provider: { enum: ["gmail", "microsoft"] }, origin: string("The page's own address, for a deployment that has none set: where to come back to.") } },
+      output: { type: "object", required: ["provider", "authorizeUrl"], properties: { provider: { type: "string" }, authorizeUrl: { type: "string" } } },
+      leftOut: { automation: "Binding a mailbox needs the person at Google's or Microsoft's sign-in, which a flow cannot be." }, channels: ["http", "mcp", "cli"],
+    }, (input, context) => bindings.start(context, input)),
+
+    capability<{ address: string; name?: string; login?: string; password: string; imapHost: string; imapPort: number; imapSecurity: "tls" | "starttls" | "none"; smtpHost: string; smtpPort: number; smtpSecurity: "tls" | "starttls" | "none" }>({
+      ...change, idempotent: false, id: "mail.binding.imap",
+      description: "Binds a mailbox on a server reached by IMAP and SMTP that the organization allows, with a password made for applications, which is tested first and then sealed; a wrong password is said as such. Answers the mailbox's id, now in the caller's menu of mailboxes.",
+      input: {
+        type: "object", required: ["address", "password", "imapHost", "imapPort", "imapSecurity", "smtpHost", "smtpPort", "smtpSecurity"], additionalProperties: false,
+        properties: {
+          address: string("The mailbox's address."), name: string("The name shown beside it."), login: string("The user name, when it is not the address."), password: string("A password made for applications. Sealed; never shown again."),
+          imapHost: string("The IMAP server."), imapPort: { type: "integer", minimum: 1, maximum: 65535 }, imapSecurity: { enum: ["tls", "starttls", "none"] },
+          smtpHost: string("The SMTP submission server."), smtpPort: { type: "integer", minimum: 1, maximum: 65535 }, smtpSecurity: { enum: ["tls", "starttls", "none"] },
+        },
+      },
+      output: { type: "object", required: ["mailbox"], properties: { mailbox: { type: "string" } } },
+    }, async (input, context) => ({ mailbox: await bindings.bindImap(context, input) })),
+
+    capability<{ mailbox: string; address: string }>({
+      ...change, idempotent: false, id: "mail.binding.shared",
+      description: "Opens a shared mailbox Microsoft 365 gives the caller, through their own bound Microsoft 365 mailbox: it joins their menu of mailboxes, and Microsoft decides what they may read and send as there. Answers the shared mailbox's id.",
+      input: { type: "object", required: ["mailbox", "address"], additionalProperties: false, properties: { mailbox: string("The caller's own Microsoft 365 mailbox."), address: string("The shared mailbox's address.") } },
+      output: { type: "object", required: ["mailbox"], properties: { mailbox: { type: "string" } } },
+    }, async (input, context) => ({ mailbox: await bindings.bindShared(context, input) })),
+
+    capability<{ mailbox: string }>({
+      ...change, effect: "write", id: "mail.binding.remove",
+      description: "Unbinds a mailbox the caller bound at Gmail, Microsoft 365 or an IMAP server: the workspace forgets its access, and its mail stays with its provider.",
+      input: { type: "object", required: ["mailbox"], additionalProperties: false, properties: { mailbox: mailboxField } },
+      output: { type: "object", required: ["removed", "address"], properties: { removed: { type: "string" }, address: { type: "string" } } },
+    }, (input, context) => bindings.unbind(context, input.mailbox)),
 
     // Administration: Admin › Apps › Mail.
     capability({
@@ -301,6 +346,37 @@ export function mailCapabilities(service: MailService, instances: Instances): Ca
       input: { type: "object", required: ["mailbox", "user"], additionalProperties: false, properties: { mailbox: mailboxField, user: string("The member's user id.") } },
       output: entrySchema,
     }, (input, context) => instances.removeMember(context, input)),
+
+    capability({
+      ...adminLook, id: "mail.provider.list",
+      description: "Lists the providers the organization's people may bind mailboxes at: Gmail and Microsoft 365 with the organization's application (its client id, and whether its secret is set, never the secret), and IMAP with the servers allowed.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: { type: "array", items: { type: "object", required: ["provider", "enabled", "version"], properties: {
+        provider: { enum: ["gmail", "microsoft", "imap"] }, enabled: { type: "boolean" }, clientId: { type: "string" }, secretSet: { type: "boolean" }, tenant: { type: "string" },
+        servers: { type: "array", items: { type: "string" } }, version: { type: "integer" },
+      } } },
+    }, (_input, context) => bindings.list(context)),
+
+    capability<{ provider: "gmail" | "microsoft" | "imap"; enabled?: boolean; clientId?: string; clientSecret?: string | null; tenant?: string; servers?: string[]; expectedVersion: number }>({
+      ...adminChange, id: "mail.provider.set",
+      description: "Sets up a provider for the organization's people: turns it on or off, and gives Google's or Microsoft's application (client id, secret sealed and never shown again, Microsoft's tenant) or the IMAP servers people may bind, by host name or *.example.com. Against the version it was read at.",
+      input: {
+        type: "object", required: ["provider", "expectedVersion"], additionalProperties: false,
+        properties: {
+          provider: { enum: ["gmail", "microsoft", "imap"] }, enabled: { type: "boolean" }, clientId: string("The application's client id."),
+          clientSecret: { type: ["string", "null"], description: "The application's secret; null removes it." }, tenant: string("Microsoft's directory (tenant) id."),
+          servers: { type: "array", items: { type: "string" }, description: "IMAP and SMTP servers people may bind." }, expectedVersion: { type: "integer", minimum: 0 },
+        },
+      },
+      output: { type: "object", required: ["provider", "enabled", "version"], properties: { provider: { type: "string" }, enabled: { type: "boolean" }, clientId: { type: "string" }, secretSet: { type: "boolean" }, tenant: { type: "string" }, servers: { type: "array", items: { type: "string" } }, version: { type: "integer" } } },
+    }, (input, context) => bindings.set(context, input)),
+
+    capability<{ user: string }>({
+      ...adminChange, id: "mail.binding.end",
+      description: "Ends every mailbox a person bound at Gmail, Microsoft 365 or an IMAP server: the workspace forgets their access; their mail stays with its providers. For the organization's administrators. Answers the addresses ended.",
+      input: { type: "object", required: ["user"], additionalProperties: false, properties: { user: string("The member's user id.") } },
+      output: { type: "object", required: ["user", "ended"], properties: { user: { type: "string" }, ended: { type: "array", items: { type: "string" } } } },
+    }, (input, context) => bindings.endAll(context, input.user)),
 
     capability<{ sender?: string; recipient?: string; after?: number; before?: number; messageId?: string; limit?: number }>({
       ...adminLook, audited: true, id: "mail.delivery.search",

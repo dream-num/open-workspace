@@ -9,8 +9,8 @@
 // port; otherwise on the HTTP listener its management made, or on STANDIN_PORT. It prints `{"port": n}` once it listens.
 // From a test, `startStalwartStandin()` starts one in the process.
 //
-// /stub/* is the tests' own: /stub/outcome sets what delivery to a domain does (yes, no, queued with a reply),
-// /stub/hold makes the next submissions answer late (after they were made), /stub/deliver puts a message in an account
+// /stub/* is the tests' own: /stub/outcome sets what delivery to an address or a domain does (yes, no, queued with a
+// reply), /stub/hold makes the next submissions answer late (after they were made), /stub/deliver puts a message in an account
 // as if it came from outside, /stub/accounts and /stub/emails show what an account holds.
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -165,7 +165,11 @@ export function createStandin({ dataDir, admin = ["admin", "admin-secret"], vers
     const status = {};
     for (const { email: recipient } of rcptTo) {
       const domain = recipient.slice(recipient.lastIndexOf("@") + 1).toLowerCase();
-      if (domainNames().includes(domain)) {
+      const set = outcomes.get(recipient.toLowerCase());
+      if (set) {
+        status[recipient] = set;
+        if (set.delivered === "yes" && accountByAddress(recipient)) await store(accountByAddress(recipient).id, raw, {});
+      } else if (domainNames().includes(domain)) {
         const target = accountByAddress(recipient);
         if (target) {
           await store(target.id, raw, {});
@@ -478,7 +482,8 @@ export function createStandin({ dataDir, admin = ["admin", "admin-secret"], vers
         save();
         return json(200, {});
       case "/stub/outcome":
-        outcomes.set(input.domain.toLowerCase(), { smtpReply: input.smtpReply ?? "", delivered: input.delivered, displayed: "unknown" });
+        // For a whole domain, or for one address, which comes first.
+        outcomes.set((input.address ?? input.domain).toLowerCase(), { smtpReply: input.smtpReply ?? "", delivered: input.delivered, displayed: "unknown" });
         return json(200, {});
       case "/stub/hold":
         hold = { count: input.count ?? 1, ms: input.ms ?? 0 };

@@ -5,14 +5,19 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { createBindings } from "./bindings.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { createInstances, DEFAULT_RELEASES } from "./instance.ts";
 import { stopAllLocal } from "./local.ts";
 import type { MailProvider } from "./providers/provider.ts";
+import { gmailProvider } from "./providers/gmail.ts";
+import { imapProvider } from "./providers/imap.ts";
+import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
 import { serveMailRoutes } from "./routes.ts";
 import { createMailService } from "./service.ts";
+import { uploadStore } from "./uploads.ts";
 
 /*
  * A person's mail (docs/requirements-mail.md, decision 0027): one contract with its providers, the organization's
@@ -56,6 +61,11 @@ const settings: ConfigDefinition[] = [
   { key: "mail.stalwartSha256", version: 1, type: "string", label: "Release checksum", description: "The SHA-256 of this machine's archive of the pinned release, from upstream's release page, where the workspace has none recorded.", scopes: [], effect: "live" },
   { key: "mail.sendTimeoutSeconds", version: 1, type: "integer", label: "Submission wait", description: "How long a send waits for the mail server to confirm its submission before it says the outcome is unknown and checks it on the next try. 30 seconds; RFC 5321 lets a server take minutes, which a person does not wait.", default: 30, minimum: 5, maximum: 300, scopes: [], effect: "live" },
   { key: "mail.deliveryRetentionDays", version: 1, type: "integer", label: "Delivery records kept", description: "How many days a send's delivery records are kept, without its content (MAIL-031): 90 by default, from 7 days to 2 years.", default: 90, minimum: 7, maximum: 730, scopes: ["organization"], effect: "live" },
+  { key: "mail.googleAuthorizeUrl", version: 1, type: "url", label: "Google's sign-in", description: "Where people consent to binding their Gmail mailbox.", default: "https://accounts.google.com/o/oauth2/v2/auth", scopes: [], effect: "live" },
+  { key: "mail.googleTokenUrl", version: 1, type: "url", label: "Google's tokens", description: "Where the workspace exchanges and renews Gmail's access.", default: "https://oauth2.googleapis.com/token", scopes: [], effect: "live" },
+  { key: "mail.gmailApiUrl", version: 1, type: "url", label: "Gmail's API", description: "The address of Gmail's API.", default: "https://gmail.googleapis.com", scopes: [], effect: "live" },
+  { key: "mail.microsoftLoginUrl", version: 1, type: "url", label: "Microsoft's sign-in", description: "Microsoft's identity platform, before the tenant: the global one, or a national cloud's.", default: "https://login.microsoftonline.com", scopes: [], effect: "live" },
+  { key: "mail.graphApiUrl", version: 1, type: "url", label: "Microsoft Graph", description: "The address of Microsoft Graph's v1.0 API.", default: "https://graph.microsoft.com/v1.0", scopes: [], effect: "live" },
   { key: "mail.remotePrivateAddresses", version: 1, type: "boolean", label: "Remote pictures from private networks", description: "Whether the workspace fetches a message's remote pictures from private networks as well as from the internet, when a reader asks for them.", default: false, scopes: [], effect: "live" },
 ];
 
@@ -73,6 +83,22 @@ export const mail: ServerModule = {
     const instances = createInstances({ repository, secrets, configuration, events, memberships: services.find(MEMBERSHIPS), directory: () => context.directory("mail") });
     const providers: Partial<Record<MailProvider["kind"], MailProvider>> = { stalwart: stalwartProvider() };
     const page = context.config.url;
+    const url = async (key: string, fallback: string) => ((await setting<string>(key)) ?? fallback).replace(/\/$/, "");
+    const bindings = createBindings({
+      repository, secrets, events, providers, page, testing: context.config.testing,
+      endpoints: async () => ({
+        googleAuthorize: await url("mail.googleAuthorizeUrl", "https://accounts.google.com/o/oauth2/v2/auth"), googleToken: await url("mail.googleTokenUrl", "https://oauth2.googleapis.com/token"),
+        gmailApi: await url("mail.gmailApiUrl", "https://gmail.googleapis.com"), microsoftLogin: await url("mail.microsoftLoginUrl", "https://login.microsoftonline.com"),
+        graphApi: await url("mail.graphApiUrl", "https://graph.microsoft.com/v1.0"),
+      }),
+    });
+    const uploads = uploadStore(() => context.directory("mail"));
+    // The APIs' addresses are read when the server starts, as the providers are made.
+    const gmailApi = await url("mail.gmailApiUrl", "https://gmail.googleapis.com");
+    const graphApi = await url("mail.graphApiUrl", "https://graph.microsoft.com/v1.0");
+    providers.gmail = gmailProvider({ api: gmailApi, oauth: bindings.oauth("gmail"), uploads });
+    providers.microsoft = microsoftProvider({ api: graphApi, oauth: bindings.oauth("microsoft"), uploads });
+    providers.imap = imapProvider({ uploads });
     const service = createMailService({
       repository, secrets, events, providers, instanceOf: instances.instanceOf,
       // A link to a file of this workspace, `/d/<id>` at its own address (MAIL-050).
@@ -85,11 +111,11 @@ export const mail: ServerModule = {
       sendTimeoutMs: async () => ((await setting<number>("mail.sendTimeoutSeconds")) ?? 30) * 1000,
       retentionDays: async (workspace) => (await setting<number>("mail.deliveryRetentionDays", { organization: workspace })) ?? 90,
     });
-    await serveMailRoutes(context, service, { privateNetworks: async () => (await setting<boolean>("mail.remotePrivateAddresses")) ?? false, testing: context.config.testing });
+    await serveMailRoutes(context, service, bindings, { privateNetworks: async () => (await setting<boolean>("mail.remotePrivateAddresses")) ?? false, testing: context.config.testing });
     // The local tests this deployment set up start again as they were, without holding up the server.
     const resumed = context.config.worker === "only" ? Promise.resolve([]) : instances.resume();
     return {
-      capabilities: mailCapabilities(service, instances),
+      capabilities: mailCapabilities(service, instances, bindings),
       status: () => ({ providers: Object.keys(providers) }),
       notes: () => resumed,
       close: async () => { await resumed.catch(() => undefined); await stopAllLocal(); },

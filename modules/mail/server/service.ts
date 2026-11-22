@@ -8,6 +8,7 @@ import {
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import { cardHtml, cardsInText, cleanHtml } from "./clean.ts";
+import { parse } from "./mime.ts";
 import type { MailProvider, MessageChange, OutgoingMessage, ProviderAccount } from "./providers/provider.ts";
 import type { AccessRecord, InstanceRecord, MailboxRecord, MailRepository, SendRecord } from "./repository.ts";
 
@@ -354,9 +355,30 @@ export function createMailService(options: ServiceOptions) {
     return Promise.all(found.map((record) => refreshed(record).then(viewOf)));
   }
 
-  async function blob(context: ExecutionContext, mailboxId: string, blobId: string) {
+  /**
+   * An attachment's bytes, or a part of an attached message: `<blob>~<n>` names the n-th part of the message in
+   * `<blob>`, read under the outer message's authorization (MAIL-040, MAIL-061).
+   */
+  async function blob(context: ExecutionContext, mailboxId: string, blobId: string): Promise<{ bytes: Uint8Array; type: string }> {
     const opened = await open(context, mailboxId, "read");
-    return through(opened, () => opened.provider.blob(opened.account, blobId));
+    const at = blobId.lastIndexOf("~");
+    if (at < 0) return through(opened, () => opened.provider.blob(opened.account, blobId));
+    const outer = await blob(context, mailboxId, blobId.slice(0, at));
+    const part = (await parse(outer.bytes)).parts[Number(blobId.slice(at + 1))];
+    if (!part) throw new WorkspaceError("not_found", "The attached message has no such part.");
+    return { bytes: part.bytes, type: part.attachment.type };
+  }
+
+  /** An attached `.eml` as Web Mail shows it: its body cleaned, its pictures and attachments as parts of it (MAIL-040). */
+  async function attachedMessage(context: ExecutionContext, mailboxId: string, blobId: string): Promise<Message> {
+    const file = await blob(context, mailboxId, blobId);
+    const parsed = await parse(file.bytes);
+    const attachments = parsed.parts.map((part, index) => ({ ...part.attachment, blobId: `${blobId}~${index}` }));
+    const { date, ...rest } = parsed.message;
+    const message: Message = {
+      ...rest, attachments, id: blobId, threadId: blobId, folderIds: [], receivedAt: date ?? 0, unread: false, starred: false, size: file.bytes.byteLength,
+    };
+    return shown(mailboxId, message);
   }
 
   async function upload(context: ExecutionContext, mailboxId: string, bytes: Uint8Array, type: string) {
@@ -371,7 +393,7 @@ export function createMailService(options: ServiceOptions) {
   }
 
   return {
-    open, mailboxesFor, folders, threads, thread, message, remoteAddresses, update, saveDraft, removeDraft, send, sendView, sends, searchDelivery, blob, upload, original,
+    open, mailboxesFor, folders, threads, thread, message, remoteAddresses, update, saveDraft, removeDraft, send, sendView, sends, searchDelivery, blob, upload, original, attachedMessage,
     accountOf, viewOf,
   };
 }

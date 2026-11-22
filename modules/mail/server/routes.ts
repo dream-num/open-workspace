@@ -7,6 +7,7 @@ import { contextFor } from "@open-workspace/server-core/capabilities";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { addressKind } from "@open-workspace/server-core/subscriptions/webhooks";
 import { typeFromName } from "./capabilities.ts";
+import type { Bindings } from "./bindings.ts";
 import type { MailService } from "./service.ts";
 
 /*
@@ -39,7 +40,7 @@ async function readAll(stream: Readable, limit: number) {
   return new Uint8Array(Buffer.concat(chunks));
 }
 
-export async function serveMailRoutes(context: ServerContext, service: MailService, options: { privateNetworks(): Promise<boolean>; testing: boolean }) {
+export async function serveMailRoutes(context: ServerContext, service: MailService, bindings: Bindings, options: { privateNetworks(): Promise<boolean>; testing: boolean }) {
   const { app, allow } = context;
   await app.register(async (scope) => {
     scope.setErrorHandler((error, _request, reply) => (isWorkspaceError(error)
@@ -79,6 +80,21 @@ export async function serveMailRoutes(context: ServerContext, service: MailServi
     }, async (request, reply) => {
       const file = await service.original(caller(request), request.params.mailbox, request.params.message!);
       return reply.header("Content-Type", "message/rfc822").header("Content-Disposition", disposition("attachment", file.name)).header("Cache-Control", "private, no-store").send(Buffer.from(file.bytes));
+    });
+
+    scope.get<{ Params: { provider: string }; Querystring: { code?: string; state?: string; error?: string } }>(mailRoutes.oauthCallback(":provider" as "gmail"), {
+      preHandler: allow("write"),
+      schema: { summary: "Where a person comes back from Google or Microsoft after consenting", description: "Binds the mailbox they signed in to, then opens it in Web Mail (MAIL-007).", tags },
+    }, async (request, reply) => {
+      const provider = request.params.provider;
+      if (provider !== "gmail" && provider !== "microsoft") throw new WorkspaceError("not_found", "There is no such provider.");
+      const origin = `${request.protocol}://${request.headers["x-forwarded-host"] ?? request.headers.host}`;
+      try {
+        const mailbox = await bindings.finish(caller(request), provider, { ...request.query, origin });
+        return reply.redirect(`/#/mail/${encodeURIComponent(mailbox)}/inbox`);
+      } catch (error) {
+        return reply.redirect(`/#/mail/binding-failed/${encodeURIComponent((error as Error).message)}`);
+      }
     });
 
     scope.get<{ Params: Params; Querystring: { url: string } }>(mailRoutes.remote(":mailbox", ":message"), {

@@ -1,0 +1,124 @@
+name: M1 CAT-27 combined release measurement
+on:
+  push:
+    branches: [verify/m1-cat27-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: m1-cat27-combined-release
+  cancel-in-progress: false
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 800294049f3793e047b5f49293a0bf393a36ac40
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2fd67292a6cd4120ef9f9f6ed9e52aff279a150e
+          path: probe
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: product/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+          cache-dependency-path: product/pnpm-lock.yaml
+      - name: Verify sources and install
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = 0778abcf4cf25d4f9c11577d2a99c648e4cea9a6
+          test "$(git -C ../probe rev-parse HEAD^)" = 54a5cdd52ad2392722f37f2b0cef3f6c16502757
+          git -C ../probe diff --binary HEAD^ HEAD -- apps/api/src/testing.ts tests/perf | git apply
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Verify release client and homeserver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/dream-num/open-workspace/actions/artifacts/14771253058/zip" > "$RUNNER_TEMP/client.zip"; then
+            (cd "$RUNNER_TEMP" && echo '10c3fda81f0928b66ea59220f766fe73c17f7a8789e417259a59ac14f1166dd4  client.zip' | sha256sum -c -)
+            unzip -q "$RUNNER_TEMP/client.zip"
+            echo 'Release client from PR Verify 45067067921, artifact 14771253058'
+          else
+            pnpm build
+            echo 'Rebuilt expired artifact from the pinned candidate'
+          fi
+          curl --fail --location --retry 3 'https://github.com/matrix-construct/tuwunel/releases/download/v2.0.0-assets/v2.0.0-assets-release-default-x86_64-v1-linux-gnu-tuwunel.zst' -o "$RUNNER_TEMP/tuwunel.zst"
+          (cd "$RUNNER_TEMP" && echo '1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d  tuwunel.zst' | sha256sum -c -)
+          binary=.data/cache/tuwunel/v2.0.0-assets/tuwunel-linux-x64
+          mkdir -p "$(dirname "$binary")"
+          zstd -qd "$RUNNER_TEMP/tuwunel.zst" -o "$binary"
+          chmod +x "$binary"
+          "$binary" --version
+      - name: Seed a real Matrix history and run the three-page burst
+        env:
+          WORKSPACE_TEST_MATRIX: tuwunel
+          WORKSPACE_CHAT_MATRIX_URL: http://127.0.0.1:13313
+          WORKSPACE_CHAT_MATRIX_JWT_KEY: only-for-tests-chat-key
+          PORT: 13313
+          CHAT_LOAD_PEOPLE: 1000
+          CHAT_LOAD_SECONDS: 10
+          CHAT_LOAD_RATE: 100
+          CHAT_LOAD_DEVICE_PROBE: 1
+          CHAT_LOAD_RELEASE_API: 1
+          CHAT_LOAD_TRACE: 1
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d "$RUNNER_TEMP/cat27-seed-XXXXXX")
+          run=$(mktemp -d "$RUNNER_TEMP/cat27-run-XXXXXX")
+          mkdir "$fixture/accounts" "$fixture/matrix"
+          echo "Runner ${RUNNER_OS} ${RUNNER_ARCH}; nproc=$(nproc); Node $(node --version)"
+          lscpu | grep -E '^Model name:|^CPU\(s\):'
+          free -h
+          node --input-type=module -e 'import { chromium } from "@playwright/test"; const browser = await chromium.launch(); console.log("Chromium", browser.version()); await browser.close()'
+          start_matrix() {
+            MATRIX_DATA="$1" node tests/support/matrix.mjs > "$2" 2>&1 &
+            matrix_pid=$!
+            for attempt in {1..120}; do
+              if curl -fsS "$WORKSPACE_CHAT_MATRIX_URL/_matrix/client/versions" >/dev/null 2>&1; then return; fi
+              kill -0 "$matrix_pid" || return 1
+              sleep 1
+            done
+            return 1
+          }
+          trap 'if [[ -n "${matrix_pid:-}" ]]; then kill "$matrix_pid" 2>/dev/null || true; fi' EXIT
+          start_matrix "$fixture/matrix" "$fixture/server.log"
+          CHAT_HISTORY_DIR="$fixture/accounts" CHAT_HISTORY_MESSAGES=100000 node --experimental-strip-types --test tests/perf/chat-deep-history.mts > "$fixture/seed.log" 2>&1 || { echo 'Deep-history seeding or full ordered paging failed'; tail -15 "$fixture/seed.log" | grep -E 'error:|testCodeFailure|Error:|assert' || true; exit 1; }
+          grep -E 'CHAT_HISTORY|CHAT_DEEP' "$fixture/seed.log" || true
+          kill "$matrix_pid"
+          wait "$matrix_pid" || true
+          unset matrix_pid
+          cp -a "$fixture/accounts" "$fixture/matrix" "$run/"
+          start_matrix "$run/matrix" "$run/server.log"
+          result=0
+          CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$run/burst.log" 2>&1 || result=$?
+          python3 - "$run/burst.log" <<'PY'
+          import json, sys
+          for line in open(sys.argv[1]):
+              if not line.startswith("CHAT_") or " {" not in line:
+                  continue
+              name, raw = line.split(" ", 1)
+              data = json.loads(raw)
+              if "errors" in data:
+                  data["sampledErrorCount"] = len(data.pop("errors"))
+              print(name, json.dumps(data, separators=(",", ":")))
+          PY
+          if ((result)); then
+            grep -E '^  error:|^  failureType:|^# fail |Chromium page crashed' "$run/burst.log" || true
+          fi
+          exit "$result"

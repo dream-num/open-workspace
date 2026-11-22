@@ -43,6 +43,9 @@ export interface QueueDefinition {
 
 export interface TaskRun {
   task: TaskView;
+  /** Recovery data left by a previous attempt. Kept out of the public task. */
+  checkpoint?: unknown;
+  saveCheckpoint(value: unknown): Promise<void>;
   /** The context it runs in: the one who asked, as they are now. */
   context: ExecutionContext;
   /** Aborted when the attempt times out or someone asks the task to stop. */
@@ -230,7 +233,16 @@ export function createTasks(options: TaskOptions): Tasks {
     aborted.catch(() => undefined);
     try {
       const localization = task.localization ? Object.freeze(task.localization) : productLocalization;
-      const output = await Promise.race([kind.run(task.input, { task: viewOf(task), context: { ...context, taskId: task.id, localization }, signal: controller.signal }), aborted]);
+      const run: TaskRun = {
+        task: viewOf(task), context: { ...context, taskId: task.id, localization }, signal: controller.signal, checkpoint: task.checkpoint,
+        async saveCheckpoint(value) {
+          controller.signal.throwIfAborted();
+          if (!await repository.saveCheckpoint(task.id, owner, now(), value)) {
+            throw new WorkspaceError("conflict", "This task attempt no longer holds its lease.");
+          }
+        },
+      };
+      const output = await Promise.race([kind.run(task.input, run), aborted]);
       breaker(task.queue).failures = 0;
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {

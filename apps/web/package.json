@@ -11,6 +11,7 @@
     "@open-workspace/chat-client": "workspace:*",
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/contacts-client": "workspace:*",
+    "@open-workspace/copilot-client": "workspace:*",
     "@open-workspace/drive-client": "workspace:*",
     "@open-workspace/identity-client": "workspace:*",
     "@open-workspace/interface-google": "workspace:*",

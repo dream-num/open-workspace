@@ -1,0 +1,71 @@
+import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { AgentSupports, StepOutcome } from "@open-workspace/copilot-contracts";
+
+/*
+ * What Copilot asks of an agent runtime (COP-08; docs/design/copilot.md, sections 3 and 9). A provider runs one turn of
+ * a conversation: it is given the instructions, the conversation so far, the prompt and the tools, and asks the hooks
+ * before and after each tool call. It calls models only through the function Copilot hands it, which goes through the
+ * models module (decision 0041). Copilot keeps the run; the provider keeps nothing between runs.
+ *
+ * Declared here rather than in the contracts because its model port is the server core's; it moves to the contracts
+ * when a provider from outside this module needs it (DESIGN.md, Open).
+ */
+
+/** A capability as a tool of one run. */
+export interface AgentTool {
+  /** The name the model calls it by: the capability's id as MCP names it. */
+  name: string;
+  capability: string;
+  description: string;
+  input: JsonSchema;
+  effect: CapabilityDefinition["effect"];
+  /** Runs the capability as the run's person; the text is what the model reads of the answer. */
+  execute(call: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
+}
+
+export type GateAnswer = { allow: true } | { allow: false; outcome: Exclude<StepOutcome, "running" | "waiting" | "done" | "failed">; reason: string };
+
+export interface AgentHooks {
+  /** Asked before every tool call, after its arguments were checked against its schema. */
+  before(call: { id: string; tool: AgentTool; input: unknown }, signal?: AbortSignal): Promise<GateAnswer>;
+  /** Told after every tool call that ran. */
+  after(call: { id: string; tool: AgentTool; input: unknown }, result: { text: string; isError: boolean }): Promise<void>;
+  /** What the run does, as it does it. */
+  event(event: ProviderEvent): void;
+}
+
+export type ProviderEvent =
+  | { type: "text.delta"; message: string; delta: string }
+  | { type: "text.done"; message: string; text: string }
+  | { type: "tool.started"; call: string; tool: AgentTool; input: unknown }
+  | { type: "tool.ended"; call: string; tool: AgentTool; isError: boolean; text: string };
+
+export interface AgentTask {
+  /** The instructions: policy, profile, rules, and what is open. */
+  system: string;
+  /** The conversation so far, as text. */
+  history: { prompt: string; answer: string }[];
+  prompt: string;
+  /** The use of a model the run asks for. */
+  use: string;
+  /** How many model calls the run may make. */
+  maxTurns: number;
+  /** Whose run it is, for the model calls. */
+  context: ExecutionContext;
+}
+
+export interface AgentRun {
+  /** Something the person said while the run works, taken in at the next turn. */
+  steer(text: string): void;
+  /** Stops the run, and the model call or tool call it is in. */
+  abort(): void;
+  /** How it ended. */
+  done: Promise<{ answer: string; state: "done" | "failed" | "cancelled"; error?: string }>;
+}
+
+export interface AgentProvider {
+  id: string;
+  supports: AgentSupports;
+  start(task: AgentTask, tools: AgentTool[], hooks: AgentHooks): AgentRun;
+}

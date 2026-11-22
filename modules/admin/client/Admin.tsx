@@ -7,7 +7,7 @@ import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections } from "@open-workspace/client-core/admin";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
-import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
+import { translate, translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { House, Lock } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName } from "./console";
@@ -52,7 +52,9 @@ const label = (setting: Setting) => translateText(`admin.setting.${setting.key}.
 const description = (setting: Setting) => translateText(`admin.setting.${setting.key}.description`, setting.description);
 
 function optionLabel(setting: Setting, option: string) {
-  return setting.key === "copilot.agentExternalActions" ? translateText(`admin.setting.${setting.key}.option.${option}`, option) : option;
+  const id = `admin.setting.${setting.key}.option.${option}`;
+  const translated = translate(id);
+  return translated === id ? option : translated;
 }
 
 function shown(setting: Setting, value: ConfigValue | undefined, t: (id: string, params?: Record<string, string | number>) => string) {

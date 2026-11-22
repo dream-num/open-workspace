@@ -3,12 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Calendar on the server",
+  "description": "Calendar on the server: calendars and events in the workspace database, repeating events, free and busy, sharing, iCalendar, business calendars",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
+    "@open-workspace/calendar-contracts": "workspace:*",
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {

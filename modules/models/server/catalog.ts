@@ -11,6 +11,8 @@ import type { ModelCapability, ModelEntry } from "./repository.ts";
 const capable: ModelCapability[] = ["chat", "tools", "structured-output", "images-in"];
 const families: [RegExp, ModelCapability[]][] = [
   [/embed/i, ["embedding"]],
+  // OpenAI's models that hold realtime transcription sessions give words while audio arrives.
+  [/^gpt-(realtime-whisper|live-transcribe|transcribe)/i, ["transcription", "streaming-transcription"]],
   [/whisper|transcri|paraformer|sensevoice|asr/i, ["transcription"]],
   [/(^|[-_])tts([-_]|$)|text-to-speech/i, ["speech"]],
   [/^(o[1-9]|gpt-5)/i, [...capable, "reasoning"]],

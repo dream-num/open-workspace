@@ -37,9 +37,17 @@ export function auditContract(name: string, make: () => AuditRepository | Promis
         resource: { workspace: "default", type: "example.output", id: "output-1" }, resourceRevision: 3, model: "model-1",
       },
     });
+    const voice = record("session", {
+      capability: "models.voice.session",
+      operation: {
+        resource: { workspace: "default", type: "models.voice.session", id: "session" },
+        use: "copilot.voice", engine: "server", connection: "connection-1", model: "speech-1", seconds: 1.4, ending: "reviewed",
+      },
+    });
     await store.add(request);
     await store.add(service);
-    assert.deepEqual(await store.list({ workspace: "default", limit: 2 }), [service, request]);
+    await store.add(voice);
+    assert.deepEqual(await store.list({ workspace: "default", limit: 3 }), [voice, service, request]);
   });
 }
 

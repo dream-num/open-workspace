@@ -1,12 +1,14 @@
+import { attribute } from "./html";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
-import { addressProblem, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import { addressProblem, siteFileType, type SiteNavigationItem, type SiteVersion } from "@open-workspace/sites-contracts";
+import { listFiles } from "@open-workspace/client-core/storage";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Building, Globe, Image, Lock, Plus, Settings, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Building, Globe, Lock, Plus, Settings, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
 import { listVersions, publish, type Project } from "./api";
 
 /* The editor's dialogs, after Google Sites': Share with others, Publish to the web, Embed, a new page and the settings. */
@@ -229,35 +231,57 @@ export function PublishDialog({ project, onClose, onPublished }: { project: Proj
 }
 
 /** Embed from the web, by address or as code, or a picture by its address. */
-export function EmbedDialog({ mode, onClose, onInsert }: { mode: "embed" | "image"; onClose: () => void; onInsert: (piece: string) => void }) {
+export function DriveImageDialog({ onClose, onSelect }: { onClose: () => void; onSelect: (id: string, extension: string, alt: string) => void }) {
+  const t = useT();
+  const title = useId();
+  const [images, setImages] = useState<WorkspaceFile[]>([]);
+  const [id, setId] = useState("");
+  const [alt, setAlt] = useState("");
+  const [failure, setFailure] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let open = true;
+    listFiles().then((files) => {
+      if (open) setImages(files.filter((file) => !file.trashedAt && file.kind === "upload" && file.mediaType?.startsWith("image/") && siteFileType(file.name) === file.mediaType));
+    }, (error) => { if (open) setFailure(errorText(error)); }).finally(() => { if (open) setLoading(false); });
+    return () => { open = false; };
+  }, []);
+  const selected = images.find((file) => file.id === id);
+  return <Modal className="ss-embed" labelledBy={title} onClose={onClose}>
+    <h2 id={title}>{t("sites.insertImage")}</h2>
+    <label>{t("sites.driveImage")}<select className="ss-input" value={id} onChange={(event) => setId(event.target.value)}>
+      <option value="">{t("sites.selectImage")}</option>
+      {images.map((image) => <option key={image.id} value={image.id}>{image.name}</option>)}
+    </select></label>
+    {!loading && !failure && !images.length && <p className="ss-note">{t("sites.noDriveImages")}</p>}
+    {failure && <p role="alert">{failure}</p>}
+    <input className="ss-input" value={alt} aria-label={t("sites.imageAlt")} placeholder={t("sites.imageAlt")} onChange={(event) => setAlt(event.target.value)}/>
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
+      <button type="button" className="primary" disabled={!selected} onClick={() => selected && onSelect(selected.id, selected.name.slice(selected.name.lastIndexOf(".")).toLowerCase(), alt)}>{t("sites.insert")}</button>
+    </div>
+  </Modal>;
+}
+
+export function EmbedDialog({ onClose, onInsert }: { onClose: () => void; onInsert: (piece: string) => void }) {
   const t = useT();
   const title = useId();
   const [tab, setTab] = useState<"url" | "code">("url");
   const [value, setValue] = useState("");
-  const [alt, setAlt] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const address = /^https:\/\/[^\s"'<>]+$/i.test(value.trim());
-  const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  // The piece is the Site's content, not the workspace's interface: its attributes are what the person typed.
-  const quoted = (name: string, text: string) => `${name}="${attribute(text)}"`;
-  const piece = mode === "image" ? `<p><img ${quoted("src", value.trim())} ${quoted("alt", alt)} style="max-width:100%"></p>`
-    : tab === "url" ? `<p><iframe ${quoted("src", value.trim())} ${quoted("title", value.trim())} style="width:100%;height:480px;border:0"></iframe></p>` : value;
-  const ready = mode === "embed" && tab === "code" ? value.trim().length > 0 : address;
+  const piece = tab === "url" ? `<p><iframe ${attribute("src", value.trim())} ${attribute("title", value.trim())} style="width:100%;height:480px;border:0"></iframe></p>` : value;
   return <Modal className="ss-embed" labelledBy={title} onClose={onClose} focus={field}>
-    <h2 id={title}>{mode === "image" ? t("sites.insertImage") : t("sites.embedFromWeb")}</h2>
-    {mode === "embed" && <div className="ss-tabs small" role="tablist">
+    <h2 id={title}>{t("sites.embedFromWeb")}</h2>
+    <div className="ss-tabs small" role="tablist">
       <button type="button" role="tab" aria-selected={tab === "url"} onClick={() => setTab("url")}>{t("sites.byUrl")}</button>
       <button type="button" role="tab" aria-selected={tab === "code"} onClick={() => setTab("code")}>{t("sites.embedCode")}</button>
-    </div>}
-    {mode === "embed" && tab === "code"
+    </div>
+    {tab === "code"
       ? <textarea className="ss-code" value={value} aria-label={t("sites.embedCode")} placeholder={t("sites.embedCodeHint")} onChange={(event) => setValue(event.target.value)}/>
-      : <input ref={field} className="ss-input" value={value} aria-label={mode === "image" ? t("sites.imageAddress") : t("sites.urlField")}
-        placeholder={mode === "image" ? t("sites.imageAddress") : t("sites.urlField")} onChange={(event) => setValue(event.target.value)}/>}
-    {mode === "image" && <input className="ss-input" value={alt} aria-label={t("sites.imageAlt")} placeholder={t("sites.imageAlt")} onChange={(event) => setAlt(event.target.value)}/>}
-    {mode === "image" && <p className="ss-note"><Image size={16}/> {t("sites.imagesFromDriveLater")}</p>}
+      : <input ref={field} className="ss-input" value={value} aria-label={t("sites.urlField")} placeholder={t("sites.urlField")} onChange={(event) => setValue(event.target.value)}/>}
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
-      <button type="button" className="primary" disabled={!ready} onClick={() => onInsert(piece)}>{t("sites.insert")}</button>
+      <button type="button" className="primary" disabled={tab === "code" ? !value.trim() : !address} onClick={() => onInsert(piece)}>{t("sites.insert")}</button>
     </div>
   </Modal>;
 }

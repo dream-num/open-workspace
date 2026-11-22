@@ -1,26 +1,14 @@
-import { spawn } from "node:child_process";
+import { cli, signInCli } from "./support/cli";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { closeAccounts, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * The command line (apps/cli, W9) against the server with accounts: it signs in with a device code that Grace
  * confirms in her browser, calls capabilities as her, and its access ends with logout. No token is pasted anywhere.
  */
-
-function cli(home: string, ...args: string[]) {
-  const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", "apps/cli/src/main.ts", ...args], {
-    env: { ...process.env, XDG_CONFIG_HOME: home, WORKSPACE_SERVER: PAGE },
-  });
-  let out = "";
-  let err = "";
-  child.stdout.on("data", (chunk) => { out += String(chunk); });
-  child.stderr.on("data", (chunk) => { err += String(chunk); });
-  const ended = new Promise<number>((resolve) => child.on("close", (code) => resolve(code ?? 1)));
-  return { output: () => out, errors: () => err, ended };
-}
 
 let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
@@ -31,18 +19,7 @@ test("the command line signs in with a code Grace confirms on the page, works as
   const [hedy, page] = accounts;
   const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
   try {
-    const login = cli(home, "login");
-    await expect.poll(() => /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())?.[1], { timeout: 20_000 }).toBeTruthy();
-    const code = /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())![1];
-    expect(login.output()).toContain(`${PAGE}/#/device`);
-    await visit(page, "#/device");
-    await page.getByLabel("Enter the code shown on your device").fill(code);
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Open Workspace CLI wants to access your Open Workspace account" })).toBeVisible();
-    await page.getByRole("button", { name: "Allow", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "You're signed in" })).toBeVisible();
-    expect(await login.ended, login.errors()).toBe(0);
-    expect(login.output()).toContain(`Signed in to ${PAGE}`);
+    await signInCli(home, page);
 
     // What it makes is Grace's, through the same capability the page uses.
     const name = `From the terminal ${Date.now()}`;

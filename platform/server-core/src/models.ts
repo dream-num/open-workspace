@@ -111,10 +111,27 @@ export interface EmbedInput {
 }
 export interface Embeddings { embeddings: number[][]; usage: ModelUsage }
 
+/** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }
+/** Audio as it streams: 16-bit little-endian PCM, with its rate (16 000 Hz unless said) and channels (one). */
 export interface AudioFormat { mediaType: string; sampleRate?: number; channels?: number }
-export interface TranscriptResult { text: string; language?: string; segments?: { start: number; end: number; text: string }[] }
-export interface TranscribeInput { use: string; audio: ResourceRef | AudioBytes; language?: string; hints?: string[] }
+export interface TranscriptResult {
+  text: string;
+  language?: string;
+  segments?: { start: number; end: number; text: string }[];
+  /** The seconds of audio heard, which is how speech is counted as usage. */
+  seconds?: number;
+}
+export interface TranscribeInput {
+  use: string;
+  /** A recording kept as a resource, or audio in memory, as voice input has it (design/voice-input.md, section 4). */
+  audio: ResourceRef | AudioBytes;
+  language?: string;
+  /** Names and terms likely to be said, for engines that take them. */
+  hints?: string[];
+  priority?: "interactive" | "batch";
+  signal?: AbortSignal;
+}
 export interface StreamTranscribeInput {
   use: string;
   format: AudioFormat;
@@ -123,8 +140,17 @@ export interface StreamTranscribeInput {
   hints?: string[];
   signal: AbortSignal;
 }
-/** Text as it is recognized: pieces that may still change, then final ones; `done` once the audio has ended. */
-export interface TranscriptStream { text: AsyncIterable<{ text: string; final: boolean }>; done: Promise<TranscriptResult> }
+/**
+ * Text as it is recognized: pieces that may still change, then final ones; `done` once the audio has ended. A piece
+ * belongs to a `segment`, and a later piece of the same segment replaces the earlier one; `start` and `end` are in
+ * milliseconds where the engine gives them. With an engine that only answers at the end (`partials` false) the
+ * pieces all come after the audio has ended.
+ */
+export interface TranscriptStream {
+  text: AsyncIterable<{ text: string; final: boolean; segment?: number; start?: number; end?: number }>;
+  done: Promise<TranscriptResult>;
+  partials?: boolean;
+}
 export interface TranslateInput { use: string; texts: string[]; from?: string; to: string; glossary?: string }
 
 /**
@@ -135,9 +161,9 @@ export interface TranslateInput { use: string; texts: string[]; from?: string; t
 export interface ModelService {
   generate(input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   embed(input: EmbedInput, context: ExecutionContext): Promise<Embeddings>;
-  /** Comes with voice input (V1): until then it answers `unsupported`. */
+  /** Transcribe a recording through its declared use. Implementations without speech support answer unsupported. */
   transcribe(input: TranscribeInput, context: ExecutionContext): Promise<TranscriptResult>;
-  /** Comes with voice input (V1): until then it answers `unsupported`. */
+  /** A streaming engine holds its interactive slot until the input ends or the caller cancels it. */
   streamTranscribe(input: StreamTranscribeInput, context: ExecutionContext): Promise<TranscriptStream>;
   /** Comes with translation (A3): until then it answers `unsupported`. */
   translate(input: TranslateInput, context: ExecutionContext): Promise<string[]>;

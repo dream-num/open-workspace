@@ -27,7 +27,7 @@ import { postgresSubscriptions } from "./subscriptions.ts";
 import { postgresAudit, postgresIdempotency, postgresOutbox, postgresTasks } from "./work.ts";
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { postgresAutomation } from "./automation.ts";
-import { modelsRepositoryContract } from "@open-workspace/models-server/testing";
+import { modelsRepositoryContract, voiceAuditContract } from "@open-workspace/models-server/testing";
 import { postgresModels } from "./models.ts";
 import { sitesRepositoryContract } from "@open-workspace/sites-server/testing";
 import { postgresSites } from "./sites.ts";
@@ -92,6 +92,7 @@ automationRepositoryContract("postgres", async () => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresAutomation(database);
 });
+voiceAuditContract("postgres", async () => postgresAudit(await fresh()));
 modelsRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");

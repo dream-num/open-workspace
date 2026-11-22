@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import { api, call, PAGE, signInAs, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, remove, signInAs, visit, workIn } from "./support/accounts";
+
+import { cli, signInCli } from "./support/cli";
 
 const command = promisify(execFile);
 
@@ -133,4 +135,56 @@ test("a template follows the released navigation and an authored page keeps its 
   await navigation.getByRole("link", { name: "Authored page" }).click();
   await expect(content.getByRole("link", { name: "My own menu" })).toBeVisible();
   await expect(navigation).toHaveCount(0);
+});
+
+test("an employee pushes media with the signed-in CLI and publishes under the organization's program setting (SAT-14)", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const accounts = await prepareAccounts(browser, "Grace Hopper");
+  const [admin, employee] = accounts;
+  const folder = await mkdtemp(join(tmpdir(), "workspace-cli-submission-"));
+  const profile = await mkdtemp(join(tmpdir(), "workspace-cli-profile-"));
+  const setting = "sites.programsPublish";
+  const settings = () => call<{ key: string; own?: { version: number; value: boolean } }[]>(admin, "admin.setting.list", { scope: "organization" });
+  const before = (await settings()).find((entry) => entry.key === setting)?.own;
+  const change = async (value?: boolean) => {
+    const current = (await settings()).find((entry) => entry.key === setting)?.own;
+    await call(admin, "admin.setting.change", { key: setting, expectedVersion: current?.version ?? 0, ...(value === undefined ? {} : { value }) });
+  };
+  const made: string[] = [];
+  try {
+    await signInCli(profile, employee);
+    const project = await call<{ id: string; version: number }>(employee, "sites.project.create", { name: "Editorial handbook" });
+    made.push(project.id);
+    const drawing = "badge.svg";
+    await writeFile(join(folder, drawing), '<svg xmlns="http://www.w3.org/2000/svg" width="17" height="11"><rect width="17" height="11"/></svg>');
+    await writeFile(join(folder, "index.html"), "<main><h1>Handbook</h1></main>");
+    const push = cli(profile, "sites", "push", folder, "--site", project.id, "--upload");
+    expect(await push.ended, push.errors()).toBe(0);
+    const draft = await call<{ files: { path: string; driveFile?: string }[] }>(employee, "sites.project.get", { site: project.id });
+    const image = draft.files.find((file) => file.path === drawing)?.driveFile;
+    expect(image).toBeTruthy();
+    made.push(image!);
+    await visit(employee, `#/file/${project.id}`);
+    await employee.getByRole("button", { name: "Images", exact: true }).click();
+    const picker = employee.getByRole("dialog", { name: "Insert image" });
+    await picker.getByLabel("Image in Drive").selectOption(image!);
+    await picker.getByLabel("Alt text").fill("Department badge");
+    await picker.getByRole("button", { name: "Insert", exact: true }).click();
+    const frame = employee.locator("iframe.ss-frame").contentFrame();
+    await expect(frame.getByRole("img", { name: "Department badge" })).toBeVisible();
+    expect(await frame.getByRole("img", { name: "Department badge" }).evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(17);
+    if (before?.value) await change(false);
+    const refused = cli(profile, "sites", "publish", folder);
+    expect(await refused.ended).toBe(4);
+    expect(refused.errors()).toContain("programs");
+    await change(true);
+    const publish = cli(profile, "sites", "publish", folder);
+    expect(await publish.ended, publish.errors()).toBe(0);
+    const audit = await call<{ actor: { name: string }; delegation?: { name: string }; outcome: string; resource?: { id: string } }[]>(admin,
+      "admin.audit.list", { capability: "sites.release.publish" });
+    expect(audit.some((entry) => entry.outcome === "done" && entry.actor.name === "Grace Hopper" && entry.delegation?.name === "Open Workspace CLI")).toBe(true);
+  } finally {
+    try { await change(before?.value); if (made.length) await remove(employee, ...made); }
+    finally { await closeAccounts(accounts); await rm(folder, { recursive: true, force: true }); await rm(profile, { recursive: true, force: true }); }
+  }
 });

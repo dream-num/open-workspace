@@ -302,13 +302,27 @@ test("events tail prints the organization's events oldest first, then each new o
 test("sites push sends a folder as the draft based on the version it last made, and sites publish publishes (SAT-14)", async (context) => {
   // A server of a workspace of one's own that keeps one Site's draft version, as sites.draft.update does.
   let version = 4;
-  const sent: { baseVersion: number; files: { path: string; content: string; encoding?: string }[] }[] = [];
+  const sent: { baseVersion: number; files: { path: string; content?: string; driveFile?: string }[] }[] = [];
+  const uploads = new Map<string, Buffer>();
+  const trashed: string[] = [];
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const { pathname } = new URL(String(input));
     const body = typeof init.body === "string" ? JSON.parse(init.body) : {};
+    if (pathname === "/workspace-api/files") {
+      const id = `upload-${uploads.size + 1}`;
+      uploads.set(id, Buffer.alloc(0));
+      return answer(201, { id });
+    }
+    if (pathname.endsWith("/upload-1")) return answer(200, { id: "upload-1", savedAt: 3 });
+    if (pathname.endsWith("/bytes")) {
+      uploads.set(pathname.split("/").at(-2)!, Buffer.from(init.body as Uint8Array));
+      return answer(200, { savedAt: 3 });
+    }
+    if (pathname.endsWith("/drive.file.trash")) { trashed.push(body.id); return answer(200, {}); }
     if (pathname === "/workspace-api/capabilities/sites.project.get") return answer(200, { id: body.site, version });
     if (pathname === "/workspace-api/capabilities/sites.draft.update") {
+      if (body.upload) body.files = uploads.get(body.upload)!.toString("utf8").split("\n").map((line) => JSON.parse(line));
       sent.push(body);
       if (body.baseVersion !== version) return answer(409, { code: "conflict", message: `The draft changed since version ${body.baseVersion}: it is at version ${version} now.` });
       version++;
@@ -329,15 +343,20 @@ test("sites push sends a folder as the draft based on the version it last made, 
   assert.match(err.pop()!, /--site/);
   assert.equal(await run("sites", "push", folder, "--site", "s1"), 0);
   assert.match(out.pop()!, /^Sent 2 files as version 5 of the draft\. Preview: .*\/#\/sites\/preview\/s1\/5$/);
-  assert.deepEqual(sent[0].files.map((file) => [file.path, file.encoding ?? "utf8"]), [["index.html", "utf8"], ["logo.png", "base64"]]);
+  assert.deepEqual(sent[0].files, [{ path: "index.html", content: "<h1>Plans</h1>" }, { path: "logo.png", driveFile: "upload-1", sha256: "0f4636c78f65d3639ece5a064b5ae753e3408614a14fb18ab4d7540d2c248543" }]);
+  assert.deepEqual(uploads.get("upload-1"), readFileSync(join(folder, "logo.png")));
   assert.equal(sent[0].baseVersion, 4);
-  assert.deepEqual(JSON.parse(readFileSync(join(folder, ".open-workspace-site.json"), "utf8")), { site: "s1", version: 5 });
+  const record = JSON.parse(readFileSync(join(folder, ".open-workspace-site.json"), "utf8"));
+  assert.deepEqual([record.site, record.version, record.media["logo.png"].id], ["s1", 5, "upload-1"]);
 
   // Someone else changed the draft since: the next push from the folder is a conflict, and nothing is lost.
   version = 7;
   assert.equal(await run("sites", "push", folder), exitCodes.conflict);
   assert.match(err.pop()!, /it is at version 7 now/);
-  assert.equal(await run("sites", "push", folder, "--base", "7"), 0);
+  assert.equal(await run("sites", "push", folder, "--base", "7", "--upload"), 0);
+  assert.deepEqual(sent[1].files, sent[0].files);
+  assert.deepEqual(trashed, ["upload-2"]);
+  assert.equal(uploads.size, 2, "unchanged media is reused and a stale push creates no uploads");
   assert.equal(await run("sites", "publish", folder), 0);
   assert.equal(out.pop(), `Published version 8 of the draft as release 1: ${SERVER}/s/plans`);
 });

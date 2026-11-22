@@ -47,11 +47,15 @@ const navigationSchema: JsonSchema = {
   },
 };
 const fileInput: JsonSchema = {
-  type: "object", required: ["path", "content"], additionalProperties: false,
+  type: "object", required: ["path"], additionalProperties: false,
+  oneOf: [{ required: ["content"], not: { anyOf: [{ required: ["driveFile"] }, { required: ["sha256"] }] } },
+    { required: ["driveFile"], not: { anyOf: [{ required: ["content"] }, { required: ["encoding"] }] } }],
   properties: {
     path: { type: "string", description: "Relative to the Site, such as index.html, css/site.css or images/logo.png." },
+    driveFile: { type: "string", minLength: 1, description: "An existing Drive picture, video or audio file. Its revision is retained when the draft changes." },
+    sha256: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Require these exact Drive bytes when submitting this file." },
     content: { type: "string", description: "The file's text, or its bytes in base64 when encoding is base64." },
-    encoding: { enum: ["utf8", "base64"], description: "utf8, the default, for text; base64 for pictures and other bytes." },
+    encoding: { enum: ["utf8", "base64"], description: "utf8, the default, for text; base64 for non-media bytes." },
   },
 };
 const settingsInput: JsonSchema = {
@@ -60,7 +64,7 @@ const settingsInput: JsonSchema = {
 };
 const fileSchema: JsonSchema = {
   type: "object", required: ["path", "size", "type", "hash"],
-  properties: { path: { type: "string" }, size: { type: "integer" }, type: { type: "string" }, hash: { type: "string", description: "SHA-256 of its bytes." } },
+  properties: { path: { type: "string" }, size: { type: "integer" }, type: { type: "string" }, driveFile: { type: "string", description: "The source of a media reference in an editable draft." }, hash: { type: "string", description: "SHA-256 of its bytes." } },
 };
 const releaseSchema: JsonSchema = {
   type: "object", required: ["id", "site", "number", "version", "publishedAt", "publishedBy", "mode"],
@@ -109,7 +113,10 @@ const accessListSchema: JsonSchema = {
   },
 };
 
+import type { SiteAssets } from "./assets.ts";
+
 export interface CapabilityOptions {
+  assets: SiteAssets;
   repository: SitesRepository;
   drafts: Drafts;
   access: SiteAccessService;
@@ -120,7 +127,7 @@ export interface CapabilityOptions {
   workspaceUrl?: string;
   limits(context: ExecutionContext): Promise<Limits>;
   origin?: string;
-  programsPublish(context: ExecutionContext): Promise<boolean>;
+  publishing(context: ExecutionContext, site: string): Promise<void>;
   now?(): number;
 }
 
@@ -128,7 +135,7 @@ export interface CapabilityOptions {
 export const fromProgram = (context: ExecutionContext) => context.actor.kind === "agent" || Boolean(context.delegation) || context.channel === "mcp" || context.channel === "automation" || context.channel === "cli";
 
 export function siteCapabilities(options: CapabilityOptions): Capability[] {
-  const { repository, drafts, access, documents, authorization, events } = options;
+  const { repository, drafts, access, documents, authorization, events, publishing } = options;
   const now = options.now ?? Date.now;
   const link = (path: string) => `${options.workspaceUrl?.replace(/\/+$/, "") ?? ""}${path.startsWith("#") ? `/${path}` : path}`;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -155,8 +162,10 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const number = canPreview ? project.version : release?.version;
     const shown = number === undefined ? undefined : await drafts.version(context.workspace, id, number);
     if (!shown) throw new WorkspaceError("not_found", "There is no published version of this Site.");
+    const releaseMedia = new Map((canPreview ? [] : release?.media ?? []).map((file) => [file.path, file]));
+    const visibleFiles = shown.files.map((file) => releaseMedia.get(file.path) ?? file);
     return {
-      id, name: entry.name, address: project.address, version: shown.version, files: shown.files,
+      id, name: entry.name, address: project.address, version: shown.version, files: rights.canEdit ? visibleFiles : visibleFiles.map(({ driveFile: _source, ...file }) => file),
       theme: shown.settings.theme ?? defaultTheme, navigation: rights.canEdit ? shown.settings.navigation : await access.navigation(context, shown.settings.navigation), logo: shown.settings.logo, editorsPublish: project.editorsPublish,
       published: release ? releaseOf(release) : null, updatedAt: canPreview ? project.updatedAt : release!.publishedAt,
       updatedBy: canPreview ? project.updatedBy : release!.publishedBy, access: rights,
@@ -166,18 +175,13 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     };
   }
 
-  async function write(context: ExecutionContext, id: string, baseVersion: number, change: DraftChange) {
+  async function write(context: ExecutionContext, id: string, baseVersion: number, change: DraftChange, upload?: string) {
     await access.edit(context, id);
-    const made = await drafts.change(context, id, baseVersion, change, await options.limits(context));
+    const limits = await options.limits(context);
+    if (upload && (change.files || change.put || change.remove)) throw new WorkspaceError("invalid_input", "Send an uploaded draft or inline files.");
+    const incoming = upload ? { ...change, files: await options.assets.bundle(context, upload, limits.uploadBytes ?? limits.bytes) } : change;
+    const made = await drafts.change(context, id, baseVersion, incoming, limits, { upload });
     return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)) };
-  }
-
-  async function publishing(context: ExecutionContext, id: string) {
-    await access.publish(context, id);
-    if (!options.origin) throw new WorkspaceError("not_configured", "Set a separate Sites origin before publishing.");
-    if (fromProgram(context) && !await options.programsPublish(context)) {
-      throw new WorkspaceError("forbidden", "Your organization lets programs submit drafts and ask for previews, not publish. Publish from the Sites page, or ask an administrator to let programs publish (Admin › Apps › Sites).");
-    }
   }
 
   const proposalOf = (stored: StoredProposal): SiteProposal => ({
@@ -243,10 +247,12 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       const id = randomUUID();
       const start = files ? { files, navigation: undefined } : templateFiles(template ?? "blank", title);
       const limits = await options.limits(context);
+      const first = { files: start.files, ...(start.navigation?.length ? { settings: { navigation: start.navigation } } : {}) };
+      const prepared = await drafts.prepare(context, first);
       await documents.create(callerOf(context), { id, kind: SITE_KIND, name: title, parentId: folder ?? null }, undefined, async () => {
         await drafts.project(context, id);
         await announce(context, "sites.project.created", { site: id, template: files ? "files" : template ?? "blank" }, id);
-        await drafts.change(context, id, 0, { files: start.files, ...(start.navigation?.length ? { settings: { navigation: start.navigation } } : {}) }, limits);
+        await drafts.change(context, id, 0, first, limits, { prepared });
       });
       return view(context, id);
     }),
@@ -276,30 +282,37 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     }, ({ site: id }, context) => view(context, id)),
     capability<{ site: string; path: string; version?: number }>({
       ...query, id: "sites.file.read",
-      description: "Reads one file of a Site's draft, as it is now or at a version: its text, or its bytes in base64 for anything that is not text. For the Site's editors and publishers. sites.project.get lists the paths.",
+      description: "Reads one file of a Site's draft, as it is now or at a version: its text, its non-media bytes in base64, or an authorized Drive media reference. For the Site's editors and publishers. sites.project.get lists the paths.",
       input: {
         type: "object", required: ["site", "path"], additionalProperties: false,
         properties: { site, path: { type: "string" }, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } },
       },
-      output: { type: "object", required: ["path", "type", "size", "version", "content", "encoding"], properties: { path: { type: "string" }, type: { type: "string" }, size: { type: "integer" }, version: { type: "integer" }, content: { type: "string" }, encoding: { enum: ["utf8", "base64"] } } },
+      output: { type: "object", required: ["path", "type", "size", "version", "content", "encoding"], properties: { path: { type: "string" }, type: { type: "string" }, size: { type: "integer" }, version: { type: "integer" }, content: { type: "string" }, encoding: { enum: ["utf8", "base64", "drive"] } } },
     }, async ({ site: id, path, version: asked }, context) => {
       await access.preview(context, id);
       const project = await drafts.project(context, id);
       const number = asked ?? project.version;
       const version = await drafts.version(context.workspace, id, number);
       if (!version) throw new WorkspaceError("not_found", `The draft has no version ${number}.`);
+      const media = version.files.find((file) => file.path === path && file.driveFile);
+      if (media?.driveFile) {
+        const source = await documents.bytes?.(callerOf(context), media.driveFile);
+        if (!source) throw new WorkspaceError("not_found", "This Drive file is unavailable.");
+        return { path, type: media.type, size: media.size, version: number, content: media.driveFile, encoding: "drive" };
+      }
       const found = await drafts.read(context.workspace, version.files, path);
       if (!found) throw new WorkspaceError("not_found", `Version ${number} of the draft has no file ${path}.`);
       const text = /^(text\/|application\/(json|xml)|image\/svg)/.test(found.file.type);
       return { path, type: found.file.type, size: found.file.size, version: number, content: found.bytes.toString(text ? "utf8" : "base64"), encoding: text ? "utf8" : "base64" };
     }),
-    capability<{ site: string; baseVersion: number; files?: SiteFileInput[]; put?: SiteFileInput[]; remove?: string[]; settings?: DraftChange["settings"] }>({
+    capability<{ site: string; baseVersion: number; upload?: string; files?: SiteFileInput[]; put?: SiteFileInput[]; remove?: string[]; settings?: DraftChange["settings"] }>({
       ...command, id: "sites.draft.update", idempotent: false,
       description: "Changes a Site's draft, based on the version the change was made from (sites.project.get gives it): either files, the whole new set, or put and remove, the files that change; and settings, its theme, navigation and logo. Answers with the new draft version and the address of its preview. A draft that changed since baseVersion is refused as a conflict that names its current version. Nothing is published.",
       input: {
         type: "object", required: ["site", "baseVersion"], additionalProperties: false,
         properties: {
           site, baseVersion: { type: "integer", minimum: 0, description: "The draft version the change was made from." },
+          upload: { type: "string", minLength: 1, description: "Drive ID of an uploaded UTF-8 newline-delimited JSON file containing one file descriptor per line. Replaces the draft files." },
           files: { type: "array", items: fileInput, description: "Every file of the new draft: what is not here is removed." },
           put: { type: "array", items: fileInput, description: "Files to add or replace." },
           remove: { type: "array", items: { type: "string" }, description: "Paths of files to remove." },
@@ -307,7 +320,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
         },
       },
       output: { type: "object", required: ["site", "version", "files", "preview"], properties: { site: { type: "string" }, version: { type: "integer" }, files: { type: "integer" }, preview: { type: "string", description: "The preview's address, for the Site's editors and publishers, after signing in." } } },
-    }, ({ site: id, baseVersion, files, put, remove, settings }, context) => write(context, id, baseVersion, { files, put, remove, settings })),
+    }, ({ site: id, baseVersion, files, put, remove, settings, upload }, context) => write(context, id, baseVersion, { files, put, remove, settings }, upload)),
     capability<{ site: string; limit?: number }>({
       ...query, id: "sites.draft.versions",
       description: "Lists the versions of a Site's draft, newest first: each with who made it, through which app, when, and how many files and bytes it holds. For the Site's editors and publishers, to preview or publish one of them.",
@@ -435,9 +448,9 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       const settings = found.kind === "navigation" ? { navigation: found.content.items as never }
         : { ...("theme" in found.content ? { theme: found.content.theme as never } : {}), ...("logo" in found.content ? { logo: found.content.logo as never } : {}) };
       let decided: StoredProposal;
-      const version = await drafts.change(context, found.site, project.version, { settings }, await options.limits(context), async (store) => {
+      const version = await drafts.change(context, found.site, project.version, { settings }, await options.limits(context), { decide: async (store) => {
         decided = await decideProposal(store, context, found, "accepted");
-      });
+      } });
       return { ...proposalOf(decided!), version: version.version };
     }),
     capability<{ proposal: string }>({

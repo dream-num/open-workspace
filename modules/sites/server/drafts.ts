@@ -1,3 +1,5 @@
+import { mediaType, type SiteAssets } from "./assets.ts";
+import type { RetainedFile } from "./repository.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -30,9 +32,9 @@ export interface DraftChange {
   settings?: Partial<SiteSettings>;
 }
 
-export interface Limits { bytes: number; files: number }
+export interface Limits { bytes: number; files: number; uploadBytes?: number }
 
-function decoded(input: SiteFileInput) {
+function decoded(input: Extract<SiteFileInput, { content: string }>) {
   const problem = sitePathProblem(input.path);
   if (problem) throw new WorkspaceError("invalid_input", problem);
   if (input.encoding === "base64") {
@@ -111,10 +113,12 @@ export function addressFrom(name: string) {
 export interface DraftsOptions {
   repository: SitesRepository;
   events?: Events;
+  assets?: SiteAssets;
+  beforeWrite?(context: ExecutionContext, site: string, action: "edit" | "publish", sources: string[]): Promise<void>;
   now?(): number;
 }
 
-export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
+export function drafts({ repository, events, assets, beforeWrite, now = Date.now }: DraftsOptions) {
   const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, site: string) => {
     if (events) await events.publish(context, type, data, { subject: site });
   };
@@ -150,7 +154,7 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
    * Writes a change of the draft as its next version, when the draft is still at `base`. `limits` are the
    * organization's for one draft (`sites.draftMegabytes`, `sites.draftFiles`).
    */
-  async function change(context: ExecutionContext, id: string, base: number, wanted: DraftChange, limits: Limits, decide?: (store: SitesRepository) => Promise<void>): Promise<StoredVersion> {
+  async function prepare(context: ExecutionContext, wanted: DraftChange) {
     if (wanted.files && (wanted.put || wanted.remove)) throw new WorkspaceError("invalid_input", "Send either files, the whole draft, or put and remove, the files that change: not both.");
     const sent = [...wanted.files ?? [], ...wanted.put ?? []];
     const paths = new Set<string>();
@@ -158,22 +162,42 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
       if (paths.has(input.path)) throw new WorkspaceError("invalid_input", `${input.path} is sent twice.`);
       paths.add(input.path);
     }
-    const incoming = sent.map((input) => {
-      const bytes = decoded(input);
-      return { file: { path: input.path, size: bytes.length, type: siteFileType(input.path), hash: hashOf(bytes) }, bytes };
-    });
+    const incoming: { file: SiteFile; bytes?: Buffer; pin?: RetainedFile }[] = [];
+    for (const input of sent) {
+      if ((typeof input.driveFile === "string") === (typeof input.content === "string")) throw new WorkspaceError("invalid_input", "A file needs either inline content or a Drive file ID.");
+      if (typeof input.driveFile === "string") {
+        if (!assets) throw new WorkspaceError("not_configured", "Drive media are unavailable.");
+        const media = await assets.prepare(context, input.path, input.driveFile);
+        if (input.sha256 && input.sha256 !== media.file.hash) throw new WorkspaceError("precondition_failed", `Drive media at ${input.path} changed. Submit the matching file again.`);
+        incoming.push(media);
+      } else {
+        const type = siteFileType(input.path);
+        if (mediaType(type)) throw new WorkspaceError("invalid_input", "Upload media to Drive and send its file ID.");
+        const bytes = decoded(input);
+        incoming.push({ file: { path: input.path, size: bytes.length, type, hash: hashOf(bytes) }, bytes });
+      }
+    }
+    return incoming;
+  }
+
+  async function change(context: ExecutionContext, id: string, base: number, wanted: DraftChange, limits: Limits,
+    options: { decide?: (store: SitesRepository) => Promise<void>; prepared?: Awaited<ReturnType<typeof prepare>>; upload?: string } = {}): Promise<StoredVersion> {
+    const incoming = options.prepared ?? await prepare(context, wanted);
     for (const path of wanted.remove ?? []) {
       const problem = sitePathProblem(path);
       if (problem) throw new WorkspaceError("invalid_input", problem);
     }
     await project(context, id);
     return repository.atomically(async (store) => {
+      const sources = incoming.flatMap(({ pin }) => pin ? [pin.source] : []);
+      if (options.upload) sources.push(options.upload);
+      await beforeWrite?.(context, id, "edit", sources);
       const current = await store.project(context.workspace, id);
       if (!current) throw new WorkspaceError("not_found", "There is no such Site.");
       if (current.version !== base) {
         throw new WorkspaceError("conflict", `The draft changed since version ${base}: it is at version ${current.version} now. Read it again with sites.project.get and send the change based on version ${current.version}.`);
       }
-      if (decide) await decide(store);
+      if (options.decide) await options.decide(store);
       const before = (await version(context.workspace, id, current.version, store))!;
       const files = new Map((wanted.files ? [] : before.files).map((file) => [file.path, file]));
       for (const path of wanted.remove ?? []) {
@@ -181,13 +205,17 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
       }
       for (const { file } of incoming) files.set(file.path, file);
       const list = [...files.values()].sort((left, right) => left.path.localeCompare(right.path));
-      const size = list.reduce((sum, file) => sum + file.size, 0);
-      if (list.length > limits.files) throw new WorkspaceError("invalid_input", `A draft holds at most ${limits.files} files here, and this one would hold ${list.length}.`);
-      if (size > limits.bytes) {
-        throw new WorkspaceError("invalid_input", `A draft holds at most ${Math.round(limits.bytes / 1024 / 1024)} MB here, and this one would hold ${(size / 1024 / 1024).toFixed(1)} MB. Keep pictures, video and audio in Drive.`);
+      const size = list.reduce((sum, file) => sum + (file.driveFile ? 0 : file.size), 0);
+      if (!options.upload && (incoming.length > limits.files || incoming.reduce((sum, item) => sum + (item.bytes?.length ?? 0), 0) > limits.bytes)) {
+        throw new WorkspaceError("invalid_input", `Inline drafts accept up to ${limits.files} files and ${limits.bytes} bytes. Send the larger manifest through an upload.`);
       }
+      if (size > (limits.uploadBytes ?? limits.bytes)) throw new WorkspaceError("invalid_input", "The draft exceeds the organization's upload limit.");
       const settings = wanted.settings ? checkedSettings(before.settings, wanted.settings) : before.settings;
-      for (const { file, bytes } of incoming) await store.putBlob(context.workspace, file.hash, bytes.toString("base64"), file.size);
+      for (const { file, bytes, pin } of incoming) {
+        if (pin) {
+          if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Read it and submit again.");
+        } else if (bytes) await store.putBlob(context.workspace, file.hash, bytes.toString("base64"), file.size);
+      }
       const at = now();
       const next: StoredVersion = { workspace: context.workspace, site: id, version: current.version + 1, files: list, settings, createdAt: at, createdBy: personOf(context), via: viaOf(context) };
       await store.addVersion(next);
@@ -236,7 +264,15 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
       if (problem) throw new WorkspaceError("invalid_input", problem);
     }
     await project(context, id);
+    // Read file metadata and hash older Drive content before starting the workspace transaction.
+    // Pinning below compares the exact storage key inside that transaction.
+    const selected = "version" in what ? await version(context.workspace, id, what.version) : undefined;
+    const updatedMedia: Awaited<ReturnType<SiteAssets["prepare"]>>[] = [];
+    if (selected && assets) for (const file of selected.files) {
+      if (file.driveFile) updatedMedia.push(await assets.prepare(context, file.path, file.driveFile));
+    }
     return repository.atomically(async (store) => {
+      await beforeWrite?.(context, id, "publish", []);
       const now_ = now();
       const latest = await store.project(context.workspace, id);
       if (!latest) throw new WorkspaceError("not_found", "There is no such Site.");
@@ -252,6 +288,13 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
         if (versionNumber < 1 || versionNumber > latest.version) throw new WorkspaceError("invalid_input", `The draft has versions 1 to ${latest.version}. Write something into it before publishing.`);
         if (!await store.version(context.workspace, id, versionNumber)) throw new WorkspaceError("not_found", `The draft has no version ${versionNumber}.`);
       }
+      const published = await version(context.workspace, id, versionNumber, store);
+      if (!published) throw new WorkspaceError("not_found", "The selected draft version is unavailable.");
+      const media = restoredFrom ? restoredFrom.media ?? published.files.filter((file) => file.driveFile) : updatedMedia.map((item) => item.file);
+      await assets?.share(context, id, media);
+      for (const { pin } of updatedMedia) {
+        if (!await store.retainFile(context.workspace, id, pin)) throw new WorkspaceError("conflict", "A referenced Drive file changed. Publish again.");
+      }
       if (chosen !== latest.address) {
         const taken = await store.projectAt(context.workspace, chosen);
         if (taken && taken.id !== id) throw new WorkspaceError("conflict", `The web address ${chosen} is taken by another Site. Choose another.`);
@@ -259,7 +302,7 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
       const number = ((await store.releases(context.workspace, id))[0]?.number ?? 0) + 1;
       const release: StoredRelease = {
         workspace: context.workspace, id: randomUUID(), site: id, number, version: versionNumber, publishedAt: now_, publishedBy: personOf(context), via: viaOf(context),
-        restoredFrom: restoredFrom?.id ?? null,
+        restoredFrom: restoredFrom?.id ?? null, ...(media.length ? { media } : {}),
       };
       await store.addRelease(release);
       if (!await store.putProject({ ...latest, address: chosen, release: release.id }, latest.version)) {
@@ -271,6 +314,6 @@ export function drafts({ repository, events, now = Date.now }: DraftsOptions) {
     });
   }
 
-  return { project, version, read, change, settle, publish, HOME_PAGE };
+  return { project, version, read, prepare, change, settle, publish, HOME_PAGE };
 }
 export type Drafts = ReturnType<typeof drafts>;

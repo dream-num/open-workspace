@@ -26,7 +26,7 @@ interface AgentProvider {
 
 `@open-workspace/copilot-contracts` supplies the versioned `AgentProfile` record and its JSON Schema. The record carries the workspace, scope, owner and configuration version with the Markdown body. A profile update supplies the scope, Markdown and expected configuration version. The future handler derives the workspace and owner from the authenticated caller and checks permissions before changing the setting.
 
-`agentProfileSetting` declares the Markdown value for the organization and the person. The configuration service supplies versions, the effective source and locks. The next run reads the current profile. Permissions and policy remain configuration and authorization concerns outside the Markdown.
+`agentProfileSetting` declares the Markdown value for the organization and the person. The configuration service supplies versions, the effective source and locks. `agentProfilePlace` addresses a personal value by both the authenticated workspace and member, so each workspace has its own profile and version. The next run reads the current profile. Permissions and policy remain configuration and authorization concerns outside the Markdown.
 
 ## Data
 

@@ -9,10 +9,11 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
+import { agentProfilePlace } from "./profile.ts";
 
-const organization = { organization: "acme" };
-const ada = { ...organization, user: "ada" };
-const grace = { ...organization, user: "grace" };
+const organization = agentProfilePlace("acme");
+const ada = agentProfilePlace("acme", "ada");
+const grace = agentProfilePlace("acme", "grace");
 const companyMarkdown = "# Assistant\nUse the company writing guide.\n";
 const personalMarkdown = "# Preferences\nPrefer short meeting notes.\n";
 
@@ -55,6 +56,16 @@ test("configuration resolves personal Markdown with its source and preserves an 
     (error) => error instanceof WorkspaceError && error.code === "conflict",
   );
 
+  const otherWorkspace = agentProfilePlace("other");
+  const otherAda = agentProfilePlace("other", "ada");
+  const otherMarkdown = "# Other workspace\nUse the team's terminology.\n";
+  await configuration.change(key, "organization", otherWorkspace, { value: otherMarkdown, actor: "other-admin", expectedVersion: 0 });
+  assert.deepEqual(await configuration.resolve(key, otherAda), { key, value: otherMarkdown, source: "organization" });
+  assert.equal((await configuration.stored(key, "user", otherAda)).version, 0);
+  const otherPersonal = "# Preferences\nWrite detailed status updates.\n";
+  await configuration.change(key, "user", otherAda, { value: otherPersonal, actor: "ada", expectedVersion: 0 });
+  assert.deepEqual(await configuration.resolve(key, ada), { key, value: personalMarkdown, source: "user" });
+
   const reason = "Use the published company profile.";
   await configuration.change(key, "organization", organization, { value: companyMarkdown, lock: reason, actor: "admin", expectedVersion: 1 });
   await assert.rejects(
@@ -64,4 +75,5 @@ test("configuration resolves personal Markdown with its source and preserves an 
   assert.deepEqual(await configuration.resolve(key, ada), {
     key, value: companyMarkdown, source: "organization", locked: { by: "organization", reason },
   });
+  assert.deepEqual(await configuration.resolve(key, otherAda), { key, value: otherPersonal, source: "user" });
 });

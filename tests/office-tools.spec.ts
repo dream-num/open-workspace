@@ -84,7 +84,10 @@ test("a smart table and a whiteboard a program filled open with its records and 
 
 test("an export requested by a program appears in Drive (T1)", async ({ page, request }) => {
   const book = await tool(request, "office_document_create", { kind: "sheet", name: "Budget", rows: [["Item", "Cost"], ["Paper", 12]] });
-  const exported = await tool(request, "office_document_export", { id: book.id });
+  const queued = await tool(request, "office_document_export", { id: book.id });
+  const getTask = () => tool(request, "workspace_task_get", { id: queued.id });
+  await expect.poll(async () => (await getTask()).state, { timeout: 30_000 }).toBe("done");
+  const exported = (await getTask()).output;
   expect(exported).toMatchObject({ name: "Budget.xlsx", kind: "upload" });
   await page.goto("/");
   await expect(cell(page, "Budget.xlsx")).toBeVisible();

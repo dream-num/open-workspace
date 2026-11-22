@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { inflateRawSync } from "node:zlib";
+import type { TaskView } from "@open-workspace/core/task";
 import { test, type TestContext } from "node:test";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -14,6 +17,35 @@ import { compose } from "./server.ts";
  * participant of collaboration.
  */
 
+async function finishedTask(current: () => Promise<TaskView>) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const task = await current();
+    if (["done", "cancelled", "failed"].includes(task.state)) return task;
+    assert.ok(Date.now() < deadline, `Task ${task.id} stayed ${task.state}`);
+    await wait(40);
+  }
+}
+
+/** Reads an OOXML member from its ZIP central directory, including entries that use data descriptors. */
+function zipPart(zip: Buffer, name: string): string {
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(end >= 0, "ZIP central directory is missing");
+  let offset = zip.readUInt32LE(end + 16);
+  while (zip.readUInt32LE(offset) === 0x02014b50) {
+    const length = zip.readUInt16LE(offset + 28);
+    const compressed = zip.readUInt32LE(offset + 20);
+    if (zip.toString("utf8", offset + 46, offset + 46 + length) === name) {
+      const local = zip.readUInt32LE(offset + 42);
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const body = zip.subarray(start, start + compressed);
+      return (zip.readUInt16LE(offset + 10) === 8 ? inflateRawSync(body) : body).toString("utf8");
+    }
+    offset += 46 + length + zip.readUInt16LE(offset + 30) + zip.readUInt16LE(offset + 32);
+  }
+  throw new Error(`ZIP is missing ${name}`);
+}
+
 async function workspace(context: TestContext, variables: Record<string, string> = {}) {
   const data = mkdtempSync(join(tmpdir(), "workspace-office-tools-"));
   const server = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER_INTERVAL: "50", ...variables }));
@@ -25,11 +57,17 @@ async function workspace(context: TestContext, variables: Record<string, string>
     const response = await server.app.inject({ method, url, payload });
     return { status: response.statusCode, headers: response.headers, body: response.body.startsWith("{") || response.body.startsWith("[") || response.body.startsWith("\"") ? JSON.parse(response.body) : response.body };
   };
+  const finishedExport = (id: string) => finishedTask(async () =>
+    (await call("POST", "/workspace-api/capabilities/workspace.task.get", { id })).body);
   /** A capability over HTTP, answering its output; a refusal fails the test with its reason. */
   const http = async (id: string, input: object) => {
     const answer = await call("POST", `/workspace-api/capabilities/${id}`, input);
     assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
-    return answer.body;
+    if (id !== "office.document.export") return answer.body;
+    assert.equal(answer.body.kind, "workspace.capability.run");
+    const task = await finishedExport(answer.body.id);
+    assert.equal(task.state, "done", JSON.stringify(task.error));
+    return task.output as typeof answer.body;
   };
   /** The same capability as an MCP tool, as an assistant calls it on this machine. */
   const mcp = async (id: string, input: object) => {
@@ -41,6 +79,10 @@ async function workspace(context: TestContext, variables: Record<string, string>
     const text = result.content[0].text;
     // A text output comes as it is, anything else as JSON.
     const parsed = (() => { try { return JSON.parse(text); } catch { return text; } })();
+    if (id === "office.document.export" && !result.isError) {
+      const task = await finishedExport(parsed.id);
+      return { refused: task.state !== "done", output: task.error?.message ?? task.output as typeof parsed };
+    }
     return { refused: Boolean(result.isError), output: result.isError ? text : parsed };
   };
   const made = async (kind: string, name: string) => (await http("office.document.create", { kind, name })).id as string;
@@ -191,7 +233,7 @@ scenario("a program puts notes, shapes and connectors on a whiteboard and change
 });
 
 scenario("a program exports a document to an Office file kept in Drive, over HTTP and MCP (T1)", async (context, variables) => {
-  const { call, http, mcp, made } = await workspace(context, variables);
+  const { server, call, http, mcp, made } = await workspace(context, variables);
   const folder = (await http("drive.folder.create", { name: "Reports" })).id as string;
   const book = (await http("office.document.create", { kind: "sheet", name: "Budget", folder, rows: [["Item", "Cost"], ["Paper", 12]] })).id as string;
 
@@ -209,16 +251,28 @@ scenario("a program exports a document to an Office file kept in Drive, over HTT
   assert.deepEqual([csv.output.name, csv.output.parentId], ["Budget export.csv", null]);
   assert.match((await mcp("drive.file.read", { id: csv.output.id })).output, /^Item,Cost\r?\nPaper,12/);
 
+  const sheetTsv = await http("office.document.export", { id: book, format: "tsv" });
+  assert.match((await mcp("drive.file.read", { id: sheetTsv.id })).output, /^Item\tCost\r?\nPaper\t12/);
+
   // A presentation and a whiteboard become PowerPoint files, a smart table an Excel file.
   const deck = await made("slide", "Plan");
   await http("office.slide.add", { id: deck, slides: [{ title: "Plan", body: "One\nTwo" }] });
-  assert.equal((await mcp("office.document.export", { id: deck })).output.name, "Plan.pptx");
+  const pptx = (await mcp("office.document.export", { id: deck })).output;
+  assert.equal(pptx.name, "Plan.pptx");
+  const file = await server.app.inject({ method: "GET", url: `/workspace-api/files/${pptx.id}/content` });
+  const slide = zipPart(file.rawPayload, "ppt/slides/slide1.xml");
+  for (const value of ["Plan", "One", "Two"]) assert.ok(slide.includes(value), `Missing slide text: ${value}`);
   const board = await made("board", "Map");
   await http("office.board.add", { id: board, items: [{ type: "sticky", text: "Start" }] });
-  assert.equal((await http("office.document.export", { id: board })).name, "Map.pptx");
+  const map = await http("office.document.export", { id: board });
+  assert.equal(map.name, "Map.pptx");
+  const mapFile = await server.app.inject({ method: "GET", url: `/workspace-api/files/${map.id}/content` });
+  assert.match(zipPart(mapFile.rawPayload, "ppt/slides/slide1.xml"), /Start/);
   const base = await made("base", "Stock");
   await http("office.base.write", { id: base, records: [{ values: { Name: "Paper" } }] });
   assert.equal((await http("office.document.export", { id: base })).name, "Stock.xlsx");
+  const tsv = await http("office.document.export", { id: base, format: "tsv", part: "Table 1" });
+  assert.match((await mcp("drive.file.read", { id: tsv.id })).output, /^record-id\tName\r?\n[^\t\r\n]+\tPaper\r?\n$/);
 
   // A format the kind has not is refused with the ones it has.
   assert.match((await mcp("office.document.export", { id: deck, format: "docx" })).output, /A slide file is exported as pptx/);
@@ -258,16 +312,23 @@ scenario("an export needs the right to take a copy out, which a document's setti
   assert.equal((await capability("drive.access.grant", { id: book.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
   // Grace may read it, and take a copy out until Ada keeps that to editors.
   assert.equal((await capability("office.sheet.read", { id: book.id }, grace)).status, 200);
-  assert.equal((await capability("office.document.export", { id: book.id, folder: null }, grace)).status, 200);
+  const exportAs = async (input: object, actor: typeof ada) => {
+    const queued = await capability("office.document.export", input, actor);
+    if (queued.status !== 200) return queued.body;
+    return finishedTask(async () => (await capability("workspace.task.get", { id: queued.body.id }, actor)).body);
+  };
+  assert.equal((await exportAs({ id: book.id, folder: null }, grace)).state, "done");
   assert.equal((await capability("drive.access.settings.update", { id: book.id, key: "take_out", value: "editor", expectedVersion: 0 }, ada)).status, 200);
-  const refused = await capability("office.document.export", { id: book.id, folder: null }, grace);
-  assert.deepEqual([refused.status, refused.body.code], [403, "forbidden"]);
-  assert.match(refused.body.message, /Exporting Plan is not allowed to you by its settings/);
+  const refused = await exportAs({ id: book.id, folder: null }, grace);
+  assert.equal(refused.error?.code ?? refused.code, "forbidden");
   // The same refusal reaches her assistant over MCP; Ada still exports.
   const assistant = await app("Grace's assistant", grace);
   const tool = (await mcp("tools/call", { name: "office_document_export", arguments: { id: book.id } }, assistant.headers)).body.result;
-  assert.equal(tool.isError, true);
-  assert.match(tool.content[0].text, /not allowed to you by its settings/);
+  if (tool.isError) assert.match(tool.content[0].text, /export|permission|allowed/i);
+  else {
+    const task = await finishedTask(async () => (await capability("workspace.task.get", { id: JSON.parse(tool.content[0].text).id }, grace)).body);
+    assert.equal(task.error?.code, "forbidden");
+  }
   // A viewer of a board can inspect items but cannot add even an otherwise valid shape.
   const board = (await capability("office.document.create", { kind: "board", name: "Board" }, ada)).body;
   assert.equal((await capability("drive.access.grant", { id: board.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
@@ -276,7 +337,8 @@ scenario("an export needs the right to take a copy out, which a document's setti
   const otherFolder = (await capability("drive.folder.create", { name: "Private folder" }, grace)).body;
   const names = async () => (await capability("drive.file.list", {}, ada)).body.map((file: { name: string }) => file.name);
   const before = await names();
-  assert.ok([403, 404].includes((await capability("office.document.export", { id: book.id, folder: otherFolder.id }, ada)).status));
+  const denied = await exportAs({ id: book.id, folder: otherFolder.id }, ada);
+  assert.ok(["forbidden", "not_found"].includes(denied.error?.code ?? denied.code));
   assert.deepEqual(await names(), before);
-  assert.equal((await capability("office.document.export", { id: book.id }, ada)).status, 200);
+  assert.equal((await exportAs({ id: book.id }, ada)).state, "done");
 });

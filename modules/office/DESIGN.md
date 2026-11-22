@@ -59,3 +59,7 @@ The document tools use the current user's file permissions and the existing coll
 3. Add, read, edit and remove whiteboard items. A person opening the board sees the items retained by the tool. A viewer can read the board and receives a refusal when attempting to edit.
 4. Export a supported document to a file in Drive. The generated file has the selected format, is downloadable, and appears in the permitted destination. A denied export or destination leaves no new file. An export never changes source content.
 5. List the capabilities through MCP, call them through the normal server and check that successful changes identify the file and operation in events. Run the service and browser scenarios against SQLite and PostgreSQL.
+
+The export capability returns a workspace task. Its worker uses the existing exchange queue and the SDK file service, then publishes the generated file and the Office export event in one Drive transaction. A retried task can recover the file reference from this event.
+
+Collaboration has a separate database. Before a program submits a changeset, the service records its SDK session id and starting revision in a durable event-delivery task. If the workspace outbox is unavailable after the SDK commits, a worker finds the exact confirmed changeset and publishes the Office event under its original id. On deployments without collaboration, the event joins the Drive save transaction.

@@ -6,6 +6,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
+import { DOCUMENT_EXPORT } from "../conversions.ts";
 import { COLLABORATION } from "../collaboration.ts";
 import { baseTools } from "./base.tools.ts";
 import { boardTools } from "./board.tools.ts";
@@ -61,7 +62,7 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, EVENTS], events: Object.values(officeEvents) },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS], events: Object.values(officeEvents) },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -75,10 +76,9 @@ export const office: ServerModule = {
     };
     const kit: ToolKit = {
       fileOf,
-      read: async (context, file, kind, work) => (await onUnit(context, file, kind, false, work)).result,
+      read: async (context, file, kind, work) => (await onUnit(context, file, kind, undefined, work)).result,
       async change(context, capability, file, kind, work) {
-        const { result, revision } = await onUnit(context, file, kind, true, work);
-        await changed(context, capability, file, revision);
+        const { result } = await onUnit(context, file, kind, capability, work, (entry) => changed(context, capability, entry, contentRevision(entry)));
         return result;
       },
     };
@@ -197,7 +197,7 @@ export const office: ServerModule = {
             await replaceContent(api, document, next);
           });
           const changes = ofUnit(mutations, file.id);
-          if (changes.length) await changed(context, "office.doc.write", file, await collaboration.submit(owner, file.id, changes, revision));
+          if (changes.length) await collaboration.submit(owner, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind });
           return textOf(document.save());
         });
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
@@ -214,17 +214,15 @@ export const office: ServerModule = {
           }
           // What is replaced is the text; what else the file carried, such as its comments, stays with it.
           const snapshot = keepResources(document.save(), before);
-          const saved = await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision);
-          await changed(context, "office.doc.write", file, contentRevision(saved));
+          await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision,
+            (entry) => changed(context, "office.doc.write", entry, contentRevision(entry)));
           return textOf(snapshot);
         }));
       }),
     ];
 
     return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
-      documents, collaboration, fileOf,
-      exported: async (context, source, made, format) => void await events?.publish(context, officeEvents.exported.type,
-        { id: source.id, kind: source.kind, format, file: made.id }, { subject: source.id }),
+      documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events,
     })] };
   },
 };

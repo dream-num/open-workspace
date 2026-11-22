@@ -17,14 +17,17 @@ const placeholders = (count: number, from = 1) => Array.from({ length: count }, 
 export function postgresTasks(database: PostgresDatabase): TaskRepository {
   const rows = async (on: Queryable, text: string, values: unknown[]) => (await on.query<TaskRow>(text, values)).rows.map(taskRow);
   const one = async (on: Queryable, id: string) => (await rows(on, "SELECT * FROM tasks WHERE id = $1", [id]))[0];
+  const byKey = async (on: Queryable, workspace: string, kind: string, key: string) =>
+    (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [workspace, kind, key]))[0];
   const count = async (on: Queryable, text: string, values: unknown[]) => (await on.query<{ n: number }>(text, values)).rows[0].n;
   return repositoryOf<TaskRepository>(database, {
     async add(on, task) {
       await on.query(`INSERT INTO tasks (${taskColumns}) VALUES (${placeholders(25)}) ON CONFLICT DO NOTHING`, taskValues(task));
       return task.idempotencyKey === undefined ? (await one(on, task.id))!
-        : (await rows(on, "SELECT * FROM tasks WHERE workspace_id = $1 AND kind = $2 AND idempotency_key = $3", [task.workspace, task.kind, task.idempotencyKey]))[0];
+        : byKey(on, task.workspace, task.kind, task.idempotencyKey);
     },
     get: (on, id) => one(on, id),
+    byKey,
     async list(on, { workspace, actor, queue, states, before, limit }) {
       const where: string[] = [];
       const values: unknown[] = [];

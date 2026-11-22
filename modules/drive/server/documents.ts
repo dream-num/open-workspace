@@ -53,7 +53,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       });
     },
     // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
-    upload: async (caller, source, file, bytes) => {
+    upload: async (caller, source, file, bytes, publication) => {
       const id = randomUUID();
       await access.check(caller, source, "export");
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
@@ -61,15 +61,27 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
       await uploads.write(id, bytes);
       try {
-        return await repository.atomically(async (store) => {
+        const result = await repository.atomically(async (store) => {
           const { workspace } = caller;
           await access.checkMove(store, caller, source, file.parentId, ["export"]);
-          const entry = planCreate(await store.catalog(workspace), { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
+          const catalog = await store.catalog(workspace);
+          const previous = await publication.previous();
+          if (previous) {
+            await access.checkMove(store, caller, previous, null, ["read"]);
+            const existing = catalog.find((entry) => entry.id === previous);
+            if (!existing || isTrashed(catalog, existing)) throw new WorkspaceError("not_found", "The previous export is unavailable.");
+            const { owner: _owner, ownerName: _name, ...entry } = existing;
+            return entry;
+          }
+          const entry = planCreate(catalog, { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
           await putNewFile(store, caller, entry);
           await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType });
           await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
+          await publication.created(entry);
           return entry;
         });
+        if (result.id !== id) await uploads.remove(id);
+        return result;
       } catch (error) {
         await uploads.remove(id);
         throw error;
@@ -93,7 +105,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
       await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id);
     }),
-    save: async (caller, id, content, base) => {
+    save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
       return repository.atomically(async (store) => {
         const { workspace, user } = caller;
@@ -101,6 +113,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+        await onSaved?.(entry);
         return entry;
       });
     },

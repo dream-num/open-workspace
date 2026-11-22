@@ -6,6 +6,8 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 The presentation, smart table and whiteboard capabilities read and change the current collaborative document. The export capability creates a downloadable file through Drive’s document port. Drive rechecks source and destination permissions before publishing it.
 
+Outbox failure and recovery are exercised in `apps/api/src/office-tool-recovery.test.ts` against SQLite and PostgreSQL.
+
 Verification uses the [T1 acceptance scenarios](DESIGN.md#t1-acceptance-scenarios), the two database backends, and the same editors used by people.
 
 Can run beside: Anything.

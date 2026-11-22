@@ -47,6 +47,8 @@ const map = {
   TextCursorInput: ["input", "text_fields"], Trash2: "delete", Type: "text_fields", Underline: "format_underlined", Undo2: "undo",
   UnfoldVertical: "format_line_spacing", Ungroup: ["ad_group_off", "ad_group"], UserPlus: "person_add", Video: "videocam", Volume2: "volume_up",
   WholeWord: ["match_word", "text_fields"], WrapText: "wrap_text", X: "close", ZoomIn: "zoom_in",
+  Workflow: ["flowchart", "account_tree"], GitBranch: "call_split", Repeat: "repeat", ZoomOut: "zoom_out", Fit: "fit_screen", GripVertical: "drag_indicator",
+  Bot: "smart_toy", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
 };
 /** Icons the code also draws solid, as a folder in a list is. */
 const solid = ["Folder", "FolderClosed"];

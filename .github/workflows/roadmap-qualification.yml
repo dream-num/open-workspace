@@ -1,4 +1,4 @@
-name: X7 scoped MCP results and CLI entry points
+name: X7 reviewed protocols and durable receipts
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0d8f9a635d9325b19f31e9a8e757fbeba852b6c3
+          ref: 00c733c25437a7a0c7cf0db1e6d284d9432b45bf
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 0d8f9a635d9325b19f31e9a8e757fbeba852b6c3
+      - run: test "$(git rev-parse HEAD)" = 00c733c25437a7a0c7cf0db1e6d284d9432b45bf
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/agents.spec.ts tests/cli.spec.ts tests/programs.spec.ts
+        run: pnpm test:e2e tests/agent.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

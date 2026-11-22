@@ -37,6 +37,7 @@ const queued = new Map<string, number>();
 const failed = new Map<string, number>();
 const retried = new Set<string>();
 let working = false;
+let refreshedAt = 0;
 
 // Another tab may draw a cover; this one then reads it from storage instead of asking the server again.
 const channel = new BroadcastChannel("open-workspace-covers");
@@ -112,8 +113,24 @@ async function work() {
   working = true;
   try {
     while (queued.size) {
-      // Without the server, or before its render page is built, files keep their drawn miniatures.
-      if (!(await serverStatus())?.modules.covers?.ready) { queued.clear(); break; }
+      // Leave the file's icon in place during an outage. A new request after the retry interval
+      // checks readiness again so a service that recovers can supply covers without a page reload.
+      let state = (await serverStatus())?.modules.covers;
+      if (state && !state.ready && state.reason !== "unconfigured" && Date.now() - refreshedAt >= RETRY) {
+        refreshedAt = Date.now();
+        state = (await serverStatus(true))?.modules.covers;
+      }
+      if (!state?.ready) {
+        if (state && state.reason !== "unconfigured") {
+          for (const [id, revision] of queued) {
+            if (retried.has(id)) continue;
+            retried.add(id);
+            window.setTimeout(() => { queued.set(id, revision); void work(); }, RETRY);
+          }
+        }
+        queued.clear();
+        break;
+      }
       const [id] = queued.keys();
       const revision = queued.get(id)!;
       queued.delete(id);
@@ -172,15 +189,15 @@ export function useCover(file: WorkspaceFile) {
   return supported ? shown.get(file.id) : undefined;
 }
 
-/**
- * A file's cover. While there is none, a file that has saved content shows an empty frame: the server is
- * expected to be running, and a sketch drawn in its place would pass for the cover and be wrong. `children`
- * (the drawn miniature) shows only for a kind the server does not draw, and for a file that was never opened,
- * whose content is still exactly its template.
- */
+/** Use the file kind's icon until a saved file has a rendered image; new templates retain their miniature. */
 export function Cover({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
   const cover = useCover(file);
-  if (!cover) return hasCover(file.kind) && file.savedAt ? null : <>{children}</>;
+  if (!cover) {
+    const kind = kindById(file.kind);
+    if (!kind?.cover || !file.savedAt) return <>{children}</>;
+    const Icon = kind.icon;
+    return <span className="file-cover-icon" aria-hidden="true" style={{ color: kind.color }}><Icon size={40}/></span>;
+  }
   const drawn = coverOf(file.kind);
   // A cover fills the width of its frame from the top. One that is shown whole sits on the frame's white, or
   // on the color of its own edge when the picture has a background that should carry on.

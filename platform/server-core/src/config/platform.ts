@@ -32,6 +32,7 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("oidc.clientSecret", "WORKSPACE_OIDC_CLIENT_SECRET", "secret", "Client secret", "The workspace's secret with the provider."),
   deployment("oidc.name", "WORKSPACE_OIDC_NAME", "string", "Provider name", "What the sign-in button calls the provider."),
   deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
+  deployment("coversUrl", "WORKSPACE_COVERS_URL", "url", "Cover service address", "The optional service that draws file covers from saved content."),
   deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
   deployment("webRoot", "WORKSPACE_WEB_ROOT", "string", "Page", "The built page the server hands to browsers. Without it the server answers its API alone."),
   deployment("appleApps", "WORKSPACE_APPLE_APPS", "list", "iOS apps", "The iOS apps that open the workspace's links, each as its team id and bundle id: ABCDE12345.com.example.workspace.", { default: [] }),

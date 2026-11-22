@@ -276,6 +276,8 @@ export default {
   "admin.setting.workspace.oidc.issuer.label": "OpenID Connect 身份提供方",
   "admin.setting.workspace.oidc.name.description": "登录按钮上显示的身份提供方名称。",
   "admin.setting.workspace.oidc.name.label": "身份提供方名称",
+  "admin.setting.workspace.coversUrl.description": "根据已保存的内容绘制文件封面的可选服务。",
+  "admin.setting.workspace.coversUrl.label": "封面服务地址",
   "admin.setting.workspace.renderPage.description": "绘制文件封面的已构建页面。",
   "admin.setting.workspace.renderPage.label": "渲染页面",
   "admin.setting.workspace.secretKey.description": "用于封存密钥的密钥，Base64 编码的 32 字节。不设置时，服务器会在数据目录中保存一个。",

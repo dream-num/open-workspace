@@ -6,8 +6,7 @@ test.beforeEach(startEmpty);
 
 test("draws a file's cover on the server once the file is left, not when it is opened", async ({ page, request }) => {
   const status = await request.get("/workspace-api/server").then((response) => response.json());
-  // Covers need the render page (`pnpm build:render`) and a Chromium browser next to the workspace server.
-  test.skip(!status.modules.covers?.ready, "the workspace server cannot draw covers here");
+  const ready = status.modules.covers?.ready;
   const drawn: string[] = [];
   page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });
 
@@ -25,6 +24,12 @@ test("draws a file's cover on the server once the file is left, not when it is o
   // Leaving the editor asks for the cover; Drive shows it in place of the drawn miniature when it arrives.
   await page.goto("/");
   const cover = cell(page, "Cover check").locator("img.file-cover");
+  if (!ready) {
+    await expect(cell(page, "Cover check").locator(".file-cover-icon")).toBeVisible();
+    await expect(cover).toHaveCount(0);
+    expect(drawn).toEqual([]);
+    return;
+  }
   // The first cover also starts the server's browser, which takes a few seconds; a busy server is asked once more.
   await expect(cover).toBeVisible({ timeout: 60_000 });
   expect(new Set(drawn)).toEqual(new Set(["/workspace-api/cover/sheet"]));

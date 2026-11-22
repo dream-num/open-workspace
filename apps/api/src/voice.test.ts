@@ -276,7 +276,9 @@ test("an engine that fails in the middle ends the session with the reason, and w
   await post("/stub/script", { responses: [{ realtime: "error", afterSeconds: 1 }] });
   const session = await listen((await start()).body);
   await session.until("ready");
-  session.say(2);
+  session.say(0.6);
+  await session.until("partial");
+  session.say(1.4);
   const failed = await session.until("done");
   assert.deepEqual([failed.type, (failed as unknown as { code: string }).code], ["error", "unavailable"]);
   await session.ended;

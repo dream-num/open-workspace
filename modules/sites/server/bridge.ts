@@ -16,9 +16,15 @@ export const bridgeScript = String.raw`(() => {
   const pending = new Map();
   let counter = 0;
   const refusal = (code, message) => Object.assign(new Error(message), { code });
+  // Lists that show a binding, read again when the workspace says its data or the visitor's access changed (S3).
+  const renderers = new Map();
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent || event.origin !== host) return;
     const answer = event.data;
+    if (answer && answer.bridge === BRIDGE && answer.event === "binding.changed") {
+      for (const render of renderers.get(answer.binding) || []) render();
+      return;
+    }
     if (!answer || answer.bridge !== BRIDGE || !pending.has(answer.id)) return;
     const { resolve, reject } = pending.get(answer.id);
     pending.delete(answer.id);
@@ -37,6 +43,8 @@ export const bridgeScript = String.raw`(() => {
   const binding = Object.freeze({
     query: (id, options) => request("binding.query", Object.assign({ binding: id }, options || {})),
     append: (id, values, submission) => request("binding.mutate", { binding: id, operation: "append", values, submission: submission || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()) }),
+    update: (id, row, expected, values) => request("binding.mutate", { binding: id, operation: "update", row, expected, values }),
+    try: (id, changes) => request("binding.try", { binding: id, changes }),
     export: (id, options) => request("binding.export", Object.assign({ binding: id }, options || {})),
   });
   const info = request("site.info");
@@ -75,6 +83,8 @@ export const bridgeScript = String.raw`(() => {
     ".ow-list button:disabled{opacity:.5;cursor:default}.ow-message{padding:12px 16px;border-radius:8px;background:#f1f3f4;color:#3c4043}",
     ".ow-form label{display:block;margin:12px 0 4px;font-weight:500}.ow-form input,.ow-form select{width:100%;max-width:420px;padding:8px 10px;border:1px solid #c4c7c5;border-radius:4px;font:inherit}",
     ".ow-form input[type=checkbox]{width:auto}.ow-form [role=status]{margin-top:12px}",
+    ".ow-list td input{width:100%;min-width:60px;padding:4px 6px;border:1px solid transparent;border-radius:4px;font:inherit;background:transparent}.ow-list td input:hover,.ow-list td input:focus{border-color:#c4c7c5;background:#fff}",
+    ".ow-trial{padding:8px 12px;border-radius:8px;background:#fef7e0;color:#3c2a00;display:flex;gap:12px;align-items:center}.ow-trial button{border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}",
   ].join("") });
   document.head.append(style);
 
@@ -82,8 +92,9 @@ export const bridgeScript = String.raw`(() => {
     const name = element.dataset.owList;
     const fields = element.dataset.owFields ? element.dataset.owFields.split(",").map((field) => field.trim()).filter(Boolean) : undefined;
     const pageSize = Number(element.dataset.owPageSize) || 10;
-    const state = { page: 1, sort: undefined, filter: "" };
+    const state = { page: 1, sort: undefined, filter: "", trial: [] };
     element.classList.add("ow-list");
+    renderers.set(name, [...(renderers.get(name) || []), () => render()]);
     async function render() {
       element.setAttribute("aria-busy", "true");
       let answer;
@@ -94,6 +105,12 @@ export const bridgeScript = String.raw`(() => {
           ...(state.filter ? { filters: [{ field: filterField || state.filterField, contains: state.filter }] } : {}),
         });
         state.filterField = state.filterField || (answer.fields[0] && answer.fields[0].header);
+        // Values being tried are shown worked out by the spreadsheet, and said not to be saved.
+        if (state.trial.length) {
+          const tried = await binding.try(name, state.trial);
+          const byRow = new Map(tried.rows.map((row, at) => [row, tried.records[at]]));
+          answer.records = answer.rows.map((row, at) => Object.assign({}, answer.records[at], byRow.get(row) || {}));
+        }
       } catch (error) {
         element.dataset.owState = error.code === "precondition_failed" || error.code === "not_found" || error.code === "not_enabled" ? "unavailable" : "refused";
         element.replaceChildren(make("p", { class: "ow-message", role: "alert", text: element.dataset.owState === "unavailable" ? label(element, "Unavailable", "This list is unavailable.") + " " + error.message : error.message }));
@@ -119,7 +136,32 @@ export const bridgeScript = String.raw`(() => {
           render();
         } }),
       ])));
-      const rows = answer.records.map((record) => make("tr", {}, answer.fields.map((field) => make("td", { text: record[field.header] === null || record[field.header] === undefined ? "" : String(record[field.header]) }))));
+      const shown = (value) => value === null || value === undefined ? "" : String(value);
+      const cell = (record, field, at) => {
+        if (!answer.update || !field.writable) return make("td", { text: shown(record[field.header]) });
+        // A writable field is changed in place: saved as the visitor's change where they may edit the spreadsheet, tried otherwise.
+        const row = answer.rows[at];
+        const input = make("input", { value: shown(record[field.header]), "aria-label": field.header + " " + (at + 1) });
+        input.addEventListener("change", async () => {
+          const values = {}; values[field.header] = input.value;
+          if (!state.trial.length) {
+            try {
+              await binding.update(name, row, Object.fromEntries(answer.fields.map((each) => [each.header, record[each.header]])), values);
+              element.dataset.owSaved = String(Date.now());
+              return render();
+            } catch (error) {
+              if (error.code !== "forbidden" || element.dataset.owTry === "off") {
+                element.prepend(make("p", { class: "ow-message", role: "alert", text: error.message }));
+                return setTimeout(render, 1500);
+              }
+            }
+          }
+          state.trial = state.trial.filter((change) => change.row !== row || !(field.header in change.values)).concat([{ row, values }]);
+          render();
+        });
+        return make("td", {}, [input]);
+      };
+      const rows = answer.records.map((record, at) => make("tr", {}, answer.fields.map((field) => cell(record, field, at))));
       const first = answer.total ? (answer.page - 1) * answer.pageSize + 1 : 0;
       const last = Math.min(answer.total, answer.page * answer.pageSize);
       const pager = make("div", { class: "ow-list-pager" }, [
@@ -127,7 +169,12 @@ export const bridgeScript = String.raw`(() => {
         make("button", { type: "button", text: label(element, "Previous", "Previous"), disabled: answer.page <= 1, onclick: () => { state.page--; render(); } }),
         make("button", { type: "button", text: label(element, "Next", "Next"), disabled: last >= answer.total, onclick: () => { state.page++; render(); } }),
       ]);
-      element.replaceChildren(tools, make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]), pager);
+      const trial = state.trial.length ? [make("p", { class: "ow-trial", role: "status" }, [
+        make("span", { text: label(element, "Trial", "Trying values: not saved.") }),
+        make("button", { type: "button", text: label(element, "Discard", "Discard"), onclick: () => { state.trial = []; render(); } }),
+      ])] : [];
+      element.dataset.owTrial = state.trial.length ? "on" : "off";
+      element.replaceChildren(tools, ...trial, make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]), pager);
       element.removeAttribute("aria-busy");
     }
     render();

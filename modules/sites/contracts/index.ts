@@ -172,7 +172,8 @@ export interface BindingField {
   filledBy?: "submitter" | "time";
 }
 
-export const bindingOperations = ["list", "append"] as const;
+/** What a binding lets pages do: list its records, add one, and change a record's writable fields (S3). */
+export const bindingOperations = ["list", "append", "update"] as const;
 export type BindingOperation = (typeof bindingOperations)[number];
 
 /**
@@ -282,18 +283,22 @@ export const originPaths = {
  * the release it opened there, and only the actions below, each of which the server checks again as the visitor.
  */
 export const BRIDGE = "open-workspace.sites/1";
-export const bridgeActions = ["site.info", "binding.describe", "binding.query", "binding.mutate", "binding.export"] as const;
+export const bridgeActions = ["site.info", "binding.describe", "binding.query", "binding.mutate", "binding.export", "binding.try"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
 
 /** The capability each of the bridge's actions on bound data is, asked as the visitor. */
 export const bridgeCapabilities: Partial<Record<BridgeAction, string>> = {
-  "binding.describe": "sites.binding.get", "binding.query": "sites.binding.query", "binding.mutate": "sites.binding.mutate", "binding.export": "sites.binding.export",
+  "binding.describe": "sites.binding.get", "binding.query": "sites.binding.query", "binding.mutate": "sites.binding.mutate", "binding.export": "sites.binding.export", "binding.try": "sites.binding.try",
 };
 
 /** The events a Site's page in the workspace follows, to read the Site again when someone else changed it. */
 export const siteEventTypes = [
   "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided", "sites.binding.changed",
 ] as const;
+
+/** The events an open page follows to read bound data again: a binding changed, or its spreadsheet was saved (S3). */
+export const BINDING_CHANGED = "sites.binding.changed";
+export const SOURCE_SAVED = "files.file.saved";
 
 export interface BridgeRequest {
   bridge: typeof BRIDGE;
@@ -304,6 +309,12 @@ export interface BridgeRequest {
   site: string;
   input?: unknown;
 }
+
+/**
+ * What the workspace's page tells a Site's page without being asked: the data behind a binding changed, or the
+ * visitor's access to it did, so a list reads it again (S3).
+ */
+export interface BridgeNotice { bridge: typeof BRIDGE; event: "binding.changed"; binding: string }
 
 export interface BridgeAnswer {
   bridge: typeof BRIDGE;

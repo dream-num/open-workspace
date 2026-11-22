@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   bindingOperations, fieldTypes, type BindingField, type BindingState, type DataBinding,
 } from "@open-workspace/sites-contracts";
-import { BindingBroken, type BindingProvider, type BoundCell, type BoundData, type BoundTarget } from "@open-workspace/server-core/bindings";
+import { BindingBroken, BindingConflict, type BindingProvider, type BoundCell, type BoundData, type BoundTarget } from "@open-workspace/server-core/bindings";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -68,9 +68,9 @@ export function checkedDefinition(input: { name: string; fields?: BindingField[]
   if (!operations.length || operations.some((operation) => !(bindingOperations as readonly string[]).includes(operation))) {
     throw new WorkspaceError("invalid_input", `A binding's operations are among ${bindingOperations.join(" and ")}.`);
   }
-  const direction = input.direction ?? (operations.includes("append") ? "readwrite" : "read");
+  const direction = input.direction ?? (operations.includes("append") || operations.includes("update") ? "readwrite" : "read");
   if (direction !== "read" && direction !== "readwrite") throw new WorkspaceError("invalid_input", "direction is read or readwrite.");
-  if (operations.includes("append") && direction !== "readwrite") throw new WorkspaceError("invalid_input", "A binding that adds records writes: its direction is readwrite.");
+  if ((operations.includes("append") || operations.includes("update")) && direction !== "readwrite") throw new WorkspaceError("invalid_input", "A binding that adds or changes records writes: its direction is readwrite.");
   const fields = input.fields;
   const headers = new Set<string>();
   for (const field of fields ?? []) {
@@ -114,6 +114,22 @@ function cellFor(field: BindingField, value: unknown): BoundCell {
 
 /** A date a spreadsheet keeps as its serial number, as the page reads it: 46357 is 2026-12-01. */
 export const dateOf = (value: BoundCell) => typeof value === "number" ? new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86_400_000)).toISOString().slice(0, 10) : value;
+
+/** The values a page sent for a binding's writable fields, as cells; any other field is refused. */
+function writableValues(stored: StoredBinding, given: Record<string, unknown>) {
+  const values: Record<string, BoundCell> = {};
+  for (const [header, value] of Object.entries(given)) {
+    const field = stored.fields.find((each) => each.header === header);
+    if (!field) throw new WorkspaceError("invalid_input", `${header} is not a field of ${stored.name}.`);
+    if (!field.writable || field.filledBy) throw new WorkspaceError("invalid_input", `${header} is not a field ${stored.name} writes.`);
+    values[header] = cellFor(field, value);
+  }
+  return values;
+}
+
+/** A record as a page may see it: only the fields the binding shows. */
+const shownOf = (stored: StoredBinding, record: Record<string, BoundCell>) =>
+  Object.fromEntries(stored.fields.filter((field) => field.visible).map((field) => [field.header, field.type === "date" ? dateOf(record[field.header] ?? null) : record[field.header] ?? null]));
 
 const csvCell = (value: BoundCell) => {
   const text = value === null ? "" : String(value);
@@ -282,18 +298,20 @@ export function siteBindings({ repository, documents, provider, access, events, 
       const index = new Map(data.headers.map((header, at) => [header, at]));
       const missing = asked.filter((header) => !index.has(header));
       if (missing.length) throw new WorkspaceError("precondition_failed", `${stored.name} is unavailable: its header row has no ${missing.join(", ")} any more. Its Site's editors repair it.`);
-      let records = data.rows.filter((row) => row.some((cell) => cell !== null && cell !== "")).map((row) => Object.fromEntries(visible.map((field) => {
-        const value = row[index.get(field.header)!] ?? null;
-        return [field.header, field.type === "date" ? dateOf(value) : value];
-      })));
+      // Each record keeps the number of its row below the header, by which a page changes it (S3).
+      let numbered = data.rows.map((row, at) => ({ row, number: at + 1 })).filter(({ row }) => row.some((cell) => cell !== null && cell !== ""))
+        .map(({ row, number }) => ({ number, record: Object.fromEntries(visible.map((field) => {
+          const value = row[index.get(field.header)!] ?? null;
+          return [field.header, field.type === "date" ? dateOf(value) : value];
+        })) as Record<string, BoundCell> }));
       for (const filter of input.filters ?? []) {
         const needle = filter.contains.toLowerCase();
-        records = records.filter((record) => String(record[filter.field] ?? "").toLowerCase().includes(needle));
+        numbered = numbered.filter(({ record }) => String(record[filter.field] ?? "").toLowerCase().includes(needle));
       }
       if (input.sort) {
         const { field, direction = "asc" } = input.sort;
         const sign = direction === "desc" ? -1 : 1;
-        records.sort((left, right) => {
+        numbered.sort(({ record: left }, { record: right }) => {
           const [a, b] = [left[field], right[field]];
           if (a === b) return 0;
           if (a === null) return 1;
@@ -302,12 +320,14 @@ export function siteBindings({ repository, documents, provider, access, events, 
         });
       }
       // An export takes every record (pageSize Infinity); a page asks for some at a time.
-      const pageSize = input.pageSize === Number.POSITIVE_INFINITY ? Math.max(records.length, 1) : Math.min(input.pageSize ?? 50, MOST_RECORDS);
+      const pageSize = input.pageSize === Number.POSITIVE_INFINITY ? Math.max(numbered.length, 1) : Math.min(input.pageSize ?? 50, MOST_RECORDS);
       const page = Math.max(1, input.page ?? 1);
+      const shown = numbered.slice((page - 1) * pageSize, page * pageSize);
       return {
-        binding: stored.name, fields: visible.filter((field) => asked.includes(field.header)).map(({ header, type }) => ({ header, type })),
-        records: records.slice((page - 1) * pageSize, page * pageSize).map((record) => Object.fromEntries(asked.map((header) => [header, record[header] ?? null]))),
-        total: records.length, page, pageSize, download: stored.allowDownload,
+        binding: stored.name, fields: visible.filter((field) => asked.includes(field.header)).map(({ header, type, writable, filledBy }) => ({ header, type, writable: writable && !filledBy })),
+        records: shown.map(({ record }) => Object.fromEntries(asked.map((header) => [header, record[header] ?? null]))),
+        rows: shown.map(({ number }) => number), total: numbered.length, page, pageSize, download: stored.allowDownload,
+        update: stored.operations.includes("update"),
       };
     },
     /** Adds one record, as the visitor's own change, once for a submission id (SAT-16). */
@@ -356,6 +376,66 @@ export function siteBindings({ repository, documents, provider, access, events, 
         if (error instanceof BindingBroken) throw new WorkspaceError("precondition_failed", `${stored.name} is unavailable: ${error.message}`);
         throw error;
       }
+    },
+    /**
+     * Changes a record's writable fields as the visitor's own change, when it still holds what the page showed; a
+     * record changed since is refused with what it holds now, so the outcome of two changes at once is said (SAT-07).
+     */
+    async change(context: ExecutionContext, input: { site: string; version?: number; binding: string; row: number; expected: Record<string, unknown>; values: Record<string, unknown> }) {
+      await seeing(context, input.site, input.version);
+      const stored = await find(context, input.site, input.binding);
+      if (!stored.operations.includes("update") || stored.direction !== "readwrite") throw new WorkspaceError("forbidden", `${stored.name} does not change records.`);
+      await needsSource(context, stored, "edit");
+      const values = writableValues(stored, input.values);
+      if (!Object.keys(values).length) throw new WorkspaceError("invalid_input", "Name a field to change.");
+      const expected = Object.fromEntries(Object.entries(input.expected).map(([header, value]) => {
+        const field = stored.fields.find((each) => each.header === header && each.visible);
+        if (!field) throw new WorkspaceError("invalid_input", `${header} is not a field ${stored.name} shows.`);
+        // A date the page showed as 2026-12-01 is the serial number the sheet keeps.
+        const cell = cellFor(field, value);
+        return [header, field.type === "date" && typeof cell === "string" ? (Date.parse(cell) - Date.UTC(1899, 11, 30)) / 86_400_000 : cell];
+      }));
+      try {
+        const done = await using().update(callerOf(context), targetOf(stored), input.row, expected, values);
+        return { row: input.row, record: shownOf(stored, done.record), saved: true };
+      } catch (error) {
+        if (error instanceof BindingConflict) throw new WorkspaceError("conflict", `${error.message} It holds ${JSON.stringify(shownOf(stored, error.current))} now.`);
+        if (error instanceof BindingBroken) throw new WorkspaceError("precondition_failed", `${stored.name} is unavailable: ${error.message}`);
+        throw error;
+      }
+    },
+    /** The records as they would be with these values, formulas worked out, saved nowhere: trying values (S3). */
+    async trial(context: ExecutionContext, input: { site: string; version?: number; binding: string; changes: { row: number; values: Record<string, unknown> }[] }) {
+      await seeing(context, input.site, input.version);
+      const stored = await find(context, input.site, input.binding);
+      await needsSource(context, stored, "read");
+      const changes = input.changes.map((change) => ({ row: change.row, values: writableValues(stored, change.values) }));
+      let data: BoundData;
+      try {
+        data = await using().trial(callerOf(context), targetOf(stored), changes);
+      } catch (error) {
+        if (error instanceof BindingBroken) throw new WorkspaceError("precondition_failed", `${stored.name} is unavailable: ${error.message}`);
+        throw error;
+      }
+      const index = new Map(data.headers.map((header, at) => [header, at]));
+      const visible = stored.fields.filter((field) => field.visible && index.has(field.header));
+      const rows = data.rows.map((row, at) => ({ row, number: at + 1 })).filter(({ row }) => row.some((cell) => cell !== null && cell !== ""));
+      return {
+        binding: stored.name, saved: false, rows: rows.map(({ number }) => number),
+        records: rows.map(({ row }) => Object.fromEntries(visible.map((field) => {
+          const value = row[index.get(field.header)!] ?? null;
+          return [field.header, field.type === "date" ? dateOf(value) : value];
+        }))),
+      };
+    },
+    /** Whether the visitor may still read and write a binding's data, asked without reading it: what an open page asks every few seconds. */
+    async check(context: ExecutionContext, input: { site: string; version?: number; binding: string }) {
+      const stored = await find(context, input.site, input.binding);
+      const sees = await seeing(context, input.site, input.version).then(() => true, () => false);
+      const caller = callerOf(context);
+      const read = sees && await documents.allowed(caller, stored.source, "read");
+      const write = read && stored.direction === "readwrite" && await documents.allowed(caller, stored.source, "edit");
+      return { binding: stored.name, source: stored.source, read, write };
     },
     /** The bound fields as CSV, where the binding and the workbook both allow taking a copy (SAT-10). */
     async export(context: ExecutionContext, input: QueryInput & { format?: "csv" }) {

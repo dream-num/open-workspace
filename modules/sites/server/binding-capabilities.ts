@@ -82,7 +82,7 @@ export function bindingCapabilities(bindings: SiteBindings, provider: BindingPro
           site, name: { type: "string", description: "How pages name it, as data-ow-list=\"<name>\"." }, source: { type: "string", description: "The spreadsheet's file id." },
           sheet: { type: "string", description: "The worksheet, by its id or its name." }, range: { type: "string", description: "Cells such as A1:C20, the header row first." },
           target: targetSchema, fields: { type: "array", items: fieldSchema, description: "Left out, every header as a visible text field." },
-          operations: { type: "array", items: { enum: [...bindingOperations] }, description: "list, append or both. Left out, list." },
+          operations: { type: "array", items: { enum: [...bindingOperations] }, description: "list, append to add records, update to change them; any of them together. Left out, list." },
           direction: { enum: ["read", "readwrite"] }, allowDownload: { type: "boolean", description: "Whether visitors who may take a copy of the spreadsheet download the bound fields." },
         },
       },
@@ -131,27 +131,56 @@ export function bindingCapabilities(bindings: SiteBindings, provider: BindingPro
           binding: { type: "string" }, fields: { type: "array", items: { type: "object", properties: { header: { type: "string" }, type: { type: "string" } } } },
           records: { type: "array", items: { type: "object", description: "A record's values by header." } }, total: { type: "integer" }, page: { type: "integer" },
           pageSize: { type: "integer" }, download: { type: "boolean", description: "Whether the binding offers downloads; the export checks the caller again." },
+          rows: { type: "array", items: { type: "integer" }, description: "Each record's row below the header, by which sites.binding.mutate changes it." },
+          update: { type: "boolean", description: "Whether the binding changes records." },
         },
       },
     }, (input, context) => bindings.query(context, input)),
-    capability<{ site: string; version?: number; binding: string; operation: "append"; values: Record<string, unknown>; submission: string }>({
+    capability<{ site: string; version?: number; binding: string; operation: "append" | "update"; values: Record<string, unknown>; submission?: string; row?: number; expected?: Record<string, unknown> }>({
       ...command, id: "sites.binding.mutate", idempotent: true,
-      description: "Adds one record to a binding as the caller's own change to its spreadsheet, as the last row of its target, through collaboration, and answers once it is kept. Needs seeing the Site and editing the spreadsheet; only the fields a form writes, required ones present, of their types; who submitted and when are filled by the workspace. The submission id makes a retry answer the same record and add nothing.",
+      description: "Changes a binding's spreadsheet as the caller's own change, through collaboration, and answers once it is kept. append adds one record as the last row of its target: only the fields a form writes, required ones present, of their types; who submitted and when are filled by the workspace; the submission id makes a retry add nothing. update changes a record's writable fields when it still holds the expected values, and is refused with what it holds now otherwise. Needs seeing the Site and editing the spreadsheet.",
       input: {
-        type: "object", required: ["site", "binding", "operation", "values", "submission"], additionalProperties: false,
+        type: "object", required: ["site", "binding", "operation", "values"], additionalProperties: false,
         properties: {
-          site, version, binding, operation: { enum: ["append"] }, values: { type: "object", description: "The record's values by header." },
-          submission: { type: "string", minLength: 8, maxLength: 100, description: "An id the page makes once for this submission." },
+          site, version, binding, operation: { enum: ["append", "update"] }, values: { type: "object", description: "The values by header." },
+          submission: { type: "string", minLength: 8, maxLength: 100, description: "For append: an id the page makes once for this submission." },
+          row: { type: "integer", minimum: 1, description: "For update: the record's row, as sites.binding.query numbers it." },
+          expected: { type: "object", description: "For update: the values the caller saw in the fields it shows, by header." },
         },
       },
       output: {
-        type: "object", required: ["row", "values", "saved", "submission", "repeated"],
-        properties: { row: { type: "integer", description: "The row it is in now, counted from 1." }, values: { type: "object" }, saved: { type: "boolean" }, submission: { type: "string" }, repeated: { type: "boolean", description: "True when it was added by an earlier call with the same submission id." } },
+        type: "object", required: ["row", "saved"],
+        properties: {
+          row: { type: "integer", description: "The row it is in now, counted from 1." }, values: { type: "object" }, record: { type: "object", description: "For update: the record afterwards, formulas worked out." },
+          saved: { type: "boolean" }, submission: { type: "string" }, repeated: { type: "boolean", description: "True when an earlier call with the same submission id added it." },
+        },
       },
-    }, ({ operation, ...input }, context) => {
-      if (operation !== "append") throw new WorkspaceError("unsupported", "A binding adds records; it changes and removes none.");
-      return bindings.append(context, input);
+    }, ({ operation, submission, row, expected, ...input }, context) => {
+      if (operation === "update") {
+        if (!row) throw new WorkspaceError("invalid_input", "row is needed to change a record.");
+        return bindings.change(context, { ...input, row, expected: expected ?? {} });
+      }
+      if (!submission) throw new WorkspaceError("invalid_input", "submission is needed to add a record.");
+      return bindings.append(context, { ...input, submission });
     }),
+    capability<{ site: string; version?: number; binding: string; changes: { row: number; values: Record<string, unknown> }[] }>({
+      ...query, id: "sites.binding.try",
+      description: "Tries values in a binding's writable fields without saving them: answers the records as they would be, formulas worked out in the spreadsheet, with saved false. Nothing is written anywhere. Needs seeing the Site and reading its spreadsheet; editing it is not needed.",
+      input: {
+        type: "object", required: ["site", "binding", "changes"], additionalProperties: false,
+        properties: {
+          site, version, binding,
+          changes: { type: "array", maxItems: 100, items: { type: "object", required: ["row", "values"], properties: { row: { type: "integer", minimum: 1 }, values: { type: "object" } } } },
+        },
+      },
+      output: { type: "object", required: ["binding", "saved", "records", "rows"], properties: { binding: { type: "string" }, saved: { type: "boolean" }, records: { type: "array", items: { type: "object" } }, rows: { type: "array", items: { type: "integer" } } } },
+    }, (input, context) => bindings.trial(context, input)),
+    capability<{ site: string; version?: number; binding: string }>({
+      ...query, id: "sites.binding.check",
+      description: "Whether the caller may still see a binding's data and change it, asked without reading it: what an open page asks every few seconds, so that access taken away ends there too. Answers the binding's spreadsheet id, which the page follows for changes.",
+      input: { type: "object", required: ["site", "binding"], additionalProperties: false, properties: { site, version, binding } },
+      output: { type: "object", required: ["binding", "source", "read", "write"], properties: { binding: { type: "string" }, source: { type: "string" }, read: { type: "boolean" }, write: { type: "boolean" } } },
+    }, (input, context) => bindings.check(context, input)),
     capability<QueryInput & { format?: "csv" }>({
       ...query, id: "sites.binding.export",
       description: "Downloads a binding's records as CSV: only the fields it shows, all records or the filtered ones as it says, never the workbook. Needs the binding to offer downloads, and the caller to see the Site and to read and take a copy of its spreadsheet, asked at this call.",

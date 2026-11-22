@@ -9,6 +9,8 @@ import {
   type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange } from "@open-workspace/core/group-administration";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
@@ -105,6 +107,8 @@ function rules(repository: OrganizationRepository) {
 /** Publishes what changed in a membership, inside the change's transaction. */
 export type MemberNews = (context: ExecutionContext, type: "organization.member.joined" | "organization.member.changed", data: Record<string, unknown>) => Promise<void>;
 
+type GroupRoleNews = (context: ExecutionContext, type: typeof groupAdminEvents[keyof typeof groupAdminEvents]["type"], change: GroupAdministratorChange) => Promise<void>;
+
 /** The context of what a person does for themselves outside any request a capability served: joining, answering. */
 const own = (user: User, workspace: string): ExecutionContext =>
   ({ workspace, actor: { id: user.id, name: user.name, kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: randomUUID() });
@@ -166,6 +170,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       const joined = await store.member(invitation.workspace, user.id);
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
+    administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
     async people(workspace, userIds) {
       const wanted = new Set(userIds);
@@ -180,7 +185,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
 }
 
 /** The organization's capabilities: its profile, members, invitations, domains and groups. */
-export function organizationCapabilities(repository: OrganizationRepository, options: { verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews } = {}): Capability[] {
+export function organizationCapabilities(repository: OrganizationRepository, options: { verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; groupRoleNews?: GroupRoleNews } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
   const lookup = options.verifyDomain ?? ((domain: string) => resolveTxt(domain));
@@ -193,6 +198,14 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     const found = await store.group(context.workspace, id);
     if (!found) throw new WorkspaceError("not_found", "There is no such group in this organization.");
     return found;
+  };
+  // Keep the OAuth grant's effective role and recheck a human administrator's membership inside the
+  // transaction. A request admitted before their removal cannot delegate authority after it.
+  const mayDelegate = async (store: OrganizationRepository, context: ExecutionContext) => {
+    if (context.scopes.includes("admin")) return true;
+    if (!administers(context.role)) return false;
+    const actor = await store.member(context.workspace, context.actor.id);
+    return actor?.state === "active" && administers(actor.role);
   };
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
     ({ definition, run: run as Capability["run"] });
@@ -376,6 +389,28 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       return { removed: entry.domain };
     }),
 
+    capability<Record<string, never>>(groupAdminCapabilities.groups, (_input, context) => repository.administeredGroups(context.workspace, context.actor.id)),
+    capability<{ groupId: string }>(groupAdminCapabilities.list, async ({ groupId }, context) => repository.atomically(async (store) => {
+      if (!await mayDelegate(store, context) && !(await store.administeredGroups(context.workspace, context.actor.id)).some(({ id }) => id === groupId)) {
+        throw new WorkspaceError("forbidden", "Only an administrator of this organization or group may see its administrators.");
+      }
+      await group(context, groupId, store);
+      return store.groupAdministrators(context.workspace, groupId);
+    })),
+    ...(["add", "remove"] as const).map((action) => capability<GroupAdministratorChange>(groupAdminCapabilities[action], async ({ groupId, userId }, context) => {
+      return repository.atomically(async (store) => {
+        if (!await mayDelegate(store, context)) throw new WorkspaceError("forbidden", "Only organization administrators may assign or revoke group administrators.");
+        await group(context, groupId, store);
+        if (action === "add") {
+          const member = await store.member(context.workspace, userId);
+          if (!member || member.state !== "active" || member.role === "guest") throw new WorkspaceError("invalid_input", "Choose an active member of this organization.");
+        }
+        const changed = action === "add" ? await store.addGroupAdministrator(context.workspace, groupId, userId)
+          : await store.removeGroupAdministrator(context.workspace, groupId, userId);
+        if (changed) await options.groupRoleNews?.(context, action === "add" ? groupAdminEvents.added.type : groupAdminEvents.removed.type, { groupId, userId });
+        return { changed };
+      });
+    })),
     capability<Record<string, never>>({
       ...query, ...directory, id: "organization.group.list",
       description: "The organization's groups, by name, each with its address, description and how many members it has directly. A group can be given access as one, and can hold other groups. Guests do not see it.",
@@ -461,8 +496,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS],
-    optional: [EVENTS],
+    optional: [EVENTS, AUDIT_LOG],
     events: [
+      ...Object.values(groupAdminEvents),
       {
         type: "organization.member.joined", version: 1, resource: "organization.member",
         description: "Someone became a member of the organization: invited, by a verified domain, as the organization's maker, or because it lets everyone in.",
@@ -480,6 +516,17 @@ export const organization: ServerModule = {
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
     services.provide(MEMBERSHIPS, membershipsOf(repository, news));
-    return { capabilities: organizationCapabilities(repository, { news }) };
+    const audit = services.find(AUDIT_LOG);
+    const groupRoleNews: GroupRoleNews = async (context, type, change) => {
+      const { workspace, actor, channel, requestId, correlationId, taskId, delegation } = context;
+      await events?.publish(context, type, change, { subject: change.groupId });
+      // Keep the target and parent identifiers with the change. The ordinary command audit also covers
+      // refused attempts and idempotent repeats, and links by request id.
+      await audit?.add({ id: randomUUID(), workspace, at: Date.now(), actor, channel, capability: type, outcome: "done",
+        requestId, correlationId, taskId, delegation, operation: {
+          parent: { workspace, type: "organization.group", id: change.groupId }, resource: { workspace, type: "organization.member", id: change.userId },
+        } });
+    };
+    return { capabilities: organizationCapabilities(repository, { news, groupRoleNews }) };
   },
 };

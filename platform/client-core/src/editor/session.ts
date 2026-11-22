@@ -75,7 +75,7 @@ export interface EditorSession {
 /** Where a collaborated document stands with the server. */
 export interface CollaborationState {
   /** Called whenever the state changes: `saved` once the server has every change, `saving` while it has not. */
-  watch(listener: (state: "saved" | "saving" | "offline" | "conflict") => void): () => void;
+  watch(listener: (state: "saved" | "saving" | "offline" | "conflict" | "error") => void): () => void;
   /** Waits until the server has every change made here. */
   flush(): Promise<void>;
   /** Whether a change made here has not reached the server yet. */

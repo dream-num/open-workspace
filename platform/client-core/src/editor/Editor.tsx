@@ -339,9 +339,12 @@ function Editor({ file, kind, back }: { file: WorkspaceFile; kind: Kind; back: s
         }
         setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : state === "offline" ? "connecting" : "error");
       });
-      if (session.collaboration) flushRef.current = () => {
+      const collaboration = session.collaboration;
+      if (collaboration) flushRef.current = async () => {
         session.prepareSave?.();
-        return session.collaboration!.flush();
+        await collaboration.flush();
+        // A successful Retry save clears a previous local cache write error, even without another edit.
+        if (alive && !collaboration.pending()) setSaveState("saved");
       };
       unwatch = session.watch({
         edited: () => { if (touched && writable && !session.collaboration) markDirty(); },

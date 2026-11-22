@@ -1,10 +1,10 @@
 import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
-import { CollaborationController, CollaborationStatus, DataLoaderService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import { CollaborationController, CollaborationStatus, DataLoaderService, ILocalCacheService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
 import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-comment-datasource";
-import { of, switchMap } from "rxjs";
+import { catchError, from, map, of, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
 import type { CollaborationState, MountOptions } from "@open-workspace/client-core/editor/session";
@@ -131,13 +131,23 @@ export async function loadUnit(univer: Univer, kind: OfficeKind, id: string) {
 export function collaborationState(univer: Univer, api: FUniver, unitId: string, openHistory: string | undefined): CollaborationState {
   const injector = univer.__getInjector();
   const controller = injector.get(CollaborationController);
+  const cache = injector.get(ILocalCacheService);
   const status = () => controller.getCollabEntity(unitId)?.state.status ?? CollaborationStatus.NOT_COLLAB;
   return {
     watch(listener) {
-      const subscription = controller.getCollabEntity$(unitId).pipe(switchMap((entity) => entity?.status$ ?? of(CollaborationStatus.NOT_COLLAB)))
-        .subscribe((now) => listener(
-          now === CollaborationStatus.SYNCED || now === CollaborationStatus.NOT_COLLAB ? "saved"
-            : now === CollaborationStatus.OFFLINE ? "offline" : now === CollaborationStatus.CONFLICT ? "conflict" : "saving"));
+      const subscription = controller.getCollabEntity$(unitId).pipe(
+        switchMap((entity) => entity?.status$ ?? of(CollaborationStatus.NOT_COLLAB)),
+        switchMap((now) => {
+          if (now === CollaborationStatus.SYNCED) {
+            // Acknowledgement queues a write to the SDK's offline cache. Until it finishes, a reload can
+            // replay an edit the server already committed. A newer status cancels this notification.
+            return from(cache.exhaustSavingTask()).pipe(map(() => "saved" as const), catchError(() => of("error" as const)));
+          }
+          if (now === CollaborationStatus.NOT_COLLAB) return of("saved" as const);
+          if (now === CollaborationStatus.OFFLINE) return of("offline" as const);
+          return of(now === CollaborationStatus.CONFLICT ? "conflict" as const : "saving" as const);
+        }),
+      ).subscribe(listener);
       return () => subscription.unsubscribe();
     },
     // The status follows an edit a moment after it is made, so what waits to be sent is asked as well. Someone who
@@ -146,7 +156,12 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
       const deadline = Date.now() + 30_000;
       for (;;) {
         const now = status();
-        if (now === CollaborationStatus.NOT_COLLAB || now === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) return;
+        if (now === CollaborationStatus.NOT_COLLAB) return;
+        if (now === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) {
+          await cache.exhaustSavingTask();
+          // An edit can arrive while the cache is writing. A navigation or export must include it too.
+          if (status() === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) return;
+        }
         if (now === CollaborationStatus.CONFLICT) throw new Error("This document's changes conflict with the server's. Reload it.");
         if (Date.now() > deadline) throw new Error("The edits could not be handed to the workspace server in time.");
         await new Promise((resolve) => setTimeout(resolve, 50));

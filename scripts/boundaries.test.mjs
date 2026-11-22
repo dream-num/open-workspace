@@ -109,3 +109,21 @@ test("the Intl runtime may be used from either side, and itself uses only the co
   assert.equal(ok, false);
   assert.match(output, /@open-workspace\/intl \(intl\) depends on @open-workspace\/server-core \(server core\): an intl may not depend on a server core/);
 });
+
+test("a connector answers the server core's interfaces, and only a server entry puts it in place", (context) => {
+  const connector = { name: "@open-workspace/connector-storage", exports: { ".": "./index.ts" }, dependencies: { "@open-workspace/server-core": "workspace:*" } };
+  const passing = workspace(context, {
+    "platform/core": core, "platform/server-core": serverCore, "connectors/storage": connector,
+    "apps/api": { name: "@open-workspace/api", dependencies: { "@open-workspace/connector-storage": "workspace:*" } },
+  }, files({ "connectors/storage/index.ts": 'import type { X } from "@open-workspace/server-core/module";\n', "apps/api/src/server.ts": 'import { open } from "@open-workspace/connector-storage";\n' }));
+  const kept = check(passing);
+  assert.ok(kept.ok, kept.output);
+  const failing = workspace(context, {
+    "platform/core": core, "platform/server-core": serverCore, "connectors/storage": connector,
+    "modules/drive/server": { name: "@open-workspace/drive-server", dependencies: { "@open-workspace/connector-storage": "workspace:*" } },
+  }, files({ "connectors/storage/index.ts": 'import { x } from "../../platform/core/src/api.ts";\n' }));
+  const { ok, output } = check(failing);
+  assert.equal(ok, false);
+  assert.match(output, /@open-workspace\/drive-server \(module server\) depends on @open-workspace\/connector-storage \(connector\): a module server may not depend on a connector/);
+  assert.match(output, /connectors\/storage\/index.ts: imports \.\.\/\.\.\/platform\/core\/src\/api.ts, outside @open-workspace\/connector-storage/);
+});

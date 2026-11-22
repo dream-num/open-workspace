@@ -64,7 +64,7 @@ function refusal(from, to) {
     connector: ["core", "intl", "server core", "contracts"],
     "interface pack": ["core", "intl", "client core"],
     "web app": ["core", "intl", "client core", "contracts", "module client", "interface pack"],
-    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server"],
+    "server entry": ["core", "intl", "server core", "contracts", "database layer", "protocol adapter", "module server", "connector"],
   }[from.kind];
   if (!allowed.includes(to.kind)) return `${an(from.kind)} may not depend on ${an(to.kind)}`;
   // A module's sides may use its own contracts; one module never reaches into another.
@@ -123,7 +123,7 @@ const exported = (entry, subpath) => {
   if (typeof exports === "string") return subpath === ".";
   return Object.hasOwn(exports, subpath);
 };
-const places = ["platform", "modules", "protocols", "interfaces", "apps", "packages"].filter((directory) => existsSync(join(root, directory)));
+const places = ["platform", "modules", "protocols", "connectors", "interfaces", "apps", "packages"].filter((directory) => existsSync(join(root, directory)));
 for (const file of places.flatMap((directory) => walk(directory))) {
   const from = ownerOf(file);
   if (!from) { problems.push(`${file}: code outside any package`); continue; }

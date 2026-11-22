@@ -1,0 +1,1 @@
+{"job":"a6f57f7892a08bf34758d2bea3e0e47575ba411b","step":"e2e","args":["tests/group-administrators.spec.ts","tests/people.spec.ts","tests/organizations.spec.ts","tests/admin.spec.ts","tests/sharing.spec.ts","tests/collaboration.spec.ts","tests/language-and-region.spec.ts"],"code":1,"seconds":476,"host":"Mac.lan"}

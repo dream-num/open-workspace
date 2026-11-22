@@ -76,7 +76,10 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   if (historyDirectory) assert.equal(await readFile(join(historyDirectory, "chat-history-fixture.txt"), "utf8"), "CAT-27 deep history v1\n");
   const separate = process.env.CHAT_LOAD_RELEASE_API === "1";
   const temporary = separate && !historyDirectory ? await mkdtemp(join(tmpdir(), "workspace-cat27-api-")) : undefined;
+  const postgresUrl = process.env.CHAT_LOAD_POSTGRES_URL;
+  if (postgresUrl) assert.equal(new URL(postgresUrl).hostname, "127.0.0.1");
   const setup = await accountsServer(context, {
+    ...(postgresUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: postgresUrl } : {}),
     ...(temporary ? { WORKSPACE_DATA: temporary } : {}),
     ...(historyDirectory ? { WORKSPACE_DATA: historyDirectory } : {}),
     WORKSPACE_WEB_ROOT: resolve(process.env.CHAT_LOAD_WEB_ROOT ?? "dist"), WORKSPACE_WORKER: separate ? "off" : "embedded", WORKSPACE_WORKER_INTERVAL: "200",

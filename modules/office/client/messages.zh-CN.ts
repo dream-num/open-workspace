@@ -2,6 +2,13 @@
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
   "office.app.base.name": "智能表格",
+  "office.mention.cannotOpen": "{name} 无法打开此文件。除非你共享给对方，否则对方只会收到被提及的通知，看不到评论内容。",
+  "office.mention.cannotOpenTitle": "你提及的人无法打开此文件",
+  "office.mention.dontShare": "不共享",
+  "office.mention.notShared": "未能与 {name} 共享：{reason}",
+  "office.mention.ok": "确定",
+  "office.mention.shareAsCommenter": "以评论者身份共享",
+  "office.mention.shared": "已以评论者身份与 {name} 共享。",
   "office.app.board.name": "白板",
   "office.app.doc.name": "文档",
   "office.app.pdf.name": "PDF",

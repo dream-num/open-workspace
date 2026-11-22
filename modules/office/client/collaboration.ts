@@ -124,6 +124,11 @@ export async function loadUnit(univer: Univer, kind: OfficeKind, id: string) {
   const injector = univer.__getInjector();
   if (!await injector.get(DataLoaderService).loadUnit(id, types[kind])) return false;
   await injector.get(CollaborationController).readyForCollab(id);
+  // Comments kept on the server take mentions: @ opens the workspace's people menu in their boxes (PE1).
+  void import("./mentions").then(({ watchCommentMentions }) => {
+    const stop = watchCommentMentions(univer, id);
+    injector.onDispose(stop);
+  });
   return true;
 }
 

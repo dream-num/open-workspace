@@ -38,7 +38,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(publish).toBeHidden();
 
       for (const path of [`/#/sites/preview/${id}/${version + 1}`, `/s/${address}`]) {
+        const document = page.waitForResponse((response) => response.request().resourceType() === "document" && new URL(response.url()).pathname.startsWith("/t/"));
         await page.goto(path);
+        const frameDocument = await document;
+        expect(frameDocument.status()).toBe(200);
+        expect(frameDocument.headers()["content-security-policy"].split("; ")).toContain(`frame-ancestors ${new URL(page.url()).origin}`);
         const iframe = page.locator("iframe.ss-frame");
         await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
         await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");

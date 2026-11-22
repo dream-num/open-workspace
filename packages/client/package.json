@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/client",
+  "version": "0.1.0",
+  "description": "Typed access to Open Workspace capabilities over HTTP",
+  "type": "module",
+  "files": ["dist/index.js", "dist/index.d.ts", "dist/schema.d.ts", "dist/openapi.json"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./openapi.json": "./dist/openapi.json"
+  },
+  "types": "./dist/index.d.ts",
+  "publishConfig": { "access": "public" }
+}

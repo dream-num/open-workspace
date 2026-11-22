@@ -1,0 +1,23 @@
+# Open Workspace TypeScript client
+
+A program calls workspace capabilities by their documented IDs. The input and result types come from the OpenAPI document included in the package. The client uses the Fetch API and accepts a base URL and request headers.
+
+```ts
+import { createWorkspaceClient } from "@open-workspace/client";
+
+const workspace = createWorkspaceClient({
+  baseUrl: "https://workspace.example",
+  headers: { Authorization: `Bearer ${accessToken}` },
+});
+const folder = await workspace.call("drive.folder.create", { name: "Plans" }, { idempotencyKey: "create-plans-1" });
+const first = await workspace.call("drive.admin.file.search", { query: "Plans", limit: 25 });
+if (first.length === 25) {
+  const next = await workspace.call("drive.admin.file.search", { query: "Plans", limit: 25, after: first[first.length - 1].id });
+}
+```
+
+Repeat a command with the same input and idempotency key to obtain its saved result. Lists have operation-specific cursor fields, as described in their generated types and OpenAPI examples. PNG responses return a Blob. HTTP failures throw a `WorkspaceApiError` with the HTTP status, the workspace error code when supplied, and the original `Retry-After` header.
+
+From the repository root, `pnpm build:client` generates the client and `pnpm test:client` compiles and runs a standalone consumer of its packed tarball against SQLite and PostgreSQL. To build for a particular deployment, pass its exported OpenAPI JSON file to `pnpm build:client path/to/openapi.json`. The package includes the exact document used for generation at `@open-workspace/client/openapi.json`.
+
+The package is prepared for the public npm scope once a maintainer publishes a release. See [design](DESIGN.md) and [plan](PLAN.md).

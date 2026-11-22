@@ -76,6 +76,12 @@ export default function ConnectAssistant({ app }: AppPageProps) {
               {t(choice === "core" ? "identity.connect.toolsCore" : "identity.connect.toolsAll")}
             </label>)}
           </fieldset>
+          <details className="ca-clients"><summary>{t("identity.connect.clientExamples")}</summary>
+            <h3>{t("identity.connect.vscode")}</h3>
+            <Copyable label={t("identity.connect.vscode")} value={JSON.stringify({ servers: { workspace: { type: "http", url: address } } }, null, 2)}/>
+            <h3>{t("identity.connect.claudeCode")}</h3>
+            <Copyable label={t("identity.connect.claudeCode")} value={`claude mcp add --transport http workspace '${address}'`}/>
+          </details>
         </div>
         <div className="ca-row">
           <h3>{t("identity.connect.signIn")}</h3>

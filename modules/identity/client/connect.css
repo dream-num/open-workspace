@@ -27,3 +27,8 @@
 .ca-apps li div { display: grid; gap: .125rem; font-size: .875rem; }
 .ca-apps li span { color: var(--ow-color-on-surface-variant, #444746); }
 .ca-error { margin: 0; padding: 1rem 1.5rem; color: var(--ow-color-error, #b3261e); }
+
+.ca-clients { margin-top: 1rem; }
+.ca-clients summary { cursor: pointer; }
+.ca-clients h3 { margin-top: 1rem; }
+.ca-clients code { white-space: pre-wrap; }

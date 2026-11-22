@@ -38,6 +38,25 @@ test.describe("a workspace of one's own", () => {
     await expect(page.getByText("This workspace has no accounts, so no app holds a token for it.")).toBeVisible();
 
     // The address as copied, reached on the server itself: the core tools, and a document made.
+    await page.getByText("Client configuration examples", { exact: true }).click();
+    for (const dimensions of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(dimensions);
+      const box = await page.locator(".ca-page").evaluate((panel) => {
+        const card = panel.querySelector(".ca-card")!;
+        const title = panel.querySelector("h1")!;
+        const style = getComputedStyle(card);
+        const heading = getComputedStyle(title);
+        const row = getComputedStyle(panel.querySelector(".ca-row")!);
+        return { width: innerWidth, content: document.documentElement.scrollWidth, card: Math.round(card.getBoundingClientRect().width),
+          rowPadding: row.padding, radius: style.borderRadius, border: style.borderTopColor, type: heading.fontFamily, size: heading.fontSize, lineHeight: heading.lineHeight };
+      });
+      expect(box.content).toBeLessThanOrEqual(box.width + 1);
+      await test.info().attach(`connection-${dimensions.width}.json`, { body: JSON.stringify(box), contentType: "application/json" });
+    }
+    const selectedAddress = await address.textContent();
+    const vscode = JSON.parse(await page.getByLabel("VS Code · .vscode/mcp.json", { exact: true }).innerText());
+    expect(vscode.servers.workspace).toEqual({ type: "http", url: selectedAddress });
+    await expect(page.getByLabel("Claude Code · terminal", { exact: true })).toHaveText(`claude mcp add --transport http workspace '${selectedAddress}'`);
     const path = new URL(await address.textContent() ?? "").pathname;
     const tools = (await mcp(request, `${SERVER}${path}`, "tools/list", {})).result.tools as Tool[];
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["drive_file_list", "office_document_create", "office_sheet_write", "workspace_skills_get"]));

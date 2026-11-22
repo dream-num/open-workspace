@@ -1,4 +1,4 @@
-name: Copilot Sites embed voice Chat and G2 acceptance
+name: Complete M1 and G2 on the accepted portal mainline verification
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,46 +21,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f9afa35de8c40248d513455d8fa209713b775f92
+          ref: c118179c15cde5c91993a687fe8f602870d7582c
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = f9afa35de8c40248d513455d8fa209713b775f92
+      - run: test "$(git rev-parse HEAD)" = c118179c15cde5c91993a687fe8f602870d7582c
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
-      - run: .github/scripts/start-seaweedfs.sh
       - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
-          WORKSPACE_TEST_S3_BUCKET: workspace-contract
-          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
-          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
-      - name: Create fresh databases for the SeaweedFS browser suite
-        run: |
-          createdb -h 127.0.0.1 -U workspace n1_e2e
-          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
+      - run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
           PGPASSWORD: workspace
-      - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/copilot.spec.ts tests/sites.spec.ts tests/embed.spec.ts tests/extensions.spec.ts tests/voice-composer.spec.ts tests/programs.spec.ts tests/language-and-region.spec.ts
+      - name: Repeat the M1 and G2 on the accepted portal mainline browser cases on PostgreSQL
+        run: pnpm test:e2e tests/language-and-region.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
-          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
-          WORKSPACE_STORAGE: s3
-          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
-          WORKSPACE_S3_REGION: us-east-1
-          WORKSPACE_S3_BUCKET: workspace-e2e
-          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
-          WORKSPACE_S3_ACCESS_KEY_ID: workspace
-          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
-          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: roadmap-integration-playwright
+          name: M1 and G2 on the accepted portal mainline-playwright
           path: |
             test-results/
             playwright-report/

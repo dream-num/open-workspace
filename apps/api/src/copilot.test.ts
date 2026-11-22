@@ -49,7 +49,18 @@ async function localServer(context: TestContext, modules = MODULES) {
   const mcp = async (method: string, params: object) => (await server.app.inject({
     method: "POST", url: "/workspace-api/mcp", payload: { jsonrpc: "2.0", id: 1, method, params }, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" },
   })).json() as { result?: { tools?: { name: string }[]; nextCursor?: string; content?: { text: string }[]; isError?: boolean; structuredContent?: unknown }; error?: { message: string } };
-  return { server, call, capability, mcp };
+  /** Every tool MCP offers, page by page. */
+  const tools = async () => {
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await mcp("tools/list", cursor ? { cursor } : {})).result!;
+      names.push(...page.tools!.map((tool) => tool.name));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return names;
+  };
+  return { server, call, capability, mcp, tools };
 }
 type Server = Awaited<ReturnType<typeof localServer>>;
 
@@ -116,7 +127,7 @@ test("an app without a context provider still gets the general Copilot, which sa
 
   // The same conversation over MCP: an outside assistant follows the run as the person would.
   await script([{ text: "Still here." }]);
-  const tools = (await server.mcp("tools/list", {})).result!.tools!.map((tool) => tool.name);
+  const tools = await server.tools();
   for (const name of ["copilot_context_resolve", "copilot_run_start", "copilot_run_read", "copilot_run_cancel", "copilot_run_answer", "copilot_session_list", "copilot_profile_read"]) assert.ok(tools.includes(name), name);
   assert.ok(!tools.includes("copilot_profile_update"), "an outside assistant does not change a person's profile");
   const again = await server.mcp("tools/call", { name: "copilot_run_start", arguments: { prompt: "And now?", session: run.session } });
@@ -336,7 +347,7 @@ test("with Copilot and AG-UI not installed the workspace works as before: its ca
   assert.ok(catalog.some((entry) => entry.id === "drive.file.list"));
   const modules = (await server.capability("workspace.module.list")).body as { id: string; state: string }[];
   assert.equal(modules.find((entry) => entry.id === "copilot")?.state, "not_loaded");
-  const tools = (await server.mcp("tools/list", {})).result!.tools!.map((tool) => tool.name);
+  const tools = await server.tools();
   assert.ok(tools.includes("office_document_create") && !tools.some((name) => name.startsWith("copilot_")));
   const made = await server.mcp("tools/call", { name: "office_document_create", arguments: { kind: "doc", name: "Notes", text: "Agenda" } });
   assert.ok(!made.result?.isError, JSON.stringify(made));

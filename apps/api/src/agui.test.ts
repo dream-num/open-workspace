@@ -114,8 +114,14 @@ test("with the AG-UI adapter left out or turned off, Copilot's own stream, the b
     assert.equal((await capability("copilot.run.read", { id: started.body.id })).body.run.answer, `Answered with AG-UI ${setup}.`);
     // The business API and MCP serve as before.
     assert.equal((await capability("office.document.create", { kind: "doc", name: "Notes" })).status, 200);
-    const tools = (await inject("POST", "/workspace-api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })).json() as { result: { tools: { name: string }[] } };
-    assert.ok(tools.result.tools.some((tool) => tool.name === "copilot_run_start"));
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await inject("POST", "/workspace-api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} })).json() as { result: { tools: { name: string }[]; nextCursor?: string } };
+      names.push(...page.result.tools.map((tool) => tool.name));
+      cursor = page.result.nextCursor;
+    } while (cursor);
+    assert.ok(names.includes("copilot_run_start"));
   }
   // No business service imports the AG-UI SDK: only the adapter does.
   const sources = (directory: string): string[] => readdirSync(join(root, directory)).flatMap((name) => {

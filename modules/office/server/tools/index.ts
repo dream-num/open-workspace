@@ -65,7 +65,7 @@ const sheetView = {
   required: ["sheets", "sheet", "range", "values"],
 };
 
-const base = { version: 1, module: "office", channels: ["http", "mcp", "automation"], execution: "inline" } as const;
+const base = { version: 1, module: "office", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
 

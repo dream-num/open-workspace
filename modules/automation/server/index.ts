@@ -51,7 +51,10 @@ const stepSchema: JsonSchema = {
   },
 };
 
-const base = { version: 1, module: "automation", channels: ["http", "mcp"], execution: "inline" } as const;
+const base = {
+  version: 1, module: "automation", channels: ["http", "mcp", "cli"], execution: "inline", openWorld: false,
+  leftOut: { automation: "Not a step of flows: flows and their runs are made, changed and read by people and the apps acting for them, not by other flows." },
+} as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
 
@@ -81,7 +84,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     capability<Record<string, never>>({
       ...query, id: "automation.flow.list",
       description: "The organization's flows: each with its starter, its step, who it runs as and whether it is switched on.",
-      input: { type: "object", additionalProperties: false }, output: { type: "array", items: flowSchema },
+      input: { type: "object", additionalProperties: false, properties: {} }, output: { type: "array", items: flowSchema },
     }, (_input, context) => repository.flows(context.workspace)),
     capability<{ id: string; enabled: boolean }>({
       ...command, id: "automation.flow.update", idempotent: true,
@@ -95,7 +98,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ id: string }>({
       ...command, id: "automation.flow.delete", idempotent: true, effect: "destructive",
-      description: "Deletes a flow. Its runs stay in the history.",
+      description: "Deletes a flow for good, by the id automation.flow.list gives, so that its starter no longer sets it off. Its runs stay in the history. Answers with the id.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
       output: { type: "object", required: ["deleted"], properties: { deleted: { type: "string" } } },
     }, async ({ id }, context) => {

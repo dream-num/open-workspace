@@ -1,5 +1,5 @@
 import { accessSettingKeys, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { ancestry, isTrashed } from "@open-workspace/core/files";
@@ -35,7 +35,7 @@ export interface AdministeredFile {
   trashed: boolean;
 }
 
-const base = { version: 1, module: "drive", execution: "inline", channels: ["http"], administrative: true } as const;
+const base = { version: 1, module: "drive", execution: "inline", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, administrative: true } as const;
 const lookUp = { ...base, kind: "query", effect: "none", idempotent: true, audited: true, requires: { scopes: ["read"] } } as const;
 const change = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -38,7 +38,7 @@ export const modelEvents = [{
   },
 }];
 
-const base = { version: 1, module: "models", execution: "inline", channels: ["http"], administrative: true } as const;
+const base = { version: 1, module: "models", execution: "inline", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, administrative: true } as const;
 const look = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const change = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
 
@@ -172,7 +172,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     capability({
       ...look, id: "models.preset.list",
       description: "Lists the kinds of connection to a model provider an administrator can add: each with its id, its name, its address when the preset has one, and whether it needs a key.",
-      input: { type: "object", additionalProperties: false },
+      input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: { type: "object", required: ["id", "name", "key", "description"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: "string" }, key: { enum: ["required", "optional"] }, description: { type: "string" } } } },
     }, (_input, context) => {
       administering(context);
@@ -182,7 +182,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     capability({
       ...look, id: "models.connection.list",
       description: "Lists the deployment's connections to model providers: each with its preset, address, region, whether it is private, its limits, its health at its last test and how many models it offers. A key is only said to be set or not.",
-      input: { type: "object", additionalProperties: false },
+      input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: connectionSchema },
     }, async (_input, context) => {
       administering(context);
@@ -307,7 +307,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ id: string }>({
-      ...change, effect: "external", id: "models.connection.test",
+      ...change, effect: "external", openWorld: true, id: "models.connection.test",
       description: "Tests a connection: asks the provider for its list of models with the connection's key, keeps the models with what the module's catalog says they can do (an administrator's corrections stay), and records whether it worked. Answers ok, or why not (ADM-05). For the deployment's administrators.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
       output: { type: "object", required: ["ok", "connection"], properties: { ok: { type: "boolean" }, message: { type: "string" }, models: { type: "integer" }, connection: connectionSchema } },
@@ -389,7 +389,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     capability({
       ...look, id: "models.use.list",
       description: "Lists the deployment's default model for each kind of use, then every use the loaded modules declare, with the model the caller's organization chose for it, its fallbacks, whether it is on, whether a call would be made now and why not, and the models a call would try.",
-      input: { type: "object", additionalProperties: false },
+      input: { type: "object", additionalProperties: false, properties: {} },
       output: {
         type: "object", required: ["defaults", "uses"],
         properties: {

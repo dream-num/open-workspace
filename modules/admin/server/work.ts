@@ -1,4 +1,4 @@
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -15,7 +15,7 @@ import type { Tasks } from "@open-workspace/server-core/tasks";
  * organization's owners and administrators see their organization's; nothing here shows what a file holds.
  */
 
-const base = { version: 1, module: "admin", channels: ["http"], execution: "inline", administrative: true } as const;
+const base = { version: 1, module: "admin", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, execution: "inline", administrative: true } as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] } } as const;
 const limit = { type: "integer", minimum: 1, maximum: 500 };
@@ -93,7 +93,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     capability<Record<string, never>>({
       ...query, id: "admin.queue.list",
       description: "The deployment's queues: each with its limits, how many tasks it has in each state, how many run in this process, and whether it rests because the service behind it is out of reach. For the deployment's administrators.",
-      input: { type: "object", additionalProperties: false },
+      input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: { type: "object", required: ["queue", "counts", "runningHere"], properties: { queue: { type: "object" }, counts: { type: "object" }, runningHere: { type: "integer" }, restingUntil: { type: "number" } } } },
     }, async (_input, context) => {
       if (!context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the deployment's administrators see its queues.");

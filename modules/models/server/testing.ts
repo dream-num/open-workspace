@@ -112,6 +112,14 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     await store.addUsage(spoken("s3", 300, 7.25, "other"));
     await store.addUsage(record("u1", { at: 250 }));
     assert.deepEqual((await store.usage("default", { limit: 10, use: "copilot.voice" }))[0], spoken("s2", 200, 30));
+    for (const seconds of [-1, Infinity, -Infinity, NaN]) {
+      await assert.rejects(async () => store.addUsage(spoken("invalid", 300, seconds)), /finite, nonnegative/);
+    }
+    await store.addUsage(spoken("s4", 200, 0));
+    const [first] = await store.usage("default", { use: "copilot.voice", limit: 1 });
+    assert.deepEqual([first.id, first.audioSeconds], ["s4", 0]);
+    const rest = await store.usage("default", { use: "copilot.voice", limit: 4, before: { at: first.at, id: first.id } });
+    assert.deepEqual(rest.map(row => [row.id, row.audioSeconds]), [["s2", 30], ["s1", 12.5]]);
     assert.equal(await store.audioSeconds("default", 0), 42.5);
     assert.equal(await store.audioSeconds("default", 150), 30);
     assert.equal(await store.audioSeconds("other", 0), 7.25);

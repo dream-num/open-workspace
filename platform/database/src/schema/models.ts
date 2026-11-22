@@ -1,3 +1,4 @@
+import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelKind } from "@open-workspace/server-core/models";
 import type {
@@ -139,7 +140,7 @@ export interface UsageRow {
 }
 export const usageValues = (entry: UsageRecord) => [
   entry.id, entry.workspace, entry.at, JSON.stringify(entry.actor), entry.module, entry.use, entry.connection, entry.model, entry.operation,
-  entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt, entry.audioSeconds ?? null,
+  entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt, checkedAudioSeconds(entry.audioSeconds) ?? null,
 ];
 export const usageRow = (row: UsageRow): UsageRecord => ({
   id: row.id, workspace: row.workspace_id, at: Number(row.at), actor: JSON.parse(row.actor) as Actor, module: row.module, use: row.use_id,

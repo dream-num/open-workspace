@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
@@ -15,7 +16,7 @@ import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository"
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
-import { serveCapabilities } from "@open-workspace/protocol-http";
+import { describeCapabilities, serveCapabilities, type OpenApiDocument } from "@open-workspace/protocol-http";
 import { serveTools } from "@open-workspace/protocol-mcp";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -64,6 +65,9 @@ import { installed } from "./modules.ts";
 export { installed };
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** This server's version: the repository's, which each release names. The description of the API and MCP carry it. */
+export const version = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 /** The kind of task that runs a capability declared `execution: "task"`. */
 const CAPABILITY_RUN = "workspace.capability.run";
@@ -242,7 +246,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
   // Collects the schema of every route declared from here on into one description of the interface.
-  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
+  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version } } });
   let identity: Identity | undefined;
   const context = createContext(config, app, () => identity!, modulesOff, localize);
 
@@ -369,7 +373,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const off = workspace ? [...await modulesOff(workspace)] : [];
     return reply.header("Cache-Control", "no-store").send(off.length ? { ...session, servicesOff: off } : session);
   });
-  app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
+  // The routes' description, completed with what each capability is, its refusals and its examples (X3).
+  let description: OpenApiDocument | undefined;
+  app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => description ??= describeCapabilities(app.swagger() as unknown as OpenApiDocument, registry.definitions(), version));
 
   // The link to a file, as people share it and apps claim it: the page opens it as its kind wants.
   app.get<{ Params: { id: string } }>(routes.fileLink(":id"), {

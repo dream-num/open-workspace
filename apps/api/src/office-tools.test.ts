@@ -228,3 +228,37 @@ test("each change a tool makes is an event that names the file and the tool, and
   // The new file is Drive's like any other.
   assert.ok(events.some((event) => event.type === "files.file.created" && event.data.id === exported.id));
 });
+
+test("a document tool's call is a task of the documents queue the person sees, and its answer is theirs alone (T5)", async (context) => {
+  const { http, made } = await workspace(context);
+  const book = await made("sheet", "Salaries");
+  await http("office.sheet.write", { id: book, rows: [["Ada", 120000]] });
+  const read = await http("office.sheet.read", { id: book, range: "A1:B1" });
+  assert.deepEqual(read.values, [["Ada", 120000]]);
+
+  // The person's tasks list each call, done, in the documents queue.
+  const mine = await http("workspace.task.list", {}) as { kind: string; queue: string; state: string; output?: unknown }[];
+  const calls = mine.filter((task) => task.queue === "documents");
+  assert.deepEqual(calls.map((task) => [task.kind, task.state]).reverse(), [["office.document.create", "done"], ["office.sheet.write", "done"], ["office.sheet.read", "done"]]);
+  // What a call answered is sealed for the call: the organization's task lists do not show the document's content.
+  const listed = JSON.stringify(await http("admin.task.list", { queue: "documents" }));
+  assert.ok(!listed.includes("120000") && !listed.includes("Ada"), listed);
+});
+
+test("a call that finds no room in the documents queue gives its place up and changes nothing (T5)", async (context) => {
+  // No worker runs here, so nothing takes the task: the call waits its turn, as the person sees, and then gives up.
+  const { http, call, server } = await workspace(context, { WORKSPACE_WORKER: "off", WORKSPACE_OFFICE_DOCUMENTS_WAIT_SECONDS: "1" });
+  const asked = server.app.inject({ method: "POST", url: "/workspace-api/capabilities/office.document.create", payload: { kind: "sheet", name: "Never", rows: [[1]] } });
+  let waiting: { kind: string; state: string; position?: number } | undefined;
+  for (let tries = 0; tries < 40 && !waiting; tries++) {
+    waiting = (await http("workspace.task.list", { states: ["queued"] }) as typeof waiting[]).find((task) => task?.kind === "office.document.create");
+    if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.deepEqual(waiting && [waiting.state, waiting.position], ["queued", 0]);
+  const answer = await asked;
+  assert.equal(answer.statusCode, 503, answer.body);
+  assert.match(JSON.parse(answer.body).message, /waited 1 s for its turn .* and was not run, so nothing changed/);
+  const files = (await call("GET", "/workspace-api/files")).body as { name: string }[];
+  assert.ok(!files.some((file) => file.name === "Never"));
+  assert.deepEqual((await http("workspace.task.list", {}) as { kind: string; state: string }[]).map((task) => [task.kind, task.state]), [["office.document.create", "cancelled"]]);
+});

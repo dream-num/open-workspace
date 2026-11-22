@@ -5,6 +5,9 @@ import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-work
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { COLLABORATION } from "../collaboration.ts";
 import { baseTools } from "./base.tools.ts";
@@ -15,6 +18,7 @@ import { capability, command, id, kinds, present, query, type OfficeKind } from 
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
+import { queued } from "./queue.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
 import { slideTools } from "./slide.tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
@@ -60,9 +64,28 @@ const sheetView = {
   required: ["sheets", "sheet", "range", "values"],
 };
 
+/**
+ * The documents queue's settings (T5). A call waits 30 s for its turn, the time Google Apps Script gives a custom
+ * function to answer; a task runs at most 6 minutes, Apps Script's limit for one execution.
+ */
+const settings: ConfigDefinition[] = [{
+  key: "office.documents.concurrency", version: 1, type: "integer", label: "Documents worked on at once",
+  description: "How many calls of the document tools one server process works on at once. Each holds a whole document in memory while it runs.",
+  default: 1, minimum: 1, maximum: 16, scopes: [], effect: "restart",
+}, {
+  key: "office.documents.waitSeconds", version: 1, type: "integer", label: "Longest wait for a document tool",
+  description: "How long a call of the document tools waits for its turn before it gives its place up, in seconds. Once it runs, it is waited for until it ends.",
+  default: 30, minimum: 1, maximum: 600, scopes: [], effect: "restart",
+}];
+/** How long one task of the documents queue may run. */
+const TASK_TIMEOUT = 6 * 60_000;
+
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, EVENTS], events: Object.values(officeEvents) },
-  start({ config }, services) {
+  manifest: {
+    id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, EVENTS, TASKS, CONFIGURATION],
+    events: Object.values(officeEvents), configuration: settings,
+  },
+  async start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
     const collaboration = services.find(COLLABORATION);
@@ -221,10 +244,15 @@ export const office: ServerModule = {
       }),
     ];
 
-    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
+    const tools = [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, fileOf,
       exported: async (context, source, made, format) => void await events?.publish(context, officeEvents.exported.type,
         { id: source.id, kind: source.kind, format, file: made.id }, { subject: source.id }),
-    })] };
+    })];
+    // Each call waits its turn in the documents queue, and the worker does the work (T5).
+    const configuration = services.find(CONFIGURATION);
+    const concurrency = await configuration?.value<number>("office.documents.concurrency") ?? 1;
+    const waitSeconds = await configuration?.value<number>("office.documents.waitSeconds") ?? 30;
+    return { capabilities: queued(tools, services.find(TASKS), { concurrency, waitMs: waitSeconds * 1000, timeoutMs: TASK_TIMEOUT }) };
   },
 };

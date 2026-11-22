@@ -20,8 +20,11 @@ interface Continuation { id: string; input: unknown; key?: string; offset: numbe
 const digestOf = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 22);
 const cursorOf = (continuation: Continuation) => Buffer.from(JSON.stringify(continuation)).toString("base64url");
 
+/** A part of an answer: the whole of it, or a part with whether more remains and the cursor of the rest. */
+export interface Part { text: string; truncated?: boolean; cursor?: string; length?: number }
+
 /** An answer's text as an agent receives it: itself, or its first part with the cursor of the rest. */
-export function cut(text: string, call: Omit<Continuation, "offset" | "digest">, offset = 0, limit = RESULT_LIMIT) {
+export function cut(text: string, call: Omit<Continuation, "offset" | "digest">, offset = 0, limit = RESULT_LIMIT): Part {
   const part = text.slice(offset, offset + limit);
   const end = offset + part.length;
   if (end >= text.length && offset === 0) return { text };

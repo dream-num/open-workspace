@@ -141,7 +141,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         }
         if (known && known.availability.state !== "ready") {
           const state = known.availability.state;
-          return refusalOf({ code: state === "ready" ? "unavailable" : state, message: known.availability.reason ?? `${params.name} cannot run now.`, detail: { state } });
+          return refusalOf({ code: state, message: known.availability.reason ?? `${params.name} cannot run now.`, detail: { state } });
         }
         return refusalOf(known ? { code: "unsupported", message: `${params.name} is not offered to MCP clients here.` }
           : { code: "not_found", message: `There is no tool called ${params.name}.`, hint: "List the tools with tools/list; add ?toolsets=all to the address to list every one." });

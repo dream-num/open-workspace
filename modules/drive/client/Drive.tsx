@@ -20,7 +20,7 @@ import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, 
 import { serverStatus } from "@open-workspace/client-core/server";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, imageThumbnail, uploadIcon, uploadTone, videoThumbnail, viewerFor } from "@open-workspace/client-core/uploads";
+import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import "./drive.css";
 
@@ -262,8 +262,10 @@ export function Drive({ route, files }: AppPageProps) {
       if (editor) await createFile(editor, target, { name: blob.name.replace(/\.[^.]+$/, "") || blob.name, blob, importName: blob.name });
       else {
         const viewer = viewerFor({ name: blob.name, mediaType: blob.type });
+        // The pictures are drawn by a module of their own, loaded only when something is uploaded.
+        const pictures = viewer === "image" || viewer === "video" ? await import("@open-workspace/client-core/thumbnails") : undefined;
         await createFile("upload", target, { name: blob.name, blob,
-          preview: viewer === "image" ? await imageThumbnail(blob) : viewer === "video" ? await videoThumbnail(blob) : undefined });
+          preview: viewer === "image" ? await pictures?.imageThumbnail(blob) : viewer === "video" ? await pictures?.videoThumbnail(blob) : undefined });
       }
     }
   }

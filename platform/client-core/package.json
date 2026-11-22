@@ -34,6 +34,7 @@
     "./ui/icons": "./src/ui/icons/index.ts",
     "./ui/menu": "./src/ui/menu.ts",
     "./uploads": "./src/uploads.ts",
+    "./thumbnails": "./src/thumbnails.ts",
     "./workspace": "./src/workspace.tsx"
   },
   "dependencies": {

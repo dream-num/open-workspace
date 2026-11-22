@@ -791,6 +791,9 @@ importers:
 
   modules/chat/client:
     dependencies:
+      '@open-workspace/chat-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/client-core':
         specifier: workspace:*
         version: link:../../../platform/client-core

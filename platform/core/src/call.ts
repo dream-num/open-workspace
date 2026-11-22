@@ -137,6 +137,7 @@ export const actionOfSource = (source: TrackSource) => publishAction[source];
  * nor manages; publishing follows the call's rules for each kind. Admission itself is the origin's (RTC-022).
  */
 export function callAllows(role: ParticipantRole, action: CallAction, policy: CallPolicy = defaultCallPolicy): boolean {
+  if (!participantRoles.includes(role) || !callActions.includes(action)) return false;
   if (hosts(role)) return true;
   switch (action) {
     case "call.join":
@@ -181,13 +182,13 @@ const neededRole: Record<ArtifactAction, ArtifactRole | "call"> = {
 /** The role a person has on an artifact: its owner manages it; anyone else has what they were granted, or nothing. */
 export function artifactRole(access: ArtifactAccess, user: string): ArtifactRole | undefined {
   if (access.owner === user) return "manager";
-  return access.grants.filter((grant) => grant.user === user)
+  return access.grants.filter((grant) => grant.user === user && artifactRoles.includes(grant.role))
     .reduce<ArtifactRole | undefined>((best, grant) => !best || artifactRoles.indexOf(grant.role) > artifactRoles.indexOf(best) ? grant.role : best, undefined);
 }
 /** Whether a person may do an action on an artifact. Organization roles and call roles are not asked (RTC-027). */
 export function artifactAllows(access: ArtifactAccess, user: string, action: ArtifactAction): boolean {
   const needed = neededRole[action];
-  if (needed === "call") return false;
+  if (!Object.hasOwn(neededRole, action) || needed === "call") return false;
   const role = artifactRole(access, user);
   return role !== undefined && artifactRoles.indexOf(role) >= artifactRoles.indexOf(needed);
 }

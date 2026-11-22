@@ -68,3 +68,15 @@ test("wire schemas require scoped bindings and preserve the source of each indep
   assert.equal(ajv.validate(summarySchema, summary), true);
   assert.equal(ajv.validate(summarySchema, { ...summary, structuredResult: [{ kind: "action", text: "Report the result", evidence: [] }] }), false);
 });
+
+test("permission decisions refuse unknown roles and actions from a different wire version", () => {
+  const access = { owner: "owner", grants: [{ user: "reader", role: "viewer", grantedBy: "owner", grantedAt: 1 }] } as ArtifactAccess;
+  const unknown = JSON.parse('"future.action"');
+  for (const action of [unknown, JSON.parse('"constructor"'), JSON.parse('"__proto__"')]) {
+    assert.equal(artifactAllows(access, "owner", action), false);
+    assert.equal(artifactAllows(access, "reader", action), false);
+    assert.equal(callAllows("host", action), false);
+  }
+  assert.equal(callAllows(unknown, "call.join"), false);
+  assert.equal(artifactAllows({ owner: "owner", grants: [{ user: "reader", role: unknown, grantedBy: "owner", grantedAt: 1 }] }, "reader", "recording.read"), false);
+});

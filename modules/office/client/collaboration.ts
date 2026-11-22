@@ -135,6 +135,8 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
   const cache = injector.get(ILocalCacheService);
   const cacheKey = getLocalCacheKey(unitId, injector.get(UserManagerService).getCurrentUser()?.userID);
   const pendingCache = () => cache.saveTaskMap.has(cacheKey);
+  const pending = () => controller.hasWritePending(unitId);
+  const acknowledged = () => pending() ? "saving" as const : "saved" as const;
   const status = () => controller.getCollabEntity(unitId)?.state.status ?? CollaborationStatus.NOT_COLLAB;
   return {
     watch(listener) {
@@ -144,9 +146,9 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
           if (now === CollaborationStatus.SYNCED) {
             // Acknowledgement queues a write to the SDK's offline cache. Until it finishes, a reload can
             // replay an edit the server already committed. A newer status cancels this notification.
-            if (!pendingCache()) return of("saved" as const);
+            if (!pendingCache()) return of(acknowledged());
             return from(flushCollaborationCache(cache, cacheKey, Date.now() + 30_000)).pipe(
-              map(() => "saved" as const), catchError(() => of("error" as const)), startWith("saving" as const),
+              map(acknowledged), catchError(() => of("error" as const)), startWith("saving" as const),
             );
           }
           if (now === CollaborationStatus.NOT_COLLAB) return of("saved" as const);
@@ -163,17 +165,17 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
       for (;;) {
         const now = status();
         if (now === CollaborationStatus.NOT_COLLAB) return;
-        if (now === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) {
+        if (now === CollaborationStatus.SYNCED && !pending()) {
           await flushCollaborationCache(cache, cacheKey, deadline);
           // An edit can arrive while the cache is writing. A navigation or export must include it too.
-          if (status() === CollaborationStatus.SYNCED && !controller.hasWritePending(unitId)) return;
+          if (status() === CollaborationStatus.SYNCED && !pending()) return;
         }
         if (now === CollaborationStatus.CONFLICT) throw new Error("This document's changes conflict with the server's. Reload it.");
         if (Date.now() > deadline) throw new Error("The edits could not be handed to the workspace server in time.");
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     },
-    pending: () => controller.hasWritePending(unitId),
+    pending,
     pendingCache,
     // The history viewer registers its command once it has started, and not at all on phones: until it has, the
     // button says it is not available.

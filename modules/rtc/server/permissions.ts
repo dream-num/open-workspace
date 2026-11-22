@@ -65,7 +65,7 @@ export function createRtcPermissions(configuration: ConfigurationService, uses: 
         if (!callAllows(member.role, "media.subscribe", member.policy) || object.kind !== "producer" || !object.active) throw forbidden();
         const publisher = await source!.endpoint(context.workspace, call, object.endpoint);
         if (!publisher?.active) throw forbidden();
-      } else if (object.endpoint !== endpoint) throw forbidden();
+      } else if (action !== "close" || object.endpoint !== endpoint) throw forbidden();
     },
   };
 }

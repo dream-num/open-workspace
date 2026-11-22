@@ -28,7 +28,7 @@ export interface RtcPermissions {
   issue(context: ExecutionContext, call: string, endpoint: string): Promise<string>;
   consume(context: ExecutionContext, call: string, endpoint: string, grant: string): Promise<JoinGrantClaims>;
   /** Only a current producer may be subscribed to. Changes to a media object always require the caller's own endpoint. */
-  media(context: ExecutionContext, call: string, endpoint: string, objectId: string, action: "manage" | "subscribe"): Promise<void>;
+  media(context: ExecutionContext, call: string, endpoint: string, objectId: string, action: "close" | "subscribe"): Promise<void>;
 }
 export const RTC_PERMISSIONS = token<RtcPermissions>("rtc.permissions", "current call permissions and scoped join grants");
 export const JOIN_GRANT_USES = token<Pick<IdempotencyRepository, "claim">>("rtc.grant-uses", "durable one-use join grant claims");
@@ -55,11 +55,18 @@ export interface ArtifactJobGrant {
   action: ArtifactAction;
   model?: string;
 }
+export interface ArtifactJobAuthority {
+  /** Reads the delegation that the task scheduler persisted for this task. */
+  grant(workspace: string, taskId: string): Promise<ArtifactJobGrant | undefined>;
+  /** Checks the current placement policy before protected information leaves the workspace. */
+  regionAllows(workspace: string, grant: ArtifactJobGrant): Promise<boolean>;
+}
 export interface ArtifactPermissions {
+  registerJobs(source: ArtifactJobAuthority): void;
   register(type: ArtifactType, source: ArtifactAuthority): void;
   record(context: ExecutionContext, call: string, action: "recording.start" | "recording.stop"): Promise<void>;
   artifact(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
   /** Workers receive this narrow grant with the durable task; the region decision is made for the current operation. */
-  job(context: ExecutionContext, grant: ArtifactJobGrant, regionAllows: (resource: ResourceRef) => Promise<boolean>): Promise<void>;
+  job(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
 }
 export const ARTIFACT_PERMISSIONS = token<ArtifactPermissions>("recording.permissions", "permissions on meeting recordings, transcripts and minutes");

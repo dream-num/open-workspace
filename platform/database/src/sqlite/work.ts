@@ -43,6 +43,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       return one(task.idempotencyKey === undefined ? get.get(task.id) : byKey.get(task.workspace, task.kind, task.idempotencyKey))!;
     },
     get: (id) => one(get.get(id)),
+    byKey: (workspace, kind, key) => one(byKey.get(workspace, kind, key)),
     list: ({ workspace, actor, queue, states, before, limit }) => {
       const where: string[] = [];
       const values: unknown[] = [];

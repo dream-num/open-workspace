@@ -1,7 +1,8 @@
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
-import { useSession } from "./account";
+import { sessionScope, useSession } from "./account";
+import { useAdministeredGroups } from "./group-administration";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appName, apps, turnedOff, type AppManifest } from "./apps";
 import { useT } from "./i18n";
@@ -94,20 +95,29 @@ export function Popover(props: PopoverProps) {
  */
 export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
-  const who = useSession();
-  // An app for those the server lets do more, such as Admin, is offered to them alone. Administering is also what
-  // an organization's owners and administrators do, for their organization.
-  const principal = who?.principal;
-  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
-    || (app.scope === "admin" && administers(principal?.workspace?.role))));
   return <Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+    <LauncherApps current={current}/>
+  </Popover>;
+}
+
+function LauncherApps({ current }: { current: string }) {
+  const t = useT();
+  const who = useSession();
+  const principal = who?.principal;
+  const fullAdmin = principal?.scopes.includes("admin") || administers(principal?.workspace?.role);
+  const organization = principal?.workspace;
+  const delegated = useAdministeredGroups(organization && organization.role !== "guest" && !fullAdmin && apps().some((app) => app.id === "admin")
+    ? sessionScope(who) : undefined);
+  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.scope || principal?.scopes.includes(app.scope)
+    || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.groups.length)))));
+  return (
     <div className="apps-card">
       {shown.map((app) => <a key={app.id} href={appPath(app)} aria-current={app.id === current ? "page" : undefined}
         className={app.state === "planned" ? "planned" : undefined} title={app.state === "planned" ? t("workspace.planned.notYet") : undefined}>
         <ProductIcon kind={app.id} size={40}/><span>{appName(app)}</span>
       </a>)}
     </div>
-  </Popover>;
+  );
 }
 
 export type Action = { type: "name"; file: WorkspaceFile } | { type: "move"; files: WorkspaceFile[] } | { type: "purge"; files: WorkspaceFile[] }

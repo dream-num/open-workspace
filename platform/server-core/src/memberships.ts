@@ -28,6 +28,10 @@ export interface Memberships {
   answer(person: { user: User; emailVerified: boolean }, invitation: string, accept: boolean, now: number): Promise<WorkspaceSummary | undefined>;
   /** The organization a deployment without accounts works in, with its one person as its owner. */
   local(): Promise<WorkspaceSummary>;
+  /** Whether a group belongs to this organization. */
+  groupExists?(workspace: string, groupId: string): Promise<boolean>;
+  /** The groups this active member is explicitly authorized to administer. */
+  administeredGroups?(workspace: string, userId: string): Promise<string[]>;
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /**

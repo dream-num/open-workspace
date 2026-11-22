@@ -1,7 +1,7 @@
 import type { GroupMember } from "@open-workspace/core/organization";
 import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
@@ -100,6 +100,15 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       `, [entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt]);
     },
     async removeGroup(on, workspace, id) { await on.query("DELETE FROM workspace_groups WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
+    groupAdministrators: async (on, workspace, group) => (await on.query<AdministratorRow>(
+      `SELECT a.user_id, u.name, u.email FROM workspace_group_administrators AS a JOIN users AS u ON u.id = a.user_id
+       WHERE a.workspace_id = $1 AND a.group_id = $2 ORDER BY lower(u.name), u.id`, [workspace, group])).rows.map(administratorRow),
+    administeredGroups: async (on, workspace, user) => (await on.query<{ id: string; name: string }>(
+      `${administeredGroupDirectory} WHERE a.workspace_id = $1 AND a.user_id = $2 ORDER BY lower(g.name), g.id`, [workspace, user])).rows,
+    addGroupAdministrator: async (on, workspace, group, user) => (await on.query(
+      "INSERT INTO workspace_group_administrators (workspace_id, group_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [workspace, group, user])).rowCount === 1,
+    removeGroupAdministrator: async (on, workspace, group, user) => (await on.query(
+      "DELETE FROM workspace_group_administrators WHERE workspace_id = $1 AND group_id = $2 AND user_id = $3", [workspace, group, user])).rowCount === 1,
     groupMembers: async (on, workspace, id) => (await on.query<{ kind: GroupMember["kind"]; id: string; name: string; email: string | null }>(`
       SELECT member_kind AS kind, member_id AS id, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
       FROM workspace_group_members
@@ -118,6 +127,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
-  }, { readJoins: ["membershipsOf", "groupsOf"] });
+  }, { readJoins: ["membershipsOf", "groupsOf", "group", "administeredGroups"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

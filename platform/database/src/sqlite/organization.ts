@@ -1,7 +1,7 @@
 import type { Group, GroupMember, Invitation, JoinPolicy, Member, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -62,6 +62,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     WHERE workspace_groups.workspace_id = excluded.workspace_id
   `);
   const removeGroup = sql("DELETE FROM workspace_groups WHERE workspace_id = ? AND id = ?");
+  const administrators = sql(`SELECT a.user_id, u.name, u.email FROM workspace_group_administrators AS a
+    JOIN users AS u ON u.id = a.user_id WHERE a.workspace_id = ? AND a.group_id = ? ORDER BY lower(u.name), u.id`);
+  const administered = sql(`${administeredGroupDirectory} WHERE a.workspace_id = ? AND a.user_id = ? ORDER BY lower(g.name), g.id`);
+  const addAdministrator = sql("INSERT INTO workspace_group_administrators (workspace_id, group_id, user_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
+  const removeAdministrator = sql("DELETE FROM workspace_group_administrators WHERE workspace_id = ? AND group_id = ? AND user_id = ?");
   // A group can hold groups, so the members' names come from either table.
   const groupMembers = sql(`
     SELECT member_kind AS kind, member_id AS id, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
@@ -135,12 +140,16 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     },
     putGroup: (entry: Omit<Group, "memberCount">) => void putGroup.run(entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt),
     removeGroup: (workspace, id) => void removeGroup.run(workspace, id),
+    groupAdministrators: (workspace, group) => (administrators.all(workspace, group) as AdministratorRow[]).map(administratorRow),
+    administeredGroups: (workspace, user) => administered.all(workspace, user) as { id: string; name: string }[],
+    addGroupAdministrator: (workspace, group, user) => addAdministrator.run(workspace, group, user).changes > 0,
+    removeGroupAdministrator: (workspace, group, user) => removeAdministrator.run(workspace, group, user).changes > 0,
     groupMembers: (workspace, id) => (groupMembers.all(workspace, id) as { kind: GroupMember["kind"]; id: string; name: string; email: string | null }[])
       .map((row) => ({ kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}) })),
     addGroupMember: (workspace, id, kind, memberId) => void addGroupMember.run(workspace, id, kind, memberId),
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
-  }, { readJoins: ["membershipsOf", "groupsOf"] });
+  }, { readJoins: ["membershipsOf", "groupsOf", "group", "administeredGroups"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

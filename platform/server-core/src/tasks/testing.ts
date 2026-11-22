@@ -21,6 +21,9 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     // The same key in another organization, or for another kind, is another task.
     assert.equal((await store.add(base("t3", { idempotencyKey: "k", workspace: "other", createdAt: 102 }))).id, "t3");
     assert.equal((await store.add(base("t4", { idempotencyKey: "k", kind: "test.other.do", createdAt: 103 }))).id, "t4");
+    assert.equal((await store.byKey("default", "test.thing.do", "k"))?.id, "t1");
+    assert.equal((await store.byKey("other", "test.thing.do", "k"))?.id, "t3");
+    assert.equal(await store.byKey("other", "test.other.do", "k"), undefined);
     assert.deepEqual((await store.get("t1"))?.input, { nested: [1, "two"] });
     assert.deepEqual((await store.get("t1"))?.actor, { id: "ada", name: "Ada", kind: "person" });
     assert.deepEqual((await store.get("t1"))?.localization, localization);

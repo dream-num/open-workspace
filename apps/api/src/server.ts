@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
@@ -138,6 +139,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   try {
     configuration = createConfiguration({
       definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
+      groupsOf(workspace, user, transactional) {
+        const lookup = () => database.organization.groupsOf(workspace, user);
+        return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
+      },
     });
   } catch (error) {
     await closeData();
@@ -198,9 +203,21 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
     // A caller that gave a callback address is told when the task ends: the callback is made first, for the task's id.
     defer(id, input, context, options) {
-      const enqueue = (task?: string) => tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context, {
-        priority: "interactive", ...(task ? { id: task } : {}), ...(context.idempotencyKey ? { idempotencyKey: `${id}:${context.idempotencyKey}` } : {}),
-      });
+      const key = context.idempotencyKey && JSON.stringify([context.actor.id, context.delegation?.grant, context.idempotencyKey]);
+      const enqueue = async (task?: string) => {
+        // Existing task handles survive an upgrade from the capability-wide key. Only the original principal can resume one.
+        const older = key && await database.work.tasks.byKey(context.workspace, CAPABILITY_RUN, `${id}:${context.idempotencyKey}`);
+        const prior = older && older.actor.id === context.actor.id && older.grantId === context.delegation?.grant ? await tasks.get(older.id) : undefined;
+        const queued = prior ?? await tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context,
+          { priority: "interactive", ...(task ? { id: task } : {}), ...(key ? { idempotencyKey: key } : {}) });
+        if (key) {
+          const saved = (await database.work.tasks.get(queued.id))?.input as { capability: string; input: unknown } | undefined;
+          if (!saved || saved.capability !== id || !isDeepStrictEqual(saved.input, input)) {
+            throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
+          }
+        }
+        return queued;
+      };
       return options?.callback ? subscriptions.withCallback(context, options.callback, enqueue) : enqueue();
     },
     // What a capability says it does to each resource, the authorization service decides, before it runs (W5).

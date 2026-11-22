@@ -13,7 +13,7 @@ type Field = keyof LocalizationPreferencesView["preferences"];
 type Values = { [K in Field]: LocalizationPreferencesView["preferences"][K]["value"] };
 const sources = {
   default: "localization.source.default", file: "localization.source.deployment", environment: "localization.source.deployment",
-  organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
+  group: "localization.source.group", organization: "localization.source.organization", installation: "localization.source.installation", user: "localization.source.user", device: "localization.source.device",
 } as const;
 const labels = {
   uiLocale: "localization.language", formatLocale: "localization.formatRegion", timeZone: "localization.timeZone", followDevice: "localization.followDevice",

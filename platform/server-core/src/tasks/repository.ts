@@ -60,6 +60,7 @@ export interface TaskRepository {
   /** Adds a task. When the organization has one of its kind with its idempotency key, answers that one instead. */
   add(task: TaskRecord): Promise<TaskRecord>;
   get(id: string): Promise<TaskRecord | undefined>;
+  byKey(workspace: string, kind: string, key: string): Promise<TaskRecord | undefined>;
   /** Newest first. */
   list(filter: TaskFilter): Promise<TaskRecord[]>;
   /** How many of a queue's tasks wait their turn (queued, waiting or retrying), in all or of one organization. */

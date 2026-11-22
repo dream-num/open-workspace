@@ -11,7 +11,7 @@ export type ConfigScope = "organization" | "installation" | "user";
 export const configScopes: readonly ConfigScope[] = ["organization", "installation", "user"];
 
 /** Where a value can come from, in the order they are looked up: a later one overrides an earlier where allowed. */
-export const configLayers = ["default", "file", "environment", "organization", "installation", "user"] as const;
+export const configLayers = ["default", "file", "environment", "organization", "installation", "group", "user"] as const;
 export type ConfigLayer = (typeof configLayers)[number];
 
 export type ConfigType = "boolean" | "integer" | "number" | "string" | "enum" | "url" | "list" | "secret";
@@ -29,7 +29,7 @@ export interface ConfigDefinition {
   label: string;
   description: string;
   default?: ConfigValue;
-  /** The values of an `enum`. */
+  /** The values of an enum. A narrowing enum lists its values from strictest to most permissive. */
   options?: string[];
   minimum?: number;
   maximum?: number;
@@ -55,11 +55,17 @@ export interface EffectiveSetting {
   value?: ConfigValue;
   set?: boolean;
   source: ConfigLayer;
+  /** Group IDs contributing to the effective limit when its source is group. */
+  sourceGroups?: string[];
   /** Set by a higher layer so that nothing below may change it, with the reason. */
   locked?: { by: ConfigLayer; reason: string };
   /** A setting that takes effect on restart, changed since this server started. */
   pending?: boolean;
 }
+
+/** Identifies the group for a group-scoped setting in the caller's organization. */
+export interface GroupSettingTarget { groupId: string }
+export const groupSettingIdSchema = { type: "string", minLength: 1, description: "The group in the current organization whose settings are being administered." } as const;
 
 /** A value kept at one scope, with the version a change saves against (CFG-07, ADM-05). */
 export interface StoredSettingState {

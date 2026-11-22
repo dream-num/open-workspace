@@ -105,6 +105,7 @@ export default {
   "meet.panel.chat": "通话中的消息",
   "meet.panel.info": "会议详情",
   "meet.panel.host": "主持人控制",
+  "meet.panel.settings": "设置",
   "meet.people.add": "添加参与者",
   "meet.people.ring": "呼叫",
   "meet.people.waiting": "等待加入",

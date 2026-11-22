@@ -103,6 +103,7 @@ export default {
   "meet.panel.chat": "In-call messages",
   "meet.panel.info": "Meeting details",
   "meet.panel.host": "Host controls",
+  "meet.panel.settings": "Settings",
   "meet.people.add": "Add people",
   "meet.people.ring": "Call",
   "meet.people.waiting": "Waiting to join",

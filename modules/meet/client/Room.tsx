@@ -184,7 +184,7 @@ function Ended({ title, text, again }: { title: string; text?: string; again?: (
   </div>;
 }
 
-type Panel = "people" | "chat" | "info" | "host" | undefined;
+type Panel = "people" | "chat" | "info" | "host" | "settings" | undefined;
 
 /** The call: waiting to be let in, in it, or out of it. */
 function Session({ session, meeting, call, phone, onAgain }: { session: CallSession; meeting?: MeetingView; call?: CallView; phone: boolean; onAgain(): void }) {
@@ -353,6 +353,7 @@ function CallScreen({ session, state, snapshot, meeting, call, phone }: { sessio
         {panel === "chat" && <Chat call={snapshot.call.id}/>}
         {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
         {panel === "host" && <Host snapshot={snapshot}/>}
+        {panel === "settings" && <DeviceSettings session={session} state={state} phone={phone}/>}
       </aside>}
     </div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">
@@ -382,6 +383,7 @@ function CallScreen({ session, state, snapshot, meeting, call, phone }: { sessio
           <button type="button" className="mc-round" onClick={() => setMore(!more)} aria-haspopup="menu" aria-expanded={more} aria-label={t("meet.control.more")} title={t("meet.control.more")}><EllipsisVertical size={24}/></button>
           {more && <div className="mc-menu" role="menu" onClick={() => setMore(false)}>
             <button type="button" role="menuitem" onClick={record} disabled={Boolean(recordWhy)} title={recordWhy}><Recording size={20}/>{recording ? t("meet.more.stopRecording") : t("meet.more.record")}</button>
+            <button type="button" role="menuitem" onClick={() => setPanel("settings")}><Settings size={20}/>{t("meet.panel.settings")}</button>
             {phone && <button type="button" role="menuitem" onClick={() => setPanel("people")}><Users size={20}/>{t("meet.panel.people")}</button>}
             {phone && <button type="button" role="menuitem" onClick={() => setPanel("chat")}><MessageSquareText size={20}/>{t("meet.panel.chat")}</button>}
             {phone && <button type="button" role="menuitem" onClick={() => setPanel("info")}><Info size={20}/>{t("meet.panel.info")}</button>}
@@ -488,6 +490,37 @@ function Details({ meeting, call }: { meeting?: MeetingView; call: CallView }) {
     <button type="button" className="mi-copy" onClick={() => void navigator.clipboard?.writeText(link)}><Copy size={20}/>{t("meet.info.copy")}</button>
     {meeting && <p className="mi-code">{t("meet.info.code", { code: meeting.code })}</p>}
     <p className="mi-note">{t("meet.info.files")}</p>
+  </div>;
+}
+
+/** Settings: another microphone or camera, in place of the one in use, without leaving the call (RTC-010). */
+function DeviceSettings({ session, state, phone }: { session: CallSession; state: CallState; phone: boolean }) {
+  const t = useT();
+  const [devices, setDevices] = useState<Devices>({ microphones: [], cameras: [], speakers: [] });
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => { void listDevices().then(setDevices); return watchDevices(() => void listDevices().then(setDevices)); }, []);
+  const current = (kind: "audio" | "video") => state.local.stream?.getTracks().find((track) => track.kind === kind)?.getSettings().deviceId ?? "";
+  const choose = async (kind: "audio" | "video", device: string) => {
+    setProblem(undefined);
+    try {
+      const track = await captureOne(kind, device);
+      const old = state.local.stream?.getTracks().filter((entry) => entry.kind === kind) ?? [];
+      const stream = new MediaStream([...(state.local.stream?.getTracks().filter((entry) => entry.kind !== kind) ?? []), track]);
+      if (kind === "audio") track.enabled = state.local.audio;
+      await session.replace(kind === "audio" ? "microphone" : "camera", track, stream);
+      old.forEach((entry) => entry.stop());
+    } catch (error) { setProblem(errorText(error)); }
+  };
+  return <div className="mhc">
+    <label className="mhc-row"><span><Mic size={20}/>{t("meet.green.microphone")}</span>
+      <select value={current("audio")} onChange={(event) => void choose("audio", event.target.value)} aria-label={t("meet.green.microphone")}>
+        {devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>)}
+      </select></label>
+    {!phone && <label className="mhc-row"><span><Video size={20}/>{t("meet.green.camera")}</span>
+      <select value={current("video")} onChange={(event) => void choose("video", event.target.value)} aria-label={t("meet.green.camera")} disabled={!state.local.video}>
+        {devices.cameras.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.camera")}</option>)}
+      </select></label>}
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
   </div>;
 }
 

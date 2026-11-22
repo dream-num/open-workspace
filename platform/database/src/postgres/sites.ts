@@ -7,6 +7,16 @@ import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresSites(database: PostgresDatabase): SitesRepository {
   return repositoryOf<SitesRepository>(database, {
+    async retainFile(on, workspace, holder, pin) {
+      const matching = await on.query("SELECT 1 FROM file_contents WHERE workspace_id = $1 AND file_id = $2 AND kind = 'bytes' AND COALESCE(blob_key, file_id) = $3", [workspace, pin.source, pin.key]);
+      if (!matching.rows.length) return false;
+      await on.query("INSERT INTO retained_file_blobs (workspace_id, holder_id, source_id, sha256, blob_key) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", [workspace, holder, pin.source, pin.hash, pin.key]);
+      return true;
+    },
+    async retainedFile(on, workspace, holder, source, hash) {
+      const row = await on.query<{ blob_key: string }>("SELECT blob_key FROM retained_file_blobs WHERE workspace_id = $1 AND holder_id = $2 AND source_id = $3 AND sha256 = $4", [workspace, holder, source, hash]);
+      return row.rows[0]?.blob_key;
+    },
     project: async (on, workspace, id) => {
       const row = (await on.query<ProjectRow>("SELECT * FROM site_projects WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && projectRow(row);

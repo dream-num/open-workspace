@@ -7,6 +7,15 @@ import type { Migration } from "./migration.ts";
 /** The columns a file had before organizations, which the move to them copies. */
 const movedColumns = "id, owner, kind, name, parent_id, created_at, modified_at, opened_at, trashed_at, saved_at, starred, template_id, watermark, import_name, preview, media_type, size";
 
+const retainedFiles = `
+  CREATE TABLE retained_file_blobs (
+    workspace_id TEXT NOT NULL, holder_id TEXT NOT NULL, source_id TEXT NOT NULL, sha256 TEXT NOT NULL, blob_key TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, holder_id, source_id, sha256),
+    FOREIGN KEY (workspace_id, holder_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX retained_file_blobs_by_key ON retained_file_blobs (blob_key);
+`;
+
 export const filesMigrations: Migration[] = [{
   id: 1,
   name: "files",
@@ -142,7 +151,7 @@ export const filesMigrations: Migration[] = [{
     ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
     CREATE INDEX file_contents_blob ON file_contents (blob_key);
   `,
-}];
+}, { id: 83, name: "Drive file revisions retained by a resource", sqlite: retainedFiles, postgres: retainedFiles }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }

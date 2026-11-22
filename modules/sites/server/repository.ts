@@ -67,7 +67,12 @@ export interface StoredProposal {
   decidedBy: SitePerson | null;
 }
 
+export interface RetainedFile { source: string; hash: string; key: string }
+
 export interface SitesRepository {
+  /** Retains a Drive revision while its source descriptor still matches the active Drive content. */
+  retainFile(workspace: string, holder: string, pin: RetainedFile): Promise<boolean>;
+  retainedFile(workspace: string, holder: string, source: string, hash: string): Promise<string | undefined>;
   project(workspace: string, id: string): Promise<StoredProject | undefined>;
   /** The Sites of an organization, or those among `ids`. */
   projects(workspace: string, ids?: string[]): Promise<StoredProject[]>;

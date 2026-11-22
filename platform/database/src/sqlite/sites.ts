@@ -31,6 +31,16 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, content = excluded.content, note = excluded.note, state = excluded.state,
       decided_at = excluded.decided_at, decided_by = excluded.decided_by`);
   return repositoryOf<SitesRepository>(database, {
+    retainFile(workspace, holder, pin) {
+      const matching = sql("SELECT 1 FROM file_contents WHERE workspace_id = ? AND file_id = ? AND kind = 'bytes' AND COALESCE(blob_key, file_id) = ?").get(workspace, pin.source, pin.key);
+      if (!matching) return false;
+      sql("INSERT INTO retained_file_blobs (workspace_id, holder_id, source_id, sha256, blob_key) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING").run(workspace, holder, pin.source, pin.hash, pin.key);
+      return true;
+    },
+    retainedFile(workspace, holder, source, hash) {
+      const row = sql("SELECT blob_key FROM retained_file_blobs WHERE workspace_id = ? AND holder_id = ? AND source_id = ? AND sha256 = ?").get(workspace, holder, source, hash) as { blob_key: string } | undefined;
+      return row?.blob_key;
+    },
     project: (workspace, id) => { const row = project.get(workspace, id) as ProjectRow | undefined; return row && projectRow(row); },
     projects: (workspace, ids) => (projects.all(workspace) as ProjectRow[]).map(projectRow).filter((entry) => !ids || ids.includes(entry.id)),
     projectAt: (workspace, address) => { const row = projectAt.get(workspace, address) as ProjectRow | undefined; return row && projectRow(row); },

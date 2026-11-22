@@ -72,7 +72,9 @@ const tables = (big: string) => `
   CREATE INDEX site_proposals_site ON site_proposals (workspace_id, site_id, created_at);
 `;
 
-export const sitesMigrations: Migration[] = [{ id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+export const sitesMigrations: Migration[] = [
+  { id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+];
 
 const json = (value: unknown) => value === null || value === undefined ? null : JSON.stringify(value);
 const parsed = <T>(value: string | null): T | null => value === null ? null : JSON.parse(value) as T;

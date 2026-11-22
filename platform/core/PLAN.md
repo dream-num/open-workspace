@@ -30,6 +30,10 @@ The core step for [decision 0035](../../docs/decisions/0035-ways-in-for-agents.m
 
 The following X7 steps carry those fields through protocols and the command line and have domains supply actionable guidance. AGT-14 through AGT-16 exercise those paths end to end.
 
+## R1 call contracts
+
+Calls, scoped grants, artifact resources and their state machines are available under `./call` and `./call-artifacts`. Their schema and role tests live beside the contracts.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

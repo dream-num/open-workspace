@@ -8,6 +8,6 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 | --- | --- |
 | Work packages | R1, R5 |
 | Requirements | [RTC-001 and RTC-060](../../docs/requirements-rtc-meet.md) |
-| Today | The deployment sets whether an authorized host may record and can set a maximum retention in days. An organization may further restrict both settings. |
+| Today | `recording.permission.check` checks the signed-in actor’s rights on a call or artifact. The deployment controls whether hosts may record and can set retention in days. Organizations may narrow both settings. |
 
 Selecting Recording installs Calls. Call participation and permission to access the resulting recording are separate.

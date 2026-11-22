@@ -1,3 +1,4 @@
+import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import {
@@ -274,6 +275,10 @@ export function documentCapabilities(options: DocumentOptions) {
     } else {
       revision = input.revision!;
       definition = await at(context, flow, revision);
+    }
+    if (input.mode === "test") {
+      const malformed = workflowSchemaError(definition);
+      if (malformed) throw new WorkspaceError("invalid_input", `This draft does not match Open Workflow ${flowDslVersion}: ${malformed.pointer} ${malformed.message}.`);
     }
     let workflowInput: unknown = input.input;
     if (!definition.schedule) {

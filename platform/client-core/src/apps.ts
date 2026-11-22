@@ -42,6 +42,9 @@ export interface MobileKind {
   mobile?: MobileKind;
 }
 
+/** What an app's side panel is given: how to close it, and the app whose page is open beside it. */
+export interface AppPanelProps { onClose(): void; current: string }
+
 /** What an app registers for phones: a page of its own in place of `Page`. */
 export interface MobileApp {
   Page?: ComponentType<AppPageProps>;
@@ -123,6 +126,12 @@ export interface AppManifest {
   account?: () => boolean;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileApp;
+  /**
+   * A panel the app offers beside every app's page: its button sits in every header, by the apps launcher, as Workspace
+   * Studio's sits beside Gemini's, and opens the panel on the right of whatever is open (FLW-001). The button is named
+   * with the app's name. Heavy panels are wrapped in `lazy`.
+   */
+  panel?: ComponentType<AppPanelProps>;
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
   /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */

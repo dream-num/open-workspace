@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import { AccountMenu } from "../AccountMenu";
+import { AppPanels } from "../panels";
 import { declareMessages, getLocale, loadLocale, nounParams, translate, translateText, useLocale } from "../i18n";
 import { chooseInterfaceLocale } from "../localization";
 import { coverAfterEditing } from "../covers";
@@ -594,6 +595,7 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
             onClick={() => run(async () => setPanel({ type: "share", files: await listFiles() }))}><UserPlus size={18}/>{t("workspace.shareWithOthers")}</button>
           <button type="button" onClick={() => run(() => app.copyLink())}><Link size={18}/>{t("workspace.copyLink")}</button>
         </Popover>
+        <AppPanels current={owner?.id ?? kind}/>
         <AccountMenu/>
       </div>
     </header>

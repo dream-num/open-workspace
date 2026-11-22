@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { MailPlus, UserMinus } from "@open-workspace/client-core/ui/icons";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
+import { PersonName } from "@open-workspace/client-core/people";
 
 /**
  * Directory › Users: the organization's members, with their role and whether they are active, and the addresses
@@ -53,7 +54,7 @@ export default function Users() {
         const locked = !reader.owner && member.role === "owner";
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
           <td><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
-            <span>{member.name}{self && <em>{t("organization.you")}</em>}</span></span></td>
+            <span><PersonName id={member.userId} name={member.name}/>{self && <em>{t("organization.you")}</em>}</span></span></td>
           <td>{member.email ?? "—"}</td>
           <td>{reader.administers && !locked
             ? <select className="ad-input og-select" aria-label={t("organization.roleOf", { name: member.name })} value={member.role}

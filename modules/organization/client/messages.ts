@@ -60,6 +60,7 @@ export default {
   "organization.groups.settingsLead": "What the members of {name} get, where the organization leaves it to groups.",
   "organization.groups.settingsOf": "{module} settings",
   "organization.groups.title": "Groups",
+  "organization.groups.unpick": "Choose someone else than {name}",
   "organization.invitations.ends": "Ends",
   "organization.invitations.none": "No invitations are waiting.",
   "organization.invitations.revoke": "Revoke",

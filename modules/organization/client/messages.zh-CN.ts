@@ -65,6 +65,7 @@ export default {
   "organization.groups.settings": "此群组的设置",
   "organization.groups.settingsLead": "在组织留给群组决定的地方，{name} 的成员得到的设置。",
   "organization.groups.settingsOf": "{module}设置",
+  "organization.groups.unpick": "改选其他人，而不是{name}",
   "organization.groups.title": "群组",
   "organization.invitations.ends": "截止时间",
   "organization.invitations.none": "没有待处理的邀请。",

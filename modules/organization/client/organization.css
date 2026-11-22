@@ -43,3 +43,8 @@
 .og-field textarea { height: auto; padding: 8px 12px; resize: vertical; }
 .og-dialog .text-button.destructive { color: #b3261e; }
 .og-links { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 20px; }
+/* The people picker of the client core in the console's inline forms, and what was picked, as a chip. */
+.og-picker { flex: 1; max-width: 480px; }
+.og-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 12px; border: 1px solid #747775; border-radius: 16px; font-size: 14px; align-self: center; }
+.og-chip-remove { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: #444746; cursor: pointer; font-size: 16px; }
+.og-chip-remove:hover { background: rgb(31 31 31 / 8%); }

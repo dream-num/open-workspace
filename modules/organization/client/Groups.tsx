@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import { ArrowLeft, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { PeoplePicker, PersonName } from "@open-workspace/client-core/people";
 import type { Group, GroupAdministrator, GroupMember, Member } from "@open-workspace/core/organization";
+import type { DirectoryEntry } from "@open-workspace/core/people";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal } from "./shared";
 
 const here = "#/admin/p/organization.groups";
@@ -71,17 +73,12 @@ function GroupPage({ id }: { id: string }) {
   const administrators = useAnswer<GroupAdministrator[]>("organization.group.administrators", { id });
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [adding, setAdding] = useState("");
+  const [adding, setAdding] = useState<DirectoryEntry>();
   const [failure, setFailure] = useState("");
   const group = groups.answer?.find((each) => each.id === id);
   const reload = () => { groups.reload(); members.reload(); administrators.reload(); };
-  const inside = new Set((members.answer ?? []).map((member) => `${member.kind}:${member.id}`));
-  const candidates = [
-    ...(people.answer ?? []).filter((person) => !inside.has(`user:${person.userId}`))
-      .map((person) => ({ value: `user:${person.userId}`, label: person.email ? `${person.name} (${person.email})` : person.name })),
-    ...(groups.answer ?? []).filter((other) => other.id !== id && !inside.has(`group:${other.id}`))
-      .map((other) => ({ value: `group:${other.id}`, label: t("organization.groups.groupNamed", { name: other.name }) })),
-  ];
+  // Who is in the group already, as the picker names entries: a person or a group, and the group itself.
+  const inside = [...(members.answer ?? []).map((member) => `${member.kind === "user" ? "person" : "group"}:${member.id}`), `group:${id}`];
   const act = (work: Promise<unknown>) => { setFailure(""); work.then(reload).catch((error: unknown) => setFailure(refusal(error))); };
 
   if (groups.answer && !group) return <>
@@ -99,13 +96,11 @@ function GroupPage({ id }: { id: string }) {
     <Failure text={groups.failure || members.failure || failure}/>
     {reader.administers && <form className="og-inline" onSubmit={(event) => {
       event.preventDefault();
-      const [kind, member] = [adding.slice(0, adding.indexOf(":")), adding.slice(adding.indexOf(":") + 1)];
-      if (member) act(capability("organization.group.add", { id, kind, member }).then(() => setAdding("")));
+      if (adding) act(capability("organization.group.add", { id, kind: adding.kind === "group" ? "group" : "user", member: adding.id }).then(() => setAdding(undefined)));
     }}>
-      <select className="ad-input" aria-label={t("organization.groups.addWho")} value={adding} onChange={(event) => setAdding(event.target.value)}>
-        <option value="">{t("organization.groups.choose")}</option>
-        {candidates.map((candidate) => <option key={candidate.value} value={candidate.value}>{candidate.label}</option>)}
-      </select>
+      {adding ? <span className="og-chip">{adding.kind === "group" ? t("organization.groups.groupNamed", { name: adding.name }) : adding.name}
+        <button type="button" className="og-chip-remove" aria-label={t("organization.groups.unpick", { name: adding.name })} onClick={() => setAdding(undefined)}>×</button></span>
+        : <PeoplePicker className="og-picker" label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} exclude={inside} onPick={setAdding}/>}
       <button className="ad-button primary" disabled={!adding}>{t("organization.groups.add")}</button>
     </form>}
     {members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
@@ -113,7 +108,7 @@ function GroupPage({ id }: { id: string }) {
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
           {reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
         <tbody>{members.answer.map((member) => <tr key={`${member.kind}:${member.id}`}>
-          <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : member.name}</td>
+          <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} name={member.name}/>}</td>
           <td>{member.email ?? "—"}</td>
           <td>{t(`organization.groups.kind.${member.kind}`)}</td>
           {reader.administers && <td className="og-row-actions">
@@ -143,10 +138,11 @@ function Administrators({ id, administrators, failure, people, onChanged }: {
   const reader = useReader();
   const refusal = useRefusal();
   const date = useDate();
-  const [adding, setAdding] = useState("");
+  const [adding, setAdding] = useState<DirectoryEntry>();
   const [problem, setProblem] = useState("");
-  const holding = new Set((administrators ?? []).map((entry) => entry.userId));
-  const candidates = (people ?? []).filter((person) => person.state === "active" && person.role !== "guest" && !holding.has(person.userId));
+  // Guests do not administer groups; the server says so too.
+  const holding = [...(administrators ?? []).map((entry) => `person:${entry.userId}`),
+    ...(people ?? []).filter((person) => person.role === "guest").map((person) => `person:${person.userId}`)];
   const name = (userId: string) => people?.find((person) => person.userId === userId)?.name ?? userId;
   const act = (work: Promise<unknown>) => { setProblem(""); work.then(onChanged).catch((error: unknown) => setProblem(refusal(error))); };
   return <section className="og-section" aria-labelledby="og-group-administrators">
@@ -155,12 +151,12 @@ function Administrators({ id, administrators, failure, people, onChanged }: {
     <Failure text={failure || problem}/>
     {reader.administers && <form className="og-inline" onSubmit={(event) => {
       event.preventDefault();
-      if (adding) act(capability("organization.group.administrator.add", { id, userId: adding }).then(() => setAdding("")));
+      if (adding) act(capability("organization.group.administrator.add", { id, userId: adding.id }).then(() => setAdding(undefined)));
     }}>
-      <select className="ad-input" aria-label={t("organization.groups.administratorWho")} value={adding} onChange={(event) => setAdding(event.target.value)}>
-        <option value="">{t("organization.groups.chooseMember")}</option>
-        {candidates.map((person) => <option key={person.userId} value={person.userId}>{person.email ? `${person.name} (${person.email})` : person.name}</option>)}
-      </select>
+      {adding ? <span className="og-chip">{adding.name}
+        <button type="button" className="og-chip-remove" aria-label={t("organization.groups.unpick", { name: adding.name })} onClick={() => setAdding(undefined)}>×</button></span>
+        : <PeoplePicker className="og-picker" kinds={["person"]} label={t("organization.groups.administratorWho")} placeholder={t("organization.groups.chooseMember")}
+          exclude={holding} onPick={setAdding}/>}
       <button className="ad-button primary" disabled={!adding}>{t("organization.groups.addAdministrator")}</button>
     </form>}
     {administrators && (administrators.length === 0 ? <p className="ad-message">{t("organization.groups.noAdministrators")}</p>
@@ -168,7 +164,7 @@ function Administrators({ id, administrators, failure, people, onChanged }: {
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.madeBy")}</th>
           {reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
         <tbody>{administrators.map((entry) => <tr key={entry.userId}>
-          <td>{entry.name}</td>
+          <td><PersonName id={entry.userId} name={entry.name}/></td>
           <td>{entry.email ?? "—"}</td>
           <td>{t("organization.groups.madeByOn", { name: name(entry.grantedBy), date: date(entry.grantedAt) })}</td>
           {reader.administers && <td className="og-row-actions">

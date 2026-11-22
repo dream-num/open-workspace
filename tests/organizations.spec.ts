@@ -114,7 +114,9 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await adaPage.getByRole("dialog").getByRole("button", { name: "Create" }).click();
     await expect(adaPage.getByRole("heading", { name: "Navigators" })).toBeVisible();
     await expect(adaPage.getByText("This group has no members yet.")).toBeVisible();
-    await adaPage.getByLabel("Who to add").selectOption({ label: "Hedy Lamarr (hedy@example.com)" });
+    // The workspace's people picker finds her by a part of her name.
+    await adaPage.getByRole("combobox", { name: "Who to add" }).fill("Hedy");
+    await adaPage.getByRole("option", { name: /Hedy Lamarr/ }).click();
     await adaPage.getByRole("button", { name: "Add to group" }).click();
     await expect(adaPage.getByRole("table", { name: "Members" }).getByRole("row", { name: /Hedy Lamarr/ })).toBeVisible();
 

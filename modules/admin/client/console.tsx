@@ -132,7 +132,7 @@ export function Overview() {
     {modules && <table className="ad-table">
       <thead><tr><th>{t("admin.overview.service")}</th><th>{t("admin.overview.status")}</th><th>{t("admin.overview.organization")}</th><th>{t("admin.overview.version")}</th></tr></thead>
       <tbody>
-        {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left).localeCompare(serviceName(right))).map((module) =>
+        {[...modules].sort((left, right) => order[left.state] - order[right.state] || serviceName(left).localeCompare(serviceName(right), locale)).map((module) =>
           <tr key={module.id} className={module.state === "planned" ? "planned" : undefined}>
             <td>{serviceName(module)}</td>
             <td><span className={`ad-status ${module.state}`}>{t(`admin.status.${module.state}`)}</span></td>

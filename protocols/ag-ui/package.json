@@ -1,0 +1,24 @@
+{
+  "name": "@open-workspace/protocol-ag-ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Copilot's runs as AG-UI 1.0 events, an interaction adapter that can be left out",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mapping": "./src/mapping.ts"
+  },
+  "dependencies": {
+    "@open-workspace/copilot-contracts": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "agui",
+        "order": 161
+      }
+    ]
+  }
+}

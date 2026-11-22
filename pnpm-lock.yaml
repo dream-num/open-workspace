@@ -1130,6 +1130,18 @@ importers:
         specifier: workspace:*
         version: link:../intl
 
+  protocols/ag-ui:
+    dependencies:
+      '@open-workspace/copilot-contracts':
+        specifier: workspace:*
+        version: link:../../modules/copilot/contracts
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
   protocols/http:
     dependencies:
       '@open-workspace/core':

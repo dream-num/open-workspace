@@ -1,4 +1,4 @@
-name: Office, Sites and voice integration
+name: Sites uploads and pinned releases
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c4c87ce7e835dd8363294bd1752b80226a532d51
+          ref: a83f4c8e3653cff3386804bc116e5df3bf790140
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = c4c87ce7e835dd8363294bd1752b80226a532d51
+      - run: test "$(git rev-parse HEAD)" = a83f4c8e3653cff3386804bc116e5df3bf790140
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: .github/scripts/start-seaweedfs.sh
@@ -45,7 +45,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e
+        run: pnpm test:e2e tests/sites.spec.ts tests/programs.spec.ts
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e

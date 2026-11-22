@@ -53,6 +53,12 @@ export interface ExecutionContext {
   idempotencyKey?: string;
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
+  /**
+   * Asks a capability that declares `preview: true` for what it would do, without doing it: a flow's test run
+   * (FLW-021). Such a call changes nothing and answers in the shape of the capability's output. A capability that
+   * declares no preview is never called with it; the pipeline refuses the call.
+   */
+  preview?: true;
   /** Set when an app does the work for the actor, by a grant the actor gave it (K1). */
   delegation?: Delegation;
   /**

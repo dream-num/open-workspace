@@ -1,4 +1,5 @@
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { StoredContent } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -124,7 +125,35 @@ export const filesMigrations: Migration[] = [{
     ALTER TABLE file_contents ADD CONSTRAINT file_contents_of_file
       FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE;
   `,
+}, {
+  // N1: bytes are kept in the deployment's store of bytes under a key written once, with their size and SHA-256 as
+  // they arrived. A row from before names no key, and its bytes stay under the file's id.
+  id: 20,
+  name: "keys of the store of bytes",
+  sqlite: `
+    ALTER TABLE file_contents ADD COLUMN blob_key TEXT;
+    ALTER TABLE file_contents ADD COLUMN size INTEGER;
+    ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
+    CREATE INDEX file_contents_blob ON file_contents (blob_key);
+  `,
+  postgres: `
+    ALTER TABLE file_contents ADD COLUMN blob_key TEXT;
+    ALTER TABLE file_contents ADD COLUMN size BIGINT;
+    ALTER TABLE file_contents ADD COLUMN sha256 TEXT;
+    CREATE INDEX file_contents_blob ON file_contents (blob_key);
+  `,
 }];
+
+/** A row of `file_contents`, as both databases hand it back. */
+export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
+export const contentColumns = "kind, body, media_type, blob_key, size, sha256";
+export const storedContent = (row: ContentRow): StoredContent => ({
+  kind: row.kind, body: optional(row.body), mediaType: optional(row.media_type), blob: optional(row.blob_key), size: optional(row.size), sha256: optional(row.sha256),
+});
+export const contentValues = (stored: StoredContent) =>
+  [stored.kind, stored.body ?? null, stored.mediaType ?? null, stored.blob ?? null, stored.size ?? null, stored.sha256 ?? null];
+/** Keys without a dot are files' ids: the bytes of content stored before N1, which names no key. */
+export const legacyKeys = (keys: string[]) => keys.filter((key) => !key.includes("."));
 
 /** A row of `files`, as both databases hand it back. */
 export interface FileRow {

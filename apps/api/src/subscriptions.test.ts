@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import { flowDslVersion, type FlowFunction } from "@open-workspace/automation-server/flows";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -252,7 +253,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning r
     let cursor: string | undefined;
     do {
       const { result } = (await mcp("tools/list", cursor ? { cursor } : {}, client.headers)).body;
-      names.push(...result.tools.map(({ name }: { name: string }) => name).filter(name => name.startsWith("mail_")));
+      const page = result.tools as { name: string }[];
+      names.push(...page.map(({ name }) => name).filter(name => name.startsWith("mail_")));
       cursor = result.nextCursor;
     } while (cursor);
     return names;
@@ -269,19 +271,35 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning r
   assert.deepEqual(hook.received.map(row => row.event.id), [before.id]);
   assert.ok((await mailTools()).includes(tool));
   assert.deepEqual(await registry.execute(command, {}, step), []);
+  const functions = await capability("automation.function.list", {}, admin);
+  const mailbox = (functions.body as FlowFunction[]).find(fn => fn.id === command);
+  assert.ok(mailbox);
+  const made = await capability("automation.flow.create", { definition: {
+    document: { dsl: flowDslVersion, namespace: "default", name: "mailboxes", version: "1.0.0" },
+    do: [{ readMailboxes: { call: mailbox.name, with: {} } }],
+  } }, admin);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.equal((await capability("automation.flow.turnon", { id: made.body.id, revision: made.body.draftRevision }, admin)).status, 200);
+  const queued = await capability("automation.flow.run", { id: made.body.id, mode: "live" }, admin);
+  assert.equal(queued.status, 200, JSON.stringify(queued.body));
   const pending = await announce();
   assert.equal((await capability("workspace.module.turn", { module: "mail", on: false }, admin)).status, 200);
   assert.deepEqual(await mailTools(), []);
   const stale = (await mcp("tools/call", { name: tool, arguments: {} }, client.headers)).body.result;
   assert.equal(stale.isError, true);
   assert.match(stale.content[0].text, /turned mail off/i);
-  const refused = await capability(command, {}, admin);
+  const refused = await capability("mail.message.update", { mailbox: "fixture", messages: ["example"], unread: true }, admin);
   assert.deepEqual([refused.status, refused.body.code], [403, "not_enabled"]);
   assert.match(refused.body.message, /turned mail off/i);
   const route = await call("GET", "/workspace-api/mail/mailboxes/fixture/messages/example/original", undefined, admin);
   assert.deepEqual([route.status, route.body.code], [403, "not_enabled"]);
   await assert.rejects(registry.execute(command, {}, step), { code: "not_enabled", message: /turned mail off/i });
   await drain();
+  const run = await capability("automation.run.get", { id: queued.body.run }, admin);
+  assert.equal(run.status, 200);
+  assert.equal(run.body.state, "failed", JSON.stringify(run.body));
+  assert.equal(run.body.steps[0].error.code, "not_enabled");
+  assert.match(run.body.steps[0].error.message, /turned mail off/i);
   assert.ok(await events.get(pending.id), "the pending event remains in the durable outbox");
   assert.deepEqual(hook.received.map(row => row.event.id), [before.id]);
   const read = await capability("workspace.event.list", { subscription: subscription.body.id }, admin);

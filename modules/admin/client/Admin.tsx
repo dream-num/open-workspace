@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import { administers, type Group } from "@open-workspace/core/organization";
 import { useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections } from "@open-workspace/client-core/admin";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
@@ -17,15 +18,23 @@ import "./admin.css";
  * definitions (ADM-02); the server's own are under Account, shown as its environment set them. Only the
  * organization's are changed here, against the version they were read at (ADM-05). Modules add pages of their own
  * by registering them (platform/client-core/src/admin.ts); what nothing has built yet is shown greyed.
+ *
+ * A module's settings that groups may set (W16, decision 0042) are set for the whole organization or for one of its
+ * groups, chosen in a column beside them, as Google's console chooses an organizational unit or a configuration
+ * group (`#/admin/<module>/group/<id>`). A group's administrators, who do not administer the organization, see their
+ * groups' settings and their groups' pages alone.
  */
 
 /** A setting as admin.setting.list answers it (modules/admin/server). */
 interface Setting {
   key: string; module: string; label: string; description: string; type: string; variable: string;
-  options?: string[]; minimum?: number; maximum?: number; default?: ConfigValue;
+  options?: string[]; optionLabels?: Record<string, string>; minimum?: number; maximum?: number; default?: ConfigValue;
   scopes: string[]; narrows?: boolean; effect: string;
   effective: EffectiveSetting; own?: StoredSettingState;
 }
+
+/** Whose settings a page shows and changes: the organization's, or one of its groups'. */
+type Place = { scope: "organization" } | { scope: "group"; group: string; name: string };
 
 class Refusal extends Error {
   constructor(readonly code: string, message: string) { super(message); }
@@ -48,12 +57,15 @@ const knownAs: Record<string, string> = { workspace: "Server", files: "Drive", e
 const moduleName = (module: string) => translateText(`admin.module.${module}`, knownAs[module] ?? module[0].toUpperCase() + module.slice(1));
 const label = (setting: Setting) => translateText(`admin.setting.${setting.key}.label`, setting.label);
 const description = (setting: Setting) => translateText(`admin.setting.${setting.key}.description`, setting.description);
+/** A choice's value as the form names it, where the setting names its choices. */
+const option = (setting: Setting, value: string) => setting.optionLabels?.[value] ? translateText(`admin.setting.${setting.key}.option.${value}`, setting.optionLabels[value]) : value;
 
 function shown(setting: Setting, value: ConfigValue | undefined, t: (id: string, params?: Record<string, string | number>) => string) {
   if (setting.type === "secret") return setting.effective.set ? t("admin.secretSet") : t("admin.secretNotSet");
   if (value === undefined) return t("admin.notSet");
   if (typeof value === "boolean") return value ? t("admin.on") : t("admin.off");
   if (Array.isArray(value)) return value.length ? value.join(", ") : t("admin.none");
+  if (setting.type === "enum") return option(setting, String(value));
   return String(value);
 }
 
@@ -78,7 +90,7 @@ function Field({ setting, value, onChange }: { setting: Setting; value: string; 
   }
   if (setting.type === "enum") {
     return <select className="ad-input" aria-label={name} value={value} onChange={(event) => onChange(event.target.value)}>
-      {setting.options?.map((option) => <option key={option} value={option}>{option}</option>)}
+      {setting.options?.map((each) => <option key={each} value={each}>{option(setting, each)}</option>)}
     </select>;
   }
   const kind = setting.type === "integer" || setting.type === "number" ? "number" : setting.type === "secret" ? "password" : setting.type === "url" ? "url" : "text";
@@ -99,24 +111,36 @@ function fromText(setting: Setting, text: string): unknown {
   return text;
 }
 
-function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved: () => void; workspace?: string }) {
+/** The scopes below a place, which a lock there keeps from changing a setting. */
+const below: Record<Place["scope"], string[]> = { organization: ["group", "installation", "user"], group: ["installation", "user"] };
+
+function SettingRow({ setting, onSaved, workspace, place = { scope: "organization" }, groupName = (id) => id }: {
+  setting: Setting; onSaved: () => void; workspace?: string; place?: Place; groupName?: (id: string) => string;
+}) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(() => asText(setting));
   const [lock, setLock] = useState(setting.own?.lock ?? "");
   const [error, setError] = useState<{ code: string; message: string }>();
   const [busy, setBusy] = useState(false);
+  const [after, setAfter] = useState<{ effective?: EffectiveSetting; refused?: string }>();
   const { effective, own } = setting;
   const localization = setting.module === "localization";
-  // A lock from this organization applies to its members. An administrator can still change it.
-  const editable = Boolean(own) && setting.scopes.includes("organization") && (!effective.locked || effective.locked.by === "organization");
+  const inGroup = place.scope === "group";
+  // A lock from this place applies to the places below it; whoever administers this place can still change it.
+  const lockedHere = effective.locked && (inGroup ? effective.locked.by === "group" && effective.locked.group === place.group : effective.locked.by === "organization");
+  const editable = Boolean(own) && setting.scopes.includes(place.scope) && (!effective.locked || lockedHere);
   const kept = Boolean(own && (own.value !== undefined || own.set));
+  // A place locks a setting for those below it where there are any: the groups and people, or a group's members.
+  const locks = localization || (setting.type !== "secret" && setting.scopes.some((scope) => below[place.scope].includes(scope)));
+  const where = (layer: ConfigLayer, group?: string) => layer === "group" && group ? t("admin.layer.groupNamed", { name: groupName(group) }) : t(layers[layer]);
+  const placed = inGroup ? { scope: "group", group: place.group } : {};
 
   async function save(change: { value?: unknown; lock?: string | null }) {
     setBusy(true);
     setError(undefined);
     try {
-      await capability("admin.setting.change", { key: setting.key, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace });
+      await capability("admin.setting.change", { key: setting.key, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace, ...placed });
       setEditing(false);
       onSaved();
     } catch (failure) {
@@ -125,12 +149,24 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
       setBusy(false);
     }
   }
+  // What a change would bring about, asked of the server before it is saved (WSA-064).
+  const asked = useRef(0);
+  function preview(next: string, nextLock = lock) {
+    const pass = ++asked.current;
+    if (setting.type === "secret") return;
+    const value = fromText(setting, next);
+    void capability<EffectiveSetting>("admin.setting.preview", {
+      key: setting.key, value, ...(locks ? { lock: nextLock.trim() || null } : {}), expectedVersion: own?.version ?? 0, expectedWorkspace: workspace, ...placed,
+    }).then((effect) => { if (asked.current === pass) setAfter({ effective: effect }); })
+      .catch((failure: unknown) => { if (asked.current === pass) setAfter({ refused: failure instanceof Error ? failure.message : String(failure) }); });
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const value = fromText(setting, text);
     // An empty secret field leaves the secret as it is.
     if (setting.type === "secret" && !text) { setEditing(false); return; }
-    void save(localization ? { value: text === asText(setting) && own?.value === undefined ? undefined : value, lock: lock.trim() || null } : { value });
+    if (localization) void save({ value: text === asText(setting) && own?.value === undefined ? undefined : value, lock: lock.trim() || null });
+    else void save(locks ? { value, lock: lock.trim() || null } : { value });
   };
 
   return <section className="ad-setting" aria-labelledby={`${setting.key}-label`}>
@@ -142,8 +178,8 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
       {!editing && <>
         <div className="ad-value">{shown(setting, effective.value, t)}</div>
         <div className="ad-source">
-          <span>{t(sources[effective.source])}</span>
-          {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: t(layers[effective.locked.by]), reason: effective.locked.reason })}</span>}
+          <span>{effective.source === "group" && effective.group ? t("admin.source.groupNamed", { name: groupName(effective.group) }) : t(sources[effective.source])}</span>
+          {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: where(effective.locked.by, effective.locked.group), reason: effective.locked.reason })}</span>}
           {setting.narrows && <span>{t("admin.narrows")}</span>}
           {effective.pending && <span className="ad-pending">{t("admin.pending")}</span>}
           {!setting.scopes.length && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
@@ -151,16 +187,22 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
           {localization && own && <span>{t("admin.settingVersion", { version: own.version })}</span>}
         </div>
         {editable && <div className="ad-actions">
-          <button type="button" className="ad-button" disabled={busy} onClick={() => { setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setEditing(true); }}>{t("admin.change")}</button>
+          <button type="button" className="ad-button" disabled={busy} onClick={() => {
+            setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setAfter(undefined); setEditing(true);
+          }}>{t("admin.change")}</button>
           {kept && <button type="button" className="ad-button" disabled={busy} onClick={() => void save({})}>{t("admin.inherit")}</button>}
         </div>}
       </>}
       {editing && <form className="ad-edit" onSubmit={submit}>
-        <Field setting={setting} value={text} onChange={setText}/>
-        {localization && <label className="ad-hint">{t("admin.settingLockReason")}
-          <input className="ad-input" value={lock} onChange={(event) => setLock(event.target.value)}/>
+        <Field setting={setting} value={text} onChange={(next) => { setText(next); preview(next); }}/>
+        {locks && <label className="ad-hint">{t(localization || !inGroup ? "admin.settingLockReason" : "admin.groupLockReason")}
+          <input className="ad-input" value={lock} onChange={(event) => { setLock(event.target.value); preview(text, event.target.value); }}/>
         </label>}
         {setting.type === "secret" && <p className="ad-hint">{t("admin.secretHint")}</p>}
+        {after && <p className="ad-hint ad-after" role="status">{after.refused ?? t("admin.afterSaving", {
+          value: shown(setting, after.effective?.value, t),
+          source: after.effective?.source === "group" && after.effective.group ? t("admin.source.groupNamed", { name: groupName(after.effective.group) }) : t(sources[after.effective?.source ?? "default"]),
+        })}</p>}
         <div className="ad-actions">
           <button type="button" className="ad-button" onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
           <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>
@@ -172,6 +214,22 @@ function SettingRow({ setting, onSaved, workspace }: { setting: Setting; onSaved
       </div>}
     </div>
   </section>;
+}
+
+/**
+ * Whom a module's settings are for: the whole organization or one of its groups, as the column beside the settings
+ * of Google's console chooses a unit or a configuration group. A group's administrators are offered their groups.
+ */
+function PlaceColumn({ module, groups, place, organizationWide }: { module: string; groups: Group[]; place: Place; organizationWide: boolean }) {
+  const t = useT();
+  return <nav className="ad-place" aria-label={t("admin.applyTo")}>
+    <h2>{t("admin.applyTo")}</h2>
+    {organizationWide && <a href={`#/admin/${module}`} aria-current={place.scope === "organization" ? "page" : undefined}>{t("admin.wholeOrganization")}</a>}
+    <h3>{t("admin.groupsHeading")}</h3>
+    {groups.length ? groups.map((group) => <a key={group.id} href={`#/admin/${module}/group/${encodeURIComponent(group.id)}`}
+      aria-current={place.scope === "group" && place.group === group.id ? "page" : undefined}>{group.name}</a>)
+      : <p className="ad-hint">{t("admin.noGroups")}</p>}
+  </nav>;
 }
 
 function DeploymentLanguage() {
@@ -197,37 +255,78 @@ export default function Admin({ app, route }: AppPageProps) {
   const [settings, setSettings] = useState<Setting[]>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
-  const module = route.split("/")[2] ?? "";
-  const deploymentLanguages = module === "localization" && route.split("/")[3] === "deployment";
+  const parts = route.split("/");
+  const module = parts[2] ?? "";
+  const deploymentLanguages = module === "localization" && parts[3] === "deployment";
+  // Who is reading: the deployment's or the organization's administrators see everything of the organization; a
+  // group's administrators their groups (W16).
+  const principal = useSession()?.principal;
+  const deployment = Boolean(principal?.scopes.includes("admin"));
+  const organizationWide = deployment || administers(principal?.workspace?.role);
+  const ownGroups = useMemo(() => principal?.workspace?.administers ?? [], [principal]);
+  const groupOnly = !organizationWide && ownGroups.length > 0;
+  const askedGroup = parts[3] === "group" ? decodeURIComponent(parts[4] ?? "") : "";
 
   const load = useCallback(() => {
-    capability<Setting[]>("admin.setting.list", { scope: "organization" })
+    // A group's administrator reads the settings groups may set, which say which modules have them.
+    const input = groupOnly ? { scope: "group", group: ownGroups[0] } : { scope: "organization" };
+    capability<Setting[]>("admin.setting.list", input)
       .then((answer) => { setSettings(answer); setFailure(undefined); })
       .catch((error: unknown) => setFailure(error instanceof Refusal && (error.code === "forbidden" || error.code === "unauthenticated")
         ? t("admin.notAdministrator") : error instanceof Refusal && error.code === "internal" ? t("admin.noServer") : errorText(error)));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [groupOnly, ownGroups]);
   useEffect(load, [load]);
+
+  // The organization's groups, for the column that chooses whom settings are for; a group's administrator's own alone.
+  const [groups, setGroups] = useState<Group[]>([]);
+  useEffect(() => {
+    void capability<Group[]>("organization.group.list", {}).then((all) => setGroups(organizationWide ? all : all.filter((group) => ownGroups.includes(group.id))))
+      .catch(() => setGroups([]));
+  }, [organizationWide, ownGroups]);
+  const groupName = useCallback((id: string) => groups.find((group) => group.id === id)?.name ?? id, [groups]);
 
   const modules = useMemo(() => {
     const ids = [...new Set((settings ?? []).map((setting) => setting.module))];
     return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, locale]);
-  // A page for the deployment's administrators is not offered to an organization's.
-  const principal = useSession()?.principal;
-  const deployment = Boolean(principal?.scopes.includes("admin"));
-  const contributedPages = useMemo(() => adminPages().filter((entry) => deployment || !entry.deployment), [deployment]);
-  const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) }))), [modules, contributedPages]);
+  // A page for the deployment's administrators is not offered to an organization's; a group's administrator is
+  // offered the Groups page alone, besides their groups' settings.
+  const contributedPages = useMemo(() => adminPages().filter((entry) => (deployment || !entry.deployment) && (!groupOnly || entry.groupAdministrators)), [deployment, groupOnly]);
+  const pages = useMemo(() => {
+    const all = entries(contributedPages, modules.map((id) => ({ module: id, name: knownAs[id] ?? id[0].toUpperCase() + id.slice(1) })));
+    return groupOnly
+      ? all.filter((entry) => contributedPages.some((page) => page.id === entry.id) || !entry.href.startsWith("#/admin/p/"))
+        .map((entry) => entry.href.startsWith("#/admin/p/") ? entry : { ...entry, href: `${entry.href}/group/${encodeURIComponent(ownGroups[0])}` })
+      : all;
+  }, [modules, contributedPages, groupOnly, ownGroups]);
+
+  // The group a module's page is for: the one in the address, or a group's administrator's first.
+  const placeGroup = askedGroup || (groupOnly && module && module !== "p" ? ownGroups[0] : "");
+  const place: Place = placeGroup ? { scope: "group", group: placeGroup, name: groupName(placeGroup) } : { scope: "organization" };
+  const [groupSettings, setGroupSettings] = useState<{ group: string; settings?: Setting[]; failure?: string }>();
+  const loadGroup = useCallback(() => {
+    if (!placeGroup) return;
+    capability<Setting[]>("admin.setting.list", { scope: "group", group: placeGroup })
+      .then((answer) => setGroupSettings({ group: placeGroup, settings: answer }))
+      .catch((error: unknown) => setGroupSettings({ group: placeGroup, failure: error instanceof Refusal ? error.message : errorText(error) }));
+  }, [placeGroup]);
+  useEffect(loadGroup, [loadGroup]);
+
   const words = query.trim().toLowerCase();
-  const listed = (settings ?? []).filter((setting) => words
+  const shownSettings = place.scope === "group" ? groupSettings?.group === placeGroup ? groupSettings.settings : undefined : settings;
+  const listed = (shownSettings ?? []).filter((setting) => words
     ? `${label(setting)} ${description(setting)} ${setting.key}`.toLowerCase().includes(words)
     : setting.module === module);
+  // Whether the module's settings can be set per group, which brings the column that chooses whom they are for.
+  const perGroup = Boolean(module) && (settings ?? []).some((setting) => setting.module === module && setting.scopes.includes("group"));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
-  const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
+  const pageId = module === "p" ? parts[3] ?? "" : "";
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
   const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
-  const here = (entry: { href: string }) => !words && entry.href === `#${route.replace(/\/$/, "")}`;
+  const here = (entry: { href: string }) => !words && (entry.href === `#${route.replace(/\/$/, "")}`
+    || (!entry.href.startsWith("#/admin/p/") && entry.href.split("/")[2] === module && module !== "p"));
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 
   return <div className="ph ad-shell">
@@ -235,30 +334,36 @@ export default function Admin({ app, route }: AppPageProps) {
     <div className="ad-body">
       <nav className="ad-nav" aria-label={t("admin.navigation")}>
         <a href="#/admin" aria-current={!module && !words ? "page" : undefined}><House size={20}/>{t("admin.home")}</a>
-        {adminSections.map((section) => <div key={section} className="ad-nav-section">
-          <h2>{sectionName(section)}</h2>
-          {pages.filter((entry) => entry.section === section).map((entry) => <a key={entry.id} href={entry.href}
-            className={entry.planned !== undefined ? "planned" : undefined} aria-current={here(entry) ? "page" : undefined}>{name(entry)}</a>)}
-        </div>)}
+        {adminSections.map((section) => {
+          const inSection = pages.filter((entry) => entry.section === section);
+          return groupOnly && !inSection.length ? null : <div key={section} className="ad-nav-section">
+            <h2>{sectionName(section)}</h2>
+            {inSection.map((entry) => <a key={entry.id} href={entry.href}
+              className={entry.planned !== undefined ? "planned" : undefined} aria-current={here(entry) ? "page" : undefined}>{name(entry)}</a>)}
+          </div>;
+        })}
       </nav>
       <main className="ad-main">
         {failure && !pageId && <p className="ad-message" role="alert">{failure}</p>}
         {!failure && !settings && !pageId && <p className="ad-message" role="status">{t("admin.loading")}</p>}
         {!module && !words && settings && <>
           <h1>{t("admin.welcome")}</h1>
-          <p className="ad-lead">{t("admin.lead")}</p>
+          <p className="ad-lead">{groupOnly ? t("admin.groupOnlyLead", { groups: ownGroups.map(groupName).join(", ") }) : t("admin.lead")}</p>
           <div className="ad-cards">
-            {adminSections.map((section) => <section key={section} className="ad-card">
-              <h2>{sectionName(section)}</h2>
-              <ul>{pages.filter((entry) => entry.section === section).map((entry) => <li key={entry.id}>
-                <a href={entry.href} className={entry.planned !== undefined ? "planned" : undefined}>{name(entry)}</a>
-                {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => setting.module === entry.href.split("/")[2]).length })}</span>}
-              </li>)}</ul>
-            </section>)}
+            {adminSections.map((section) => {
+              const inSection = pages.filter((entry) => entry.section === section);
+              return groupOnly && !inSection.length ? null : <section key={section} className="ad-card">
+                <h2>{sectionName(section)}</h2>
+                <ul>{inSection.map((entry) => <li key={entry.id}>
+                  <a href={entry.href} className={entry.planned !== undefined ? "planned" : undefined}>{name(entry)}</a>
+                  {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => setting.module === entry.href.split("/")[2]).length })}</span>}
+                </li>)}</ul>
+              </section>;
+            })}
           </div>
         </>}
-        {pageId && (contributed ? <contributed.Page route={route.split("/").slice(4).join("/")}/>
-          : pageId === overview.id ? <Overview/>
+        {pageId && (contributed ? <contributed.Page route={parts.slice(4).join("/")}/>
+          : pageId === overview.id && !groupOnly ? <Overview/>
           : page ? <Planned entry={page}/>
           : <p className="ad-message">{t("admin.noPage")}</p>)}
         {deploymentLanguages && !words && <DeploymentLanguage/>}
@@ -266,9 +371,17 @@ export default function Admin({ app, route }: AppPageProps) {
           <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
           {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
           {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
-          {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-            setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)
-            : <p className="ad-message">{t("admin.noSettings")}</p>}
+          <div className={perGroup && !words ? "ad-placed" : undefined}>
+            {perGroup && !words && <PlaceColumn module={module} groups={groups} place={place} organizationWide={organizationWide}/>}
+            <div className="ad-settings">
+              {place.scope === "group" && !words && <p className="ad-lead">{t("admin.groupLead", { name: place.name })}</p>}
+              {place.scope === "group" && groupSettings?.failure && <p className="ad-message" role="alert">{groupSettings.failure}</p>}
+              {place.scope === "group" && !shownSettings && !groupSettings?.failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+              {shownSettings && (listed.length ? listed.map((setting) => <SettingRow key={`${place.scope === "group" ? place.group : ""}:${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
+                setting={setting} onSaved={place.scope === "group" ? loadGroup : load} workspace={principal?.workspace?.id} place={place} groupName={groupName}/>)
+                : <p className="ad-message">{t("admin.noSettings")}</p>)}
+            </div>
+          </div>
         </>}
       </main>
     </div>

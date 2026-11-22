@@ -77,3 +77,19 @@
 .ad-row-actions { text-align: right; white-space: nowrap; }
 .ad-more { margin-top: 16px; }
 .ad-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Whom a module's settings are for: the whole organization or one group (W16), in a column beside them, as Google's
+   console chooses an organizational unit or a configuration group. Stacked above the settings on a narrow screen. */
+.ad-placed { display: flex; gap: 24px; align-items: flex-start; max-width: 1304px; }
+.ad-settings { flex: 1; min-width: 0; }
+.ad-place { width: 240px; flex: none; display: flex; flex-direction: column; padding: 8px 0; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+.ad-place h2 { margin: 8px 16px; font: 500 14px/20px var(--ph-heading); color: #1f1f1f; }
+.ad-place h3 { margin: 12px 16px 4px; font: 500 12px/16px var(--ph-heading); letter-spacing: .3px; color: #444746; text-transform: uppercase; }
+.ad-place .ad-hint { margin: 4px 16px; }
+.ph .ad-place a { display: block; padding: 8px 16px; color: #1f1f1f; text-decoration: none; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.ph .ad-place a:hover { background: #f1f3f4; }
+.ph .ad-place a[aria-current="page"] { background: #e8f0fe; color: #0b57d0; }
+.ad-after { color: #444746; }
+@media (max-width: 720px) {
+  .ad-placed { flex-direction: column; }
+  .ad-place { width: 100%; }
+}

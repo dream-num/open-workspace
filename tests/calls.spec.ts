@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
-import { fakeMedia, markStale, remoteAudioLive, remoteVideoPlays, startMedia, useMedia, type MediaService } from "./support/media";
+import { fakeMedia, markStale, remoteAudioLive, remoteVideoPlays, startMedia, useMedia, watchCalls, type MediaService } from "./support/media";
 
 /*
  * Calls and Meet in the page (R2 to R4), with the optional media service started for the run and Chrome's fake camera
@@ -11,7 +11,6 @@ import { fakeMedia, markStale, remoteAudioLive, remoteVideoPlays, startMedia, us
  */
 
 test.use({ launchOptions: { args: fakeMedia } });
-test.describe.configure({ mode: "serial" });
 
 let media: MediaService;
 test.beforeAll(async () => { media = await startMedia(); });
@@ -37,6 +36,7 @@ async function joinFromGreenRoom(page: Page, code: string, ask = false) {
 test("RAT-33 and R3: a meeting from the home page, through the green room, where two people see and hear each other", async ({ browser }) => {
   test.setTimeout(180_000);
   const [hedy, ada] = await prepareAccounts(browser, "Ada Lovelace");
+  await Promise.all([hedy, ada].map(watchCalls));
   await useMedia(hedy, media);
   try {
     // The home page as Google Meet's: the code field, New meeting in its green pill, the rail of Meetings and Calls.
@@ -131,6 +131,7 @@ async function callIdOf(page: Page, code: string) {
 test("RAT-05 and RAT-11: a guest asks and is let in by a host; removed, her media stops and she is told", async ({ browser }) => {
   test.setTimeout(150_000);
   const [hedy, grace] = await prepareAccounts(browser, "Grace Hopper");
+  await Promise.all([hedy, grace].map(watchCalls));
   await useMedia(hedy, media);
   const graceId = await userOf(grace);
   await call(hedy, "organization.member.update", { userId: graceId, role: "guest" });
@@ -164,6 +165,7 @@ test("RAT-03 and RAT-08: a call from Calls rings; declined it ends, and answered
   const [hedy, ada] = await prepareAccounts(browser, "Ada Lovelace");
   await useMedia(hedy, media);
   const second = await ada.context().newPage();
+  await Promise.all([hedy, ada, second].map(watchCalls));
   try {
     for (const page of [ada, second]) await visit(page, "#/meet/calls");
     await visit(hedy, "#/meet/calls");
@@ -198,6 +200,7 @@ test("RAT-34 and RAT-06: on a phone, one column, both cameras, and a reload come
   await useMedia(hedy, media);
   const phone = await browser.newContext({ ...devices["Pixel 7"], storageState: await ada.context().storageState() });
   const page = await phone.newPage();
+  await Promise.all([hedy, page].map(watchCalls));
   try {
     const code = await newMeetingFromHome(hedy);
     await joinFromGreenRoom(hedy, code);

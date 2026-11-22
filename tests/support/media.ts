@@ -52,11 +52,67 @@ export async function useMedia(page: Page, media: MediaService | undefined) {
 /** Chrome with a fake camera and microphone, its own permission prompts answered yes, and media to this machine allowed. */
 export const fakeMedia = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--allow-loopback-in-peer-connection", "--autoplay-policy=no-user-gesture-required"];
 
+const said = new WeakMap<Page, string[]>();
+
+/**
+ * Keeps what a page says while it is in a call, and its peer connections, so that a test whose media does not arrive
+ * says why: the warnings the call logs, the page's errors, each connection's ICE and DTLS state and its bytes. Call it
+ * before the page goes to the call; it holds for the page's next loads.
+ */
+export async function watchCalls(page: Page) {
+  const lines: string[] = [];
+  said.set(page, lines);
+  page.on("console", (message) => { if (message.type() === "warning" || message.type() === "error") lines.push(`${message.type()}: ${message.text()}`); });
+  page.on("pageerror", (error) => lines.push(`pageerror: ${error.message}`));
+  await page.addInitScript(() => {
+    const Original = window.RTCPeerConnection;
+    const all: RTCPeerConnection[] = [];
+    Object.assign(window, { __connections: all });
+    window.RTCPeerConnection = class extends Original {
+      constructor(configuration?: RTCConfiguration) { super(configuration); all.push(this); }
+    } as typeof RTCPeerConnection;
+  });
+}
+
+/** What a page's call is doing: its connections, its videos, its banner, what it logged and what the server logged. */
+export async function callReport(page: Page) {
+  const inPage = await page.evaluate(async () => {
+    const connections = (window as unknown as { __connections?: RTCPeerConnection[] }).__connections ?? [];
+    const shown = [];
+    for (const connection of connections) {
+      const stats: Record<string, unknown>[] = [];
+      (await connection.getStats()).forEach((entry: Record<string, unknown>) => {
+        if (!["candidate-pair", "inbound-rtp", "outbound-rtp", "transport", "remote-candidate", "local-candidate"].includes(entry.type as string)) return;
+        if (entry.type === "candidate-pair" && !entry.nominated && entry.state !== "succeeded" && entry.state !== "in-progress") return;
+        const { type, state, kind, bytesReceived, bytesSent, framesDecoded, address, port, protocol, candidateType, dtlsState, iceState } = entry;
+        stats.push(Object.fromEntries(Object.entries({ type, state, kind, bytesReceived, bytesSent, framesDecoded, address, port, protocol, candidateType, dtlsState, iceState }).filter(([, value]) => value !== undefined)));
+      });
+      shown.push({ connection: connection.connectionState, ice: connection.iceConnectionState, gathering: connection.iceGatheringState, signaling: connection.signalingState, stats });
+    }
+    const videos = [...document.querySelectorAll<HTMLVideoElement>("video")].map((video) => ({ remote: video.dataset.remote, stale: video.dataset.stale, width: video.videoWidth, time: video.currentTime, paused: video.paused }));
+    return { url: location.href, connections: shown, videos, status: [...document.querySelectorAll("[role=status], [role=alert]")].map((entry) => entry.textContent) };
+  }).catch((error: Error) => ({ unreadable: error.message }));
+  const server = await page.request.get(api("testing/rtc/sessions")).then((response) => response.json(), (error: Error) => ({ unreadable: error.message }));
+  return JSON.stringify({ page: inPage, server, said: said.get(page) ?? [] }, null, 1);
+}
+
 /** Whether a page shows a remote video that is playing frames, other than one marked stale before. */
-export const remoteVideoPlays = (page: Page, kind = "camera") => page.waitForFunction((which) =>
-  [...document.querySelectorAll<HTMLVideoElement>(`video[data-remote="${which}"]`)].some((video) => !video.dataset.stale && video.videoWidth > 0 && video.currentTime > 0.2), kind, { timeout: 30_000 });
+export async function remoteVideoPlays(page: Page, kind = "camera") {
+  try {
+    await page.waitForFunction((which) =>
+      [...document.querySelectorAll<HTMLVideoElement>(`video[data-remote="${which}"]`)].some((video) => !video.dataset.stale && video.videoWidth > 0 && video.currentTime > 0.2), kind, { timeout: 30_000 });
+  } catch (error) {
+    throw new Error(`No remote ${kind} video plays: ${(error as Error).message}\n${await callReport(page)}`);
+  }
+}
 /** Marks the remote videos a page shows now, so that only ones set up after count as playing. */
 export const markStale = (page: Page) => page.evaluate(() => { for (const video of document.querySelectorAll<HTMLVideoElement>("video[data-remote]")) video.dataset.stale = "1"; });
 /** Whether a page receives a remote audio track that is live. */
-export const remoteAudioLive = (page: Page) => page.waitForFunction(() =>
-  [...document.querySelectorAll<HTMLAudioElement>("audio[data-remote=audio]")].some((audio) => (audio.srcObject as MediaStream | null)?.getAudioTracks().some((track) => track.readyState === "live")), undefined, { timeout: 30_000 });
+export async function remoteAudioLive(page: Page) {
+  try {
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll<HTMLAudioElement>("audio[data-remote=audio]")].some((audio) => (audio.srcObject as MediaStream | null)?.getAudioTracks().some((track) => track.readyState === "live")), undefined, { timeout: 30_000 });
+  } catch (error) {
+    throw new Error(`No remote audio is live: ${(error as Error).message}\n${await callReport(page)}`);
+  }
+}

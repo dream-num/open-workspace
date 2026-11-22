@@ -198,7 +198,7 @@ export const fileEntrySchema = {
   properties: {
     id: { type: "string", description: "The id the other capabilities take." },
     name: { type: "string" },
-    kind: { type: "string", description: "folder, project, upload, or the kind of an editor's file: sheet, doc, smartdoc, slide, base, board, pdf." },
+    kind: { type: "string", description: "folder, project, upload, or the kind of an app's file: sheet, doc, smartdoc, slide, base, board, pdf, flow." },
     parentId: { type: ["string", "null"], description: "The folder or project it is in, or null at the top." },
     driveId: { type: "string", description: "The team Drive that owns the entry, when it is in one." },
     createdAt: { type: "number", description: "Milliseconds since 1970." },

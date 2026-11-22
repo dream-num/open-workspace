@@ -105,13 +105,18 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const id = (input: Input, name = "conversation") => String(input[name]);
 
   return [
-    query({
-      id: "chat.status.get", description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, and what to do when not.",
-      input: object({}), output: { type: "object", required: ["configured", "ready"], properties: { configured: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } } },
-    }, async (_input, context) => {
-      const state = await deps.provider.state(context.workspace);
-      return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}) };
-    }),
+    {
+      // Asked before anything else, so it answers where Chat is not set up as well (AT-20).
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "chat.status.get",
+        description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, and what to do when not.",
+        input: object({}), output: { type: "object", required: ["configured", "ready"], properties: { configured: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } } },
+      },
+      run: async (_input: Input, context: ExecutionContext) => {
+        const state = await deps.provider.state(context.workspace);
+        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}) };
+      },
+    },
     query({
       id: "chat.conversation.list", description: "Lists the caller's direct messages, group conversations and spaces, most recent first, each with its people, unread counts, mentions, followed threads with unread replies, and what the caller may do there.",
       input: object({ kind: { type: "string", enum: [...conversationKinds] }, unread: { type: "boolean", description: "Only conversations with something unread." }, starred: { type: "boolean", description: "Only starred conversations." } }),

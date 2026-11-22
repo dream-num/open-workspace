@@ -20,7 +20,7 @@ function registerRoutes(app: FastifyInstance, registry: CapabilityRegistry, pipe
 - A route validates nothing itself: the pipeline does.
 - Inline capabilities describe their declared output as JSON. The page-render capability sends the PNG as bytes. Task capabilities return a task to follow, with the callback subscription if one was requested.
 - Documented error statuses use the same mapping as the routes. Workspace refusals carry `code` and `message`. Fastify also reports malformed requests, oversized bodies and unsupported media types before calling the capability.
-- The operation ID is the capability ID. Its description carries the scopes a caller needs. Commands document `Idempotency-Key` for safe retries.
+- The operation ID is the capability ID. The operation keeps the capability's catalog description and carries its required scopes in `x-workspace-scopes`. Send `{}` for a capability with no arguments. Commands document `Idempotency-Key` for safe retries.
 - Modules declare examples next to their schemas. For a schema without an example, the adapter publishes a schema-checked example labeled `Illustrative JSON shape` when it can construct one. Use IDs, settings and content from the caller's workspace when making a request.
 - Pagination examples show how to carry forward each operation's cursor. Event replay's cursor can advance even when no event in that page is visible. For bare lists, the next request takes a value from the last item, using the cursor field the operation defines.
 - Uploads and downloads of bytes stay routes of their own with the same pipeline in front.

@@ -7,7 +7,7 @@ import { taskSchema } from "@open-workspace/server-core/tasks/capabilities";
 interface OperationDocumentation {
   operationId: string;
   response: Record<number, JsonSchema>;
-  description?: string;
+  "x-workspace-scopes"?: CapabilityDefinition["requires"]["scopes"];
   body?: JsonSchema;
   headers?: JsonSchema;
 }
@@ -143,10 +143,9 @@ export function capabilityDocumentation(
       },
     },
   } : undefined;
-  const notes = [`Requires the following scopes: ${definition.requires.scopes.join(", ")}.`];
-  if (!(definition.input.required as string[] | undefined)?.length) notes.push("Send an empty object when no arguments are needed.");
   return {
-    operationId: definition.id, description: [definition.description, ...notes].join("\n\n"),
+    operationId: definition.id,
+    "x-workspace-scopes": definition.requires.scopes,
     body: withExamples(definition.input),
     ...(headers ? { headers } : {}),
     response: { 200: successResponse(definition), ...errors },

@@ -21,6 +21,7 @@ interface Media {
 }
 interface Operation {
   operationId: string;
+  "x-workspace-scopes"?: string[];
   description: string;
   parameters?: { in: string; name: string; schema: JsonSchema; required: boolean }[];
   requestBody: { content: Record<string, Media> };
@@ -90,6 +91,8 @@ test("OpenAPI describes command input, saved results and HTTP refusals", async (
   const url = routes.capability(folder.id);
   const command = spec.paths[url].post!;
   assert.equal(command.operationId, folder.id);
+  assert.equal(command.description, folder.description);
+  assert.deepEqual(command["x-workspace-scopes"], folder.requires.scopes);
   const [key] = command.parameters!;
   assert.deepEqual([key.in, key.name, key.required], ["header", "Idempotency-Key", false]);
   matches(key.schema, "folder-create-1");

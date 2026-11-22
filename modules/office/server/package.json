@@ -8,7 +8,8 @@
     "./covers": "./covers/index.ts",
     "./exchange": "./exchange.ts",
     "./storage": "./storage.ts",
-    "./tools": "./tools/index.ts"
+    "./tools": "./tools/index.ts",
+    "./worktree": "./worktree.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
@@ -51,6 +52,19 @@
           "translations": {
             "zh-CN": {
               "name": "文档工具"
+            }
+          }
+        }
+      },
+      {
+        "from": "./worktree",
+        "export": "documentFeatures",
+        "order": 45,
+        "display": {
+          "name": "Document settings",
+          "translations": {
+            "zh-CN": {
+              "name": "文档设置"
             }
           }
         }

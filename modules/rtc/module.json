@@ -1,0 +1,11 @@
+{
+  "name": "Calls",
+  "description": "Voice and video calls that Chat and Meet share: calls, their participants and devices, admission, signaling and the media service they reach.",
+  "order": 34,
+  "translations": {
+    "zh-CN": {
+      "name": "通话",
+      "description": "聊天和会议共用的语音和视频通话。"
+    }
+  }
+}

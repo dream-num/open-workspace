@@ -24,12 +24,27 @@ function administering(context: ExecutionContext) {
   if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators see its reports.");
 }
 
+const auditResource: JsonSchema = {
+  type: "object", required: ["workspace", "type", "id"],
+  properties: {
+    workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" },
+    source: { type: "object", required: ["connection", "id"], properties: { connection: { type: "string" }, id: { type: "string" } } },
+  },
+};
+
 const auditSchema: JsonSchema = {
   type: "object", required: ["id", "at", "actor", "channel", "capability", "outcome", "requestId"],
   properties: {
     id: { type: "string" }, at: { type: "number" }, channel: { type: "string" }, capability: { type: "string" }, outcome: { type: "string" },
     requestId: { type: "string" }, correlationId: { type: "string" }, taskId: { type: "string" }, workspace: { type: "string" },
     actor: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } },
+    operation: {
+      type: "object", description: "Service and resource attribution, when the operation supplies it.",
+      properties: {
+        service: { type: "string" }, onBehalfOf: { type: "string" }, parent: auditResource, resource: auditResource,
+        resourceRevision: { type: "integer" }, model: { type: "string" },
+      },
+    },
     delegation: { type: "object", description: "The app the actor acted through, when an app did it for them.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" } } },
   },
 };

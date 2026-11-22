@@ -1,21 +1,13 @@
-# Blob storage: implementation plan
+# Blob storage implementation plan
 
-How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
+## N1 shared storage
 
-## W11: The interface and two stores
+Depends on W3. N1 delivers the storage part of W11.
 
-Needs: W5.
+1. Define the server's storage contract and deployment settings.
+2. Exercise the same upload, resume, verification, range, copy and cleanup rules on the directory and S3 implementations.
+3. Bind Drive and the Univer Server SDK to the selected store. Exercise uploads, conversions, editing and upgrades using their normal entry points.
+4. Verify an offline move of existing file bytes, including reruns and conflicts.
+5. Run AT-14, the SeaweedFS and cloud-store qualifications, and `pnpm verify`. Record the results in [issue #6](https://github.com/dream-num/open-workspace/issues/6).
 
-1. Move the files module's disk writes behind `BlobStorage`
-2. `s3.ts` with a public client library
-3. Cleanup that never removes a referenced version
-
-Proves: The contract kit on both; AT-14.
-
-Can run beside: The Nextcloud prototype.
-
-## Every step
-
-- Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
-- Sets its state in the README's plan table and corrects the "Today" line.
-- Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+W11 separately covers the read-only Nextcloud prototype.

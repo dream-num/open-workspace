@@ -154,6 +154,7 @@ export default {
   "drive.newProject": "新建共享云端硬盘",
   "drive.noFilesHereYet": "这里还没有文件",
   "drive.noMatchingFiles": "没有匹配的文件",
+  "drive.waitingForFileContent": "正在等待文件内容…",
   "drive.noPreviewAvailable": "无法预览",
   "drive.noProjectsYet": "还没有共享云端硬盘",
   "drive.noRecentFiles": "没有最近打开的文件",

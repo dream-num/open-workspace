@@ -260,7 +260,8 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
       if (document.visibilityState === "hidden") void flushRef.current().catch(() => {});
     }
     function warnUnsaved(event: BeforeUnloadEvent) {
-      if (version > committed || engine?.collaboration?.pending()) {
+      const collaboration = engine?.collaboration;
+      if (version > committed || collaboration?.pending() || collaboration?.pendingCache?.()) {
         event.preventDefault();
         event.returnValue = true;
       }
@@ -340,9 +341,12 @@ function Editor({ file, kind, back, returnTo }: { file: WorkspaceFile; kind: Kin
         }
         setSaveState(state === "saved" ? "saved" : state === "saving" ? "saving" : state === "offline" ? "connecting" : "error");
       });
-      if (session.collaboration) flushRef.current = () => {
+      const collaboration = session.collaboration;
+      if (collaboration) flushRef.current = async () => {
         session.prepareSave?.();
-        return session.collaboration!.flush();
+        await collaboration.flush();
+        // A successful Retry save clears a previous local cache write error, even without another edit.
+        if (alive && !collaboration.pending()) setSaveState("saved");
       };
       unwatch = session.watch({
         edited: () => { if (touched && writable && !session.collaboration) markDirty(); },

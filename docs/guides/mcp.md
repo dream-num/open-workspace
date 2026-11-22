@@ -29,6 +29,7 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 
 | Capability | MCP tool | Does |
 | --- | --- | --- |
+| `recording.permission.check` | `recording_permission_check` | Checks the current caller’s permission for a named action on a call, recording, transcript or minutes |
 | `workspace.status.get` | `workspace_status_get` | Says which modules run and what each can do right now |
 | `workspace.module.list` | `workspace_module_list` | Lists the modules the server has, whether this deployment loaded each, the services each needs and provides, and the events it publishes |
 | `workspace.module.turn` | `workspace_module_turn`, where administration is opened | Turns a service on or off for the caller's organization, as Admin › Apps › Overview does; administrators only |

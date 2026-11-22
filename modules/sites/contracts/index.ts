@@ -192,7 +192,9 @@ const types: Record<string, string> = {
 };
 /** The media type a Site's file is served with, by its extension. */
 export function siteFileType(path: string): string {
-  const extension = path.split(".").pop()?.toLowerCase() ?? "";
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
   return Object.hasOwn(types, extension) ? types[extension] : "application/octet-stream";
 }
 /** The files a Site's pages are: what Pages lists and the frame opens. */

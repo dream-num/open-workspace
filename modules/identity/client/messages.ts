@@ -11,7 +11,6 @@ export default {
   "identity.apps.title": "App access control",
   "identity.apps.trusted": "Trusted",
   "identity.apps.unrestricted": "Unrestricted",
-  "identity.app.connect.name": "Connect an AI assistant",
   "identity.connect.address": "Address",
   "identity.connect.cliLead": "For coding agents, scripts and CI that run commands: the command line keeps no list of tools in the agent's context, and shows help only when asked.",
   "identity.connect.cliTitle": "With the command line",

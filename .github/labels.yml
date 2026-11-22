@@ -81,4 +81,11 @@
 - { name: "area:api", color: "ffe0b2", description: "apps/api, apps/worker, apps/collab" }
 - { name: "area:cli", color: "ffe0b2", description: "apps/cli" }
 - { name: "area:engines", color: "ffe0b2", description: "engines/" }
+- { name: "area:services", color: "ffe0b2", description: "services/: optional heavy services reached by URL" }
 - { name: "area:docs", color: "ffe0b2", description: "docs/" }
+
+# Agent: at most one, on a package's issue; only that agent starts the package.
+- { name: "agent:lead", color: "5319e7", description: "Taken by the lead agent, who works through sub-agents" }
+- { name: "agent:1", color: "0e8a16", description: "Taken by Agent 1: Drive, Office, storage, Sites, several machines" }
+- { name: "agent:2", color: "1d76db", description: "Taken by Agent 2: Chat, calls and Meet, Mail, people, notifications" }
+- { name: "agent:3", color: "d93f0b", description: "Taken by Agent 3: localization, interface, Flows, calendar" }

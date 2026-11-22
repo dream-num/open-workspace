@@ -38,7 +38,7 @@ Each package below has everything it needs done. Rows in one lane touch the same
 | Interface | U1, tokens; MW1, Drive on a phone | the stylesheets, `interfaces/`, `modules/drive/client` | U2 to U4 |
 | Reports | M1.0, the verification for Chat; the Google screens still to capture | Nothing in the code | M1, and the measures of the interfaces |
 
-A first wave of six agents, each in its own lane: K2, A1, F1, W15, N1 and G2. They share only the shared files, changed in small commits of their own. N0, and Mail after it, wait for the npm scope ([preparation.md](preparation.md)).
+Four agents take the packages, each in a lane of its own, named by the `agent:` label on the package's issue: the lead, which works through sub-agents (K2 and A1 first, then the ways in for programs, Copilot, knowledge and the Workspace Agent); Agent 1 (W15 and N1 first, then Drive, Office, Sites and several machines); Agent 2 (T6, M1.0 and R1 first, then Chat, calls, Mail and notifications); Agent 3 (G2 and F1 first, then globalization, the interface, Flows and the calendar). They share only the shared files, changed in small commits of their own. N0, and Mail after it, wait for the npm scope ([preparation.md](preparation.md)).
 
 ## Phase P0: the platform under the default suite
 
@@ -71,7 +71,7 @@ Still open from before and independent of the list above:
 | T2 | Node 24 as the runtime, once the development machines have it | repository | planned |
 | T3 | Opening a file does not save it. A spreadsheet works its formulas out again when it opens and reported that as an edit, so the page saved it: the file's date moved when it was only looked at, and with the file open in two tabs the first could not save. A change now counts from the moment the person has done something on the page | editor shell | done |
 | T5 | Heavy parts of today under [decision 0016](decisions/0016-heavy-work-optional-and-queued.md): conversion and the document tools onto W14's queue, the headless Chromium that draws covers into an optional service, so the main install carries no browser | office module, `services/` | planned |
-| T6 | End-to-end cases that stand alone: the cases on the server with accounts open the organization and sign people in themselves, instead of relying on a file that ran before them, so the suite can be split into shards that run side by side on CI | tests | planned |
+| T6 | End-to-end cases that stand alone: the cases on the server with accounts open the organization and sign people in themselves, so the suite can be split into shards that run side by side on CI | tests | done. Every spec passed alone, and three shards passed twice on SQLite and PostgreSQL locally and in CI. |
 | T4 | A menu used while a spreadsheet is still opening no longer leaves it deaf to typing. The shell made the editor `inert` while a menu was open, the SDK's one claim on the keyboard failed against that and was not made again. The shell now asks the editor to hold back, through the SDK's own switch, and uses `inert` only for an editor that cannot | editor shell, office app | done |
 
 ## The interface as a pack

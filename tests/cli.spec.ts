@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
-import { openTheOrganization, PAGE, signInAs, visit, workIn } from "./support/accounts";
+import { expect, test, type Page } from "@playwright/test";
+import { closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * The command line (apps/cli, W9) against the server with accounts: it signs in with a device code that Grace
@@ -22,13 +22,15 @@ function cli(home: string, ...args: string[]) {
   return { output: () => out, errors: () => err, ended };
 }
 
-test("the command line signs in with a code Grace confirms on the page, works as her, and logs out (W9)", async ({ page, browser }) => {
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("the command line signs in with a code Grace confirms on the page, works as her, and logs out (W9)", async () => {
   test.setTimeout(90_000);
+  const [hedy, page] = accounts;
   const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
   try {
-    await signInAs(page, "Grace Hopper");
-    await workIn(page);
-
     const login = cli(home, "login");
     await expect.poll(() => /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())?.[1], { timeout: 20_000 }).toBeTruthy();
     const code = /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())![1];
@@ -52,8 +54,6 @@ test("the command line signs in with a code Grace confirms on the page, works as
     expect(await files.ended, files.errors()).toBe(0);
     expect(files.output()).toContain(name);
     // The organization's audit log says it was Grace, through the command line.
-    const hedy = await (await browser.newContext()).newPage();
-    await openTheOrganization(hedy);
     await visit(hedy, "#/admin/p/console.audit");
     await expect(hedy.getByRole("row", { name: /drive\.folder\.create/ }).first()).toContainText("Grace Hopper through Open Workspace CLI");
     // An administrative capability needs the grant to say so, which this one does not.
@@ -91,12 +91,7 @@ test("the command line signs in with a code Grace confirms on the page, works as
     const after = cli(home, "files");
     expect(await after.ended).toBe(3);
     expect(after.errors()).toContain("Not signed in");
-    for (const id of [uploaded.id, innerFolder.id]) {
-      expect((await page.request.patch(`${PAGE}/workspace-api/files/${id}`, { data: { trashedAt: Date.now() } })).ok()).toBe(true);
-      expect((await page.request.delete(`${PAGE}/workspace-api/files/${id}`)).ok()).toBe(true);
-    }
-    expect((await page.request.patch(`${PAGE}/workspace-api/files/${folder.id}`, { data: { trashedAt: Date.now() } })).ok()).toBe(true);
-    expect((await page.request.delete(`${PAGE}/workspace-api/files/${folder.id}`)).ok()).toBe(true);
+    await remove(page, uploaded.id, innerFolder.id, folder.id);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

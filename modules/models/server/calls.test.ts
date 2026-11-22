@@ -198,7 +198,9 @@ test("a buffered speech session holds the connection slot, settles without a tex
   assert.equal(requests, 0);
   finish();
   assert.deepEqual(await one.done, { text: "Can you hear me?", seconds: 1, language: undefined });
-  assert.deepEqual((await Array.fromAsync(one.text)).map(piece => [piece.final, piece.text]), [[true, "Can you hear me?"]]);
+  const received = [];
+  for await (const piece of one.text) received.push([piece.final, piece.text]);
+  assert.deepEqual(received, [[true, "Can you hear me?"]]);
   assert.equal(requests, 1);
   const sourceFailure = await service.streamTranscribe({ ...input, audio: (async function* () { throw new Error("Microphone disconnected."); })() }, context);
   await assert.rejects(sourceFailure.done, /Microphone disconnected/);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { filesRepositoryContract } from "@open-workspace/drive-server/testing";
+import { driveMigrations } from "../schema/drive.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { openDatabase } from "./database.ts";
 import { sqliteFiles } from "./files.ts";
@@ -22,7 +23,7 @@ filesRepositoryContract("sqlite", () => {
 test("sqlite: W15 registers legacy projects without changing files or content", async () => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-drive-migration-"));
   directories.push(directory);
-  const original = openDatabase(directory, workspaceMigrations.filter(({ id }) => id < 14));
+  const original = openDatabase(directory, workspaceMigrations.filter(({ id }) => id < driveMigrations[0].id));
   try {
     const legacy = sqliteFiles(original);
     await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });

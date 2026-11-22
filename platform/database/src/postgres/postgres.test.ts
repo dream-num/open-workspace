@@ -9,6 +9,7 @@ import { outboxContract } from "@open-workspace/server-core/events/testing";
 import { taskRepositoryContract } from "@open-workspace/server-core/tasks/testing";
 import { auditContract, idempotencyContract } from "@open-workspace/server-core/work/testing";
 import { openWorkspaceDatabase } from "../open.ts";
+import { driveMigrations } from "../schema/drive.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { transactionRules } from "../testing/transactions.ts";
@@ -104,7 +105,7 @@ test("postgres: the steps run once, also when two servers start on one database 
 
 test("postgres: W15 registers legacy projects without changing files or content", async () => {
   const url = await server.database();
-  const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id < 14));
+  const original = await openPostgres(url, workspaceMigrations.filter(({ id }) => id < driveMigrations[0].id));
   try {
     const legacy = postgresFiles(original);
     await legacy.put("default", "ada", { id: "team", name: "Project", kind: "project", parentId: null, createdAt: 1, modifiedAt: 2 });

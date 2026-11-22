@@ -49,7 +49,7 @@ A file's Drive is determined by its project ancestor. Moving a folder re-evaluat
 
 A move or a restore that changes placement rechecks the source and destination permissions with current organization membership, grants, and group membership inside the file transaction. The file transaction holds the write lock across the checks, the catalog and ownership updates, and the change event. The same checks apply to a rename or other access-controlled change bundled with the move ([decision 0047](../../docs/decisions/0047-authorization-reads-in-file-transactions.md)).
 
-An organization administrator manages Drive metadata and can appoint a manager to a Drive without one. The administrative capability alone grants no file access. The interface continues to show Projects.
+An organization administrator manages Drive metadata and can appoint a manager to a Drive without one. The administrative capability alone grants no file access. Drive shows these organization-owned places under Shared drives. The catalog uses the underlying `project` kind, and the routes keep their existing paths ([decision 0040](../../docs/decisions/0040-team-drive-ownership.md#interface-name)).
 
 ## Interface
 

@@ -1,4 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { createConfiguration } from "@open-workspace/server-core/config/service";
+import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
+import { loadDeployment } from "@open-workspace/server-core/config/loader";
 import { test } from "node:test";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
@@ -29,6 +37,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: delegated
   const set = (groupId: string, value: string, expectedVersion: number) => ({ groupId, key, value, expectedVersion });
   assert.equal((await tool("admin_setting_list", { scope: "group", groupId: sales })).isError, true);
   await capability("admin.setting.change", { key: "workspace.mcpAdministration", expectedVersion: 0, value: true }, ada);
+  // An owner's ordinary app is a member. A live membership lookup must not restore authority missing from its grant.
+  const ordinaryOwnerApp = await app("Ada's ordinary client", ada, "read write");
+  const ownerAdminApp = await app("Ada's administration client", ada, "read write administer");
+  for (const [name, input] of [
+    ["admin_setting_list", { scope: "group", groupId: regulated }],
+    ["admin_setting_preview", set(regulated, "ask", 0)], ["admin_setting_history", { key, groupId: regulated }],
+    ["admin_setting_change", set(regulated, "ask", 0)],
+  ] as const) assert.equal((await tool(name, input, ordinaryOwnerApp.headers)).isError, true);
+  assert.ok(JSON.parse((await tool("admin_setting_list", { scope: "group", groupId: regulated }, ownerAdminApp.headers)).content[0].text).length > 0);
   const available = await tool("admin_setting_list", { scope: "group", groupId: sales });
   assert.ok(JSON.parse(available.content[0].text).some((s: PolicyRow) => s.key === key));
   assert.equal((await tool("admin_setting_list", { scope: "group", groupId: regulated })).isError, true);
@@ -56,4 +73,50 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: delegated
   assert.ok((await database.work.audit.list({ workspace: "default", actor: "grace", capability: "admin.setting.change", limit: 20 })).some((e) => e.outcome === "forbidden"));
   await capability("organization.group.admin.remove", { groupId: sales, userId: "grace" }, ada);
   assert.equal((await tool("admin_setting_list", { scope: "group", groupId: sales })).isError, true);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: opting an existing personal limit into groups preserves earlier values, versions and history`, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "w16-upgrade-"));
+  const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
+  const options = { directory, url: await postgres?.database() };
+  let database = await openWorkspaceDatabase(engine, options);
+  const original: ConfigDefinition = { key: "example.budget", version: 1, type: "integer", narrows: true,
+    scopes: ["organization", "user"], default: 100, effect: "live", label: "Budget", description: "A personal budget." };
+  const north = { organization: "north", user: "lee" }, south = { organization: "south", user: "lee" };
+  const setting = (definition: ConfigDefinition) => createConfiguration({ definitions: [definition], deployment: loadDeployment([definition], {}),
+    repository: database.config, secrets: sealedSecrets(database.config, Buffer.alloc(32)), groupsOf: async () => ["sales"] });
+  const change = (value: number | undefined, expectedVersion: number) => ({ actor: "lee", value, expectedVersion });
+  try {
+    const old = setting(original);
+    await old.change(original.key, "user", north, change(60, 0));
+    await old.change(original.key, "user", north, change(40, 1));
+    await database.close();
+    database = await openWorkspaceDatabase(engine, options);
+    const config = setting({ ...original, version: 2, scopes: ["organization", "group", "user"] });
+    const history = (at: typeof north) => config.history(original.key, "user", at).then((rows) => rows.map((row) => [row.value, row.version]));
+    assert.equal(await config.value(original.key, north), 40);
+    assert.equal((await config.stored(original.key, "user", north)).version, 2);
+    assert.deepEqual(await history(north), [[40, 2], [60, 1]]);
+    assert.equal((await (await config.snapshot(north)).resolve(original.key, north)).value, 40);
+    assert.equal(await config.value(original.key, { ...north, user: "unrelated" }), 100);
+    await config.change(original.key, "group", { organization: "north", group: "sales" }, change(25, 0));
+    assert.equal(await config.value(original.key, north), 25);
+    assert.equal(await config.value(original.key, south), 40);
+    await assert.rejects(config.change(original.key, "user", north, change(10, 0)), { code: "conflict" });
+    await config.change(original.key, "user", north, change(10, 2));
+    assert.equal(await config.value(original.key, north), 10);
+    assert.equal(await config.value(original.key, south), 40);
+    assert.deepEqual(await history(north), [[10, 3], [40, 2], [60, 1]]);
+    assert.deepEqual(await history(south), [[40, 2], [60, 1]]);
+    await config.change(original.key, "user", north, change(undefined, 3));
+    assert.equal((await config.stored(original.key, "user", north)).version, 4);
+    assert.equal(await config.value(original.key, north), 25);
+    await config.change(original.key, "organization", { organization: "south" }, { ...change(15, 0), lock: "Fixed budget" });
+    assert.equal(await config.value(original.key, south), 15);
+    await assert.rejects(config.change(original.key, "user", south, change(10, 2)), { code: "forbidden" });
+  } finally {
+    await database.close();
+    await postgres?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

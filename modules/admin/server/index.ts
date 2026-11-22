@@ -126,7 +126,7 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
     const check = async () => {
       if (!memberships) throw new WorkspaceError("not_configured", "Group administration needs the organization directory.");
       const role = (await memberships.of(context.actor.id)).find((member) => member.id === context.workspace)?.role;
-      if (context.scopes.includes("admin") || administers(role)) {
+      if (context.scopes.includes("admin") || (administers(context.role) && administers(role))) {
         if (!await memberships.groupExists?.(context.workspace, id)) throw new WorkspaceError("not_found", "This group is unavailable.");
         return;
       }

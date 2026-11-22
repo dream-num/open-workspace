@@ -244,5 +244,5 @@ export default {
   "flows.kind.flow.label": "流程",
   "flows.kind.flow.plural": "流程",
   "flows.kind.flow.title": "未命名流程",
-  "flows.admin.automation.flows.name": "流程",
+  "flows.admin.automation.flows.name": "组织的流程",
 };

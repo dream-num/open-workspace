@@ -20,9 +20,9 @@ export default function Flows({ app, route }: AppPageProps) {
   const me = useSession()?.principal?.user.id;
   const [, , place = "", id = ""] = route.split("/");
   if (place === "f" && id) {
-    return <div className="ph fl-shell"><ProductBar app={app}/><FlowEditor id={id} back="#/flows/mine" me={me}/></div>;
+    return <div className="ph fl-shell"><ProductBar app={app}/><FlowEditor key={id} id={id} back="#/flows/mine" me={me}/></div>;
   }
-  if (place === "r" && id) return <div className="ph fl-shell"><ProductBar app={app}/><RunOf id={id} me={me}/></div>;
+  if (place === "r" && id) return <div className="ph fl-shell"><ProductBar app={app}/><RunOf key={id} id={id} me={me}/></div>;
   const page = place === "mine" ? "mine" : place === "activity" ? "activity" : "discover";
   return <div className="ph fl-shell">
     <ProductBar app={app}/>

@@ -63,6 +63,13 @@ const groupSchema: JsonSchema = {
   type: "object", required: ["id", "workspace", "name", "createdAt", "memberCount"],
   properties: { id: { type: "string" }, workspace: { type: "string" }, name: { type: "string" }, email: { type: "string" }, description: { type: "string" }, createdAt: { type: "number" }, memberCount: { type: "number" } },
 };
+const groupAdministratorSchema: JsonSchema = {
+  type: "object", required: ["group", "userId", "name", "grantedBy", "grantedAt"],
+  properties: {
+    group: { type: "string" }, userId: { type: "string" }, name: { type: "string" }, email: { type: "string" },
+    grantedBy: { type: "string", description: "The user id of the administrator who made them one." }, grantedAt: { type: "number" },
+  },
+};
 const groupMemberSchema: JsonSchema = {
   type: "object", required: ["kind", "id", "name"],
   properties: { kind: { enum: ["user", "group"] }, id: { type: "string" }, name: { type: "string" }, email: { type: "string" } },
@@ -102,8 +109,9 @@ function rules(repository: OrganizationRepository) {
   };
 }
 
-/** Publishes what changed in a membership, inside the change's transaction. */
-export type MemberNews = (context: ExecutionContext, type: "organization.member.joined" | "organization.member.changed", data: Record<string, unknown>) => Promise<void>;
+/** Publishes what changed in a membership or a group's administration, inside the change's transaction. */
+export type MemberNews = (context: ExecutionContext, type: "organization.member.joined" | "organization.member.changed"
+  | "organization.group.administrator.added" | "organization.group.administrator.removed", data: Record<string, unknown>) => Promise<void>;
 
 /** The context of what a person does for themselves outside any request a capability served: joining, answering. */
 const own = (user: User, workspace: string): ExecutionContext =>
@@ -115,8 +123,13 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
     async of(user) {
-      return (await repository.membershipsOf(user)).filter((entry) => entry.state === "active")
-        .map(({ workspace, name, role }) => ({ id: workspace, name, role }));
+      const memberships = (await repository.membershipsOf(user)).filter((entry) => entry.state === "active");
+      // A guest administers nothing, whatever they were made before they became one.
+      const administered = memberships.some((entry) => entry.role !== "guest") ? await repository.administeredBy(user) : [];
+      return memberships.map(({ workspace, name, role }) => {
+        const groups = role === "guest" ? [] : administered.filter((entry) => entry.workspace === workspace).map((entry) => entry.group);
+        return { id: workspace, name, role, ...(groups.length ? { administers: groups } : {}) };
+      });
     },
     async roles(workspace, userIds) {
       if (!userIds.length) return new Map();
@@ -166,6 +179,12 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
+    async groupsAdministered(workspace, userId) {
+      const member = await repository.member(workspace, userId);
+      if (!member || member.state !== "active" || member.role === "guest") return [];
+      return (await repository.administeredBy(userId)).filter((entry) => entry.workspace === workspace).map((entry) => entry.group);
+    },
+    hasGroup: async (workspace, group) => Boolean(await repository.group(workspace, group)),
     async people(workspace, userIds) {
       const wanted = new Set(userIds);
       return (await repository.members(workspace)).filter((member) => wanted.has(member.userId))
@@ -436,6 +455,53 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       await repository.addGroupMember(context.workspace, id, kind, member);
       return repository.groupMembers(context.workspace, id);
     }),
+    capability<{ id: string }>({
+      ...query, ...directory, id: "organization.group.administrators",
+      description: "The administrators of a group, by the id organization.group.list gives: the people the organization's administrators let set, for the group's members, what the organization's settings leave open to groups (W16). Each with when and by whom they were made one. Guests do not see it.",
+      input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
+      output: { type: "array", items: groupAdministratorSchema },
+    }, async ({ id }, context) => {
+      check.member(context);
+      await group(context, id);
+      return repository.groupAdministrators(context.workspace, id);
+    }),
+    capability<{ id: string; userId: string }>({
+      ...command, ...admin, id: "organization.group.administrator.add", idempotent: true,
+      description: "Makes a member of the organization an administrator of a group. They then set, for the group's members, the settings the organization leaves open to groups, such as the rules of their Workspace Agents, within the organization's locks; they change nothing else of the organization, its other groups included. For the organization's administrators. Answers with the group's administrators.",
+      input: { type: "object", required: ["id", "userId"], additionalProperties: false, properties: { id: groupId, userId } },
+      output: { type: "array", items: groupAdministratorSchema },
+    }, async ({ id, userId: target }, context) => {
+      check.administering(context);
+      await group(context, id);
+      const member = await repository.member(context.workspace, target);
+      if (!member) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+      if (member.role === "guest") throw new WorkspaceError("invalid_input", "A guest cannot administer a group. Make them a member first.");
+      if (member.state !== "active") throw new WorkspaceError("invalid_input", "That member is suspended. Make them active first.");
+      return repository.atomically(async (store) => {
+        const there = (await store.groupAdministrators(context.workspace, id)).some((entry) => entry.userId === target);
+        if (!there) {
+          await store.putGroupAdministrator(context.workspace, id, target, context.actor.id, Date.now());
+          await news(context, "organization.group.administrator.added", { group: id, userId: target });
+        }
+        return store.groupAdministrators(context.workspace, id);
+      });
+    }),
+    capability<{ id: string; userId: string }>({
+      ...command, ...admin, id: "organization.group.administrator.remove", idempotent: true,
+      description: "Takes a person's administration of a group away: from their next call they no longer set the group's settings. What they set stays in effect until someone changes it. For the organization's administrators. Answers with the group's administrators afterwards.",
+      input: { type: "object", required: ["id", "userId"], additionalProperties: false, properties: { id: groupId, userId } },
+      output: { type: "array", items: groupAdministratorSchema },
+    }, async ({ id, userId: target }, context) => {
+      check.administering(context);
+      await group(context, id);
+      return repository.atomically(async (store) => {
+        if ((await store.groupAdministrators(context.workspace, id)).some((entry) => entry.userId === target)) {
+          await store.removeGroupAdministrator(context.workspace, id, target);
+          await news(context, "organization.group.administrator.removed", { group: id, userId: target });
+        }
+        return store.groupAdministrators(context.workspace, id);
+      });
+    }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
       description: "Takes a person or a group out of a group, named by their kind and id. Answers with the group's direct members afterwards, as organization.group.members does.",
@@ -464,6 +530,16 @@ export const organization: ServerModule = {
         type: "organization.member.changed", version: 1, resource: "organization.member",
         description: "A member's role or state changed, or they were removed (`removed`).",
         data: { type: "object", required: ["userId"], properties: { userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" } } },
+      },
+      {
+        type: "organization.group.administrator.added", version: 1, resource: "organization.group",
+        description: "An organization's administrator made a member an administrator of a group, who now sets what the organization leaves open for the group's members.",
+        data: { type: "object", required: ["group", "userId"], properties: { group: { type: "string", description: "The group's id." }, userId: { type: "string", description: "The new administrator." } } },
+      },
+      {
+        type: "organization.group.administrator.removed", version: 1, resource: "organization.group",
+        description: "An organization's administrator took a person's administration of a group away; what they set for the group stays.",
+        data: { type: "object", required: ["group", "userId"], properties: { group: { type: "string", description: "The group's id." }, userId: { type: "string", description: "The former administrator." } } },
       },
     ],
   },

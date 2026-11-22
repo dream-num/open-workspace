@@ -160,3 +160,38 @@ test("an invitation is answered only by the person at its verified address", asy
   assert.deepEqual(await memberships.answer({ user: person("u-grace"), emailVerified: true }, invitation.id, true, 10), { id: made.id, name: "Studio", role: "member" });
   await assert.rejects(memberships.answer({ user: person("u-grace"), emailVerified: true }, invitation.id, true, 10), /expired/);
 });
+
+test("the organization's administrators make members administrators of a group, and of nothing else (W16)", async () => {
+  const { memberships, registry, as } = setup();
+  for (const user of people) await admitted(memberships, user.id);
+  const owner = as("u-ada", "default", "owner");
+  const sales = await registry.execute("organization.group.save", { name: "Sales" }, owner) as { id: string };
+  const finance = await registry.execute("organization.group.save", { name: "Finance" }, owner) as { id: string };
+  // Only the organization's administrators give the role, and only to its active members who are not guests.
+  assert.equal(await refusal(registry.execute("organization.group.administrator.add", { id: sales.id, userId: "u-grace" }, as("u-grace", "default", "member"))), "forbidden");
+  await registry.execute("organization.member.update", { userId: "u-eve", role: "guest" }, owner);
+  assert.equal(await refusal(registry.execute("organization.group.administrator.add", { id: sales.id, userId: "u-eve" }, owner)), "invalid_input");
+  assert.equal(await refusal(registry.execute("organization.group.administrator.add", { id: sales.id, userId: "nobody" }, owner)), "not_found");
+  assert.equal(await refusal(registry.execute("organization.group.administrator.add", { id: "no-such-group", userId: "u-grace" }, owner)), "not_found");
+  const administrators = await registry.execute("organization.group.administrator.add", { id: sales.id, userId: "u-grace" }, owner) as { userId: string; grantedBy: string }[];
+  assert.deepEqual(administrators.map(({ userId, grantedBy }) => [userId, grantedBy]), [["u-grace", "u-ada"]]);
+  // Members see who administers a group; guests see nothing of the directory.
+  assert.equal((await registry.execute("organization.group.administrators", { id: sales.id }, as("u-mallory", "default", "member")) as unknown[]).length, 1);
+  assert.equal(await refusal(registry.execute("organization.group.administrators", { id: sales.id }, as("u-eve", "default", "guest"))), "forbidden");
+  // Grace's session names the group she administers, and the port answers it for Admin; Finance is not hers.
+  assert.deepEqual((await memberships.of("u-grace")).find((entry) => entry.id === "default")?.administers, [sales.id]);
+  assert.deepEqual(await memberships.groupsAdministered?.("default", "u-grace"), [sales.id]);
+  assert.equal(await memberships.hasGroup?.("default", finance.id), true);
+  assert.equal(await memberships.hasGroup?.("default", "no-such-group"), false);
+  // Administering a group gives no administration of the organization.
+  assert.equal(await refusal(registry.execute("organization.group.add", { id: sales.id, kind: "user", member: "u-mallory" }, as("u-grace", "default", "member"))), "forbidden");
+  // Suspended, she administers nothing; removed from the organization, she is no longer the group's.
+  await registry.execute("organization.member.update", { userId: "u-grace", state: "suspended" }, owner);
+  assert.deepEqual(await memberships.groupsAdministered?.("default", "u-grace"), []);
+  await registry.execute("organization.member.update", { userId: "u-grace", state: "active" }, owner);
+  await registry.execute("organization.group.administrator.remove", { id: sales.id, userId: "u-grace" }, owner);
+  assert.equal((await memberships.of("u-grace")).find((entry) => entry.id === "default")?.administers, undefined);
+  await registry.execute("organization.group.administrator.add", { id: sales.id, userId: "u-grace" }, owner);
+  await registry.execute("organization.member.remove", { userId: "u-grace" }, owner);
+  assert.deepEqual(await registry.execute("organization.group.administrators", { id: sales.id }, owner), []);
+});

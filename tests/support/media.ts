@@ -10,7 +10,9 @@ import { api } from "./accounts";
  * lockfile, as a deployment installs it apart from the workspace, started on a port of its own with a secret made for
  * the run, and handed to the workspace server through its test hook (WORKSPACE_TESTING), as WORKSPACE_RTC_MEDIA_URL and
  * WORKSPACE_RTC_MEDIA_SECRET would be. Its media listens on this machine's loopback address, which Chrome reaches
- * with --allow-loopback-in-peer-connection.
+ * with --allow-loopback-in-peer-connection. mediasoup's install script fetches the prebuilt worker of the platform it
+ * runs on (os.platform() and os.arch(): Linux x64 and arm64, macOS on Apple silicon, Windows x64), so the same
+ * lockfile serves Linux and the Mac; the paths and signals here are the same on both.
  */
 
 const directory = fileURLToPath(new URL("../../services/media/", import.meta.url));

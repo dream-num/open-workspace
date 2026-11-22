@@ -5,7 +5,7 @@ The optional media service of calls ([requirements, RTC-003 and RTC-061](../../d
 | | |
 | --- | --- |
 | Package | Its own `package.json` and `pnpm-lock.yaml`, outside the workspace's packages |
-| Engine | [mediasoup](https://mediasoup.org/) 3.32.2 from npm (ISC), whose install script fetches its prebuilt C++ worker |
+| Engine | [mediasoup](https://mediasoup.org/) 3.32.2 from npm (ISC), whose install script fetches its prebuilt C++ worker for the platform it runs on: Linux x64 and arm64, macOS on Apple silicon and Windows x64 have one; elsewhere it builds the worker, which needs Python and a C++ toolchain |
 | Client in the workspace | `modules/rtc/server/media.ts`, the `RtcProvider` |
 | Today | Rooms by call and media epoch, every object owned by its endpoint, leases, operations looked up after a lost answer, the signed RPC, health. Tested against mediasoup (`pnpm test` here) and end to end in `tests/calls.spec.ts` |
 

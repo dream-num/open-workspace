@@ -10,7 +10,6 @@ export default {
   "admin.indexing.source": "内容来源",
   "admin.indexing.title": "内容索引",
   "admin.module.drive": "云端硬盘",
-  "admin.module.knowledge": "知识",
   "admin.noGroupAccess": "您没有权限打开这个管理页面。",
   "admin.groupHistory": "政策更改记录",
   "admin.noGroupHistory": "此群组尚未更改这项政策。",

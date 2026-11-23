@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Provider } from "./index.ts";
-import { translateBatches, translateWith } from "./translation.ts";
+import { deepLTarget, translateBatches, translateWith } from "./translation.ts";
 
 test("long multilingual segments stay in order, with their whitespace, surrogate pairs and terms intact across requests", async () => {
   const phrase = "Project Rocket";
@@ -59,4 +59,10 @@ test("empty decoded XML is a provider failure", async () => {
     await assert.rejects(translateWith(endpoint, providerFor(endpoint), "deepl-translation",
       { texts: ["Keep this paragraph"], use: "u", to: "fr", terms: [{ source: "unmatched", target: "x" }] }, new AbortController().signal), /incomplete translation/u);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+
+test("DeepL uses its protocol language codes while preserving regional English, Portuguese and Chinese scripts", () => {
+  assert.deepEqual(["fr-FR", "ja-JP", "en-GB", "en-US", "pt-PT", "pt-BR", "zh-CN", "zh-HK", "zh-TW", "zh-Hans-HK", "zh-Hant-CN"].map(deepLTarget),
+    ["FR", "JA", "EN-GB", "EN-US", "PT-PT", "PT-BR", "ZH-HANS", "ZH-HANT", "ZH-HANT", "ZH-HANS", "ZH-HANT"]);
 });

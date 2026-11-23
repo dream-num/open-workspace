@@ -107,13 +107,23 @@ export async function deepLRequest(endpoint: Endpoint, path: string, signal: Abo
   return response.json();
 }
 
+/** The DeepL text API uses base languages plus specific English, Portuguese and written Chinese variants. */
+export function deepLTarget(tag: string): string {
+  const locale = new Intl.Locale(tag);
+  const language = locale.language.toUpperCase();
+  if (language === "ZH") return "ZH-" + (locale.script ?? locale.maximize().script ?? "Hans").toUpperCase();
+  if (language === "EN" && (locale.region === "GB" || locale.region === "US")) return "EN-" + locale.region;
+  if (language === "PT" && (locale.region === "PT" || locale.region === "BR")) return "PT-" + locale.region;
+  return language;
+}
+
 /** No remote glossary is written. Terms travel as protected XML for DeepL and as named placeholders for a language model. */
 export async function translateWith(endpoint: Endpoint, provider: Provider, model: string, input: Batch, signal: AbortSignal): Promise<{ texts: string[]; usage?: ModelUsage }> {
   const protectedText = terminology(input);
   if (endpoint.family === "deepl") {
     const useXml = Boolean(input.terms?.length);
     const payload = {
-      text: useXml ? protectedText.xml : input.texts, target_lang: input.to.toUpperCase(),
+      text: useXml ? protectedText.xml : input.texts, target_lang: deepLTarget(input.to),
       ...(input.from ? { source_lang: input.from.split("-")[0].toUpperCase() } : {}),
       ...(useXml ? { tag_handling: "xml", ignore_tags: ["term"] } : {}),
     };

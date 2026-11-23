@@ -584,7 +584,7 @@ Consistency comes from the database, as the Univer Server SDK keeps collaboratio
 
 Detail: [design/cluster.md](design/cluster.md), [decision 0017](decisions/0017-several-machines.md); packages N1 to N9 in the [roadmap](roadmap.md#several-machines).
 
-**Today.** One process on one machine, installed from a copy of the repository or the image built from it. What ties it there is listed in [design/cluster.md, section 15](design/cluster.md#15-what-ties-todays-code-to-one-machine): collaboration without pub/sub, one advisory lock for every write on PostgreSQL, the secret key in the data directory, conversion and covers in the API process, features chosen per machine. The health endpoints and request ids a load balancer and a cluster need are built.
+**Today.** One machine runs from a checkout, a locally built container image, or the [server npm package](../apps/server/README.md) built from the checkout. CI installs the package from a private registry on Node 22. It starts the API and built page, creates the data directory and secret key, and prints a one-use first-administrator link. It supports SQLite and PostgreSQL, systemd and launchd definitions, upgrades and a deployment license. Collaboration still runs without cluster pub/sub, and features are selected per machine. The server exposes readiness and request IDs. Optional service installation, cluster joining and public distribution are tracked in [#51](https://github.com/dream-num/open-workspace/issues/51).
 
 ## 27. Models
 

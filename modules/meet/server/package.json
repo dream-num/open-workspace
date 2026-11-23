@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Meet on the server",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

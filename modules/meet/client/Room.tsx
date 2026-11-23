@@ -1,0 +1,349 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { errorText } from "@open-workspace/client-core/shell";
+import { Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
+import type { CallSnapshot, CallView, JoinAnswer } from "@open-workspace/core/call";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { capture, listDevices, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
+import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
+import { go } from "./Meet";
+
+interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
+
+export default function Room(props: Props) {
+  const session = useSession();
+  const t = useT();
+  if (session === undefined) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
+  const principal = session?.principal;
+  if (!principal?.workspace) return <Ended title={t("meet.ended.failed")}/>;
+  const scope = JSON.stringify([principal.workspace.id, principal.user.id, props.kind, props.id]);
+  return <ScopedRoom key={scope} {...props} storageKey={`meet.endpoint.${scope}`}/>;
+}
+
+function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKey: string }) {
+  const t = useT();
+  const [meeting, setMeeting] = useState<MeetingView>();
+  const [joined, setJoined] = useState<JoinAnswer>();
+  const [snapshot, setSnapshot] = useState<CallSnapshot>();
+  const [problem, setProblem] = useState<string>();
+  const [ended, setEnded] = useState<string>();
+  const [joining, setJoining] = useState(false);
+  const [panel, setPanel] = useState<"people" | "chat" | "info" | "host">();
+  const pending = useRef(false);
+  const valid = useRef(true);
+  useEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
+  useEffect(() => {
+    if (kind === "meeting") void callCapability<{ meeting: MeetingView }>("meet.meeting.get", { code: id })
+      .then((result) => { if (valid.current) setMeeting(result.meeting); }, (error) => { if (valid.current) setProblem(errorText(error)); });
+  }, [kind, id]);
+
+  const enter = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setJoining(true);
+    try {
+      let saved: { call?: string; endpoint?: string } = {};
+      try { saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "{}") ?? {}; } catch { /* Older clients stored an unscoped endpoint. */ }
+      let activeCall = id;
+      if (kind === "meeting" && saved.endpoint) {
+        activeCall = (await callCapability<{ meeting: MeetingView }>("meet.meeting.get", { code: id })).meeting.call?.id ?? "";
+      }
+      const endpoint = activeCall === saved.call ? saved.endpoint : undefined;
+      const options = { clientKind: phone ? "phone-page" : "page", ...(endpoint ? { endpoint } : {}) };
+      let result: JoinAnswer;
+      if (kind === "meeting") result = (await callCapability<{ join: JoinAnswer }>("meet.session.join", { code: id, ...options })).join;
+      else if (answer && !endpoint) result = await callCapability<JoinAnswer>("rtc.call.answer", { call: id, accept: true, ...options });
+      else result = await callCapability<JoinAnswer>("rtc.call.join", { call: id, ...options });
+      if (!valid.current) return;
+      if (result.endpoint) sessionStorage.setItem(storageKey, JSON.stringify({ call: result.call.id, endpoint: result.endpoint }));
+      if (result.admission.outcome === "deny") setEnded("meet.ended.denied");
+      else setJoined(result);
+    } catch (error) { if (valid.current) setProblem(errorText(error)); }
+    finally { pending.current = false; if (valid.current) setJoining(false); }
+  }, [kind, id, phone, storageKey, answer]);
+  useEffect(() => { if (kind === "call") void enter(); }, [kind, enter]);
+
+  const call = joined?.call.id;
+  const refresh = useCallback(async () => {
+    if (!call || ended) return;
+    try {
+      const next = await callCapability<CallSnapshot>("rtc.call.get", { call });
+      if (!valid.current) return;
+      const own = next.participants.find((person) => person.id === next.you.participant);
+      if (next.call.state === "ended" || next.call.state === "failed") setEnded("meet.ended.ended");
+      else if (own?.admission === "removed") setEnded("meet.ended.removed");
+      else if (own?.admission === "denied") setEnded("meet.ended.denied");
+      else if (joined?.admission.outcome === "wait" && own?.admission === "admitted") await enter();
+      setSnapshot(next);
+    } catch (error) {
+      if (!valid.current) return;
+      if (error instanceof CapabilityRefusal && ["unauthenticated", "forbidden", "not_found"].includes(error.code)) {
+        setEnded("meet.ended.accessChanged"); setSnapshot(undefined); setJoined(undefined); setPanel(undefined);
+      } else setProblem(errorText(error));
+    }
+  }, [call, ended, joined?.admission.outcome, enter]);
+  useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*"], refresh, refresh);
+  useEffect(() => {
+    if (!call || ended) return;
+    void refresh();
+    const poll = window.setInterval(() => void refresh(), 3000);
+    return () => window.clearInterval(poll);
+  }, [call, ended, refresh]);
+  useEffect(() => { if (ended) sessionStorage.removeItem(storageKey); }, [ended, storageKey]);
+
+  const leave = async (everyone = false) => {
+    try {
+      if (everyone) await callCapability("rtc.call.end", { call });
+      else await callCapability("rtc.call.leave", { call, ...(joined?.endpoint ? { endpoint: joined.endpoint } : {}) });
+      setEnded(everyone ? "meet.ended.ended" : "meet.ended.left");
+    } catch (error) { setProblem(errorText(error)); }
+  };
+
+  if (ended) return <Ended title={t(ended)}/>;
+  if (problem && !joined) return <Ended title={t("meet.ended.failed")} text={problem}/>;
+  if (!joined) {
+    if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
+    return <GreenRoom meeting={meeting} phone={phone} onJoin={() => void enter()}/>;
+  }
+  if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
+    {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
+  if (!snapshot) return <div className="mg-wait" role="status">{problem || t("meet.room.joining")}</div>;
+
+  const may = (action: string) => snapshot.you.actions.some((allowed) => allowed === action);
+  const host = may("call.admit");
+  const people = snapshot.participants.filter((person) => person.admission === "admitted");
+  const waiting = snapshot.participants.filter((person) => person.admission === "waiting");
+  const own = people.find((person) => person.id === snapshot.you.participant);
+  const panels = host ? ["people", "chat", "info", "host"] as const : ["people", "chat", "info"] as const;
+  return <div className="mc">
+    <div className="mc-media-notice" role="status">{t("meet.call.mediaUnavailable")}</div>
+    {problem && <p role="alert">{problem}</p>}
+    <div className="mc-body"><div className="mc-grid" style={{ gridTemplateColumns: `repeat(${Math.min(phone ? 2 : 4, Math.max(1, Math.ceil(Math.sqrt(people.length))))}, minmax(0, 1fr))` }}>
+      {people.map((person) => <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile">
+        <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>
+        <span className="mc-name">{person.user.name}{person.id === snapshot.you.participant ? ` · ${t("meet.call.you")}` : ""}</span>
+        {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20}/></span>}
+      </div>)}
+    </div>
+    {panel && <aside className="mc-panel" aria-label={t(`meet.panel.${panel}`)}><header><h2>{t(`meet.panel.${panel}`)}</h2>
+      <button type="button" onClick={() => setPanel(undefined)} aria-label={t("meet.close")}><X size={24}/></button></header>
+      {panel === "people" && <People snapshot={snapshot} host={host} may={may}/>}
+      {panel === "chat" && <Chat call={snapshot.call.id}/>}
+      {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
+      {panel === "host" && host && <Host snapshot={snapshot}/>}
+    </aside>}</div>
+    {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
+      <button type="button" onClick={() => setPanel("people")}>{t("meet.call.view")}</button></div>}
+    <footer className="mc-bar">
+      {!phone && <span className="mc-bar-start">{meeting?.title || meeting?.code || t("meet.call.title")}</span>}
+      <div className="mc-controls">
+        <button type="button" className="mc-button" aria-label={own?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!own?.hand}
+          onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !own?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
+        <button type="button" className="mc-button leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
+        {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
+      </div>
+      <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
+    </footer>
+  </div>;
+}
+/** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
+function GreenRoom({ meeting, phone, onJoin }: {
+  meeting?: MeetingView; phone: boolean;
+  onJoin(): void;
+}) {
+  const t = useT();
+  const principal = useSession()?.principal;
+  const who = principal?.user;
+  const [stream, setStream] = useState<MediaStream>();
+  const [audio, setAudio] = useState(false);
+  const [video, setVideo] = useState(false);
+  const [problems, setProblems] = useState<{ audio?: DeviceProblem; video?: DeviceProblem }>({});
+  const [devices, setDevices] = useState<Devices>({ microphones: [], cameras: [], speakers: [] });
+  const [microphone, setMicrophone] = useState<string>();
+  const [camera, setCamera] = useState<string>();
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const view = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    let preview: MediaStream | undefined;
+    if (audio || video) {
+      void capture({ audio, video, ...(phone ? { facing } : {}), microphone, camera }).then((made) => {
+        if (!live) { made.stream.getTracks().forEach((track) => track.stop()); return; }
+        preview = made.stream;
+        setStream(preview);
+        setProblems(made.problems);
+        void listDevices().then((next) => { if (live) setDevices(next); });
+      });
+    } else setStream(undefined);
+    return () => { live = false; preview?.getTracks().forEach((track) => track.stop()); };
+  }, [audio, video, microphone, camera, facing, phone]);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { void listDevices().then((next) => { if (active) setDevices(next); }); };
+    refresh();
+    const stop = watchDevices(refresh);
+    return () => { active = false; stop(); };
+  }, []);
+  useEffect(() => { if (view.current) view.current.srcObject = stream ?? null; }, [stream, video]);
+
+  const join = (event: FormEvent) => { event.preventDefault(); onJoin(); };
+  // Who is not invited and not let in by the meeting's access asks, as Google Meet's button says.
+  const guest = principal?.workspace?.role === "guest";
+  const asks = meeting && meeting.you === "none" && (meeting.access === "restricted" || guest);
+  const here = meeting?.call ? t("meet.green.inProgress") : t("meet.green.nobody");
+  const problemText = (problem?: DeviceProblem) => problem ? t(`meet.device.${problem}`) : undefined;
+  return <div className="mg">
+    <div className="mg-preview">
+      <div className="mg-video">
+        {video && stream?.getVideoTracks().length ? <video ref={view} autoPlay playsInline muted className="mg-self"/> : <div className="mg-off">{problemText(problems.video) ?? t("meet.green.cameraOff")}</div>}
+        <span className="mg-name">{who?.name}</span>
+        <div className="mg-toggles">
+          <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
+            aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(problems.audio) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
+            {audio ? <Mic size={24}/> : <MicOff size={24}/>}
+          </button>
+          <button type="button" className={`mg-round ${video ? "" : "off"}`} onClick={() => setVideo(!video)}
+            aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(problems.video) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
+            {video ? <Video size={24}/> : <VideoOff size={24}/>}
+          </button>
+          {phone && <button type="button" className="mg-round" onClick={() => setFacing(facing === "user" ? "environment" : "user")} aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}><SwitchCamera size={24}/></button>}
+        </div>
+      </div>
+      {!phone && <div className="mg-devices">
+        <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={(event) => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
+          {devices.microphones.length ? devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>) : <option value="">{t("meet.device.missing")}</option>}
+        </select></label>
+        <label><Video size={18}/><select aria-label={t("meet.green.camera")} value={camera ?? ""} onChange={(event) => setCamera(event.target.value || undefined)} disabled={!devices.cameras.length}>
+          {devices.cameras.length ? devices.cameras.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.camera")}</option>) : <option value="">{t("meet.device.missing")}</option>}
+        </select></label>
+      </div>}
+    </div>
+    <form className="mg-side" onSubmit={join}>
+      <h1>{t("meet.green.ready")}</h1>
+      {meeting?.title && <p className="mg-title">{meeting.title}</p>}
+      <p className="mg-here">{here}</p>
+      <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
+      <p className="mg-other">{t("meet.green.otherWays")}</p>
+      <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
+    </form>
+  </div>;
+}
+
+function Ended({ title, text, again }: { title: string; text?: string; again?: () => void }) {
+  const t = useT();
+  return <div className="me" role="status">
+    <h1>{title}</h1>
+    {text && <p>{text}</p>}
+    <div className="me-actions">
+      {again && <button type="button" className="me-again" onClick={again}>{t("meet.ended.rejoin")}</button>}
+      <button type="button" className="me-home" onClick={() => go("")}>{t("meet.ended.home")}</button>
+    </div>
+  </div>;
+}
+
+
+function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean; may(action: string): boolean }) {
+  const t = useT();
+  const [problem, setProblem] = useState<string>();
+  const act = async (work: () => Promise<unknown>) => { setProblem(undefined); try { await work(); } catch (error) { setProblem(errorText(error)); } };
+  const call = snapshot.call.id;
+  const waiting = snapshot.participants.filter((entry) => entry.admission === "waiting");
+  const inCall = snapshot.participants.filter((entry) => entry.admission === "admitted");
+  const invited = snapshot.invitations.filter((entry) => entry.state === "offered");
+  return <div className="mp">
+    {may("call.invite") && snapshot.call.mode !== "direct" && <>
+      <button type="button" className="mp-add" disabled aria-describedby="mp-invite-reason"><UserPlus size={20}/>{t("meet.people.add")}</button>
+      <p id="mp-invite-reason">{t("meet.people.inviteUnavailable")}</p>
+    </>}
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+    {host && waiting.length > 0 && <section>
+      <h3>{t("meet.people.waiting")}</h3>
+      <ul>{waiting.map((entry) => <li key={entry.id} className="mp-person">
+        <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/><span>{entry.user.name}</span>
+        <button type="button" className="mp-deny" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: false }))}>{t("meet.people.deny")}</button>
+        <button type="button" className="mp-admit" onClick={() => act(() => callCapability("rtc.participant.admit", { call, participant: entry.id, admit: true }))}>{t("meet.people.admit")}</button>
+      </li>)}</ul>
+    </section>}
+    <section>
+      <h3>{t("meet.people.inCall")}</h3>
+      <ul>{inCall.map((entry) => <li key={entry.id} className="mp-person">
+        <Avatar name={entry.user.name} picture={entry.user.picture} size={32}/>
+        <span>{entry.user.name}{entry.id === snapshot.you.participant ? ` (${t("meet.call.you")})` : ""}<small>{entry.role === "participant" ? "" : t(`meet.role.${entry.role}`)}{entry.endpoints.length > 1 ? ` · ${t("meet.people.devices", { count: entry.endpoints.length })}` : ""}</small></span>
+        {host && entry.id !== snapshot.you.participant && <>
+          <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.restrict", { call, participant: entry.id, stop: ["audio"] }))} aria-label={t("meet.people.mute", { name: entry.user.name })} title={t("meet.people.mute", { name: entry.user.name })}><MicOff size={20}/></button>
+          {entry.role !== "host" && <button type="button" className="mp-icon" onClick={() => act(() => callCapability("rtc.participant.remove", { call, participant: entry.id }))} aria-label={t("meet.people.remove", { name: entry.user.name })} title={t("meet.people.remove", { name: entry.user.name })}><X size={20}/></button>}
+        </>}
+      </li>)}</ul>
+    </section>
+    {invited.length > 0 && <section>
+      <h3>{t("meet.people.invited")}</h3>
+      <ul>{invited.map((entry) => <li key={entry.invitee.id} className="mp-person"><Avatar name={entry.invitee.name} size={32}/><span>{entry.invitee.name}<small>{t("meet.people.ringing")}</small></span></li>)}</ul>
+    </section>}
+  </div>;
+}
+
+interface Message { id: string; author: { id: string; name: string }; text: string; at: number }
+
+function Chat({ call }: { call: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const end = useRef<HTMLDivElement>(null);
+  const read = useCallback(() => { void callCapability<{ messages: Message[] }>("meet.message.list", { call }).then((answer) => setMessages(answer.messages), () => undefined); }, [call]);
+  useEffect(read, [read]);
+  useLiveEvents([MEET_EVENTS.messagePosted], useCallback((event: EventEnvelope) => { if (event.subject === call) read(); }, [call, read]), read);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [messages]);
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!text.trim()) return;
+    try { await callCapability("meet.message.post", { call, text }); setText(""); read(); } catch (error) { setProblem(errorText(error)); }
+  };
+  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+  return <div className="mm">
+    <p className="mm-note">{t("meet.chat.note")}</p>
+    <ol className="mm-list">{messages.map((message) => <li key={message.id}><strong>{message.author.name}</strong><time>{time.format(message.at)}</time><p>{message.text}</p></li>)}<div ref={end}/></ol>
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+    <form className="mm-send" onSubmit={send}>
+      <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t("meet.chat.placeholder")} aria-label={t("meet.chat.placeholder")} maxLength={4000}/>
+      <button type="submit" disabled={!text.trim()} aria-label={t("meet.chat.send")} title={t("meet.chat.send")}>{t("meet.chat.send")}</button>
+    </form>
+  </div>;
+}
+
+function Details({ meeting, call }: { meeting?: MeetingView; call: CallView }) {
+  const t = useT();
+  const link = meeting ? `${location.origin}${location.pathname}#/meet/${meeting.code}` : `${location.origin}${location.pathname}#/meet/call/${call.id}`;
+  return <div className="mi">
+    <h3>{t("meet.info.joining")}</h3>
+    <p className="mi-link">{link}</p>
+    <button type="button" className="mi-copy" onClick={() => void navigator.clipboard?.writeText(link)}><Copy size={20}/>{t("meet.info.copy")}</button>
+    {meeting && <p className="mi-code">{t("meet.info.code", { code: meeting.code })}</p>}
+    <p className="mi-note">{t("meet.info.files")}</p>
+  </div>;
+}
+
+function Host({ snapshot }: { snapshot: CallSnapshot }) {
+  const t = useT();
+  const [problem, setProblem] = useState<string>();
+  const policy = snapshot.call.policy;
+  const update = async (change: Record<string, unknown>) => {
+    setProblem(undefined);
+    try { await callCapability("rtc.call.update", { call: snapshot.call.id, ...change }); } catch (error) { setProblem(errorText(error)); }
+  };
+  const toggles: [string, "screen" | "audio" | "video"][] = [["meet.host.screen", "screen"], ["meet.host.audio", "audio"], ["meet.host.video", "video"]];
+  return <div className="mhc">
+    <p>{t("meet.host.intro")}</p>
+    <label className="mhc-row"><span><Lock size={20}/>{t("meet.host.lock")}</span>
+      <input type="checkbox" role="switch" checked={policy.locked} onChange={(event) => void update({ locked: event.target.checked })} aria-label={t("meet.host.lock")}/></label>
+    <h3>{t("meet.host.letEveryone")}</h3>
+    {toggles.map(([label, kind]) => <label key={kind} className="mhc-row"><span>{t(label)}</span>
+      <input type="checkbox" role="switch" checked={policy.publish[kind] === "everyone"} onChange={(event) => void update({ publish: { [kind]: event.target.checked ? "everyone" : "hosts" } })} aria-label={t(label)}/></label>)}
+    {problem && <p className="mp-problem" role="alert">{problem}</p>}
+  </div>;
+}

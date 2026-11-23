@@ -113,6 +113,8 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   const workspace = bind(query.workspace);
   const candidates: string[] = [];
   const words = [...new Set(query.words.filter(word => word.trim()))];
+  // One lexical match per passage needs no score aggregation. Filter and rank its IDs before fetching any passage JSON.
+  const lexicalOnly = engine === "postgres" && !usableVector(query.vector);
   if (words.length && engine === "sqlite") {
     const expression = words.map(word => '"' + word.replaceAll('"', '""') + '"').join(" OR ");
     candidates.push(`SELECT p.id, 0.5 + 0.5 * (-rank)/(1-rank) AS score FROM knowledge_fts
@@ -122,7 +124,8 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     // Construct the OR from individually parsed lexemes; punctuation from a caller is never tsquery syntax.
     const tsquery = `(SELECT string_agg(NULLIF(plainto_tsquery('simple',word)::text,''),' | ')::tsquery
        FROM jsonb_array_elements_text(${bind(JSON.stringify(words))}::jsonb) AS terms(word))`;
-    candidates.push(`SELECT p.id, 0.5 + 0.5 * ts_rank_cd(to_tsvector('simple',p.words),q.words,32) AS score
+    const metadata = lexicalOnly ? "p.workspace_id,p.module,p.resource_type,p.resource_key," : "";
+    candidates.push(`SELECT ${metadata}p.id, 0.5 + 0.5 * ts_rank_cd(to_tsvector('simple',p.words),q.words,32) AS score
       FROM knowledge_passages p CROSS JOIN (SELECT ${tsquery} AS words) q
       WHERE p.workspace_id=${workspace} AND to_tsvector('simple',p.words) @@ q.words`);
   }
@@ -146,11 +149,20 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
   if (query.place) filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${bind(resourceKey(query.place))})`);
   if (query.after) {
     const score = bind(query.after.score);
-    filters.push(`(r.score < ${score} OR (r.score = ${score} AND p.id > ${bind(query.after.id)}))`);
+    const rankedScore = lexicalOnly ? "p.score" : "r.score";
+    filters.push(`(${rankedScore} < ${score} OR (${rankedScore} = ${score} AND p.id > ${bind(query.after.id)}))`);
   }
-  const rows = await sql.rows(`WITH candidates AS (${candidates.join(" UNION ALL ")}),
+  const limit = bind(query.limit);
+  const statement = lexicalOnly ? `WITH candidates AS (${candidates[0]}),
+    first_hits AS MATERIALIZED (
+      SELECT p.id,p.score FROM candidates p WHERE ${filters.join(" AND ")}
+      ORDER BY p.score DESC,p.id ASC LIMIT ${limit}
+    )
+    SELECT p.id,p.passage,r.score FROM first_hits r JOIN knowledge_passages p ON p.workspace_id=${workspace} AND p.id=r.id
+    ORDER BY r.score DESC,p.id ASC` : `WITH candidates AS (${candidates.join(" UNION ALL ")}),
     ranked AS (SELECT id,SUM(score) AS score FROM candidates WHERE score>0 GROUP BY id)
     SELECT p.id,p.passage,r.score FROM ranked r JOIN knowledge_passages p ON p.id=r.id
-    WHERE ${filters.join(" AND ")} ORDER BY r.score DESC,p.id ASC LIMIT ${bind(query.limit)}`, values);
+    WHERE ${filters.join(" AND ")} ORDER BY r.score DESC,p.id ASC LIMIT ${limit}`;
+  const rows = await sql.rows(statement, values);
   return rows.map(row => ({ passage: JSON.parse(String(row.passage)) as KnowledgePassage, cursor: { score: Number(row.score), id: String(row.id) } }));
 }

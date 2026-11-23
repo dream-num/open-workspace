@@ -72,6 +72,33 @@ async function budget(request: APIRequestContext, page: Page) {
 }
 const step = (page: Page, capabilityId: string) => panel(page).locator(`.cp-step[data-capability="${capabilityId}"]`);
 
+test("desktop Docs uses the measured Gemini panel and a narrow window keeps the full-width panel", async ({ page, request }) => {
+  const doc = await tool(request, "office_document_create", { kind: "doc", name: "Meeting notes", text: "Plan the agenda." });
+  await page.setViewportSize({ width: 1868, height: 1041 });
+  await page.goto(`/#/file/${doc.id}`);
+  const side = await openPanel(page);
+  await expect(side).toHaveCSS("width", "412px");
+  await expect(side).toHaveCSS("border-radius", "16px");
+  await expect(side).toHaveCSS("border-top-color", "rgb(225, 227, 225)");
+  await expect(side).toHaveCSS("right", "8px");
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "420px");
+  await expect(side.getByRole("button", { name: "New conversation" })).toHaveCSS("width", "32px");
+  await expect(side.getByRole("button", { name: "Send", exact: true })).toHaveCSS("height", "32px");
+  const form = side.locator(".cp-composer");
+  await expect(form).toHaveCSS("width", "378px");
+  await expect(form).toHaveCSS("height", "94px");
+  await expect(side.locator(".cp-chip").first()).toHaveCSS("width", "378px");
+  await expect(side.locator(".cp-chip").first()).toHaveCSS("height", "40px");
+  await expect(composer(page)).toBeEnabled();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(side).toHaveCSS("width", "390px");
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
+  await expect(side.getByRole("button", { name: "Close", exact: true })).toHaveCSS("width", "40px");
+  await side.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(side).toHaveCount(0);
+});
+
 test("from an app without a context provider the panel says Copilot does not see the app, and still answers (SAT-04)", async ({ page }) => {
   await page.goto("/");
   const side = await openPanel(page);

@@ -1,5 +1,4 @@
-/* The side panels apps contribute (panels.tsx). Gemini's panel in the editors is not measured yet (docs/ui/copilot.md):
-   the width is a setting of the pack until it is. The page keeps its own layout and narrows beside the panel. */
+/* The page narrows beside its panel. Apps may refine this default for a measured surface. */
 :root { --side-panel-width: 360px; }
 .panel-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
   background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }

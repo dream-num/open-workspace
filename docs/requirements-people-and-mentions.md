@@ -1,11 +1,11 @@
 # Open Workspace supplementary requirements: people and mentions
 
-Version: 1.0
-Date: 2026-11-21
+Version: 1.1
+Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, identity and organizations, every module that names people, notifications, testing
 
-Written in English from the owner's statement of 2026-11-21, which was in Chinese: typing @ to pick someone from the organization is needed in to-dos and in Chat alike, so the mention, with the card of the person it shows, is a capability shared across the workspace, its function and its interface together, as authorization and the people themselves already are. Every app reuses it instead of building its own. The choices are in [decision 0030](decisions/0030-people-and-mentions.md).
+Written in English from the owner's statement of 2026-11-21, which was in Chinese: typing @ to pick someone from the organization is needed in to-dos and in Chat alike, so the mention, with the card of the person it shows, is a capability shared across the workspace, its function and its interface together, as authorization and the people themselves already are. Every app reuses it instead of building its own. The choices are in [decision 0030](decisions/0030-people-and-mentions.md). Version 1.1 adds the owner's statement of 2026-11-23 on how the picker matches what is typed (PEO-003, PAT-10).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -30,6 +30,8 @@ Wherever a person is named, in a list, a message, a comment, a to-do or an invit
 
 **PEO-003 P0 The @ picker**
 Typing @ in any text that takes mentions opens one picker: people ranked by who is already in the conversation, document or to-do, then by recent work together, then the directory; groups, and "everyone" where the place allows it; the members' agents when the place accepts them. It is used from the keyboard, follows the composer's language and direction, and reads what assistive technology needs. The same component picks people where there is no text: the To of a mail, the guests of an event, the members of a space, the related members of a to-do.
+
+Nobody types a whole name or address to be found (owner's statement of 2026-11-23, after Google Chat offered a newly created colleague only once the full address was typed, [ui/chat.md](ui/chat.md#with-a-second-person-measured-on-2026-11-23)). By the second character typed the picker narrows by the start of a person's name, of each word of it, and of their address before the @, and goes on narrowing with each character. A person can be found from the moment their account exists, whether or not they have signed in yet.
 
 **PEO-004 P0 A mention is a reference**
 A mention names a person, group or agent by id, with the place it was made: the resource and the anchor in it (a message, a comment, a line, a to-do). The text shown is drawn from the id when read, so a renamed person reads right everywhere. Text that only looks like a mention does nothing (CHAT-011, for every app).
@@ -67,6 +69,7 @@ The directory and mentions are capabilities like any other (AGF-001): `organizat
 | PAT-07 | Bob is mentioned in a chat thread and in a to-do, and opens the thread first | He is told once for each mention, and nothing again once read |
 | PAT-08 | An outside program searches the directory over MCP as a guest | Only the people the guest may find |
 | PAT-09 | A person with a Chinese name is searched by the name's full pinyin reading, then by its initial letter | The person is found both ways |
+| PAT-10 | Wen's account was created a minute ago and Wen has not signed in; Ada types @we in a space Wen is not in | Wen is offered after the second character, by the start of the name or of the address; nobody has to type the whole address |
 
 ## 5. Relation to the main requirements
 

@@ -45,3 +45,7 @@ VAT-18 was exercised on Ubuntu 24.04 with Orca 46.1, AT-SPI and headed Chrome 15
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## MW1: phone file lists
+
+The file homes use the existing form-factor choice for a list-first layout, a persistent New action and a modal drawer. A person can open the template gallery from the drawer. Phone and desktop keep separate layout choices. The signed-in Google Docs, Sheets and Slides phone comparisons remain open in [#63](https://github.com/dream-num/open-workspace/issues/63).

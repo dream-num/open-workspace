@@ -65,7 +65,7 @@ test("guests can filter shared drives and cannot create one (W15)", async () => 
   }
 });
 
-test("a shared drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
+test("a shared drive retains files when its last manager leaves and an administrator appoints another (W15)", async ({ browser }) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
   const projectName = `Research ${stamp}`;
@@ -153,16 +153,19 @@ test("a shared drive retains files when its last manager leaves and an administr
   await expect(manager).toContainText("grace@example.com");
   expect((await manager.boundingBox())?.height).toBe(52);
   expect(await manager.getByRole("combobox").boundingBox()).toMatchObject({ width: 116, height: 36 });
-  const phone = await grace.context().newPage();
+  const phoneContext = await browser.newContext({
+    storageState: await grace.context().storageState(), viewport: { width: 390, height: 844 },
+    isMobile: true, hasTouch: true,
+  });
   try {
-    await phone.setViewportSize({ width: 390, height: 844 });
+    const phone = await phoneContext.newPage();
     await visit(phone, `#/project/${drive.id}`);
     await phone.getByRole("button", { name: "Manage members" }).click();
     const phoneRoster = phone.getByRole("dialog", { name: `Manage “${projectName}”` });
     expect((await phoneRoster.boundingBox())?.width).toBe(358);
     await expect(phoneRoster.getByRole("combobox", { name: "Role for Grace Hopper" })).toBeInViewport();
   } finally {
-    await phone.close();
+    await phoneContext.close();
   }
   await manage.getByRole("button", { name: "Shared drive settings" }).click();
   await expect(settings.getByRole("checkbox", { name: copySetting })).toBeDisabled();

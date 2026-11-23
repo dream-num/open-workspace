@@ -45,10 +45,15 @@ The app is still compared only on the light theme at 1440px: the window cannot b
 | The step's panel | 380 px on the right, a sheet with 16 px corners; fields of 36 px with 8 px corners; variables as chips of 24 px in the primary container colour | Studio's panel to configure the selected step |
 | The panel in every app | A 40 px round button by the apps launcher; a sheet 400 px wide from 64 px below the top to 8 px above the bottom, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
 
+The desktop Workspace navigation rail measures 256px at 1440×747. Its New flow button is 56×56 at (12, 88), and the active page link is 216×44 on `#c2e7ff`. My flows shows a 500 22px/28px empty-state heading and an action to start a draft. Studio offers templates there. Workspace keeps Discover, My flows and Activity as separate links. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
+
+At 390×844 and 320×640 in touch Chromium, the Workspace navigation scrolls horizontally within its row. Selecting Activity, refreshing with a filter and clearing the filter stayed within the viewport. The Google references above cover the light desktop.
+
 ## Differences
 
 - Studio's editor is a vertical list of cards; Flows draws the same cards as a flowchart, with paths side by side and joining (decision 0034).
 - Studio's Check if holds substeps that run only when its condition holds; it has no path for the other case. Flows draws Check if with paths side by side, each with its label, so "otherwise" is a path of its own.
-- Studio's step panel is 576px on a tonal surface that also frames the canvas; Flows' panel is 380px on the page. Studio's cards are 600×64 with a 40px icon tile; Flows' are 320px with a 32px tile.
+- At 1440×747 in light mode, the Workspace editor's step panel measured 576px wide. A selected top-level action measured 600×64 with a 40×40 icon tile on the card and a 528×48 text field in the panel. Studio measured 600×64, 40×40 and 526×48 respectively. Workspace keeps its commands in a separate editor bar, so its panel starts at y=124. An empty flow has a manual starter and a “Choose a step” card carrying the server's missing-action finding.
+- At 390×844 on a touch device, the Workspace canvas and panel stacked at 358px wide, the card measured 318×64 and the field measured 326×48. At 320px the title wrapped and the card grew to 80px high. Touch landscape at 844×390 kept both panes side by side. These Workspace measurements leave the corresponding Google phone states open.
 - Studio's starters and actions are the ones Google's apps offer; Flows' are every capability the registry offers to flows, so its picker groups them by module rather than by Google app.
 - Test runs, versions and the checks before turning on are Flows' own: Studio disables Test run and Turn on with a tooltip and marks the incomplete card, and Flows does the same on its cards, then adds the checks' findings.

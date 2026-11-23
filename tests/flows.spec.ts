@@ -84,6 +84,72 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
   });
 
+  test("My flows opens the first draft and Activity refreshes runs without losing its filters", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1440, height: 747 });
+    await page.goto("/#/flows/mine");
+    const nav = page.getByRole("navigation", { name: "Flows" });
+    await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("width", "216px");
+    await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("height", "44px");
+    await expect(page.getByRole("heading", { name: "No flows yet." })).toBeVisible();
+    await page.getByRole("button", { name: "Start from scratch" }).click();
+    await expect(page.getByRole("button", { name: "Choose a step" })).toBeVisible();
+    const draftId = new URL(page.url()).hash.split("/").at(-1)!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/#/flows/activity");
+    const flowFilter = page.getByRole("combobox", { name: "Flow" });
+    await flowFilter.selectOption(draftId);
+
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("refresh", "Refresh fixture"),
+      do: [{ list: { call: "flowsfixture.chat.message.list:1@default", with: { space: "finance" } } }],
+    } });
+    const run = await capability<{ run: string }>(request, "automation.flow.run", { id: flow.id, mode: "test", revision: flow.draftRevision });
+    await expect.poll(async () => (await capability<{ state: string }>(request, "automation.run.get", { id: run.run })).state).toBe("done");
+
+    const state = page.getByRole("combobox", { name: "State" });
+    await state.selectOption("failed");
+    await expect(page.getByRole("heading", { name: "No runs match these filters." })).toBeVisible();
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(state).toHaveValue("failed");
+    await expect(flowFilter).toHaveValue(draftId);
+    await expect(page.getByRole("heading", { name: "No runs match these filters." })).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page.locator(`a[href="#/flows/r/${run.run}"]`)).toHaveText("Refresh fixture");
+    await flowFilter.selectOption(flow.id);
+    await expect(page.locator("html")).toHaveJSProperty("scrollWidth", 390);
+  });
+
+  test("a missing first action can be added from its card on desktop and a narrow screen", async ({ page, request }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 747 : 844 });
+      const flow = await capability<Flow>(request, "automation.flow.create", { definition: { document: head("empty", "Empty flow"), do: [] } });
+      await page.goto(`/#/flows/f/${flow.id}`);
+      const empty = page.locator(".fl-empty-step");
+      await expect(empty.getByRole("note")).toContainText("The flow has no steps");
+      await expect(page.locator(".fl-starter")).not.toHaveClass(/invalid/);
+      const panel = page.getByRole("complementary", { name: "Step" });
+      await expect(panel).toBeVisible();
+      if (width === 1440) {
+        await expect(panel).toHaveCSS("width", "576px");
+        await expect(empty.locator(".fl-card")).toHaveCSS("width", "600px");
+        await expect(empty.locator(".fl-card-icon")).toHaveCSS("width", "40px");
+      }
+      await empty.getByRole("button", { name: "Choose a step" }).click();
+      const picker = page.getByRole("dialog");
+      await picker.getByRole("searchbox", { name: "Search steps" }).fill("list chat message");
+      await picker.getByRole("button", { name: /^List chat message/ }).click();
+      await expect(panel.getByText("List chat message needs space.", { exact: false })).toBeVisible();
+      await panel.getByRole("textbox", { name: "space" }).fill("finance");
+      await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+      await page.reload();
+      await expect(page.locator(".fl-card").filter({ hasText: "List chat message" })).toHaveCount(1);
+      await expect(page.locator("html")).toHaveJSProperty("scrollWidth", width);
+      await page.getByRole("button", { name: "Test run", exact: true }).click();
+      await page.getByRole("button", { name: "Start test run" }).click();
+      await expect(page.locator(".fl-card.run.done").filter({ hasText: "List chat message" })).toBeVisible();
+    }
+  });
+
   test("FAT-03, FAT-04: steps are added at a + and dragged to another; what no longer fits is flagged on its card, and the flow stays off", async ({ page, request }) => {
     const table = await capability<{ id: string }>(request, "flowsfixture.table.create", { name: "Invoices", columns: ["From", "Amount"] });
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: invoices(table.id) });

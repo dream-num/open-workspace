@@ -48,7 +48,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
     copyId = made.body.id;
 
     const grant = await app("Review client", ada, "read write");
-    const catalog = await mcp("tools/list", {}, grant.headers);
+    const catalog = await mcp("tools/list", {}, grant.headers, "/workspace-api/mcp/northstar");
     assert.ok(catalog.body.result.tools.some((tool: { name: string }) => tool.name === "northstar_review_copy"));
     // A tenant can store an ordinary package archive as a file. Only the deployment operator controls the module journal.
     const packageDir = await mkdtemp(join(tmpdir(), "tenant-extension-"));

@@ -1,0 +1,34 @@
+/*
+ * "Connect an AI assistant", after Google Account's "Your connections to third-party apps & services": a column of
+ * cards under a title and a lead. The measures are in the “Connect an AI assistant” section of docs/ui/README.md.
+ */
+.ca-page { box-sizing: border-box; max-width: 45rem; margin: 0 auto; padding: 2rem 1rem 3rem; color: var(--ow-color-on-surface, #1f1f1f); }
+.ca-page h1 { margin: 0 0 .5rem; font: 400 1.75rem/2.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); text-align: center; }
+.ca-lead { margin: 0 auto 1.5rem; max-width: 36rem; color: var(--ow-color-on-surface-variant, #444746); font-size: 1rem; line-height: 1.5rem; text-align: center; }
+.ca-card { margin: 0 0 1.5rem; border: 1px solid var(--ow-color-outline-variant, #c4c7c5); border-radius: .5rem; background: var(--ow-color-surface, #fff); overflow: hidden; }
+.ca-card > header { display: flex; gap: 1rem; align-items: flex-start; padding: 1.5rem 1.5rem 1rem; }
+.ca-card > header svg { flex: none; color: var(--ow-color-primary, #0b57d0); }
+.ca-card h2 { margin: 0 0 .25rem; font: 400 1.375rem/1.75rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); }
+.ca-card header p { margin: 0; color: var(--ow-color-on-surface-variant, #444746); font-size: .875rem; line-height: 1.25rem; }
+.ca-row { display: grid; gap: .5rem; padding: 1rem 1.5rem; border-top: 1px solid var(--ow-color-outline-variant, #c4c7c5); }
+.ca-row h3 { margin: 0; font: 500 .875rem/1.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); }
+.ca-row p { margin: 0; font-size: .875rem; line-height: 1.25rem; }
+.ca-copy { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.ca-copy code { flex: 1 1 18rem; min-width: 0; padding: .5rem .75rem; border-radius: .25rem; background: var(--ow-color-surface-container, #f0f4f9); font: .875rem/1.25rem "Roboto Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+.ca-copy .text-button { display: inline-flex; gap: .375rem; align-items: center; margin: 0; }
+.ca-disabled code { color: var(--ow-color-on-surface-disabled, #8e918f); }
+.ca-note { color: var(--ow-color-on-surface-variant, #444746); }
+.ca-choice { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: 0; padding: 0; border: 0; font-size: .875rem; }
+.ca-choice legend { padding: 0; margin-bottom: .25rem; font-weight: 500; }
+.ca-choice label { display: inline-flex; gap: .5rem; align-items: center; min-height: 2.5rem; }
+.ca-scopes { margin: 0; padding-left: 1.25rem; font-size: .875rem; line-height: 1.5rem; }
+.ca-apps { margin: 0; padding: 0; list-style: none; }
+.ca-apps li { grid-template-columns: 1fr auto; align-items: center; }
+.ca-apps li div { display: grid; gap: .125rem; font-size: .875rem; }
+.ca-apps li span { color: var(--ow-color-on-surface-variant, #444746); }
+.ca-error { margin: 0; padding: 1rem 1.5rem; color: var(--ow-color-error, #b3261e); }
+
+.ca-clients { margin-top: 1rem; }
+.ca-clients summary { cursor: pointer; }
+.ca-clients h3 { margin-top: 1rem; }
+.ca-clients code { white-space: pre-wrap; }

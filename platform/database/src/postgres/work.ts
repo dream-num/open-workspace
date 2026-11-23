@@ -2,7 +2,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
-import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
   auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
@@ -142,6 +142,24 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
 
 export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepository {
   return repositoryOf<IdempotencyRepository>(database, {
+    async putResult(on, row) {
+      // The caller opens a transaction. Concurrent API replicas reserve quota for this workspace in order.
+      await on.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [temporaryResultKind, row.workspace]);
+      const { rows } = await on.query("SELECT count(*) AS count, coalesce(sum(CAST(fingerprint AS bigint)), 0) AS bytes FROM idempotency_keys WHERE workspace_id = $1 AND capability = $2 AND expires_at > $3", [row.workspace, temporaryResultKind, row.createdAt]);
+      const size = Buffer.byteLength(row.data);
+      if (Number(rows[0].count) >= resultQuota.count || Number(rows[0].bytes) + size > resultQuota.bytes) return false;
+      await on.query("INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,'done',$6,$7,$8)",
+        [row.workspace, row.actor, row.key, temporaryResultKind, String(size), row.data, row.createdAt, row.expiresAt]);
+      return true;
+    },
+    async readResult(on, workspace, actor, key, now) {
+      const { rows } = await on.query("SELECT output FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND capability = $4 AND expires_at > $5", [workspace, actor, key, temporaryResultKind, now]);
+      return rows[0]?.output as string | undefined;
+    },
+    async active(on, workspace, actor, key, now) {
+      const result = await on.query("SELECT 1 FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND expires_at > $4", [workspace, actor, key, now]);
+      return result.rows.length > 0;
+    },
     async claim(on, entry) {
       // A key is taken by one statement, so two processes asking at once cannot both have it.
       const put = await on.query(`INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at)

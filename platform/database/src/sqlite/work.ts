@@ -2,7 +2,7 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
-import type { IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
   auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
@@ -125,6 +125,7 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
 
 export function sqliteIdempotency(database: SqliteDatabase): IdempotencyRepository {
   const sql = (text: string) => database.prepare(text);
+  const active = sql("SELECT 1 FROM idempotency_keys WHERE workspace_id = ? AND actor_id = ? AND key = ? AND expires_at > ?");
   const get = sql("SELECT * FROM idempotency_keys WHERE workspace_id = ? AND actor_id = ? AND key = ?");
   // A key is taken by one statement, so two processes asking at once cannot both have it.
   const put = sql(`INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at)
@@ -135,6 +136,21 @@ export function sqliteIdempotency(database: SqliteDatabase): IdempotencyReposito
   const release = sql("DELETE FROM idempotency_keys WHERE workspace_id = ? AND actor_id = ? AND key = ?");
   const sweep = sql("DELETE FROM idempotency_keys WHERE expires_at <= ?");
   return repositoryOf<IdempotencyRepository>(database, {
+    putResult(row) {
+      const values = sql("SELECT count(*) AS count, coalesce(sum(CAST(fingerprint AS integer)), 0) AS bytes FROM idempotency_keys WHERE workspace_id = ? AND capability = ? AND expires_at > ?")
+        .get(row.workspace, temporaryResultKind, row.createdAt) as { count: number; bytes: number };
+      const size = Buffer.byteLength(row.data);
+      if (values.count >= resultQuota.count || values.bytes + size > resultQuota.bytes) return false;
+      sql("INSERT INTO idempotency_keys (workspace_id, actor_id, key, capability, fingerprint, state, output, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'done', ?, ?, ?)")
+        .run(row.workspace, row.actor, row.key, temporaryResultKind, String(size), row.data, row.createdAt, row.expiresAt);
+      return true;
+    },
+    readResult(workspace, actor, key, now) {
+      const row = sql("SELECT output FROM idempotency_keys WHERE workspace_id = ? AND actor_id = ? AND key = ? AND capability = ? AND expires_at > ?")
+        .get(workspace, actor, key, temporaryResultKind, now) as { output: string } | undefined;
+      return row?.output;
+    },
+    active: (workspace, actor, key, now) => Boolean(active.get(workspace, actor, key, now)),
     claim: (entry) => {
       if (put.run(entry.workspace, entry.actor, entry.key, entry.capability, entry.fingerprint, entry.createdAt, entry.expiresAt).changes) return undefined;
       // An expired key is taken again.

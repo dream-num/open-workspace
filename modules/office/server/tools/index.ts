@@ -221,8 +221,16 @@ export const office: ServerModule = {
       }),
     ];
 
-    return { capabilities: [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
+    const tools = [...capabilities, ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events,
-    })] };
+    })];
+    for (const tool of tools) {
+      if (tool.definition.kind !== "command" || tool.definition.execution === "task") continue;
+      tool.authorizeResult = async (input, context, result) => {
+        const id = tool.definition.id === "office.document.create" ? (result as { id: string }).id : input.id;
+        if (typeof id !== "string" || !await documents.find(callerOf(context), id)) throw new WorkspaceError("not_found", "There is no such file.");
+      };
+    }
+    return { capabilities: tools };
   },
 };

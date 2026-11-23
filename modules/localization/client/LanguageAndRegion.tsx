@@ -41,7 +41,7 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
       if (action && view) {
         const context = { deviceTimeZone: deviceTimeZone(), expectedWorkspace: view.workspace };
         answer = "reset" in action
-          ? await callCapability<LocalizationPreferencesView>(capabilities.reset.id, { ...context, expectedVersions: { [action.reset]: view.preferences[action.reset].version } })
+          ? await callCapability<LocalizationPreferencesView>(capabilities.reset.id, { ...context, expectedVersions: { [action.reset]: edits[action.reset]?.expectedVersion ?? view.preferences[action.reset].version } })
           : await callCapability<LocalizationPreferencesView>(capabilities.update.id, { ...context, changes: action.changes });
         await applyLocalization(answer);
       } else {

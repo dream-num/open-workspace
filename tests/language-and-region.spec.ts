@@ -151,6 +151,27 @@ for (const concurrent of [false, true]) {
   });
 }
 
+test("resetting a dirty field refuses an unseen change after a different field was reset", async ({ page, request }) => {
+  const initial = await preferences(request);
+  const update = `${SERVER}/workspace-api/capabilities/localization.preferences.update`;
+  const seed = await request.post(update, { data: { changes: {
+    timeZone: { value: "Asia/Tokyo", expectedVersion: initial.preferences.timeZone.version },
+    formatLocale: { value: "ja-JP", expectedVersion: initial.preferences.formatLocale.version },
+  } } });
+  expect(seed.ok()).toBeTruthy();
+  const first = await preferences(request);
+  await page.goto("/#/settings");
+  await page.getByLabel("Format region", { exact: true }).selectOption("de-DE");
+  const write = await request.post(update, { data: { changes: { formatLocale: { value: "fr-FR", expectedVersion: first.preferences.formatLocale.version } } } });
+  expect(write.ok()).toBeTruthy();
+  const reset = (id: string) => page.locator(`#settings-${id}`).getByRole("button", { name: "Use inherited value" });
+  await reset("timeZone").click();
+  await expect(reset("timeZone")).toHaveCount(0);
+  await reset("formatLocale").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect((await preferences(request)).preferences.formatLocale.own).toBe("fr-FR");
+});
+
 test("shows deployment defaults read-only and rejects a stale organization save (GAT-06, GAT-08)", async ({ context, page }) => {
   const second = await context.newPage();
   try {

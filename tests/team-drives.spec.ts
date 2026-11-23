@@ -84,7 +84,17 @@ test("a shared drive retains files when its last manager leaves and an administr
   await ada.setViewportSize({ width: 390, height: 844 });
   await expect(driveRow.getByText("1 person", { exact: true })).toBeInViewport();
   await ada.setViewportSize({ width: 1440, height: 900 });
-  await driveRow.dblclick();
+  await ada.getByRole("radio", { name: "Grid layout" }).click();
+  const driveCard = ada.getByRole("gridcell", { name: projectName });
+  await expect(driveCard).toBeVisible();
+  const cardBounds = await driveCard.boundingBox();
+  expect(cardBounds).not.toBeNull();
+  expect(Math.abs(cardBounds!.width - cardBounds!.height)).toBeLessThan(1);
+  expect(await driveCard.locator(".dr-card-glyph svg").boundingBox()).toMatchObject({ width: 64, height: 64 });
+  await driveCard.getByRole("button", { name: `Actions for ${projectName}` }).click();
+  await expect(menuItem(ada, "Rename")).toBeVisible();
+  await ada.keyboard.press("Escape");
+  await driveCard.press("Enter");
   await expect(ada.getByRole("heading", { name: projectName })).toBeVisible();
   await expect(ada.getByRole("button", { name: "1 person", exact: true })).toBeVisible();
   await ada.getByRole("button", { name: projectName, exact: true }).click();

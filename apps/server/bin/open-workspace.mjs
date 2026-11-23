@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const args = process.argv.slice(2);
+const [command = "start"] = args;
+if (command === "start" || command.startsWith("--")) {
+  const { values } = parseArgs({
+    args: command === "start" ? args.slice(1) : args,
+    options: { data: { type: "string" }, port: { type: "string" }, help: { type: "boolean", short: "h" } },
+  });
+  if (values.help) {
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.");
+  } else {
+    process.env.WORKSPACE_DATA = resolve(values.data ?? process.env.WORKSPACE_DATA ?? join(homedir(), ".open-workspace"));
+    if (values.port !== undefined) {
+      if (!/^\d+$/.test(values.port) || Number(values.port) < 1 || Number(values.port) > 65535) throw new Error("Port must be between 1 and 65535.");
+      process.env.PORT = values.port;
+    }
+    process.env.WORKSPACE_WEB_ROOT ??= join(root, "web");
+    process.env.WORKSPACE_RENDER_PAGE ??= join(root, "render");
+    await import("../runtime/apps/api/src/main.js");
+  }
+} else {
+  await import("../runtime/apps/cli/src/main.js");
+}

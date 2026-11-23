@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 40d2a519846d123dab39be0db2a0f2c71c0759e9
+          ref: 599897a2497dc7bf16c0cf2a7576d66f306301ba
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -29,7 +29,7 @@ jobs:
           cache: pnpm
       - name: Build and pack the exact PR head
         run: |
-          test "$(git rev-parse HEAD)" = 40d2a519846d123dab39be0db2a0f2c71c0759e9
+          test "$(git rev-parse HEAD)" = 599897a2497dc7bf16c0cf2a7576d66f306301ba
           pnpm install --frozen-lockfile
           pnpm build
           pnpm --filter @open-workspace/server run build

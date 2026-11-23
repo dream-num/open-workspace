@@ -24,3 +24,7 @@
 .ad-developer-event-types { overflow-wrap: anywhere; }
 .ad-developer-back { display: inline-block; margin-bottom: 16px; }
 .ad-developer-event-id { font-family: ui-monospace, monospace; }
+.ad-developer-apps { max-width: 1040px; padding: 0; list-style: none; }
+.ad-developer-apps > li { padding: 12px 0; border-bottom: 1px solid #dadce0; }
+.ad-developer-apps .ad-hint, .ad-developer-apps .ad-status { margin-inline-start: 12px; }
+.ad-developer-apps .ad-developer-scroll { margin-top: 8px; }

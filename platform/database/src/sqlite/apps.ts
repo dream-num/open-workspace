@@ -1,3 +1,4 @@
+import type { OrganizationAppGrant } from "@open-workspace/core/developer";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TokenHolder } from "@open-workspace/identity-server/apps-repository";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -46,6 +47,18 @@ export const clientsInQuery = (placeholder: string) => `
   ORDER BY oauth_clients.name, oauth_clients.id`;
 export type ClientsInRow = Joined & { policy: string | null; people: number };
 
+export type OrganizationGrantRow = { id: string; client_id: string; user_id: string; name: string; scopes: string; created_at: number; used_at: number | null };
+export const organizationGrantOf = (row: OrganizationGrantRow): OrganizationAppGrant => ({
+  id: row.id, app: row.client_id, user: { id: row.user_id, name: row.name }, scopes: row.scopes.split(" ").filter(Boolean),
+  grantedAt: Number(row.created_at), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}),
+});
+export const grantsInQuery = (backend: "sqlite" | "postgres") => {
+  const [ws, app, after, limit] = backend === "sqlite" ? ["?1", "?2", "?3", "?4"] : ["$1", "$2", "$3", "$4"];
+  return `SELECT g.id, g.client_id, g.user_id, u.name, g.scopes, g.created_at, g.used_at FROM oauth_grants g JOIN users u ON u.id = g.user_id
+    WHERE g.workspace_id = ${ws} AND g.client_id = ${app} AND g.revoked_at IS NULL AND g.id > ${after}
+    ORDER BY g.id LIMIT ${limit}`;
+};
+
 export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const putClient = database.prepare("INSERT INTO oauth_clients (id, name, redirect_uris, uri, created_at) VALUES (?, ?, ?, ?, ?)");
   const client = database.prepare("SELECT id, name, redirect_uris, uri, created_at FROM oauth_clients WHERE id = ?");
@@ -60,6 +73,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     ON CONFLICT (id) DO UPDATE SET scopes = excluded.scopes, created_at = excluded.created_at, used_at = excluded.used_at, revoked_at = excluded.revoked_at`);
   const grantsOf = database.prepare(`SELECT ${grantColumns}, ${clientColumns} FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
     WHERE oauth_grants.user_id = ? AND oauth_grants.revoked_at IS NULL ORDER BY oauth_clients.name, oauth_grants.workspace_id`);
+  const grantsIn = database.prepare(grantsInQuery("sqlite"));
   const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
   const putCode = database.prepare(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at)
@@ -90,6 +104,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     grant: (id) => { const row = grant.get(id) as GrantRow | undefined; return row && grantOf(row); },
     putGrant: (entry) => void putGrant.run(entry.id, entry.workspace, entry.userId, entry.clientId, entry.scopes.join(" "), entry.createdAt, entry.usedAt ?? null, entry.revokedAt ?? null),
     grantsOf: (userId) => (grantsOf.all(userId) as Joined[]).map((row) => ({ grant: grantOf(row), client: joinedClient(row) })),
+    grantsIn: (workspace, app, after, limit) => (grantsIn.all(workspace, app, after, limit) as OrganizationGrantRow[]).map(organizationGrantOf),
     revokeGrant(id, now) {
       revokeGrant.run(now, id);
       revokeTokensOf.run(now, id);

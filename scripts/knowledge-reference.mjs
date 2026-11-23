@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { availableParallelism, arch, cpus, platform, release, totalmem } from "node:os";
 import { test } from "node:test";
 import pg from "pg";
@@ -26,6 +26,20 @@ const groups = 12;
 const owner = group => group % 4 === 0 ? "private-owner" : "reader";
 const documentId = number => "reference-doc-" + number;
 const digest = value => createHash("sha256").update(value).digest("hex");
+
+const host = { platform: platform(), release: release(), architecture: arch(), cpu: cpus()[0]?.model,
+  availableCpus: availableParallelism(), totalMemoryBytes: totalmem(), node: process.version };
+const progress = { profile: reference ? "reference" : "smoke",
+  commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+  host, requestedPassages: documents * passagesPerDocument, seededPassages: 0, phase: "setup" };
+
+async function checkpoint(phase, fields = {}) {
+  Object.assign(progress, fields, { phase, updatedAt: new Date().toISOString() });
+  if (!process.env.KNO_REPORT) return;
+  const file = process.env.KNO_REPORT + ".progress.json";
+  await writeFile(file + ".tmp", JSON.stringify(progress, null, 2) + "\n");
+  await rename(file + ".tmp", file);
+}
 
 function paragraph(group, number) {
   if (number === 0 && group === 0) return "Sealedmemorandum records the confidential acquisition decision.";
@@ -99,7 +113,11 @@ async function seed(database, client) {
       FROM load_documents d JOIN load_templates t USING (group_id)
       CROSS JOIN LATERAL (SELECT encode(sha256(convert_to('["default","drive.file",'||to_json(d.id)::text||',null,null,'||to_json(t.key)::text||']','UTF8')),'hex') AS id) p
       WHERE d.seq >= $2 AND d.seq < $3`, [workspace, start, start + 100]);
-    if (reference && (start + 100) % 1000 === 0) console.log("Seeded documents", start + 100);
+    const have = Math.min(documents, start + 100);
+    if (have % 1000 === 0 || have === documents) {
+      await checkpoint("seeding", { seededPassages: have * passagesPerDocument });
+      console.log("Seeded documents", have);
+    }
   }
   await client.query("VACUUM (ANALYZE) knowledge_passages");
   return templates;
@@ -135,6 +153,7 @@ function latency(values) {
 
 test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability", async t => {
   assert.ok(!process.env.KNO_PROFILE || ["smoke", "reference"].includes(process.env.KNO_PROFILE));
+  await checkpoint("setup");
   const pgServer = await startTestPostgres();
   const cleanups = [() => pgServer.stop()];
   t.after(async () => { for (const close of cleanups.reverse()) await close(); });
@@ -146,6 +165,7 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
   await client.connect();
   cleanups.push(() => client.end());
   const started = performance.now();
+  await checkpoint("seeding", { databaseVersion: (await client.query("SELECT version() AS version")).rows[0].version });
   const templates = await seed(database, client);
   const seedSeconds = Math.round((performance.now() - started) / 1000);
   const answers = expected(templates);
@@ -176,16 +196,38 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
     assert.deepEqual(body.passages.map(p => ({ id: p.id, resource: p.resource.id, anchor: p.anchor, text: p.text })), answers[i], q.name);
     if (measured) samples[i].push(ms);
   }
-  for (let i = 0; i < queries.length; i++) await search(i, false);
+  await checkpoint("warmup", { database: db, indexes, seedSeconds });
+  let failure;
+  async function checkedSearch(i, measured) {
+    const start = performance.now();
+    try { await search(i, measured); }
+    catch (error) {
+      failure ??= { query: queries[i].name, elapsedMs: Math.round(performance.now() - start),
+        error: String(error.message ?? error).slice(0, 800) };
+      throw error;
+    }
+  }
+  try {
+    for (let i = 0; i < queries.length; i++) await checkedSearch(i, false);
+  } catch (error) {
+    await checkpoint("warmup failed", { failure });
+    throw error;
+  }
+  await checkpoint("measuring");
   let next = 0;
   const window = performance.now();
-  await Promise.all(Array.from({ length: concurrency }, async () => {
-    while (next < queries.length * cycles) await search(next++ % queries.length, true);
+  const settled = await Promise.allSettled(Array.from({ length: concurrency }, async () => {
+    while (!failure && next < queries.length * cycles) await checkedSearch(next++ % queries.length, true);
   }));
+  const rejected = settled.find(result => result.status === "rejected");
+  if (rejected) {
+    await checkpoint("measurement failed", { failure, completed: samples.map((values, i) => ({
+      query: queries[i].name, ...(values.length ? latency(values) : { samples: 0 }),
+    })) });
+    throw rejected.reason;
+  }
   const seconds = (performance.now() - window) / 1000, overall = latency(samples.flat());
-  const report = { profile: reference ? "reference" : "smoke", commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), date: new Date().toISOString(),
-    host: { platform: platform(), release: release(), architecture: arch(), cpu: cpus()[0]?.model,
-      availableCpus: availableParallelism(), totalMemoryBytes: totalmem(), node: process.version },
+  const report = { profile: progress.profile, commit: progress.commit, date: new Date().toISOString(), host,
     deployment: { backend: "PostgreSQL lexical search, no embedding provider", network: "loopback HTTP", databases: db, indexes },
     corpus: { documents, passagesPerDocument, passages: db.passages, templates: groups, seedSeconds },
     workload: { limit, concurrency, cycles, warmups: queries.length, requestsPerSecond: Number((overall.samples / seconds).toFixed(2)) },
@@ -193,5 +235,6 @@ test("KNO-050 PostgreSQL full-text search through the signed-in HTTP capability"
     referenceP95UnderOneSecond: reference ? overall.p95Ms < 1000 : null };
   console.log(JSON.stringify(report));
   if (process.env.KNO_REPORT) await writeFile(process.env.KNO_REPORT, JSON.stringify(report, null, 2) + "\n");
+  await checkpoint("completed", { overall, referenceP95UnderOneSecond: report.referenceP95UnderOneSecond });
   if (reference) assert.ok(report.referenceP95UnderOneSecond, "KNO-050 reference p95 is " + overall.p95Ms + " ms (target <1000 ms)");
 });

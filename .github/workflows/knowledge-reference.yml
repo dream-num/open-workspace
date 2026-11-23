@@ -36,6 +36,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Free the reference runner's unused preinstalled mobile SDK
+        if: inputs.profile == 'reference'
+        run: |
+          if [[ -d /usr/local/lib/android/sdk ]]; then sudo rm -rf /usr/local/lib/android/sdk; fi
+          df -h /var/lib/docker "$GITHUB_WORKSPACE"
       - name: Measure authenticated search
         run: node --experimental-strip-types --test scripts/knowledge-reference.mjs
         env:
@@ -46,5 +51,5 @@ jobs:
         if: always()
         with:
           name: knowledge-reference
-          path: ${{ runner.temp }}/knowledge-reference.json
+          path: ${{ runner.temp }}/knowledge-reference.json*
           if-no-files-found: warn

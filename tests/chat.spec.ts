@@ -229,6 +229,62 @@ test("CAT-04: a message written offline is sent once the connection returns, and
   expect(page.messages.filter((entry) => entry.text === text)).toHaveLength(1);
 });
 
+test("CAT-04: confirmed timeline and thread messages clear ambiguous send failures", async () => {
+  const [, ada, grace] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Confirmed sends ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const sendUrl = api("capabilities/chat.message.send");
+  const listUrl = api("capabilities/chat.message.list");
+  const rootText = "A send that finishes before the browser gets its response";
+  const replyText = "A reply that reaches the authorized timeline after a timeout";
+  let sends = 0;
+  let releaseResponse!: () => void;
+  const responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
+  let releaseList!: () => void;
+  const listGate = new Promise<void>(resolve => { releaseList = resolve; });
+  await ada.route(sendUrl, async route => {
+    const written = await route.fetch();
+    expect(written.ok()).toBeTruthy();
+    sends++;
+    if (sends === 1) await responseGate;
+    await route.fulfill({ status: 503, json: { code: "unavailable", message: "The message server did not answer before the deadline." } });
+  });
+  try {
+    await send(ada, rootText);
+    const root = message(timeline(ada), rootText);
+    await expect(root).toBeVisible();
+    await expect(timeline(ada).getByRole("article", { name: /Sending/ })).toHaveCount(0);
+    const responded = ada.waitForResponse(sendUrl);
+    releaseResponse();
+    await responded;
+    await expect(timeline(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
+    await root.hover();
+    await root.getByRole("button", { name: "Reply in thread" }).click();
+    await expect(message(thread(ada), rootText)).toBeVisible();
+    await ada.route(listUrl, async route => {
+      if (route.request().postDataJSON().thread) await listGate;
+      await route.continue();
+    });
+    await send(ada, replyText, "Reply in thread");
+    await expect(thread(ada).getByRole("article", { name: "Not sent" })).toBeVisible();
+    releaseList();
+    await expect(message(thread(ada), replyText)).toBeVisible();
+    await expect(thread(ada).getByRole("article", { name: "Not sent" })).toHaveCount(0);
+    await ada.reload();
+    await expect(message(thread(ada), replyText)).toBeVisible();
+    expect(sends).toBe(2);
+    const roots = await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id });
+    expect(roots.messages.filter(entry => entry.text === rootText)).toHaveLength(1);
+    const replies = await call<{ messages: Message[] }>(grace, "chat.message.list", { conversation: room.id, thread: roots.messages.find(entry => entry.text === rootText)!.id });
+    expect(replies.messages.filter(entry => entry.text === replyText)).toHaveLength(1);
+  } finally {
+    releaseResponse();
+    releaseList();
+    await ada.unroute(sendUrl);
+    await ada.unroute(listUrl);
+  }
+});
+
 test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the conversation, uploaded into Drive, and taken away", async () => {
   test.setTimeout(240_000);
   const [, ada, grace, katherine] = accounts;

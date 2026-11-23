@@ -57,6 +57,11 @@ export function chatStorage(workspace: string, user: string) {
       all,
       of: (conversation: string, thread?: string) => all().filter((entry) => entry.conversation === conversation && entry.thread === thread),
       put: (entry: Pending) => write(prefix + entry.id, entry),
+      // An authorized timeline or a successful retry may have already confirmed this send.
+      failed(id: string) {
+        const entry = read<Pending>(prefix + id);
+        if (entry) write(prefix + id, { ...entry, failed: true });
+      },
       remove: (id: string) => remove(prefix + id),
     },
   };

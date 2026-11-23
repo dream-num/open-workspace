@@ -31,11 +31,25 @@ export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">,
 const DAY = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
 const retryable = (error: unknown) => !(error instanceof CapabilityRefusal) || ["unavailable", "internal", "rate_limited"].includes(error.code);
 
-function usePending(outbox: ChatStorage["outbox"], conversation: string, thread?: string) {
+function usePending(outbox: ChatStorage["outbox"], conversation: string, user: string, messages: ChatMessage[], thread?: string) {
   const [pending, setPending] = useState<Pending[]>(() => outbox.of(conversation, thread));
   const refresh = useCallback(() => setPending(outbox.of(conversation, thread)), [outbox, conversation, thread]);
   useEffect(refresh, [refresh]);
-  return { pending, refresh };
+  const confirmed = useMemo(() => {
+    const ids = new Set<string>();
+    if (!pending.length) return ids;
+    const queued = new Set(pending.map(entry => entry.id));
+    for (const message of messages) {
+      if (queued.has(message.id) && message.sender.id === user && message.conversation === conversation && message.thread === thread) ids.add(message.id);
+    }
+    return ids;
+  }, [pending, messages, user, conversation, thread]);
+  useEffect(() => {
+    if (!confirmed.size) return;
+    for (const id of confirmed) outbox.remove(id);
+    refresh();
+  }, [confirmed, outbox, refresh]);
+  return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
 function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink }: {
@@ -110,8 +124,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
   const threadScroller = useRef<HTMLDivElement>(null);
   const readFrom = useRef<number>(undefined);
   const { outbox } = storage;
-  const main = usePending(outbox, id);
-  const threadPending = usePending(outbox, id, openThread);
+  const main = usePending(outbox, id, me, messages);
+  const threadPending = usePending(outbox, id, me, replies, openThread);
   const meetReady = Boolean(appById("meet") && appById("meet")!.state !== "planned");
 
   const people = useMemo(() => {
@@ -380,7 +394,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, canTra
       outbox.remove(pending.id);
       applyMessage(sent, true);
     } catch (failure) {
-      if (retryable(failure) || (failure instanceof CapabilityRefusal && failure.code === "precondition_failed")) outbox.put({ ...pending, failed: true });
+      if (retryable(failure) || (failure instanceof CapabilityRefusal && failure.code === "precondition_failed")) outbox.failed(pending.id);
       else { outbox.remove(pending.id); throw failure; }
     } finally {
       main.refresh();

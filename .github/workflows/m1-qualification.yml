@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ce35a3b2fbbf78501a5fd8a1ecfc29b44415e8c3
+          ref: 80f862f13cd09c56ab7e2a67238c0ba03b3a3c1c
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           git rev-parse HEAD
           node --version
           pnpm --version
-          test "$(git rev-parse HEAD)" = ce35a3b2fbbf78501a5fd8a1ecfc29b44415e8c3
+          test "$(git rev-parse HEAD)" = 80f862f13cd09c56ab7e2a67238c0ba03b3a3c1c
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
       - run: pnpm verify
@@ -46,8 +46,8 @@ jobs:
         run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
           PGPASSWORD: workspace
-      - name: Exercise chosen mentions, undo and redo with PostgreSQL and the released Matrix server
-        run: pnpm test:e2e tests/chat.spec.ts --grep "CHAT-011" --retries=0
+      - name: Exercise a reader-only message translation, retry, and edit invalidation with PostgreSQL and the released Matrix server
+        run: pnpm test:e2e tests/chat.spec.ts --grep "A3: a reader" --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace

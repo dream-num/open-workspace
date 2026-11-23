@@ -5,6 +5,17 @@ import { navigation, side, cell, row, actions, menuItem, SERVER, menu, startEmpt
 // Drive in the browser: folders, uploads, previews, projects, Trash, and where the files are kept.
 test.beforeEach(startEmpty);
 
+test("extends the Drive panel to the viewport bottom with square lower corners", async ({ page }) => {
+  await page.goto("/#/files");
+  const panel = page.locator("main.dr-panel");
+  await expect(panel).toBeVisible();
+  for (const viewport of [{ width: 1440, height: 747 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await expect(panel).toHaveCSS("border-radius", "16px 16px 0px 0px");
+    await expect.poll(() => panel.evaluate(element => element.getBoundingClientRect().bottom)).toBe(viewport.height);
+  }
+});
+
 test("organizes local files across folders, search, recent, and trash", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();

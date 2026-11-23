@@ -1,0 +1,31 @@
+name: Qualify Office queues with X7 receipts and W10 embedding
+on:
+  push:
+    branches: [verify/t5-office-x7]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Office recovery, original grants and W10 embedding on both databases
+        run: node --experimental-strip-types --test --test-concurrency=1 apps/api/src/office-headless-tasks.test.ts apps/api/src/embedding.test.ts apps/api/src/agents.test.ts platform/database/src/tools/task-checkpoint.test.ts
+      - run: pnpm check

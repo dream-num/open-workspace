@@ -256,7 +256,7 @@ From [the requirements on Flows](requirements-flows.md), [design/automation.md](
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | F1 | The Flows app: the launcher entry and the panel in every app, Discover, My flows, Activity; the flow as a file with versions; the flowchart editor by insertion; Check if, branches and loops; the checks before turning on; test runs; run history; failures people can act on; the Admin page | `modules/automation` with its client, drive | W5, W7, W14 | FAT-01, FAT-03 to FAT-06, FAT-08, FAT-11, FAT-12 | in progress. The file-backed runtime, editor, Activity and Admin page are implemented. W7 configurations and run history migrate on both databases. The editor follows the signed-in desktop Workspace Studio card and panel measurements. Phone and dark references remain open in [the interface record](ui/flows.md). |
-| F2 | Describing a flow in words; AI steps, Decide among them; templates; running from Copilot with @ | `modules/automation` | F1, A1 | FAT-02, FAT-07, FAT-09, FAT-10 | planned |
+| F2 | Describing a flow in words; AI steps, Decide among them, with a list as the answer, a made document and research (FLW-016); templates; running from Copilot with @ | `modules/automation` | F1, A1 | FAT-02, FAT-07, FAT-09, FAT-10, FAT-13, FAT-15; FAT-14 with WA6 | planned |
 | F3 | Durable runs: waits, approvals, schedules with G4's zones, resuming from a failed step; organization flows with service principals | `modules/automation` | F1, G4 | Scenarios of its own for EVT-04 | planned |
 | F4 | Starters and steps from smart tables; outside connections and callbacks (X6); agents over A2A | `modules/automation` | F3, X1 | AGT-10, AGT-11 | planned |
 
@@ -289,6 +289,7 @@ From [the requirements on the Workspace Agent](requirements-workspace-agent.md) 
 | WA3 | The routines: reminders, the calendar, a context document before meetings and to-dos, after meetings, daily and weekly reports, following up from chat and mail; what many agents need made once for the organization | `modules/copilot` | WA2, L2, L3, M1, E2, KG1 | WAT-03, WAT-04, WAT-06 to WAT-08, WAT-17 | planned |
 | WA4 | The agent and flows ([decision 0033](decisions/0033-flows-and-the-agent.md)): the agent starter, deciding when a flow runs from what it watches; the agent step; flows the agent proposes; approvals answered by rule | `modules/copilot`, `modules/automation` | WA2, F3 | WAT-14 to WAT-16 | planned |
 | WA5 | The organization's own agent (WSA-005): a service account with a name, a face and a persona its administrators set; in shared spaces, Chat channels and the company home; only the grants its administrators give it; rules from the deployment and the organization | `modules/copilot`, `modules/identity`, admin | WA2, M1, S4 | WAT-28 | later |
+| WA6 | Skills a person writes (WSA-006): a skill as a file in the form of the workspace's own skills; written, from a template or drafted by the agent; off until turned on; used by @ and when it fits, and named in the answer; chosen in a flow's Ask step; shared by copy; published and switched off by the organization | `modules/copilot`, `modules/automation`, admin | WA1, F2 | WAT-29, WAT-30, FAT-14 | planned |
 
 ## Phase P1: connecting a company
 

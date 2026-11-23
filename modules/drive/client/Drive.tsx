@@ -147,6 +147,7 @@ export function Drive({ route, files }: AppPageProps) {
   const brand = extensions.find(extension => extension.brand)?.brand;
   const [, page = "", id] = route.split("/");
   const [query, setQuery] = useState("");
+  const [driveName, setDriveName] = useState("");
   const [type, setType] = useState<TypeFilter>();
   const [modified, setModified] = useState<DateFilter>();
   const [sort, setSort] = useState<{ key: SortKey; reverse: boolean }>({ key: "name", reverse: false });
@@ -185,7 +186,7 @@ export function Drive({ route, files }: AppPageProps) {
   const home = page === "" && !searching;
 
   useEffect(() => {
-    setQuery(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
+    setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
     setSort({ key: "name", reverse: false });
     setManagedDrive(undefined);
   }, [route]);
@@ -204,6 +205,7 @@ export function Drive({ route, files }: AppPageProps) {
   /* ---- what is listed ---- */
   const live = files.filter((file) => !isTrashed(files, file));
   const needle = query.trim().toLowerCase();
+  const driveNeedle = driveName.trim().toLowerCase();
   const range = modified && dateRange(modified);
   const listed = (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
     .filter((file) => {
@@ -211,7 +213,7 @@ export function Drive({ route, files }: AppPageProps) {
       if (range && !(file.modifiedAt >= range[0] && file.modifiedAt < range[1])) return false;
       if (searching) return file.name.toLowerCase().includes(needle);
       if (trash) return true;
-      if (page === "projects") return file.kind === "project";
+      if (page === "projects") return file.kind === "project" && file.name.toLowerCase().includes(driveNeedle);
       // Shared with me holds what others shared on its own, not what is in a folder of theirs one sees.
       if (page === "shared") return Boolean(file.shared);
       if (page === "recent") return Boolean(file.openedAt) && !isContainer(file.kind);
@@ -240,6 +242,9 @@ export function Drive({ route, files }: AppPageProps) {
   const sortable = !fixedOrder;
   // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
   const mayAdd = !here || can(here, "canCreateChild");
+  const principal = session?.principal;
+  const mayCreateDrive = session === null ? !sharingHere()
+    : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
   const notAllowed = t("drive.askForAccess");
   const [sharing, setSharing] = useState<string>();
@@ -429,8 +434,7 @@ export function Drive({ route, files }: AppPageProps) {
     { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, run: () => fileInput.current?.click() },
     { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, run: () => folderInput.current?.click() },
     "separator",
-    { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) },
-    "separator",
+    ...(mayCreateDrive ? [{ id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) }, "separator"] as const : []),
     ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }): Item => (
       { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, run: () => create(id) })),
   ];
@@ -593,11 +597,11 @@ export function Drive({ route, files }: AppPageProps) {
   const title = searching ? t("drive.searchResults") : home ? t("drive.welcomeToDrive") : here ? here.name : t(pageName ?? "drive.myFiles");
   const missing = inside && !here;
   const usage = estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
-  const emptyText = searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
+  const emptyText = !searching && page === "projects" && driveNeedle ? t("drive.teamDrives.noMatching") : searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
     : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
       : t("drive.noFilesHereYet");
-  const emptyHint = searching || type || modified ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
+  const emptyHint = searching || type || modified || (page === "projects" && driveNeedle) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
     : page === "projects" ? t("drive.aProjectKeepsTheFilesOf")
       : page === "shared" ? t(sharingHere() ? "drive.filesOthersShareAppearHere" : "drive.sharingNeedsTheServer")
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("drive.addAStarToTheFiles")
@@ -714,7 +718,8 @@ export function Drive({ route, files }: AppPageProps) {
           <ChevronDown size={22}/>{t("drive.suggestedFiles")}</button>
         {viewToggle}
       </div> : page === "projects" && !searching ? <div className="dr-chips">
-        <button type="button" className="dr-outlined" onClick={() => setAction({ type: "project" })}><FolderKanban size={18}/>{t("drive.createAProject")}</button>
+        <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
+          value={driveName} onChange={event => { setDriveName(event.target.value); setSelection([]); }}/>
       </div> : page === "storage" && !searching ? null : <div className="dr-chips dr-project-actions">
         {here && !searching && mayManageDrive(here) && <button type="button" className="dr-outlined"
           onClick={() => setManagedDrive(here)}><Users size={18}/>{t("drive.teamDrives.manage")}</button>}
@@ -734,11 +739,10 @@ export function Drive({ route, files }: AppPageProps) {
         </div>}
         {missing ? <div className="dr-empty"><Folder size={48} strokeWidth={1.2}/><strong>{t(page === "project" ? "drive.projectUnavailable" : "drive.folderUnavailable")}</strong>
           <a href={page === "project" ? "#/projects" : "#/files"}>{t(page === "project" ? "drive.backToProjects" : "drive.backToFiles")}</a></div>
-          : order.length === 0 ? <div className="dr-empty">
-            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" ? <FolderKanban size={48} strokeWidth={1.2}/>
+          : order.length === 0 ? <div className={page === "projects" && !searching ? "dr-empty dr-empty-drives" : "dr-empty"}>
+            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200} strokeWidth={1}/>
               : page === "shared" ? <Users size={48} strokeWidth={1.2}/> : <Folder size={48} strokeWidth={1.2}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
-            {page === "projects" && !searching && <button type="button" className="dr-filled" onClick={() => setAction({ type: "project" })}><FolderKanban size={18}/>{t("drive.createAProject")}</button>}
             {(searching || type || modified) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); }}>{t("drive.clearSearch")}</button>}
           </div>
             : home ? (suggestions ? <>{body(order)}{displayed.length > order.length && <button type="button" className="dr-text" onClick={() => setShowAll(true)}>{t("drive.viewMore")}</button>}</> : null)

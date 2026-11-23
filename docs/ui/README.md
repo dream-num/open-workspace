@@ -146,11 +146,13 @@ Read from the signed-in Google Drive and Google Docs in a Chrome window of 1440�
 | Navigation | Entries 224×32, fully rounded, 14px/20px; current entry `#c2e7ff` | The same |
 | Title | 24px/32px at x 277, y 83 | The same; the title is a 40px button that starts at x 261 |
 | Filter chips | 32px high, radius 8px, 1px `#747775`, 500 14px/16px `#444746` | The same |
-| Folder and file cards | Folder 48px high, file card square, `#f0f4f9`, radius 12px; 259px wide in four columns | The same shapes; 271px wide, since the panel has no 56px side column on the right |
+| Folder and file cards | Folder 48px high, file card square, `#f0f4f9`, radius 12px; 259px wide in four columns | The desktop grid reserves 56px on the right. Four cards fit at 258.5px each (259px rounded), down from 270.5px (271px rounded). Folder tiles remain 48px high and file cards remain square |
 | Menu | 320px wide, `#f0f4f9`, radius 4px, 8px padding; entries 32px, padding 6px 12px; 20px icon at +12 in `#444746`; label 14px/20px at +48; shortcut 500 11px/16px `#444746`; separator `#e1e3e1` with 8px above and below | The same; the separator is a 1px line |
 | Dialog | 405px wide, white, radius 28px; title 24px/32px with padding 24px 24px 16px; a 56px outlined field whose focus border is 3px `#0b57d0`, radius 4px; 40px text buttons, radius 20px, padding 0 12px, label 500 14px/20px `#0b57d0`; scrim `rgb(0 0 0 / .32)` | The same geometry. Text buttons were 400 `#1f1f1f` on the baseline and 500 `#0b57d0` with the Drive button fix in #248. The focus border is 1px plus a 2px inset ring |
-| Snackbar | 457×68, `#1f1f1f`, radius 2px, white 14px/20px | Not used |
+| Snackbar | One notice measured 457×68, with a `#1f1f1f` background, 2px radius and white 14px/20px text. The record omits the action and message | “Folder created” with Close measured 167×48. “Folder moved to trash” with Undo and Close measured 267×48. Both had a `#303030` background, 4px radius and `#f2f2f2` text at 14px/20px |
 | Docs | Title and menus in two rows; the menu bar at x 54, y 34, 14px, items padded 2px 7px with radius 4px; the toolbar a 1408×40 capsule at (16, 65), `#f0f4f9`, radius 28px, padding 0 8px; toolbar buttons 30×30, radius 4px; Share 91×40 on `#c2e7ff`, 500 14px/20px `#004a77` | The same, as [editor.md](editor.md) records from 2026-11-19 |
+
+The two English Workspace notices also fit at 390×844, 24px from the left and bottom. Close dismissed the creation notice with Enter on desktop and a tap on the phone. Undo restored the trashed folder, which remained visible after reload on both. Comparing these two actions with Google Drive still requires its message and available controls for each action.
 
 Google's menus, dialogs and buttons now name "Google Sans Flex" first in their font stack and Drive's page "Google Sans"; this application ships Google Sans and Roboto.
 

@@ -15,9 +15,25 @@ In Drive, the Gemini button at the top right opens a page of its own (`drive.goo
 | Sources | A column 320px wide on the left, `#f8fafd`, border 1px `#dde3ea`, radius 16px. Two tabs, "Your sources" and "History", 14px/20px/500, the current one `#0b57d0` with a bar below. Empty: an illustration, "Add sources for deeper insights" in 16px/24px/500 and a filled "Add" button. At the bottom, an offer to let Gemini find sources in 14px/20px/500 `#444746` and "Suggested" |
 | Conversation | A greeting in 24px/32px/500 in the middle; suggestions as chips in 16px/20px/500 `#444746` ("Plan trip", "Track finances", "Organize tasks"); the input, 646px wide, 16px/24px, at the bottom; under it a notice in 11px/16px/500 `#747775` that Gemini can make mistakes, with "Learn more" |
 
+## Gemini in Docs, measured on 2026-11-23
+
+Read in the owner's Business Plus test organization ([references.md](references.md), rule 7) at 1868×1041 CSS pixels, light theme, in a new document holding one test paragraph; Gemini was asked two questions.
+
+| Part | Gemini in Google Docs |
+| --- | --- |
+| In the page | A new, empty document shows "Write with Gemini" at the bottom centre of the page area: suggestion chips (165×32 on `#f0f4f9`, radius 9999px, padding 9px 16px, 14px/20px `#444746`, an icon each: Match doc format, Templates, Meeting notes, Email draft, More) over a composer 672×60, white, radius 32px, a shadow: "+" and a settings icon (32px, `#444746`) at the start, a prompt that cycles ("Write an email about…", "Create an outline for…"), ⋮ and a 32px round send button. The menu bar has a "Gemini" menu between Tools and Extensions |
+| Side panel | The spark at the top right ("Ask Gemini") opens a panel 412px wide, white, radius 16px, 1px `#e1e3e1`, from under the toolbar to the bottom, 8px from the side rail; the document narrows. Its head: ≡ for past conversations, "Gemini" 500 16px/24px `#1f1f1f`, and two 32px round icon buttons at the end (a new conversation, close) |
+| Empty | At the bottom: "Spark fresh ideas" 500 24px/32px in a blue-to-violet gradient; suggestions as rows 378×40, radius 8px, 14px/20px `#1f1f1f` with an arrow icon ("What can Gemini do in Google Docs", "Create an outline for a pitch", "Brainstorm a list of ideas") |
+| Composer | A card 378×94, white, radius 16px, 1px `#dde3ea`, padding 8px 12px 12px: "Ask Gemini" 16px/24px, then a row with + (files) and a settings icon at the start and the send button at the end (32px round; disabled at 12% `#1f1f1f`). Under it "Gemini in Workspace can make mistakes. Learn more" 500 11px/16px `#747775`, centred |
+| A turn | The head's title becomes the first question, cut with "…". The person's words in a bubble at the right, 244px wide, `#f0f4f9`, radius 16px with the top right corner 4px, padding 12px 16px, 14px/24px. While Gemini works, a spark with "Collecting info…" 700 12px/16px `#444746`, and the send button becomes stop |
+| Steps shown | Each answer starts with "Model thoughts ▾" (the spark, 700 12px/16px `#444746`, a 24px chevron). Opened, it lists the steps: a heading 700 12px/16px `#1f1f1f` ("Analyzing document and planning steps") and a paragraph 12px/16px `#444746` each |
+| The answer | 14px/24px `#1f1f1f`, bullets with bold lead-ins, often a closing question; under it thumbs up, thumbs down and ⋮ (24px, `#444746`). A source is cited as a file chip in the text: `#e9eef6`, radius 8px, padding 0 8px, the file's icon and name in 14px/16.8px |
+
+Against what Copilot draws below (chosen before this reading): Gemini's panel is 412px wide where Copilot's is 360px, is a card with radius 16px and a 1px `#e1e3e1` border rather than a flat column, puts its suggestions at the bottom over the composer, squares the top right corner of the person's bubble at 4px as Copilot does, and shows its steps folded under "Model thoughts" where Copilot shows each call as a row.
+
 ## Not measured
 
-The side panel Gemini opens inside Docs, Sheets and Slides, which [design/copilot.md](../design/copilot.md) follows: opening a document records a visit in the account, so it waits for the owner. A conversation with answers, sources cited and steps shown.
+Gemini's side panel in Sheets and Slides, which looked the same from the button; the panel's history (≡) and its settings.
 
 ## What Copilot draws (C1, 2026-11-22)
 

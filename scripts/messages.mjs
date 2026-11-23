@@ -22,11 +22,12 @@ const client = [join(root, "platform/client-core/src"), join(root, "apps/web/src
 }).flatMap((path) => files(path));
 
 // A catalog holds one message per line: `"id": "text",`.
-const isCatalog = (path) => /(^|\/)(messages|menus)(\.[a-z]{2}(-[A-Z]{2})?)?\.ts$/.test(path) || /\/i18n\/[a-z]{2}-[A-Z]{2}\.ts$/.test(path);
+// Paths come from node:path, which joins with a backslash on Windows, so a separator is either slash.
+const isCatalog = (path) => /(^|[\\/])(messages|menus)(\.[a-z]{2}(-[A-Z]{2})?)?\.ts$/.test(path) || /[\\/]i18n[\\/][a-z]{2}-[A-Z]{2}\.ts$/.test(path);
 const read = (path) => Object.fromEntries([...readFileSync(path, "utf8").matchAll(/^\s+("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),$/gm)]
   .map(([, id, text]) => [JSON.parse(id), JSON.parse(text)]));
 const english = new Map();
-for (const path of client.filter((path) => /(^|\/)(i18n\/)?messages\.ts$/.test(path))) {
+for (const path of client.filter((path) => /(^|[\\/])(i18n[\\/])?messages\.ts$/.test(path))) {
   for (const [id, text] of Object.entries(read(path))) english.set(id, { text, path });
 }
 const namespaces = new Set([...english.keys()].map((id) => id.split(".")[0]));

@@ -41,6 +41,7 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
   assert.deepEqual(manifestProblems([
     module({ id: "minutes", models: [use("minutes.summary", { needs: ["structured-output"], priority: "batch" }), use("minutes.titleLine", { kind: "fast" })] }),
     module({ id: "knowledge", models: [use("knowledge.embedding", { kind: "embedding" })] }),
+    module({ id: "translation", models: [use("translation.document", { kind: "translation", priority: "batch" })] }),
   ]), []);
   assert.deepEqual(manifestProblems([
     module({
@@ -52,7 +53,7 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
     "minutes declares the use minutes.summary twice.",
     "minutes declares the use of a model chat.summary, which does not start with its id.",
     "minutes declares the use of a model minutes, which is not <module>.<name>.",
-    "minutes: the use minutes.draw is of the kind image, which is not one of chat, fast, vision, embedding, speech, transcription.",
+    "minutes: the use minutes.draw is of the kind image, which is not one of chat, fast, vision, embedding, speech, transcription, translation.",
     "minutes: the use minutes.read needs telepathy, which is not one of tools, structured-output, images-in.",
     "minutes: the use minutes.blank says what it is for in its label and its description.",
   ]);

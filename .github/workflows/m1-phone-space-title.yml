@@ -27,6 +27,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Cache the signed-in test homeserver from its pinned public release
+        run: |
+          mkdir -p .data/cache/tuwunel/v2.0.0-assets
+          file="$RUNNER_TEMP/tuwunel-release.zst"
+          curl --fail --location --retry 3 --output "$file" https://github.com/matrix-construct/tuwunel/releases/download/v2.0.0-assets/v2.0.0-assets-release-default-x86_64-v1-linux-gnu-tuwunel.zst
+          echo "1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d  $file" | sha256sum -c -
+          zstd -df "$file" -o .data/cache/tuwunel/v2.0.0-assets/tuwunel-linux-x64
+          chmod 755 .data/cache/tuwunel/v2.0.0-assets/tuwunel-linux-x64
       - run: pnpm build
       - name: Measure actual Chat header with a populated test space
         env:

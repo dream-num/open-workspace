@@ -24,6 +24,8 @@ export const routes = {
   capabilities: `${API}/capabilities`,
   /** POST: runs one capability. The body is its input; the answer is its output, or an `ErrorBody`. */
   capability: (id: string) => `${API}/capabilities/${id}`,
+  /** GET the local installation sign-in form. POST a one-use console token to establish its browser session. */
+  installationSignIn: `${API}/installation/sign-in`,
   /** GET: who the caller is and how people sign in, as a `Session`. */
   session: `${API}/session`,
   /** PUT `{ workspace }`: the organization the caller's session works in from now on, among their memberships. */

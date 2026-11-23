@@ -297,7 +297,7 @@ export function Drive({ route, files }: AppPageProps) {
       if (content instanceof Blob) download(content, file.importName ?? file.name);
       else if (content === undefined) throw new Error(t("drive.thisFileHasNoSavedContent"));
       // An editor file leaves Drive as its Univer snapshot, the format File › Download offers in the editor.
-      else download(new Blob([JSON.stringify({ sdk: "1.5.2", kind: file.kind, name: file.name, data: content }, null, 2)],
+      else download(new Blob([JSON.stringify({ sdk: "1.6.0", kind: file.kind, name: file.name, data: content }, null, 2)],
         { type: "application/json" }), `${file.name}.univer.json`);
     });
   }

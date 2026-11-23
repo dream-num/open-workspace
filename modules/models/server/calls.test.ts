@@ -42,7 +42,7 @@ const uses = new Map([
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
 ]);
 
-async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Pick<CallsOptions, "speechFor" | "streamWaitMs" | "uses" | "policy"> = {}) {
+async function setUp(waitMs = { interactive: 4_000, batch: 4_000 }, now?: () => number, options: Partial<Pick<CallsOptions, "speechFor" | "streamWaitMs" | "uses" | "policy">> = {}) {
   const repository = memoryModels();
   const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
   const tasks = createTasks({ repository: memoryTasks() });

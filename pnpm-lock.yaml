@@ -666,6 +666,9 @@ importers:
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server
+      '@open-workspace/notifications-server':
+        specifier: workspace:*
+        version: link:../../modules/notifications/server
       '@open-workspace/office-server':
         specifier: workspace:*
         version: link:../../modules/office/server
@@ -755,6 +758,9 @@ importers:
       '@open-workspace/models-client':
         specifier: workspace:*
         version: link:../../modules/models/client
+      '@open-workspace/notifications-client':
+        specifier: workspace:*
+        version: link:../../modules/notifications/client
       '@open-workspace/office-client':
         specifier: workspace:*
         version: link:../../modules/office/client
@@ -1103,6 +1109,30 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/notifications/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
+  modules/notifications/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   modules/office/client:
     dependencies:
       '@open-workspace/client-core':
@@ -1262,6 +1292,9 @@ importers:
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server
+      '@open-workspace/notifications-server':
+        specifier: workspace:*
+        version: link:../../modules/notifications/server
       '@open-workspace/office-server':
         specifier: workspace:*
         version: link:../../modules/office/server

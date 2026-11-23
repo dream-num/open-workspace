@@ -1,4 +1,4 @@
-name: M1 indexed Matrix replay crossover on one restored deployment
+name: M1 provider-only and workspace delivery lifecycle on one restored deployment
 on:
   push:
     branches: [verify/m1-cat27-http-writer]
@@ -32,11 +32,6 @@ jobs:
         with:
           ref: 72fec41d77768eb57ac5395a7ca4f7906e9bf3be
           path: product
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 15e479a2c25464e75292ec72fe51199057feb6ee
-          path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -76,11 +71,65 @@ jobs:
           replace(history, 'const setup = await accountsServer(context, {', 'const setup = await accountsServer(context, {\n    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: process.env.CHAT_LOAD_POSTGRES_URL!,')
           PY
           python3 ../diagnostics/tests/perf/diagnostics/pg-send-stages.py
-          candidate=15e479a2c25464e75292ec72fe51199057feb6ee
-          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 7d939d19dce8a4cdab7c4f360430a9be1a0dc5a6
-          git fetch --no-tags --update-shallow ../candidate "$candidate"
-          files=(modules/chat/server/consumer.ts modules/chat/server/memory.ts modules/chat/server/repository.ts modules/chat/server/service.test.ts modules/chat/server/testing.ts platform/database/src/schema/chat.ts)
-          diff -u <(printf '%s\n' "${files[@]}") <(git diff --name-only HEAD "$candidate")
+          python3 - <<'PY'
+          from pathlib import Path
+          
+          def change(file, old, new):
+              file = Path(file)
+              body = file.read_text()
+              assert body.count(old) == 1, (file, old)
+              file.write_text(body.replace(old, new))
+          
+          consumer = "modules/chat/server/consumer.ts"
+          change(consumer, 'import { setTimeout', 'import { channel } from "node:diagnostics_channel";\nimport { setTimeout')
+          change(consumer, '    if (!since) {', '''    const phase = (id: string, stage: string, time: number) => channel("cat27.send.phase").publish({id, stage, time});
+              const synced = Date.now();
+              for (const event of events) if (event.type === "message") phase(event.message.id, "syncSeen", synced);
+              if (!since) {''')
+          change(consumer, '    return repository.atomically(async (store) => {', '''    const newMessages: string[] = [];
+              const handled = await repository.atomically(async (store) => {''')
+          change(consumer, '        if (await project(store, { events: options.events, roles, now }, conversation, event, context)) handled++;', '''        if (await project(store, { events: options.events, roles, now }, conversation, event, context)) {
+                    handled++;
+                    if (event.type === "message") newMessages.push(event.message.id);
+                  }''')
+          change(consumer, '      return handled;\n    });', '''      return handled;
+              });
+              const commit = Date.now();
+              for (const id of newMessages) phase(id, "replayCommitted", commit);
+              return handled;''')
+          
+          reconcile = "tests/perf/chat-reconcile.mts"
+          change(reconcile,'    const providerEvents =', '    const origins = new Map<string, number>();\n    const providerEvents =')
+          change(reconcile,'          providerEvents.set(id,event.event_id);', '          assert.ok(Number.isFinite(event.origin_server_ts)); origins.set(id,event.origin_server_ts);\n          providerEvents.set(id,event.event_id);')
+          change(reconcile,'    console.log("CHAT_FINAL_DISPOSITIONS",JSON.stringify(summary));','    console.log("CHAT_FINAL_DISPOSITIONS",JSON.stringify(summary));\n    return origins;')
+          
+          deploy = "tests/perf/chat-deployment.mts"
+          change(deploy,'  const visibleOnTime =','  const observedAtReport = {...seen};\n  const visibleOnTime =')
+          change(deploy,'    await reconcile(samples, rooms, users);','''    const origins = await reconcile(samples, rooms, users);
+              const finalTimings = await releaseProcess!.timings();
+              assert.ok(finalTimings);
+              assert.equal(origins.size, 1000);
+              const perSend = samples.map(sample => {
+                const timing = finalTimings.get(sample.id) ?? {};
+                const commits = [timing.committed, timing.replayCommitted].filter(Number.isFinite);
+                return { ...timing, launch: sample.launched, origin: origins.get(sample.id), group: sample.group,
+                  ack: sample.acknowledged, firstCommit: commits.length ? Math.min(...commits) : undefined, dom: observedAtReport[sample.id] };
+              });
+              for (const [cohort, rows] of [["all", perSend], ["confirmed", perSend.filter(row => row.ack !== null)], ["unconfirmed", perSend.filter(row => row.ack === null)]]) {
+                const intervals = [["launch","received"], ["received","put"], ["put","wire"], ["wire","origin"], ["origin","response"],
+                  ["origin","syncSeen"], ["origin","firstCommit"], ["syncSeen","replayCommitted"], ["firstCommit","dom"], ["launch","dom"]];
+                const report = Object.fromEntries(intervals.map(([from,to]) =>
+                  [from+"To"+to, distribution(rows.filter(row => Number.isFinite(row[from]) && Number.isFinite(row[to])).map(row => row[to]-row[from]))]));
+                console.log("CHAT_LIFECYCLE", JSON.stringify({cohort, count: rows.length, ...report}));
+              }''')
+          
+          native = "tests/perf/chat-provider-rate.mts"
+          change(native,'  if (process.env.CHAT_NATIVE_HISTORY_DB) {','''  if (process.env.CHAT_NATIVE_HISTORY_ROOM) {
+              oldRoom = process.env.CHAT_NATIVE_HISTORY_ROOM;
+              assert.ok(oldRoom.startsWith("!"));
+              users.splice(0, 2, "writer", "reader");
+            } else if (process.env.CHAT_NATIVE_HISTORY_DB) {''')
+          PY
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -150,15 +199,9 @@ jobs:
           kill "$matrix_pid"; wait "$matrix_pid" || true; unset matrix_pid
           psql -h 127.0.0.1 -U workspace -d chat_seed -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE)' -c 'CHECKPOINT'
           failed=0
-          for arm in A1 B1 B2 A2; do
-            case "$arm" in
-              A*) source_sha=72fec41d77768eb57ac5395a7ca4f7906e9bf3be ;;
-              B*) source_sha=15e479a2c25464e75292ec72fe51199057feb6ee ;;
-            esac
+          for arm in Workspace1 Native1 Native2 Workspace2; do
             trial="$evidence/$arm"
             mkdir "$trial"
-            echo "$source_sha" >"$trial/source.txt"
-            git restore --source="$source_sha" -- modules/chat/server/consumer.ts modules/chat/server/memory.ts modules/chat/server/repository.ts modules/chat/server/service.test.ts modules/chat/server/testing.ts platform/database/src/schema/chat.ts
             psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
             for db in chat_seed chat_burst; do
               count=$(psql -h 127.0.0.1 -U workspace -d "$db" -Atc 'SELECT count(*) || chr(32) || count(DISTINCT event_id) FROM chat_messages')
@@ -171,7 +214,13 @@ jobs:
             (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$trial/resources.log" &
             sampler=$!
             status=0
-            CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
+            if [[ "$arm" = Native* ]]; then
+              deep_room=$(psql -h 127.0.0.1 -U workspace -d chat_burst -Atc "SELECT room_id FROM chat_conversations WHERE workspace_id='default' AND name='Deep history' AND last_position=100001")
+              test -n "$deep_room"
+              CHAT_NATIVE_HISTORY_ROOM="$deep_room" CHAT_NATIVE_EVENT_TIMING=1 node --experimental-strip-types tests/perf/chat-provider-rate.mts >"$trial/burst.log" 2>&1 || status=$?
+            else
+              CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
+            fi
             grep -E '^CHAT_|^CAT-|^  error:|^  failureType:|^# (pass|fail)' "$trial/burst.log" || true
             echo "$status" >"$trial/exit-status.txt"
             if (( status != 0 )); then failed=1; fi
@@ -184,5 +233,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-indexed-replay-crossover
+          name: cat27-provider-lifecycle
           path: ${{ runner.temp }}/evidence

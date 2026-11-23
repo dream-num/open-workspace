@@ -60,6 +60,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
     "sites_release_list", "sites_release_publish", "sites_release_restore",
+    "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
+    "rtc_call_update", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict",
     "recording_permission_check", "models_voice_get", "models_voice_set",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",

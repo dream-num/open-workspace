@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { RTC_PERMISSIONS, type RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import { CALLS, type Calls } from "@open-workspace/server-core/calls";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { accountsServer } from "./testing.ts";
@@ -15,18 +16,20 @@ const context = (id: string): ExecutionContext => ({
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct and group calls, ringing, two-device answers and handover (RAT-03/04/08)`, async t => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   let calls!: Calls;
+  let permissions!: RtcPermissions;
   const roster = new Set(["starter", "grace", "lin"]);
   const fixture: ServerModule = {
-    manifest: { id: "meetingfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS] },
+    manifest: { id: "meetingfixture", platform: PLATFORM_API, version: "1.0.0", testing: true, requires: [CALLS, RTC_PERMISSIONS] },
     start(_ctx, services) {
       calls = services.get(CALLS);
+      permissions = services.get(RTC_PERMISSIONS);
       calls.origin({ type: "meetingfixture.conversation", async admit(ctx) {
         return { outcome: roster.has(ctx.actor.id) ? "admit" : "deny", role: "participant", source: "conversation.member", reason: "Current conversation membership" };
       } });
       return {};
     },
   };
-  const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,rtc,meetingfixture",
+  const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-rtc-tests", WORKSPACE_MODULES: "organization,authorization,rtc,meetingfixture",
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, fixture]);
   if (pg) t.after(() => pg.stop());
   const starter = await app.person("starter", "member");
@@ -38,6 +41,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
   const get = (who: typeof grace, id: string) => app.capability("rtc.call.get", { call: id }, who);
   const ringing = (who: typeof grace) => app.capability("rtc.call.ringing", {}, who);
   const action = (name: string, who: typeof grace, id: string, options = {}) => app.capability("rtc.call." + name, { call: id, ...options }, who);
+  await assert.rejects(start("direct", ["outsider"]), { code: "not_found" });
+  assert.deepEqual((await ringing(outsider)).body.invitations, []);
   const key = randomUUID();
   const direct = await start("direct", ["grace"], key);
   assert.equal((await start("direct", ["grace"], key)).id, direct.id);
@@ -79,6 +84,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
   const devices = (await get(grace, group.id)).body.participants.find((p: { id: string }) => p.id === accepted.participant).endpoints;
   assert.deepEqual(devices.filter((e: { mode: string }) => e.mode === "publish").map((e: { id: string }) => e.id), [listener.body.endpoint]);
   assert.equal((await action("join", starter, group.id, { endpoint: listener.body.endpoint })).status, 404);
+  const activePublisher = await permissions.issue(context("grace"), group.id, handed.body.endpoint);
+  const listenerGrant = await permissions.issue(context("grace"), group.id, accepted.endpoint);
+  const listenerClaims = await permissions.consume(context("grace"), group.id, accepted.endpoint, listenerGrant);
+  assert.ok(!listenerClaims.actions.includes("media.publishAudio"));
+  const restrict = (who: typeof grace, participant: string) => app.capability("rtc.participant.restrict", { call: group.id, participant, stop: ["audio"] }, who);
+  assert.equal((await restrict(grace, accepted.participant)).status, 403);
+  assert.equal((await restrict(starter, accepted.participant)).status, 200);
+  await assert.rejects(permissions.check(context("grace"), group.id, "media.publishAudio"), { code: "forbidden" });
+  await assert.rejects(permissions.consume(context("grace"), group.id, handed.body.endpoint, activePublisher), { code: "forbidden" });
+  const restricted = await permissions.issue(context("grace"), group.id, handed.body.endpoint);
+  const claims = await permissions.consume(context("grace"), group.id, handed.body.endpoint, restricted);
+  assert.ok(claims.actions.includes("media.publishVideo"));
+  assert.ok(!claims.actions.includes("media.publishAudio"));
   assert.equal((await action("leave", starter, group.id)).body.call.state, "active");
   assert.equal((await action("end", grace, group.id)).status, 403);
   roster.delete("grace");

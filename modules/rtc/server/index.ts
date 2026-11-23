@@ -30,10 +30,13 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           const visible = new Map<string, Placement>();
           if (workspace !== ctx.workspace) return visible;
           for (const id of ids) {
-            const p = await calls.participant(ctx, id);
-            if (p && (type === CALL_RESOURCE || (p.admission === "admitted" && hosts(p.role)))) {
-              visible.set(id, { owner: ctx.actor.id, parents: [], boundary: { id, role: "viewer" } });
+            const call = await calls.get(ctx, id);
+            if (!call) continue;
+            if (type === LOBBY_RESOURCE) {
+              const p = await calls.participant(ctx, id);
+              if (!p || p.admission !== "admitted" || !hosts(p.role)) continue;
             }
+            visible.set(id, { owner: call.createdBy, parents: [], boundary: { id, role: "viewer" } });
           }
           return visible;
         } });

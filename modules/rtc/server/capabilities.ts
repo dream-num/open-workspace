@@ -7,6 +7,7 @@ const all = { channels: ["http", "mcp", "cli", "automation"], requires: { scopes
 const reads = { channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, openWorld: false, kind: "query", effect: "none", idempotent: true, execution: "inline" } as const;
 const command = { kind: "command", execution: "inline" } as const;
 const callId = { type: "string", minLength: 1, maxLength: 64, description: "The call's id, from rtc.call.list, rtc.call.ringing, an rtc event or the module that started it." };
+const participantId = { type: "string", minLength: 1, maxLength: 64, description: "The participant's id, from rtc.call.get." };
 const snapshotSchema = {
   type: "object", required: ["call", "participants", "invitations", "you"],
   properties: {
@@ -58,5 +59,50 @@ export function rtcCapabilities(service: RtcCallService): Capability[] {
     },
     run: async ({ call }, context) => ({ call: await service.end(context, call) }),
   };
-  return [get, list, ringing, join, answer, leave, end];
+  const update: Capability<{ call: string; locked?: boolean; endsWithStarter?: boolean; publish?: { audio?: "everyone" | "hosts"; video?: "everyone" | "hosts"; screen?: "everyone" | "hosts" } }> = {
+    definition: {
+      ...all, ...command, id: "rtc.call.update", version: 1, module: "rtc", effect: "write", idempotent: true,
+      description: "Changes a call's rules, as its hosts may: lock it so that nobody new comes in without a host, and let everyone or only hosts turn on their microphone, their camera or share a screen. The updated policy applies when checking permissions and outstanding join grants.",
+      input: {
+        type: "object", required: ["call"], additionalProperties: false,
+        properties: {
+          call: callId, locked: { type: "boolean" }, endsWithStarter: { type: "boolean" },
+          publish: { type: "object", additionalProperties: false, properties: { audio: { enum: ["everyone", "hosts"] }, video: { enum: ["everyone", "hosts"] }, screen: { enum: ["everyone", "hosts"] } } },
+        },
+      },
+      output: one("call", callViewSchema),
+    },
+    run: async ({ call, ...change }, context) => ({ call: await service.update(context, call, change) }),
+  };
+  const admit: Capability<{ call: string; participant: string; admit: boolean }> = {
+    definition: {
+      ...all, ...command, id: "rtc.participant.admit", version: 1, module: "rtc", effect: "write", idempotent: false,
+      description: "Lets someone who asks to join a call in, or not, as a host. The people waiting are the participants of rtc.call.get whose admission is waiting; the rtc.participant.waiting event says when one asks.",
+      input: { type: "object", required: ["call", "participant", "admit"], additionalProperties: false, properties: { call: callId, participant: participantId, admit: { type: "boolean" } } },
+      output: one("participant", participantViewSchema),
+    },
+    run: async ({ call, participant, admit: yes }, context) => ({ participant: await service.admit(context, call, participant, yes) }),
+  };
+  const remove: Capability<{ call: string; participant: string }> = {
+    definition: {
+      ...all, ...command, id: "rtc.participant.remove", version: 1, module: "rtc", effect: "write", idempotent: true,
+      description: "Removes someone from a call, as a host: the server closes their endpoints and revokes their call permissions. They may ask to join again, and wait for a host.",
+      input: { type: "object", required: ["call", "participant"], additionalProperties: false, properties: { call: callId, participant: participantId } },
+      output: one("participant", participantViewSchema),
+    },
+    run: async ({ call, participant }, context) => ({ participant: await service.remove(context, call, participant) }),
+  };
+  const restrict: Capability<{ call: string; participant: string; stop: ("audio" | "video" | "screen")[] }> = {
+    definition: {
+      ...all, ...command, id: "rtc.participant.restrict", version: 1, module: "rtc", effect: "write", idempotent: true,
+      description: "Stops someone's microphone, camera or screen share, as a host. Their media stops at once; turning it on again is their own act, where the call's rules let them. Nobody's microphone is ever turned on remotely.",
+      input: {
+        type: "object", required: ["call", "participant", "stop"], additionalProperties: false,
+        properties: { call: callId, participant: participantId, stop: { type: "array", minItems: 1, items: { enum: ["audio", "video", "screen"] } } },
+      },
+      output: one("participant", participantViewSchema),
+    },
+    run: async ({ call, participant, stop }, context) => ({ participant: await service.restrict(context, call, participant, stop) }),
+  };
+  return [get, list, ringing, join, answer, leave, end, update, admit, remove, restrict];
 }

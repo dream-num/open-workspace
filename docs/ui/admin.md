@@ -194,4 +194,17 @@ W16 uses the Directory › Groups list, role controls, settings rows, preview an
 
 Chromium acceptance on SQLite and PostgreSQL exercised the English and Simplified Chinese interface at 1440 × 900. At 390 × 844 the delegated navigation moves above the group settings, and the editor and history use one column. The mobile test opens the preview and history, checks the organization lock, and allows at most one pixel between the viewport and the measured document and content widths. This comparison uses the existing Google Admin design reference.
 
-The desktop comparison leaves Devices and the pages that request a fresh sign-in, other than Security › API controls, open. The 390px and dark-theme layouts also remain unmeasured.
+The desktop comparison leaves Devices and the pages that request a fresh sign-in, other than Security › API controls, open. The dark theme remains unmeasured; the home page and the main menu at 390px are under [The Admin console on a phone](#the-admin-console-on-a-phone).
+
+## The Admin console on a phone
+
+Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](references.md#what-google-serves-to-a-phone-browser)). Only the home page and the main menu were read.
+
+| Part | Measure |
+| --- | --- |
+| Page | Background `#eeeeee` |
+| Top bar | 390×56, white; the main menu button 48×48 at x 8, the mark at x 60, search 42×46 at x 249, the apps and account buttons 40×40 at x 292 and x 340 |
+| Organization | Its name 24px/32px at x 80, y 80, beside a round "Add logo" |
+| Onboarding | A card 347px wide, radius 12px, on `#f8fafd`, holding a white card of radius 18px with a 1px edge of `rgb(225 227 225 / .8)` |
+| Sections | Cards 351px wide at x 19.5, radius 12px, on `#f0f4f9`; the title 22px/28px; "View all" 500 14px/20px `#3367d6` in a target 40px high with radius 20px |
+| Main menu | A drawer 256×844, white, over a scrim of `rgb(0 0 0 / .54)`; rows 256×48 with 14px labels, the current page on a tinted row with a blue label; groups open with a caret at the left |

@@ -54,7 +54,17 @@ Admin › Security › Developer tools uses the existing Admin navigation and ta
 
 The event catalog opens each registered JSON schema in its row. Under Apps and grants, an app link opens its grants, each with the person, scopes and dates. The confirmation names the app and person before revoking access. Chromium at 1440×900 and 390×844 exercised the existing Admin layout. At 390px wide, the grant confirmation fits without expanding the document beyond the viewport. The mobile journey also opens the event and app lists in Simplified Chinese. The design uses the existing Google Admin console reference for API controls. That page was read on 2026-11-23: the API controls rows under "Security, Rules and Storage" below.
 
-Issue #68 also names the Google Cloud console’s API Library for the catalog layout. Its live list has not yet been measured at 1440×900 or 390×844. The authorized Chrome session was unavailable on 2026-11-22. Capture the computed spacing, radii, colors, typography and line heights at both sizes in that session, then compare the two catalog layouts. The measurements above describe the Open Workspace pages.
+Issue #68 also names the Google Cloud console’s API Library for the catalog layout. It was read signed in on 2026-11-24, in the light theme at a viewport of 2012×1081:
+
+| Part | Google Cloud console › APIs & Services › API Library |
+| --- | --- |
+| Page | Background `#f0f5fe`; a breadcrumb "APIs & Services / API Library" in 500 14px/24px `#475569` |
+| Head | A band 320px high with "Welcome to the API Library" in 24px/32px `#202124`, a line in 16px/24px and a search field 510×36, radius 5px, padding 0 12px |
+| Filters | A column at x 52, about 195px wide: a field to type a filter, then groups (Visibility, Category) headed in 16px/24px with rows in 14px/16px and a count at the right |
+| A group of APIs | Its name in 18px/24px `#5f6368` at x 308 and "View all (31)" at the right, 500 14px/20px `#0c67df`, 32px high, radius 4px, padding 0 12px |
+| A card | 300×300, white, radius 8px, 1px `#dadce0`, no shadow, padding 16px 20px, 10px between cards; a 36px icon, the name in 500 14px/20px `#202124`, the publisher in 500 12px/16px `#5f6368`, a description in 12px/16px `#5f6368` |
+
+The workspace's catalog differs on purpose: it is a table in the Admin layout, a row for each capability or event with its schema opening in the row, because the owner chose the existing Admin pages as the visual reference for this screen and an administrator reads the catalog to compare entries, not to browse products. What it shares with the API Library is the order: a filter first, then groups, then the entries with their owner. On a phone the Cloud console asked for the password again and was not read; the phone width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)). The measurements further above describe the Open Workspace pages.
 
 ## What differs
 

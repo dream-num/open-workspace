@@ -22,11 +22,19 @@ Read from the signed-in references on 2026-11-23 in a Chrome window of 1440×900
 | Time zone | — | A 40px checkbox row "Ask to update my primary time zone to current location", then the zone in a 352×52 field with a clear button and a 100×52 label field |
 | Dialog | 560×232 on `#e9eef6`, radius 28px; title 24px/32px; a 504×56 outlined search field; Cancel and Save as text buttons, Save at 38% `#1f1f1f` until a language is chosen; scrim `rgb(0 0 0 / .32)` | — |
 
-What differs in this application, read at the same viewport:
+## Workspace comparison on 2026-11-23
 
-- The page has no 64px tonal bar and no side column; the title is 700 32px Roboto instead of 500 28px/36px.
-- The fields are 40px white boxes with a 1px `#c4c7c5` border and radius 8px, and the language is a native select, where Calendar uses 52px filled fields on `#e9eef6` with radius 4px and a 12px label inside.
-- Labels are 600 14px outside the field; Save is an 8px-radius button, not a 40px filled button with radius 20px.
-- The format region is a text field; Calendar chooses a country and separate date and time formats from lists.
+The personal Settings components were rendered in Chromium with fixture preferences at 1440×747 and 390×844. The signed-in Google readings above cover the desktop light theme. The 390×844 Google Account and Calendar reference measurements remain open in [#7](https://github.com/dream-num/open-workspace/issues/7).
 
-The acceptance tests exercise the workspace page at 1440×900 and 390×844.
+| Part | Workspace at 1440×747 | Workspace at 390×844 |
+| --- | --- | --- |
+| Navigation and title | 240px side column; title at x 340, 500 28px/36px | Side column hidden; title at x 16 |
+| Language and format region | 352×52, radius 4px, 16px value, on `#e9eef6` in light and `#35363a` in dark | 352×52 with the same colors |
+| Language chooser with the two available languages | 560×232, radius 28px; 504×56 search field | 358×232 with 16px on either side; 302×56 search field |
+| Form Save | 40px high, radius 20px | Same size |
+
+The chooser searches the languages allowed by the workspace, including their native names and BCP 47 tags. Its Save button stages a language for the form; the form's Save commits all changed preferences together. Cancel and Escape discard the dialog selection.
+
+The format region list uses localized language-and-region names. **Other format region** accepts a BCP 47 tag and preserves saved custom tags after a reload. Workspace derives the date and time conventions from that tag; Calendar offers additional selectors. Workspace also shows each field's source, organization lock and inheritance action beside the individual preference.
+
+The browser acceptance tests exercise personal and administrative settings, pending edits, persisted custom tags, focus and mobile layout in [the localization suite](../../tests/language-and-region.spec.ts).

@@ -6,7 +6,7 @@ Admin › Account › Language and region uses the workspace's settings forms. E
 
 ## Reference review
 
-The comparison points are Google Account's language chooser and Google Calendar's distinct language, region and time zone settings. The workspace combines these controls in its own single-column form and places the preview beside Save. The owner asked to skip the Google Admin comparison.
+The comparison points are Google Account's language chooser and Google Calendar's distinct language, region and time zone settings. The workspace combines these controls in its own single-column form and places the preview beside Save. The Google Admin console was read on 2026-11-23 in the Plus test organization: Account › Account settings › Profile has a "Language and timezone" group with "Language for <organization>", one choice from a select list of every language, and "Timezone for <organization>" as a country then a zone. It has no list of languages members may choose and no lock; a setting row opens to a lifted panel with Cancel and Save ([admin.md](admin.md#measured-on-2026-11-23)).
 
 Read from the signed-in references on 2026-11-23 in a Chrome window of 1440×900 (viewport 1440×747), light theme. The add-language dialog was opened and closed without choosing a language; nothing was changed.
 

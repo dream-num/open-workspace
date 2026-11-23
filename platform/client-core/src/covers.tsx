@@ -35,8 +35,9 @@ const listeners = new Map<string, Set<() => void>>();
 const queued = new Map<string, number>();
 // A revision that could not be drawn (an empty board, say) is not tried again until the content changes.
 const failed = new Map<string, number>();
-const retried = new Set<string>();
+const retries = new Map<string, { revision: number; delay: number; timer?: number }>();
 let working = false;
+let refreshedAt = 0;
 
 // Another tab may draw a cover; this one then reads it from storage instead of asking the server again.
 const channel = new BroadcastChannel("open-workspace-covers");
@@ -44,6 +45,27 @@ channel.onmessage = ({ data }: MessageEvent<string>) => void load(data, true);
 
 function emit(id: string) {
   listeners.get(id)?.forEach((listener) => listener());
+}
+
+function clearRetry(id: string) {
+  window.clearTimeout(retries.get(id)?.timer);
+  retries.delete(id);
+}
+
+/** Retry only while a card using this revision is mounted. Large outages reach one retry per minute. */
+function retry(id: string, revision: number) {
+  if (!listeners.get(id)?.size) return;
+  const previous = retries.get(id);
+  if (previous?.revision === revision && previous.timer !== undefined) return;
+  clearRetry(id);
+  const delay = previous?.revision === revision ? Math.min(previous.delay * 2, 60_000) : RETRY;
+  const entry = { revision, delay, timer: undefined as number | undefined };
+  entry.timer = window.setTimeout(() => {
+    entry.timer = undefined;
+    queued.set(id, revision);
+    void work();
+  }, delay);
+  retries.set(id, entry);
 }
 
 /** Reads a stored cover into memory once, as an object URL an image can show. */
@@ -55,6 +77,7 @@ async function load(id: string, refresh = false) {
   if (previous?.revision === cover.revision) return previous;
   const next = { url: URL.createObjectURL(cover.blob), revision: cover.revision, edge: cover.edge };
   shown.set(id, next);
+  if (retries.get(id)?.revision === cover.revision) clearRetry(id);
   if (previous) window.setTimeout(() => URL.revokeObjectURL(previous.url), 1000);
   emit(id);
   return next;
@@ -112,18 +135,29 @@ async function work() {
   working = true;
   try {
     while (queued.size) {
-      // Without the server, or before its render page is built, files keep their drawn miniatures.
-      if (!(await serverStatus())?.modules.covers?.ready) { queued.clear(); break; }
+      // Leave the file's icon in place during an outage. A new request after the retry interval
+      // checks readiness again so a service that recovers can supply covers without a page reload.
+      let state = (await serverStatus())?.modules.covers;
+      if (state && !state.ready && state.reason !== "unconfigured" && Date.now() - refreshedAt >= RETRY) {
+        refreshedAt = Date.now();
+        state = (await serverStatus(true))?.modules.covers;
+      }
+      if (!state?.ready) {
+        if (state && state.reason !== "unconfigured") {
+          for (const [id, revision] of queued) retry(id, revision);
+        } else {
+          for (const id of queued.keys()) clearRetry(id);
+        }
+        queued.clear();
+        break;
+      }
       const [id] = queued.keys();
       const revision = queued.get(id)!;
       queued.delete(id);
-      await draw(id).catch(() => {
-        // The server was busy or restarting its browser: one more try a little later, then leave it until the
-        // page is loaded again.
-        if (retried.has(id)) return;
-        retried.add(id);
-        window.setTimeout(() => { queued.set(id, revision); void work(); }, RETRY);
-      });
+      try {
+        await draw(id);
+        if (retries.get(id)?.revision === revision) clearRetry(id);
+      } catch { retry(id, revision); }
     }
   } finally {
     working = false;
@@ -135,6 +169,8 @@ export function requestCover(file: WorkspaceFile) {
   if (!hasCover(file.kind) || file.importName) return;
   const revision = contentRevision(file);
   if (shown.get(file.id)?.revision === revision || failed.get(file.id) === revision || queued.get(file.id) === revision) return;
+  if (retries.get(file.id)?.revision === revision) return;
+  clearRetry(file.id);
   queued.set(file.id, revision);
   void work();
 }
@@ -157,7 +193,7 @@ export function useCover(file: WorkspaceFile) {
     listeners.set(file.id, set.add(listener));
     let timer = 0;
     void load(file.id).then((cover) => {
-      if (cover?.revision === revision) return;
+      if (!set.has(listener) || cover?.revision === revision) return;
       // A file with an older cover may be open in another tab and saving as its author types: the list keeps
       // that cover until the saves stop. A file with no cover gets one right away.
       if (cover) timer = window.setTimeout(() => requestCover(file), SETTLE);
@@ -166,21 +202,22 @@ export function useCover(file: WorkspaceFile) {
     return () => {
       window.clearTimeout(timer);
       set.delete(listener);
+      if (!set.size) { listeners.delete(file.id); clearRetry(file.id); }
     };
   // The file object is new on every catalog read; only its identity and content version matter here.
   }, [file.id, revision, supported]);
   return supported ? shown.get(file.id) : undefined;
 }
 
-/**
- * A file's cover. While there is none, a file that has saved content shows an empty frame: the server is
- * expected to be running, and a sketch drawn in its place would pass for the cover and be wrong. `children`
- * (the drawn miniature) shows only for a kind the server does not draw, and for a file that was never opened,
- * whose content is still exactly its template.
- */
+/** Use the file kind's icon until a saved file has a rendered image; new templates retain their miniature. */
 export function Cover({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
   const cover = useCover(file);
-  if (!cover) return hasCover(file.kind) && file.savedAt ? null : <>{children}</>;
+  if (!cover) {
+    const kind = kindById(file.kind);
+    if (!kind?.cover || !file.savedAt) return <>{children}</>;
+    const Icon = kind.icon;
+    return <span className="file-cover-icon" aria-hidden="true" style={{ color: kind.color }}><Icon size={40}/></span>;
+  }
   const drawn = coverOf(file.kind);
   // A cover fills the width of its frame from the top. One that is shown whole sits on the frame's white, or
   // on the color of its own edge when the picture has a background that should carry on.

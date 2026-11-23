@@ -21,7 +21,6 @@ if (command === "start" || command.startsWith("--")) {
       process.env.PORT = values.port;
     }
     process.env.WORKSPACE_WEB_ROOT ??= join(root, "web");
-    process.env.WORKSPACE_RENDER_PAGE ??= join(root, "render");
     const { readDeploymentFile } = await import("../runtime/platform/server-core/src/config/loader.js");
     const settings = readDeploymentFile(process.env.WORKSPACE_CONFIG_FILE?.trim());
     if (!Object.hasOwn(settings ?? {}, "exchange.unitRuntime")) {

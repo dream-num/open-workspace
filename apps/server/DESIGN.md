@@ -1,6 +1,6 @@
 # Installing one server
 
-The build starts with the repository's registered API and command-line entry points. It compiles their production imports, resolves workspace package exports to relative JavaScript paths, and records the reached third-party packages as npm dependencies. It copies the two frontend builds, workflow schema and MCP skills beside the runtime. The installed process starts from these package paths regardless of its working directory.
+The build starts with the repository's registered API and command-line entry points. It compiles their production imports, resolves workspace package exports to relative JavaScript paths, and records the reached third-party packages as npm dependencies. It copies the production web build, including embedded entry points, workflow schema and MCP skills beside the runtime. The installed process starts from these package paths regardless of its working directory.
 
 The launcher provides defaults to the existing configuration service. The service selects SQLite, opens the chosen data directory and creates its normal secret key. Explicit environment and deployment settings continue to apply. An installation contains the source package version and its matching browser assets.
 

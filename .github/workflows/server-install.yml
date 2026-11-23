@@ -28,7 +28,6 @@ jobs:
           cd "$RUNNER_TEMP/source"
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm build:render
           pnpm --filter @open-workspace/server run build
           npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-package"
           cp apps/server/verify-install.mjs "$RUNNER_TEMP/server-package"
@@ -107,4 +106,19 @@ jobs:
           JS
           npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
           node verify-install.mjs
+          installed=$(npm exec --yes --package @open-workspace/server -- which open-workspace)
+          prefix=$(dirname "$(dirname "$(dirname "$installed")")")
+          node --input-type=module - "$prefix" <<'JS'
+          import { execFileSync } from "node:child_process";
+          const tree = JSON.parse(execFileSync("npm", ["ls", "--all", "--json", "--prefix", process.argv[2]], { maxBuffer: 16 * 1024 * 1024 }));
+          if (!tree.dependencies?.["@open-workspace/server"]) throw new Error("The npx installation was not found.");
+          const omitted = new Set(["puppeteer", "puppeteer-core", "playwright", "playwright-core", "chromium", "@univer-cli/unit-screenshot", "@univer-cli/univer-render-runtime"]);
+          function check(dependencies = {}) {
+            for (const [name, value] of Object.entries(dependencies)) {
+              if (omitted.has(name)) throw new Error("Default installation included an optional renderer dependency: " + name);
+              check(value.dependencies);
+            }
+          }
+          check(tree.dependencies);
+          JS
           WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/workspace node verify-install.mjs

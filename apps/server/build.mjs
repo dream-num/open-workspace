@@ -73,10 +73,8 @@ try {
   }
   await writeFile(join(temp, "runtime/package.json"), JSON.stringify({ type: "module", version: main.version }) + "\n");
   await cp(join(here, "bin"), join(temp, "bin"), { recursive: true });
-  for (const [built, name] of [["dist", "web"], ["dist-render", "render"]]) {
-    await readFile(join(root, built, "index.html"));
-    await cp(join(root, built), join(temp, name), { recursive: true, dereference: true });
-  }
+  await readFile(join(root, "dist/index.html"));
+  await cp(join(root, "dist"), join(temp, "web"), { recursive: true, dereference: true });
   const manifest = {
     name: source.name, version: main.version, description: source.description, engines: main.engines,
     type: "module", bin: source.bin, license: main.license,

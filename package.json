@@ -207,6 +207,7 @@
     "idb": "8.0.3",
     "intl-messageformat": "12.2.0",
     "libsql": "0.5.29",
+    "sqlite-vec": "0.1.9",
     "lucide-react": "0.577.0",
     "openid-client": "6.9.0",
     "pg": "8.23.1",

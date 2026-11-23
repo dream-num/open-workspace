@@ -42,6 +42,7 @@ export interface RtcCallService extends Calls {
   snapshot(ctx: ExecutionContext, id: string): Promise<Omit<CallSnapshot, "producers">>;
   leave(ctx: ExecutionContext, id: string, endpoint?: string): Promise<CallView>;
   end(ctx: ExecutionContext, id: string): Promise<CallView>;
+  hand(ctx: ExecutionContext, id: string, raised: boolean): Promise<ParticipantView>;
   admit(ctx: ExecutionContext, id: string, participant: string, admit: boolean): Promise<ParticipantView>;
   remove(ctx: ExecutionContext, id: string, participant: string): Promise<ParticipantView>;
   restrict(ctx: ExecutionContext, id: string, participant: string, stop: ("audio" | "video" | "screen")[]): Promise<ParticipantView>;
@@ -307,6 +308,17 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const changed = { ...c, revision: c.revision + 1 };
       await store.putCall(changed);
       return { declined: true as const, call: callView(changed) };
+    }),
+    hand: (ctx, id, raised) => repository.atomically(async store => {
+      const { c, p } = await current(store, ctx, id);
+      if (callOver(c.state) || p.admission !== "admitted") throw new WorkspaceError("forbidden", "Join the call before raising your hand.");
+      if ((p.hand !== undefined) !== raised) {
+        if (raised) p.hand = now(); else delete p.hand;
+        p.revision += 1;
+        await store.putParticipant(p);
+        await emit(ctx, "rtc.participant.hand", id, { participant: p.id, raised });
+      }
+      return participantView(p, await store.endpoints(ctx.workspace, id));
     }),
     end: (ctx, id) => repository.atomically(async store => {
       const { c, p } = await current(store, ctx, id);

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 
 test("a meeting link opens a device-free lobby on a phone and the host can leave the call", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
@@ -23,5 +23,37 @@ test("a meeting link opens a device-free lobby on a phone and the host can leave
     await host.getByRole("button", { name: "Leave call" }).click();
     await expect(host.getByRole("heading", { name: "You left the meeting" })).toBeVisible();
     expect(await host.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally { await closeAccounts(pages); }
+});
+
+test("a removed member loses the roster and the same meeting code opens a fresh session", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [host, member] = pages;
+  try {
+    const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
+    const { join } = await call<{ join: { call: { id: string } } }>(host, "meet.session.join", { code: meeting.code });
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    await member.getByRole("button", { name: "Raise hand" }).click();
+    await expect(member.getByRole("button", { name: "Lower hand" })).toBeVisible();
+
+    const storage = await member.evaluate(() => Object.entries(sessionStorage).find(([key]) => key.startsWith("meet.endpoint.")));
+    expect(storage).toBeDefined();
+    const roster = await call<{ participants: { id: string; user: { name: string } }[] }>(host, "rtc.call.get", { call: join.call.id });
+    const participant = roster.participants.find(person => person.user.name === "Ada Lovelace")!;
+    await call(host, "rtc.participant.remove", { call: join.call.id, participant: participant.id });
+    await expect(member.getByRole("heading", { name: "You no longer have access to this call" })).toBeVisible();
+    await expect(member.getByTestId("tile")).toHaveCount(0);
+    await expect(member.getByRole("button", { name: "Raise hand" })).toHaveCount(0);
+
+    await call(host, "rtc.call.end", { call: join.call.id });
+    const next = await call<{ join: { call: { id: string } } }>(host, "meet.session.join", { code: meeting.code });
+    expect(next.join.call.id).not.toBe(join.call.id);
+    await member.evaluate(([key, value]) => sessionStorage.setItem(key, value), storage!);
+    await visit(member, `#/meet/${meeting.code}`);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(member.getByTestId("tile")).toHaveCount(2);
+    expect(await member.evaluate(key => JSON.parse(sessionStorage.getItem(key)!).call, storage![0])).toBe(next.join.call.id);
   } finally { await closeAccounts(pages); }
 });

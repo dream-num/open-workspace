@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -41,14 +41,20 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     pending.current = true;
     setJoining(true);
     try {
-      const endpoint = sessionStorage.getItem(storageKey);
+      let saved: { call?: string; endpoint?: string } = {};
+      try { saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "{}") ?? {}; } catch { /* Older clients stored an unscoped endpoint. */ }
+      let activeCall = id;
+      if (kind === "meeting" && saved.endpoint) {
+        activeCall = (await callCapability<{ meeting: MeetingView }>("meet.meeting.get", { code: id })).meeting.call?.id ?? "";
+      }
+      const endpoint = activeCall === saved.call ? saved.endpoint : undefined;
       const options = { clientKind: phone ? "phone-page" : "page", ...(endpoint ? { endpoint } : {}) };
       let result: JoinAnswer;
       if (kind === "meeting") result = (await callCapability<{ join: JoinAnswer }>("meet.session.join", { code: id, ...options })).join;
       else if (answer && !endpoint) result = await callCapability<JoinAnswer>("rtc.call.answer", { call: id, accept: true, ...options });
       else result = await callCapability<JoinAnswer>("rtc.call.join", { call: id, ...options });
       if (!valid.current) return;
-      if (result.endpoint) sessionStorage.setItem(storageKey, result.endpoint);
+      if (result.endpoint) sessionStorage.setItem(storageKey, JSON.stringify({ call: result.call.id, endpoint: result.endpoint }));
       if (result.admission.outcome === "deny") setEnded("meet.ended.denied");
       else setJoined(result);
     } catch (error) { if (valid.current) setProblem(errorText(error)); }
@@ -68,7 +74,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       else if (own?.admission === "denied") setEnded("meet.ended.denied");
       else if (joined?.admission.outcome === "wait" && own?.admission === "admitted") await enter();
       setSnapshot(next);
-    } catch (error) { if (valid.current) setProblem(errorText(error)); }
+    } catch (error) {
+      if (!valid.current) return;
+      if (error instanceof CapabilityRefusal && ["unauthenticated", "forbidden", "not_found"].includes(error.code)) {
+        setEnded("meet.ended.accessChanged"); setSnapshot(undefined); setJoined(undefined); setPanel(undefined);
+      } else setProblem(errorText(error));
+    }
   }, [call, ended, joined?.admission.outcome, enter]);
   useLiveEvents(["rtc.call.*", "rtc.participant.*", "rtc.endpoint.*", "rtc.invitation.*"], refresh, refresh);
   useEffect(() => {
@@ -234,20 +245,16 @@ function Ended({ title, text, again }: { title: string; text?: string; again?: (
 function People({ snapshot, host, may }: { snapshot: CallSnapshot; host: boolean; may(action: string): boolean }) {
   const t = useT();
   const [problem, setProblem] = useState<string>();
-  const [members, setMembers] = useState<{ userId: string; name: string }[]>();
-  const [adding, setAdding] = useState(false);
   const act = async (work: () => Promise<unknown>) => { setProblem(undefined); try { await work(); } catch (error) { setProblem(errorText(error)); } };
   const call = snapshot.call.id;
   const waiting = snapshot.participants.filter((entry) => entry.admission === "waiting");
   const inCall = snapshot.participants.filter((entry) => entry.admission === "admitted");
   const invited = snapshot.invitations.filter((entry) => entry.state === "offered");
-  useEffect(() => {
-    if (adding && !members) void callCapability<{ userId: string; name: string; state: string }[]>("organization.member.list", {}).then((list) => setMembers(list.filter((entry) => entry.state === "active")), () => setMembers([]));
-  }, [adding, members]);
   return <div className="mp">
-    {may("call.invite") && snapshot.call.mode !== "direct" && <button type="button" className="mp-add" onClick={() => setAdding(!adding)}><UserPlus size={20}/>{t("meet.people.add")}</button>}
-    {adding && <ul className="mp-pick">{(members ?? []).filter((member) => !snapshot.participants.some((entry) => entry.user.id === member.userId && entry.admission === "admitted")).map((member) =>
-      <li key={member.userId}><span>{member.name}</span><button type="button" onClick={() => act(() => callCapability("rtc.call.invite", { call, users: [member.userId] }))}>{t("meet.people.ring")}</button></li>)}</ul>}
+    {may("call.invite") && snapshot.call.mode !== "direct" && <>
+      <button type="button" className="mp-add" disabled aria-describedby="mp-invite-reason"><UserPlus size={20}/>{t("meet.people.add")}</button>
+      <p id="mp-invite-reason">{t("meet.people.inviteUnavailable")}</p>
+    </>}
     {problem && <p className="mp-problem" role="alert">{problem}</p>}
     {host && waiting.length > 0 && <section>
       <h3>{t("meet.people.waiting")}</h3>

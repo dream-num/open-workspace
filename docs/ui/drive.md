@@ -88,7 +88,8 @@ A shared drive is a top-level container next to My files. The organization owns 
 
 | Behavior | Note |
 | --- | --- |
-| Creating | "New shared drive" in the New menu, or "Create a shared drive" on the Shared drives page |
+| Creating | Members who can write can choose "New shared drive" in the New menu. Guests cannot create shared drives. |
+| Filtering | "Filter by name" searches the shared drive list without changing the global Drive search. |
 | Place | Only at the top level. "Move" is disabled in a shared drive's menu |
 | Content | Folders, new files of any product, uploads. The breadcrumb starts with "Shared drives" |
 | Moving into one | In the move dialog, from "All locations" into the shared drive and on into its folders |
@@ -101,6 +102,10 @@ Managers use Manage shared drive in its header to add members, change roles, and
 The signed-in Google Drive reference on 2026-11-22 had two destinations. Google Projects opened a Gemini source collection created in My Drive. Shared drives opened a separate list with a name filter, hidden drives, list and grid controls, and an empty state. Shared drives is the ownership and membership reference for W15.
 
 The empty list was captured in Chrome at 1440×900 and 390×844. At 2× device scale, the captures were 2880×1800 and 780×1688 pixels. The Shared drives location opened directly even though it was absent from desktop navigation. The list was empty on both viewports, leaving the populated membership and policy panels to measure.
+
+Measured on the same page on 2026-11-23 at a viewport of 1440×747: the title 24px/32px at (277, 83); a name filter 200×32 at (277, 135), 1px `#747775`, radius 8px, its text 500 14px/20px `#444746`; "Hidden shared drives" as a 36px text button, 500 14px `#0b57d0`, at the right of the title row; an empty state with a 200×200 illustration, a 24px/32px heading and 16px/24px `#444746` text, both 625px wide, and no button. At the time of the measurement, Open Workspace showed two Create buttons, a 40px icon and 14px/20px body text. The updated page has a 200×32 name filter, a 200×200 workspace icon and 16px/24px body text. The heading and body each occupy up to 625px. Members with write access can create a shared drive from the New menu. Hidden drives are unavailable.
+
+The populated list, a shared drive opened, Manage members and the settings dialog remain unmeasured: the signed-in account is a personal Google account, which belongs to no shared drive and cannot create one, and creating one would change the account.
 
 At 390×844 with a mobile user agent, a file's Details page showed its type, location, creation and modification dates, and Who has access. The desktop Share dialog showed the people picker, People with access, General access set to Restricted, Copy link and Done.
 

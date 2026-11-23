@@ -6,7 +6,7 @@ import { joinTranscript } from "@open-workspace/core/voice";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
-  EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, TranscribeInput, TranscriptResult, TranscriptStream,
+  TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, TranscribeInput, TranscriptResult, TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { serves } from "./catalog.ts";
@@ -15,6 +15,7 @@ import { bufferedSpeech, ENGINE_RATE, secondsOf, speechEngineFor as sdkSpeech, t
 import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
+import { translateBatches, translateWith } from "./providers/translation.ts";
 import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
@@ -68,17 +69,18 @@ export const queueOf = (connection: string) => `models.${connection}`;
 export const kindOf = (connection: string) => `models.${connection}.call`;
 
 interface Candidate { connection: ModelConnection; model: ModelEntry }
-type Attempted = { ok: true; result: GenerateResult | Embeddings | TranscriptResult } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number };
+type Attempted = { ok: true; result: GenerateResult | Embeddings | TranscriptResult | string[] } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
 interface Recording { pcm?: Uint8Array; file?: Uint8Array; language?: string; hints?: string[] }
 interface Call {
-  operation: "generate" | "embed" | "transcribe";
+  operation: "generate" | "embed" | "transcribe" | "translate";
   use: DeclaredUse;
   context: ExecutionContext;
   priority: "interactive" | "batch";
   generate?: GenerateInput;
   embed?: EmbedInput;
   transcribe?: Recording;
+  translate?: TranslateInput;
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -220,7 +222,10 @@ export function createCalls(options: CallsOptions): Calls {
     const { use, setting, list } = await resolve(id, context.workspace, needs);
     const refused = unavailable(use, setting, list.length);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
-    if (!options.policy) return { use, list };
+    if (!options.policy) {
+      if (use.declaration.privateConnectionSetting) throw new WorkspaceError("forbidden", "This use needs its organization model policy.");
+      return { use, list };
+    }
     const allowed: Candidate[] = [];
     let last = "";
     for (const candidate of list) {
@@ -240,7 +245,7 @@ export function createCalls(options: CallsOptions): Calls {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
       connection: connection.id, model: model.model, operation: call.operation, durationMs: Math.max(0, now() - started), outcome, requestId: call.context.requestId, attempt,
       ...(tokens.inputTokens !== undefined ? { inputTokens: tokens.inputTokens } : {}), ...(tokens.outputTokens !== undefined ? { outputTokens: tokens.outputTokens } : {}),
-      ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" ? outcome : detail } : {}),
+      ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" || call.operation === "translate" ? outcome : detail } : {}),
     };
     if (model.price && (tokens.inputTokens !== undefined || tokens.outputTokens !== undefined)) {
       entry.costMicros = Math.round((tokens.inputTokens ?? 0) * model.price.input + (tokens.outputTokens ?? 0) * model.price.output);
@@ -251,13 +256,40 @@ export function createCalls(options: CallsOptions): Calls {
 
   /** Makes the call on the provider, in the slot the queue gave it. */
   async function make(call: Call, candidate: Candidate, attempt: number, slot: AbortSignal): Promise<Attempted> {
-    const { connection, model } = candidate;
     const started = now();
+    // Source permissions and connection classification can change while the request waits in the queue.
+    if (call.embed?.authorize || call.use.declaration.privateConnectionSetting) {
+      try {
+        await call.embed?.authorize?.();
+        if (call.use.declaration.privateConnectionSetting) {
+          const { list } = await admitted(call.use.declaration.id, call.context);
+          const current = list.find(entry => entry.connection.id === candidate.connection.id && entry.model.model === candidate.model.model);
+          if (!current) {
+            const detail = "This connection is no longer allowed for the use.";
+            await record(call, candidate, attempt, started, "cancelled", detail);
+            return { ok: false, outcome: "failed", detail };
+          }
+          candidate = current;
+        }
+      } catch {
+        const detail = "The source or its model policy no longer permits this call.";
+        await record(call, candidate, attempt, started, "cancelled", detail);
+        return { ok: false, outcome: "cancelled", detail };
+      }
+    }
+    const { connection, model } = candidate;
     const until = rests.get(restKey({ connection: connection.id, model: model.model }));
     if (until && until > started) {
       const detail = `Not asked: the provider asked to be left alone until ${new Date(until).toISOString()}.`;
       await record(call, candidate, attempt, started, "rate_limited", detail);
       return { ok: false, outcome: "rate_limited", detail, retryAfterMs: until - started };
+    }
+    if (call.translate?.authorize) {
+      try { await call.translate.authorize(); }
+      catch (error) {
+        const denied = error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
+        return { ok: false, outcome: "cancelled", detail: "The translation was stopped before contacting the provider.", denied };
+      }
     }
     const preset = presetOf(connection.preset);
     const address = connection.address ?? preset?.address;
@@ -271,6 +303,11 @@ export function createCalls(options: CallsOptions): Calls {
     const provider = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
     try {
+      if (call.operation === "translate") {
+        const answer = await translateWith(endpoint, provider, model.model, call.translate!, signal);
+        await record(call, candidate, attempt, started, "done", undefined, answer.usage);
+        return { ok: true, result: answer.texts };
+      }
       if (call.operation === "transcribe") {
         const input = call.transcribe!;
         call.selected?.(candidate);
@@ -285,7 +322,7 @@ export function createCalls(options: CallsOptions): Calls {
       if (call.operation === "embed") {
         const answer = await provider.embed(model.model, call.embed!.values, signal);
         await record(call, candidate, attempt, started, "done", undefined, { inputTokens: answer.inputTokens });
-        return { ok: true, result: { embeddings: answer.embeddings, usage: { inputTokens: answer.inputTokens } } };
+        return { ok: true, result: { embeddings: answer.embeddings, ...(call.embed!.includeSource ? { source: { connection: connection.id, model: model.model } } : {}), usage: { inputTokens: answer.inputTokens } } };
       }
       const input = call.generate!;
       const answer = await provider.generate(model.model, {
@@ -344,7 +381,9 @@ export function createCalls(options: CallsOptions): Calls {
       ran = true;
       const outcome = await make(call, candidate, index, slot);
       settle(outcome);
-      if (outcome.ok) return "usage" in outcome.result ? outcome.result.usage : { seconds: outcome.result.seconds };
+      if (outcome.ok) return Array.isArray(outcome.result) ? { segments: outcome.result.length }
+        : "usage" in outcome.result ? outcome.result.usage : { seconds: outcome.result.seconds };
+      if (outcome.denied) return { sent: false };
       // The task fails as the call did, so the queue counts a service out of reach, and the person's task says why.
       throw new WorkspaceError(outcome.outcome === "rate_limited" ? "rate_limited" : "unavailable", outcome.detail);
     });
@@ -392,17 +431,18 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   /** Tries the use's models in order until one answers. */
-  async function call(operation: Call["operation"], useId: string, context: ExecutionContext, input: GenerateInput | EmbedInput | (Recording & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
-    selected?: (candidate: Candidate) => void): Promise<GenerateResult | Embeddings | TranscriptResult> {
+  async function call(operation: Call["operation"], useId: string, context: ExecutionContext, input: GenerateInput | EmbedInput | TranslateInput | (Recording & { priority?: "interactive" | "batch"; signal?: AbortSignal }),
+    selected?: (candidate: Candidate) => void): Promise<GenerateResult | Embeddings | TranscriptResult | string[]> {
     const generate = operation === "generate" ? input as GenerateInput : undefined;
     const { use, list } = await admitted(useId, context, needsOf(generate));
+    if (operation !== "translate" && use.declaration.kind === "translation") throw new WorkspaceError("invalid_input", "A translation use must be called through translate.");
     if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
     const current: Call = {
       operation, use, context, selected, priority: input.priority ?? use.declaration.priority ?? (context.taskId ? "batch" : "interactive"),
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
-      ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : { transcribe: input as Recording }),
+      ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput } : { transcribe: input as Recording }),
     };
     let last = "";
     for (const [position, candidate] of list.entries()) {
@@ -411,6 +451,7 @@ export function createCalls(options: CallsOptions): Calls {
       for (let waited = 0; ; waited += 1) {
         const outcome = await attempt(current, candidate, index);
         if (outcome.ok) return outcome.result;
+        if (outcome.denied) throw outcome.denied;
         last = outcome.detail;
         if (current.delivered) throw new WorkspaceError("unavailable", `${nameOf(use)}: the model stopped in the middle of its answer. ${outcome.detail}`);
         if (outcome.outcome === "cancelled") throw new WorkspaceError("unavailable", `${nameOf(use)}: ${outcome.detail}`);
@@ -536,9 +577,6 @@ export function createCalls(options: CallsOptions): Calls {
     throw new WorkspaceError("unavailable", `${nameOf(use)} is busy or out of reach. ${last}`, { detail: { state: "unavailable" }, retryable: true });
   }
 
-  const unsupported = (what: string, comes: string) => async () => {
-    throw new WorkspaceError("unsupported", `${what} through the models module comes with ${comes}.`);
-  };
 
   const service: ModelService = {
     generate: (input, context) => call("generate", input.use, context, input) as Promise<GenerateResult>,
@@ -615,7 +653,12 @@ export function createCalls(options: CallsOptions): Calls {
       }
       return { text: text(), done, partials: session.partials };
     },
-    translate: unsupported("Translation", "the translation module (A3)"),
+    async translate(input, context) {
+      const use = uses.get(input.use);
+      if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
+      if (use.declaration.kind !== "translation") throw new WorkspaceError("invalid_input", `${input.use} is not a translation use.`);
+      return translateBatches(input, batch => call("translate", batch.use, context, batch) as Promise<string[]>);
+    },
     async available(id, context) {
       try {
         await admitted(id, context);

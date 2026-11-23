@@ -14,9 +14,10 @@ export class CapabilityRefusal extends Error {
   }
 }
 
-export async function callCapability<T>(id: string, input: object = {}): Promise<T> {
+export async function callCapability<T>(id: string, input: object = {}, options: { idempotencyKey?: string } = {}): Promise<T> {
   const response = await fetch(routes.capability(id), {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store",
+    method: "POST", headers: { "Content-Type": "application/json", ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}) },
+    body: JSON.stringify(input), cache: "no-store",
   });
   // Without the workspace server, what answers is not the server, and its answer is not one.
   const body = await response.json().catch(() => ({ code: "internal" }));

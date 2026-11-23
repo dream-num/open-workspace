@@ -1,6 +1,9 @@
 import type { RtcRepository } from "@open-workspace/rtc-server/repository";
 import { postgresRtc } from "./postgres/rtc.ts";
 import { sqliteRtc } from "./sqlite/rtc.ts";
+import type { KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
+import { postgresKnowledge } from "./postgres/knowledge.ts";
+import { sqliteKnowledge } from "./sqlite/knowledge.ts";
 import { sqliteMeet } from "./sqlite/meet.ts";
 import { postgresMeet } from "./postgres/meet.ts";
 import type { MeetRepository } from "@open-workspace/meet-server/repository";
@@ -14,7 +17,9 @@ import type { OrganizationRepository } from "@open-workspace/organization-server
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
+import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
 import type { EmbedRepository } from "@open-workspace/server-core/embedding";
+import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { ConfigRepository } from "@open-workspace/server-core/config/repository";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
@@ -29,9 +34,11 @@ import { postgresCollaboration } from "./postgres/collaboration.ts";
 import { postgresConfig } from "./postgres/config.ts";
 import { postgresCopilot } from "./postgres/copilot.ts";
 import { openPostgres } from "./postgres/database.ts";
+import { postgresGlossaries } from "./postgres/glossaries.ts";
 import { postgresEmbedding } from "./postgres/embedding.ts";
 import { postgresFiles } from "./postgres/files.ts";
 import { postgresModels } from "./postgres/models.ts";
+import { postgresNotifications } from "./postgres/notifications.ts";
 import { postgresOrganization } from "./postgres/organization.ts";
 import { postgresSites } from "./postgres/sites.ts";
 import { postgresSubscriptions } from "./postgres/subscriptions.ts";
@@ -46,9 +53,11 @@ import { sqliteCollaboration } from "./sqlite/collaboration.ts";
 import { sqliteConfig } from "./sqlite/config.ts";
 import { sqliteCopilot } from "./sqlite/copilot.ts";
 import { openDatabase } from "./sqlite/database.ts";
+import { sqliteGlossaries } from "./sqlite/glossaries.ts";
 import { sqliteEmbedding } from "./sqlite/embedding.ts";
 import { sqliteFiles } from "./sqlite/files.ts";
 import { sqliteModels } from "./sqlite/models.ts";
+import { sqliteNotifications } from "./sqlite/notifications.ts";
 import { sqliteOrganization } from "./sqlite/organization.ts";
 import { sqliteSites } from "./sqlite/sites.ts";
 import { sqliteSubscriptions } from "./sqlite/subscriptions.ts";
@@ -68,6 +77,8 @@ export interface WorkspaceDatabase {
   readonly kind: DatabaseKind;
   files: FilesRepository;
   embedding: EmbedRepository;
+  glossaries: GlossaryRepository;
+  knowledge: KnowledgeRepository;
   meet: MeetRepository;
   accounts: AccountsRepository;
   apps: AppsRepository;
@@ -82,6 +93,8 @@ export interface WorkspaceDatabase {
   rtc: RtcRepository;
   /** Copilot's conversations and their runs (C1). */
   copilot: CopilotRepository;
+  /** What each person is told, their choices per app and the phones push reaches (K3). */
+  notifications: NotificationsRepository;
   config: ConfigRepository;
   /**
    * The platform's own stores: tasks, the outbox of events, the audit log, idempotency keys (decision 0021), and the
@@ -116,7 +129,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
     const database = await openPostgres(options.url, workspaceMigrations);
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), sites: postgresSites(database), rtc: postgresRtc(database), copilot: postgresCopilot(database), config: postgresConfig(database),
+      kind, embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), files: postgresFiles(database), accounts: postgresAccounts(database), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), sites: postgresSites(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database),
@@ -134,7 +147,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: { direc
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), sites: sqliteSites(database), rtc: sqliteRtc(database), copilot: sqliteCopilot(database), config: sqliteConfig(database),
+    kind, embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), files: sqliteFiles(database), accounts: sqliteAccounts(database), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), sites: sqliteSites(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database),

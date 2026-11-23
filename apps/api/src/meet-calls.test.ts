@@ -31,6 +31,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: Meet link
   const accepted = await app.capability("rtc.call.answer", { call, accept: true, clientKind: "phone-page" }, guest);
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.admission.role, "participant");
+  const raise = await app.capability("rtc.participant.hand", { call, raised: true }, guest);
+  assert.equal(typeof raise.body.participant.hand, "number");
+  const repeated = await app.capability("rtc.participant.hand", { call, raised: true }, guest);
+  assert.equal(repeated.body.participant.hand, raise.body.participant.hand);
+  assert.equal((await app.capability("rtc.participant.hand", { call, raised: true }, other)).status, 404);
+  assert.equal((await app.capability("rtc.participant.hand", { call, raised: false }, guest)).body.participant.hand, undefined);
   assert.equal((await app.capability("rtc.call.get", { call }, other)).status, 404);
   assert.equal((await app.capability("rtc.call.join", { call, clientKind: "page" }, other)).status, 404);
 });

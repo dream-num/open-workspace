@@ -18,6 +18,7 @@ const port = String(probe.address().port);
 await new Promise(resolve => probe.close(resolve));
 const address = "http://127.0.0.1:" + port;
 const definition = join(root, "units", "open-workspace.service");
+const data = join(root, "service data");
 let child;
 let consoleOutput = "";
 let cookie;
@@ -64,9 +65,16 @@ async function invoke(name, body) {
   assert.equal(response.status, 200);
   return response.json();
 }
+async function runningVersion(release) {
+  const manifest = JSON.parse(await readFile(join(release, "node_modules/@open-workspace/server/package.json"), "utf8"));
+  const skills = await invoke("workspace.skills.list", {});
+  assert.equal(skills.find(skill => skill.name === "core")?.version, manifest.version);
+  return manifest.version;
+}
 try {
   const spec = process.argv[2] ? resolve(process.argv[2]) : "@open-workspace/server@latest";
-  await manageService("install", { package: spec, port, data: join(root, "service data") }, host);
+  const previous = process.env.WORKSPACE_FIXTURE_SERVICE_PREVIOUS;
+  await manageService("install", { package: previous ?? spec, port, data }, host);
   assert.deepEqual(actions, ["daemon-reload", "enable", "restart"]);
   const notice = /Set up the first administrator: (http:\/\/[^\s]+)/u.exec(consoleOutput);
   assert.ok(notice, "The new service must provide its local administrator link.");
@@ -79,19 +87,35 @@ try {
   assert.ok(cookie);
   const first = await readlink(join(host.directory, "current"));
   const file = await invoke("drive.folder.create", { name: "Installed service restart" });
+  const key = await readFile(join(data, "secret.key"));
+  async function checkData() {
+    assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
+    assert.deepEqual(await readFile(join(data, "secret.key")), key);
+  }
   await shutdown();
   await boot();
-  await checkService(host, join(root, "service data"), first);
-  assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
+  await checkService(host, data, first);
+  await checkData();
+  let working = first;
+  if (previous) {
+    const oldVersion = await runningVersion(first);
+    await manageService("upgrade", { package: spec }, host);
+    working = await readlink(join(host.directory, "current"));
+    assert.notEqual(working, first);
+    const newVersion = await runningVersion(working);
+    assert.notEqual(newVersion, oldVersion);
+    await checkData();
+    console.log("Staged service upgraded from " + oldVersion + " to " + newVersion + " and retained its signed-in session, file and secret key.");
+  }
   // A replacement whose manager accepted the restart but whose process exits before /ready.
   const broken = join(root, "bad-release");
   await mkdir(join(broken, "bin"), { recursive: true });
   await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { "open-workspace": "bin/open-workspace.mjs" } }));
   await writeFile(join(broken, "bin/open-workspace.mjs"), "#!/usr/bin/env node\nsetTimeout(() => process.exit(1), 50);\n", { mode: 0o755 });
-  host.check = (runner, data, release) => checkService({ ...runner, startTimeout: release === first ? 60000 : 1500 }, data, release);
+  host.check = (runner, data, release) => checkService({ ...runner, startTimeout: release === working ? 60000 : 1500 }, data, release);
   await assert.rejects(manageService("upgrade", { package: broken }, host), /did not report ready/u);
-  assert.equal(await readlink(join(host.directory, "current")), first);
-  assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
+  assert.equal(await readlink(join(host.directory, "current")), working);
+  await checkData();
   console.log("The real staged service resumed its data after reboot and after a replacement exited during startup.");
 } finally {
   await shutdown();

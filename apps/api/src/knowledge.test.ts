@@ -64,4 +64,34 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": knowledge
   const end = Date.now() + 15_000;
   while (await database.knowledge.passage("default", found.id) && Date.now() < end) await wait(75);
   assert.equal(await database.knowledge.passage("default", found.id), undefined);
+
+  await t.test("a scoped candidate page follows live shared-drive membership and its entire folder path", async () => {
+    const drive = await call("drive.drive.create", { name: "Policy" });
+    const parent = await call("drive.folder.create", { name: "Nested", folder: drive.id });
+    const child = await call("drive.folder.create", { name: "Scopedhandbook", folder: parent.id });
+    const indexed = (await until("Scopedhandbook", r => r.passages.some(p => p.resource.id === child.id))).passages[0];
+    const catalog = await database.files.catalog("default", [child.id, child.id, "absent"]);
+    assert.deepEqual(catalog.map(file => file.id).sort(), [drive.id, parent.id, child.id].sort());
+    assert.deepEqual(await database.files.catalog("other", [child.id]), []);
+    assert.deepEqual(await database.files.catalog("default", []), []);
+    assert.deepEqual(await search("Scopedhandbook", grace), { passages: [] });
+    const member = { id: drive.id, userId: "grace" };
+    await call("drive.drive.member.add", { ...member, role: "viewer" });
+    assert.equal((await call("knowledge.passage.get", { id: indexed.id }, grace)).resource.id, child.id);
+    await call("drive.drive.member.remove", member);
+    assert.equal((await capability("knowledge.passage.get", { id: indexed.id }, grace)).status, 404);
+    await call("drive.file.trash", { id: parent.id });
+    assert.deepEqual(await search("Scopedhandbook"), { passages: [] });
+  });
+
+  await t.test("a scoped catalog terminates at cycles, missing parents and workspace boundaries", async () => {
+    const file = (id: string, parentId: string | null) => ({ id, parentId, kind: "folder", name: id, createdAt: 1, modifiedAt: 1 });
+    await database.files.put("other", "other-owner", file("foreign-parent", null));
+    await database.files.put("default", "ada", file("cyclic-a", "cyclic-b"));
+    await database.files.put("default", "ada", file("cyclic-b", "cyclic-a"));
+    await database.files.put("default", "ada", file("orphan", "missing"));
+    await database.files.put("default", "ada", file("local-child", "foreign-parent"));
+    const related = await database.files.catalog("default", ["cyclic-b", "orphan", "local-child", "foreign-parent"]);
+    assert.deepEqual(related.map(entry => entry.id).sort(), ["cyclic-a", "cyclic-b", "local-child", "orphan"]);
+  });
 });

@@ -191,7 +191,14 @@ export const fileValues = (workspace: string, owner: string, file: WorkspaceFile
 ];
 /** An entry of the catalog with its owner and the owner's name, from `catalogQuery`. */
 export const ownedEntry = (row: FileRow & { owner_name: string | null }) => ({ ...fileEntry(row), owner: row.owner, ...(row.owner_name ? { ownerName: row.owner_name } : {}) });
-export const catalogQuery = (placeholder: string) =>
-  `SELECT files.*, users.name AS owner_name FROM files LEFT JOIN users ON users.id = files.owner WHERE files.workspace_id = ${placeholder} ORDER BY files.created_at, files.id`;
+export const catalogQuery = (workspace: string, requested?: string) => {
+  // UNION visits each id once, including when an older file has a cyclic parent chain.
+  const ancestors = requested ? `WITH RECURSIVE related(id) AS (
+    ${requested} UNION SELECT f.parent_id FROM files f JOIN related r ON f.id = r.id
+    WHERE f.workspace_id = ${workspace} AND f.parent_id IS NOT NULL
+  )` : "";
+  return `${ancestors} SELECT files.*, users.name AS owner_name FROM files LEFT JOIN users ON users.id = files.owner
+    WHERE files.workspace_id = ${workspace}${requested ? " AND files.id IN (SELECT id FROM related)" : ""} ORDER BY files.created_at, files.id`;
+};
 export interface MarkRow { file_id: string; starred: number; opened_at: number | null }
 export const markOf = (row: MarkRow) => ({ ...(row.starred ? { starred: true } : {}), ...(row.opened_at !== null ? { openedAt: row.opened_at } : {}) });

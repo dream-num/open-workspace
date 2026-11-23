@@ -3,6 +3,7 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { COLLABORATION } from "@open-workspace/office-server/collaboration";
 import { extensionModule } from "@open-workspace/server-core/extension-module";
 import { checkExtensionId, extensionInstallations } from "@open-workspace/server-core/extension-installation";
+import { developerCapabilities } from "@open-workspace/core/developer";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -378,6 +379,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
         events: (manifest.events ?? []).map((event) => event.type),
         on: !off.has(manifest.id), essential: essential.has(manifest.id),
       }));
+    },
+  }, {
+    definition: developerCapabilities.events,
+    run: async (input, context) => {
+      const off = await modulesOff(context.workspace);
+      const { module } = input as { module?: string };
+      return events.definitions().map(event => ({ ...event, module: event.type.split(".")[0] }))
+        .filter(event => !module || event.module === module)
+        .map(event => ({ ...event, on: !off.has(event.module) }))
+        .sort((left, right) => left.type.localeCompare(right.type));
     },
   }, {
     // Per-organization enablement (EXT-11): the deployment loads the code, an organization's administrators decide

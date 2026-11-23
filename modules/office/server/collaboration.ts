@@ -329,7 +329,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
       const stable = change && "submissionId" in change ? change.submissionId : undefined;
       const notification = change && !("submissionId" in change) && caller.context && await options.toolChanges?.prepare(caller.context, id, baseRevision, change);
       // The SDK treats (unitID, sid, reqId) as one submission, including across process restarts.
-      const memberID = stable ?? (notification ? notification.sid : `program:${randomUUID()}`);
+      const operation = change && "operationId" in change ? change.operationId : undefined;
+      const memberID = stable ?? notification?.sid ?? `program:${operation ?? randomUUID()}`;
       const changeset = parseChangesetToProtocol({
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,

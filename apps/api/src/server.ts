@@ -511,7 +511,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The worker, beside the API unless the deployment runs it apart.
   const worker: Worker | undefined = config.worker === "off" ? undefined
     : startWorker({
-      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, onError: (error) => app.log.error(error),
+      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => app.log.error(error),
       async purge(now) {
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);

@@ -18,6 +18,8 @@ export function startWorker(options: {
   tasks: Tasks; events: Events; idempotency?: IdempotencyRepository;
   /** Forgets what is old, once an hour: tasks that ended, events handed on. */
   purge?(now: number): Promise<void>;
+  /** A standalone worker has no listening server to keep its event loop alive. */
+  keepAlive?: boolean;
   intervalMs: number; now?: () => number; onError?(error: unknown): void;
 }): Worker {
   const { tasks, events } = options;
@@ -42,7 +44,7 @@ export function startWorker(options: {
       }
     }).catch((error: unknown) => options.onError?.(error));
   }, options.intervalMs);
-  timer.unref?.();
+  if (!options.keepAlive) timer.unref();
   tasks.start(options.intervalMs);
   return {
     round: () => (running = running.then(round)),

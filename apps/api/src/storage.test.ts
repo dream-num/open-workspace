@@ -190,7 +190,7 @@ test("on PostgreSQL with an object store, a sheet's blocks are objects, and read
   const url = await postgres.database();
   const data = mkdtempSync(join(tmpdir(), "workspace-blocks-"));
   context.after(() => rmSync(data, { recursive: true, force: true }));
-  const variables = { ...s3(), WORKSPACE_DATA: data, WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off" };
+  const variables = { ...s3(), WORKSPACE_DATA: data, WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" };
   const call = async (server: Awaited<ReturnType<typeof compose>>, method: "GET" | "POST", path: string, payload?: object) => {
     const response = await server.app.inject({ method, url: path, payload });
     return { status: response.statusCode, body: response.body ? JSON.parse(response.body) : undefined };

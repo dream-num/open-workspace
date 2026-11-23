@@ -121,6 +121,8 @@ export interface ChatRepository {
   nextPosition(workspace: string): Promise<number>;
   message(workspace: string, id: string): Promise<StoredMessage | undefined>;
   messageByEvent(workspace: string, eventId: string): Promise<StoredMessage | undefined>;
+  /** A provider event or its logical message ID has already been projected in this workspace. */
+  hasMessage(workspace: string, id: string, eventId: string): Promise<boolean>;
   /** The messages these events wrote or last edited. */
   messagesByEvents(workspace: string, eventIds: string[]): Promise<StoredMessage[]>;
   editState(workspace: string, id: string): Promise<EditState | undefined>;

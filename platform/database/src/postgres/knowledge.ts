@@ -9,6 +9,11 @@ interface RankedPage { version: string; cursors: CandidateCursor[] }
 /** Remember just the ranking, never passage contents or a caller's authorization decision. */
 function lexicalPages() {
   const pages = new Map<string, RankedPage>();
+  function remember(key: string, page: RankedPage) {
+    pages.delete(key);
+    pages.set(key, page);
+    if (pages.size > 128) pages.delete(pages.keys().next().value!);
+  }
   return async (query: IndexQuery, store: IndexSql) => {
     if (query.limit > 100 || query.limit <= 0 || !query.words.length) return rankedPassages(store, query, "postgres");
     const key = createHash("sha256").update(JSON.stringify([query.workspace, query.words, query.module, query.type,
@@ -25,17 +30,13 @@ function lexicalPages() {
       LEFT JOIN knowledge_passages p ON p.workspace_id=$1 AND p.id=requested.id ORDER BY requested.position`,
       [query.workspace, previous?.version ?? "", JSON.stringify(previous?.cursors.map(hit => hit.id) ?? [])]);
     const version = String(rows[0].version);
-    pages.delete(key);
     if (previous?.version === version && previous.cursors.every((hit, i) => rows[i]?.id === hit.id)) {
-      pages.set(key, previous);
+      remember(key, previous);
       return previous.cursors.map((cursor, i) => ({ cursor: { ...cursor }, passage: JSON.parse(String(rows[i].passage)) as KnowledgePassage }));
     }
     const hits = await rankedPassages(store, query, "postgres");
     const cursors = hits.map(hit => ({ ...hit.cursor }));
-    if (JSON.stringify(cursors).length <= 32_768) {
-      pages.set(key, { version, cursors });
-      if (pages.size > 128) pages.delete(pages.keys().next().value!);
-    }
+    if (JSON.stringify(cursors).length <= 32_768) remember(key, { version, cursors });
     return hits;
   };
 }

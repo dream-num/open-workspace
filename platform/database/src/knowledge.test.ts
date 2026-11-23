@@ -181,3 +181,40 @@ test("postgres: warm lexical pages observe another server's publications and ind
   assert.deepEqual(await reader.search(query), []);
   assert.deepEqual(await reader.search(query), []);
 });
+
+test("postgres: a returning concurrent lexical hit keeps the page cache bounded", async context => {
+  const pg = await startTestPostgres();
+  const db = await openPostgres(await pg.database(), workspaceMigrations);
+  context.after(async () => { try { await db.close(); } finally { await pg.stop(); } });
+  const repository = postgresKnowledge(db);
+  const search = (i: number) => repository.search({workspace: "default", words: ["bounded" + i], limit: 10});
+  const original = db.pool.query;
+  let rankCalls = 0;
+  let pauseNextRead: (() => Promise<void>) | undefined;
+  context.mock.method(db.pool, "query", function (this: typeof db.pool, ...args: unknown[]) {
+    const answer = Reflect.apply(original, this, args);
+    const sql = String(args[0]);
+    if (sql.includes("first_hits AS MATERIALIZED")) rankCalls++;
+    if (pauseNextRead && sql.includes("AS requested(id,position)")) {
+      const pause = pauseNextRead;
+      pauseNextRead = undefined;
+      return Promise.resolve(answer).then(async result => { await pause(); return result; });
+    }
+    return answer;
+  });
+  for (let i = 0; i < 128; i++) await search(i);
+  let arrived!: () => void;
+  let resume!: () => void;
+  const waiting = new Promise<void>(resolve => { arrived = resolve; });
+  const release = new Promise<void>(resolve => { resume = resolve; });
+  pauseNextRead = async () => { arrived(); await release; };
+  const hit = search(0);
+  await waiting;
+  try { await search(128); } finally { resume(); }
+  await hit;
+  assert.equal(rankCalls, 129);
+  // The delayed hit became most-recently used after another request evicted it. Refreshing it
+  // must now evict the next oldest page instead of retaining all 129 entries.
+  await search(1);
+  assert.equal(rankCalls, 130);
+});

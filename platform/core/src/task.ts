@@ -1,3 +1,4 @@
+import { errorBodySchema, type ErrorGuidance } from "./errors.ts";
 import type { EventDefinition } from "./event.ts";
 
 /*
@@ -42,7 +43,7 @@ export interface TaskView {
   /** Who asked for it. */
   actor: { id: string; name: string; kind: string };
   output?: unknown;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string } & ErrorGuidance;
   /**
    * When the task was asked for with a `callback` address (AGF-005): the callback, a subscription of its own that
    * receives the task's end once, and in the answer to that call the secret its delivery is signed with.
@@ -75,7 +76,7 @@ const taskEvent = (verb: string, description: string, more: Record<string, unkno
 export const taskEvents: EventDefinition[] = [
   taskEvent("completed", "A task someone asked for ended done. Its output is read with workspace.task.get."),
   taskEvent("failed", "A task someone asked for ended failed, with the reason.", {
-    error: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" } } },
+    error: { ...errorBodySchema, properties: { ...errorBodySchema.properties, code: { type: "string" } } },
   }),
   taskEvent("cancelled", "A task someone asked for was cancelled before it ended."),
 ];

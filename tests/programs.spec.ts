@@ -15,7 +15,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(["/workspace-api/server", "/workspace-api/cover/{unit}", "/workspace-api/mcp"]));
 
   // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
-  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp";
+  // Every toolset, so that the list is every tool (the address without it lists the core ones, AGF-017).
+  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp?toolsets=all";
   const call = async (method: string, params: object) => (await request.post(endpoint, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
@@ -66,7 +67,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
-      "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());
+      "delivery_list", "event_list"].map((name) => `workspace_${name}`),
+    // The skills, and the rest of an answer cut for its length, are the host's too (X7).
+    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
@@ -106,7 +109,9 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   expect(create).toMatchObject({ module: "drive", kind: "command", effect: "write", channels: ["http", "mcp", "cli", "automation"], availability: { state: "ready" } });
   // MCP's tool, the HTTP route and the description of the interface carry that one schema.
   const tools = (await mcp("tools/list")).result.tools;
-  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema).toEqual(create.input);
+  // A command's tool also takes the idempotency key an agent sends it again with (AGF-019).
+  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema)
+    .toEqual({ ...create.input, properties: { ...create.input.properties, idempotencyKey: expect.objectContaining({ type: "string" }) } });
   const described = await (await request.get(`${SERVER}/workspace-api/openapi.json`)).json();
   expect(described.paths["/workspace-api/capabilities/drive.folder.create"].post.requestBody.content["application/json"].schema).toMatchObject({ required: ["name"] });
 
@@ -124,12 +129,12 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   // there, so a refusal says nothing of what exists.
   const refused = await http("drive.folder.create", { name: "Lost", folder: "no-such-folder" });
   expect(refused.status()).toBe(404);
-  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
+  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you.", retryable: false });
   expect((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Lost", folder: "no-such-folder" } })).result)
     .toMatchObject({ isError: true, content: [{ text: "There is no such file, or it has not been shared with you." }] });
   const invalid = await http("drive.folder.create", { project: "yes" });
   expect(invalid.status()).toBe(400);
-  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean." });
+  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean.", retryable: false });
   expect((await http("drive.file.read", { id: "no-such-file" })).status()).toBe(404);
 });
 
@@ -232,7 +237,13 @@ test("lets a program make documents and change what is in them, and the page sho
   // Rows past the sheet's end make it longer.
   await made("office_sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
   expect((await made("office_sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
-  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  const missingSheet = await tool("office_sheet_read", { id: book.id, sheet: "Nope" });
+  expect(missingSheet.isError).toBe(true);
+  expect(missingSheet.structuredContent).toMatchObject({
+    code: "invalid_input", message: 'There is no sheet named "Nope". The sheets are: Sheet1, Remarks.',
+    detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1", "Remarks"] } }, hint: expect.stringContaining("`office_sheet_read`"), retryable: false,
+  });
+  expect(missingSheet.content[0].text).toBe(`${missingSheet.structuredContent.message}\n\nHint: ${missingSheet.structuredContent.hint}`);
   expect(await refusal("office_sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
   expect(await refusal("office_sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
   expect(await refusal("office_sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");
@@ -292,7 +303,7 @@ test("lets a program make documents and change what is in them, and the page sho
 test("lists every capability on every way in, or says why it leaves one out (AGT-01)", async ({ request }) => {
   type Entry = { id: string; effect: string; idempotent: boolean; openWorld: boolean; channels: string[]; leftOut?: Record<string, string>; availability: { state: string } };
   type Tool = { name: string; annotations: Record<string, boolean> };
-  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
 

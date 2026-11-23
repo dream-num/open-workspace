@@ -29,3 +29,7 @@ Proves: AGT-07; AGT-06's command once a capability runs as a task. `src/cli.test
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## X7 agent access
+
+The CLI reads the server’s versioned skills and prints structured refusal guidance. It retains the idempotency key when the outcome of a change is unknown. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).

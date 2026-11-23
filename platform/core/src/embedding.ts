@@ -55,7 +55,7 @@ export function isEmbedOrigin(value: unknown): value is string {
 
 const id = { type: "string", minLength: 1, maxLength: 256 };
 export const issueEmbedSession = {
-  id: "workspace.embed.issue", version: 1, module: "workspace", kind: "command", effect: "write", execution: "inline",
+  id: "workspace.embed.issue", version: 1, oneTimeResult: true, module: "workspace", kind: "command", effect: "write", execution: "inline",
   idempotent: false, openWorld: false, requires: { scopes: ["read"] }, channels: ["http", "cli"],
   leftOut: {
     mcp: "The result is a credential to pass from a portal to its embedded frame. It must stay out of tool transcripts.",

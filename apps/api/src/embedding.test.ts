@@ -24,6 +24,8 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await issue(select([]))).status, 403);
     assert.equal((await allow(["*"], 0)).status, 400);
     assert.equal((await allow([audience], 0)).status, 200);
+    const catalog = (await call("GET", "/workspace-api/capabilities", undefined, ada)).body as { id: string; oneTimeResult?: boolean }[];
+    assert.equal(catalog.find(entry => entry.id === "workspace.embed.issue")?.oneTimeResult, true);
     const fleeting = await issue({ ...select([]), lifetimeSeconds: 1 });
     assert.equal(fleeting.status, 200);
     assert.equal((await issue(select([]), { ...ada, "idempotency-key": "new-frame" })).status, 400);

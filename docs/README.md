@@ -77,6 +77,7 @@ Decisions so far:
 | [0048](decisions/0048-shared-drive-naming.md) | Drive and Admin call the organization-owned storage Shared drives, keeping existing catalog and route identifiers |
 | [0050](decisions/0050-flows-expressions-and-checks.md) | Flows shares its expression interpreter and checks capability calls before activation |
 | [0051](decisions/0051-ag-ui-as-an-optional-adapter.md) | Copilot shows a run in its own events; AG-UI is an adapter beside them, and apps describe their surface in the core |
+| [0052](decisions/0052-notifications-rendered-per-reader.md) | A notification is kept as a message id with typed parameters and rendered for whoever reads it; told once by a business key; two ways in, listened events and a port; push providers on Node's own HTTP and crypto, credentials as secret settings, a device bound to its app's grant |
 
 ## Rules
 

@@ -17,12 +17,14 @@
     "@open-workspace/database": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
+    "@open-workspace/knowledge-server": "workspace:*",
     "@open-workspace/localization-server": "workspace:*",
     "@open-workspace/mail-server": "workspace:*",
     "@open-workspace/media-server": "workspace:*",
     "@open-workspace/meet-server": "workspace:*",
     "@open-workspace/minutes-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
+    "@open-workspace/notifications-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",
     "@open-workspace/protocol-ag-ui": "workspace:*",
@@ -33,6 +35,7 @@
     "@open-workspace/rtc-server": "workspace:*",
     "@open-workspace/server-core": "workspace:*",
     "@open-workspace/sites-server": "workspace:*",
-    "@open-workspace/transcription-server": "workspace:*"
+    "@open-workspace/transcription-server": "workspace:*",
+    "@open-workspace/translation-server": "workspace:*"
   }
 }

@@ -30,6 +30,7 @@ The default client is a replica of Google Workspace, screen by screen. This page
 | [`modules/mail`](../../modules/mail/DESIGN.md) | Follows Gmail: the side column of labels, the list of threads, the reading pane, the composer. | Measured in [mail.md](mail.md): the inbox, a conversation and the composer |
 | [`modules/contacts`](../../modules/contacts/DESIGN.md) | Follows Google Contacts: the list, the detail pane, the merge suggestions. | The list is measured in [contacts.md](contacts.md) |
 | [`modules/calendar`](../../modules/calendar/DESIGN.md) | Follows Google Calendar: the week grid, the small month on the left, the event dialog. | The week and the event dialog are measured in [calendar.md](calendar.md) |
+| [`modules/notifications`](../../modules/notifications/DESIGN.md) | The bell follows the round buttons of Google's header; its panel the notification panels of the Admin and Cloud consoles; desktop notifications Gmail's; the phones the devices of a Google account. | Built on the header's measured values; the panel is not measured ([notifications.md](notifications.md)) |
 | [`modules/media`](../../modules/media/DESIGN.md) | The video editor follows Google Vids; the image editor follows the editor of Google Photos. | Not measured: the interface is not built |
 
 Smart tables, the whiteboard and the PDF editor have no Google product to follow. They follow the common layout of such products and the SDK's own interface, as [README.md](README.md) says.

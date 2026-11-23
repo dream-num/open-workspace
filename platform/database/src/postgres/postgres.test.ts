@@ -33,6 +33,8 @@ import { modelsRepositoryContract, voiceAuditContract } from "@open-workspace/mo
 import { postgresModels } from "./models.ts";
 import { sitesRepositoryContract } from "@open-workspace/sites-server/testing";
 import { postgresSites } from "./sites.ts";
+import { notificationsRepositoryContract } from "@open-workspace/notifications-server/testing";
+import { postgresNotifications } from "./notifications.ts";
 
 /*
  * The PostgreSQL side of the database layer, against a PostgreSQL started for these tests or the one
@@ -109,6 +111,11 @@ copilotRepositoryContract("postgres", async () => {
   const database = await fresh();
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresCopilot(database);
+});
+notificationsRepositoryContract("postgres", async () => {
+  const database = await fresh();
+  await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
+  return postgresNotifications(database);
 });
 auditContract("postgres", async () => {
   const database = await fresh();

@@ -138,3 +138,46 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await repository.replace(elsewhere, await repository.begin(elsewhere), index(elsewhere, "b", "elsewhere", [1, 0], [])), false);
   });
 }
+
+test("postgres: warm lexical pages observe another server's publications and indexing switches", async context => {
+  const pg = await startTestPostgres();
+  const url = await pg.database();
+  const readDb = await openPostgres(url, workspaceMigrations);
+  const writeDb = await openPostgres(url, workspaceMigrations);
+  context.after(async () => { await Promise.all([readDb.close(), writeDb.close()]); await pg.stop(); });
+  const reader = postgresKnowledge(readDb);
+  const writer = postgresKnowledge(writeDb);
+  const sent = context.mock.method(readDb.pool, "query");
+  const ranks = () => sent.mock.calls.filter(call => String(call.arguments[0]).includes("first_hits AS MATERIALIZED")).length;
+  const query = { workspace: "default", words: ["fox"], limit: 20 };
+  await publish(writer, index(file, "a", "fox"));
+  const first = await reader.search(query);
+  first[0].cursor.id = "changed by caller";
+  first[0].passage.text = "changed by caller";
+  const [again] = await reader.search(query);
+  assert.deepEqual([again.cursor.id, again.passage.text, ranks()], ["a", "fox", 1]);
+  const second = { ...file, id: "second" };
+  const reservation = await writer.begin(second);
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["a"]);
+  const empty = { ...query, words: ["otter"] };
+  assert.deepEqual(await reader.search(empty), []);
+  assert.equal(await writer.replace(second, reservation, index(second, "b", "fox otter")), true);
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["a", "b"]);
+  assert.deepEqual((await reader.search(empty)).map(hit => hit.cursor.id), ["b"]);
+  const module = { workspace: "default", module: "drive" };
+  await assert.rejects(writer.setEnabled(module, false, { expectedVersion: 0, async onChanged() { throw Error("rollback"); } }), /rollback/);
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["a", "b"]);
+  // Earlier PostgreSQL servers lock the epoch by writing its existing generation during publication.
+  // Rewrite a passage with the same ID under that protocol, as can happen during a rolling upgrade.
+  const legacy = await writeDb.pool.connect();
+  try {
+    await legacy.query("BEGIN");
+    await legacy.query("UPDATE knowledge_epochs SET generation=generation WHERE workspace_id=$1", [query.workspace]);
+    await legacy.query("UPDATE knowledge_passages SET words=$2, passage=jsonb_set(passage::jsonb,'{text}',to_jsonb($2::text))::text WHERE workspace_id=$1 AND id='a'", [query.workspace, "lynx"]);
+    await legacy.query("COMMIT");
+  } finally { legacy.release(); }
+  assert.deepEqual((await reader.search(query)).map(hit => hit.cursor.id), ["b"]);
+  await writer.setEnabled(module, false);
+  assert.deepEqual(await reader.search(query), []);
+  assert.deepEqual(await reader.search(query), []);
+});

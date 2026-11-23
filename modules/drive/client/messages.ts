@@ -209,6 +209,8 @@ export default {
   "drive.teamDrives.creatorsManage": "Let creators manage the items they create",
   "drive.teamDrives.loading": "Loading members and settings…",
   "drive.teamDrives.loadingList": "Loading shared drives…",
+  "drive.teamDrives.manageMembers": "Manage members",
+  "drive.teamDrives.peopleCount": "{count, plural, one {# person} other {# people}}",
   "drive.teamDrives.manage": "Manage shared drive",
   "drive.teamDrives.manageNamed": "Manage “{name}”",
   "drive.teamDrives.managers": "Managers",

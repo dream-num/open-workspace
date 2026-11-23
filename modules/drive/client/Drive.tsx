@@ -16,7 +16,9 @@ import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } 
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { useSession } from "@open-workspace/client-core/account";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { teamDriveEvents, teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { extensionText } from "@open-workspace/core/extensions";
 import { messageFallbacks, useLocale, useT, type MessageParams } from "@open-workspace/client-core/i18n";
 import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, type Kind, type WorkspaceFile } from "@open-workspace/client-core/model";
@@ -184,6 +186,28 @@ export function Drive({ route, files }: AppPageProps) {
   const trash = page === "trash";
   const searching = Boolean(query.trim());
   const home = page === "" && !searching;
+  const driveList = page === "projects" && !searching;
+  const driveRoot = here?.kind === "project" && !searching ? here : undefined;
+  const scope = session?.principal?.workspace && JSON.stringify([session.principal.workspace.id, session.principal.user.id]);
+  const showCounts = Boolean(scope && (driveRoot || driveList) && projects.length);
+  const [rosterVersion, setRosterVersion] = useState(0);
+  const refreshRoster = () => setRosterVersion(value => value + 1);
+  useLiveEvents(showCounts ? [teamDriveEvents.changed.type, "organization.member.*"] : [], refreshRoster, refreshRoster);
+  const [roster, setRoster] = useState<{ files: WorkspaceFile[]; scope: string; counts: Map<string, number> }>();
+  useEffect(() => {
+    if (!showCounts || !scope) return;
+    let current = true;
+    callCapability<TeamDrive[]>(teamDriveOperations.list.id, { includeMemberCounts: true }).then(drives => {
+      if (current) setRoster({ files, scope, counts: new Map(drives.flatMap(drive =>
+        drive.memberCount === undefined ? [] : [[drive.id, drive.memberCount] as const])) });
+    }, () => { if (current) setRoster(undefined); });
+    return () => { current = false; };
+  }, [files, scope, showCounts, rosterVersion]);
+  function memberLabel(file: WorkspaceFile) {
+    const count = roster && roster.files === files && roster.scope === scope ? roster.counts.get(file.id) : undefined;
+    return count === undefined ? undefined : t("drive.teamDrives.peopleCount", { count });
+  }
+  const rootMembers = driveRoot && memberLabel(driveRoot);
 
   useEffect(() => {
     setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
@@ -438,6 +462,13 @@ export function Drive({ route, files }: AppPageProps) {
     ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }): Item => (
       { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, run: () => create(id) })),
   ];
+  const driveTitleMenu = (file: WorkspaceFile): Entry[] => {
+    const actions = fileEntries([file]).filter((entry): entry is Item =>
+      entry !== "separator" && ["rename", "details", "trash"].includes(entry.id));
+    return mayManageDrive(file)
+      ? [{ id: "members", label: t("drive.teamDrives.manageMembers"), icon: <Users size={20}/>, run: () => setManagedDrive(file) }, ...actions]
+      : actions;
+  };
   const below = (event: ReactMouseEvent, entries: Entry[], label: string, wide = false) => {
     const box = event.currentTarget.getBoundingClientRect();
     setMenu({ x: box.left, y: box.bottom + 2, entries, label, wide });
@@ -532,19 +563,19 @@ export function Drive({ route, files }: AppPageProps) {
     </div>
     {home && <div className="dr-card-foot"><span className="dr-avatar" aria-hidden/><span>{reason(file)}</span></div>}
   </div>;
-  const columns = home ? ["drive.column.name", "drive.column.reason", "drive.column.owner", "drive.column.location"]
+  const columns = driveList ? ["drive.column.name", "drive.teamDrives.members"] : home ? ["drive.column.name", "drive.column.reason", "drive.column.owner", "drive.column.location"]
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name"><FileMark file={file}/><strong>{file.name}</strong>
+    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong>{file.name}</strong>
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
-    {home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
+    {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
         : <><td>{owner(file)}</td>
           <td>{formatWhen((trash ? file.trashedAt : page === "recent" ? file.openedAt : undefined) ?? file.modifiedAt, locale)}</td>
           <td>{file.kind === "upload" ? formatSize(file.size ?? 0) : "—"}</td></>}
     <td className="dr-row-actions">
-      {!trash && <>{sharingHere() && <button type="button" className="dr-quick" aria-label={t("drive.share")} title={t("drive.share")}
+      {!trash && !driveList && <>{sharingHere() && <button type="button" className="dr-quick" aria-label={t("drive.share")} title={t("drive.share")}
         onClick={() => setSharing(file.id)}><UserPlus size={18}/></button>}
         <button type="button" className="dr-quick" aria-label={t("drive.rename")} title={can(file, "canEdit") ? t("drive.rename") : notAllowed}
           disabled={!can(file, "canEdit")} onClick={() => setAction({ type: "name", file })}><Pencil size={18}/></button>
@@ -558,7 +589,7 @@ export function Drive({ route, files }: AppPageProps) {
   const Direction = ascending ? ArrowUp : ArrowDown;
   const sortMenu = (event: ReactMouseEvent) => below(event, (Object.keys(sortKeys) as SortKey[]).map((key) => (
     { id: key, label: t(sortKeys[key]), checked: sort.key === key, run: () => setSort({ key, reverse: false }) })), t("drive.sort"));
-  const list = (entries: WorkspaceFile[], head = true) => <table className="dr-list" role="grid" aria-multiselectable>
+  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : "dr-list"} role="grid" aria-multiselectable>
     {head && <thead><tr>{columns.map((column, index) => <th key={column} scope="col">
       {sortable && index === 0 ? <span className="dr-sort"><button type="button" onClick={sortMenu} aria-haspopup="menu">{sortLabel}</button>
         <button type="button" className="dr-sort-direction" aria-label={t("drive.reverseSortDirection")} title={t("drive.reverseSortDirection")}
@@ -681,8 +712,17 @@ export function Drive({ route, files }: AppPageProps) {
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropping(false); }}
       onDrop={(event) => { if (trash || !mayAdd) return; event.preventDefault(); setDropping(false); receive(event.dataTransfer.files); }}
       onClick={(event) => { if (!(event.target as HTMLElement).closest(".dr-item, button, a, input, .dr-menu-layer")) setSelection([]); }}>
-      <div className="dr-head">
-        {here && !searching ? <nav className="dr-crumbs" aria-label={t("drive.folder")}>
+      <div className={driveRoot ? "dr-head dr-drive-head" : "dr-head"}>
+        {driveRoot ? <>
+          <span className="dr-drive-picture"><FolderKanban size={16}/></span>
+          <div className="dr-drive-title">
+            <h1><button type="button" aria-haspopup="menu" onClick={event => below(event, driveTitleMenu(driveRoot), driveRoot.name)}>
+              <span>{driveRoot.name}</span><ChevronDown size={18}/></button></h1>
+            {rootMembers && <button type="button" className="dr-member-link" onClick={() => setManagedDrive(driveRoot)}>{rootMembers}</button>}
+          </div>
+          {mayManageDrive(driveRoot) && <button type="button" className="dr-manage-members" onClick={() => setManagedDrive(driveRoot)}>
+            {t("drive.teamDrives.manageMembers")}</button>}
+        </> : here && !searching ? <nav className="dr-crumbs" aria-label={t("drive.folder")}>
           <a href={project ? "#/projects" : "#/files"} {...(project ? {} : dropTarget("crumb:root", null))}
             data-drop={dropOn === "crumb:root" || undefined}>{t(project ? "drive.projects" : "drive.myFiles")}</a>
           {parents.map((parent) => <Fragment key={parent.id}><ChevronRight size={24}/>
@@ -721,8 +761,6 @@ export function Drive({ route, files }: AppPageProps) {
         <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
           value={driveName} onChange={event => { setDriveName(event.target.value); setSelection([]); }}/>
       </div> : page === "storage" && !searching ? null : <div className="dr-chips dr-project-actions">
-        {here && !searching && mayManageDrive(here) && <button type="button" className="dr-outlined"
-          onClick={() => setManagedDrive(here)}><Users size={18}/>{t("drive.teamDrives.manage")}</button>}
         {chip(t("drive.type"), type && t(typeName(type)), typeEntries, () => setType(undefined))}
         {chip(t("drive.modified"), modified && dateName(modified, t), dateEntries, () => setModified(undefined))}
       </div>)}
@@ -768,7 +806,7 @@ export function Drive({ route, files }: AppPageProps) {
     {action && <FileDialog action={action} files={files} onSubmit={submit} onClose={() => setAction(undefined)}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}/>}
     {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
-    {managedDrive && files.some((file) => file.id === managedDrive.id && mayManageDrive(file)) && <Suspense fallback={null}>
+    {managedDrive && files.some((file) => file.id === managedDrive.id && (mayManageDrive(file) || memberLabel(file) !== undefined)) && <Suspense fallback={null}>
       <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => setManagedDrive(undefined)}/>
     </Suspense>}
     {dialog === "settings" && <SettingsDialog onClose={() => setDialog(undefined)}/>}

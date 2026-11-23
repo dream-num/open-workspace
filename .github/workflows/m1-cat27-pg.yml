@@ -1,4 +1,4 @@
-name: M1 current live authorization under hidden reads, same-host crossover
+name: M1 release live queue stages by connection
 on:
   push:
     branches: [verify/m1-cat27-http-writer]
@@ -30,13 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 79e71cbabce605ea67c0592478b0425b2f222eeb
+          ref: 264acc51de5e20b9698843fc3fa35d60ded41424
           path: product
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 6d2bf29542c4a345aee23cec1d8ca87fc5c93827
-          path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -58,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 5a4b29403786a29d4a6c61172262220cfb38fbf1
+          test "$(git rev-parse HEAD^{tree})" = db29c66c3caa69cb08cea58cb8abd6266aa6f33c
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -142,10 +137,148 @@ jobs:
           change("tests/perf/chat-load-process.mts", '      return new Map(message.entries);', '      console.log("CHAT_LIVE_READS", JSON.stringify(message.liveReads));\n      return new Map(message.entries);')
           change(deploy, '    users: count, membersPerSpace:', '    startedEpoch: since, completedEpoch: done, users: count, membersPerSpace:')
           PY
-          candidate=6d2bf29542c4a345aee23cec1d8ca87fc5c93827
-          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 1b24b14633c7db05c93256d39cd04f93e0d7a9a4
-          git fetch --no-tags --update-shallow ../candidate "$candidate"
-          diff -u <(printf '%s\n' modules/authorization/server/service.test.ts modules/authorization/server/service.ts) <(git diff --name-only HEAD "$candidate")
+          python3 - <<'PY'
+          from pathlib import Path
+          
+          def change(filename, old, new):
+              path = Path(filename)
+              source = path.read_text()
+              assert source.count(old) == 1, (filename, old)
+              path.write_text(source.replace(old, new))
+          
+          def prepend(filename, text):
+              path = Path(filename)
+              path.write_text(text + path.read_text())
+          
+          bus = 'platform/server-core/src/events/bus.ts'
+          hub = 'platform/server-core/src/events/live.ts'
+          tracer = 'tests/perf/chat-load-process-trace.mts'
+          loadprocess = 'tests/perf/chat-load-process.mts'
+          # Every observed phase is timestamped in the same released server process.
+          observer = '''import { channel as queueDiagnosticChannel } from "node:diagnostics_channel";
+          const queueDiagnostic = queueDiagnosticChannel("cat27.live.queue");
+          function observeQueue(event: EventEnvelope, stage: string, target?: string, principal?: string) {
+            if (event.type !== "chat.message.created") return;
+            const id = (event.data as { message: string }).message;
+            queueDiagnostic.publish({ id, stage, at: Date.now(), target, principal });
+          }
+          '''
+          prepend(bus, observer)
+          prepend(hub, observer)
+          change(bus, '            const found: EventEnvelope[] = [];', '''            for (const event of waiting) observeQueue(event, "confirmStarted");
+                      const found: EventEnvelope[] = [];''')
+          change(bus, '          for (const event of committed) {', '''          for (const event of committed) {
+                      observeQueue(event, "broadcast");''')
+          change(bus, '        unconfirmed.push(event);', '''        observeQueue(event, "added");
+                  unconfirmed.push(event);''')
+          change(hub, '        enqueue(group, async () => {', '''        for (const connection of group) observeQueue(event, "queued", connection.id, connection.principal.user.id);
+                  enqueue(group, async () => {
+                    for (const connection of group) observeQueue(event, "dequeued", connection.id, connection.principal.user.id);''')
+          change(hub, '          for (const connection of readers) sendEvent(connection, event);', '''          for (const connection of group) observeQueue(event, readers.has(connection) ? "allowed" : "denied", connection.id, connection.principal.user.id);
+                    for (const connection of readers) sendEvent(connection, event);''')
+          change(hub, '    connection.peer.send(JSON.stringify(message));', '''    connection.peer.send(JSON.stringify(message));
+              if (message.type === "event") observeQueue(message.event, "written", connection.id, connection.principal.user.id);''')
+          change(tracer, 'process.on("message", message => {', '''const queueRows = new Map<string, { event: Record<string, number>, connections: Record<string, Record<string, number | string>> }>();
+          queueDiagnosticChannel("cat27.live.queue").subscribe(({id,stage,at,target,principal}) => {
+            if (!trace.times.has(id)) return;
+            const row = queueRows.get(id) ?? { event: {}, connections: {} };
+            queueRows.set(id, row);
+            if (target) {
+              const c = row.connections[target] ??= {principal};
+              c[stage] ??= at;
+            } else row.event[stage] ??= at;
+          });
+          process.on("message", message => {''')
+          prepend(tracer, 'import { channel as queueDiagnosticChannel } from "node:diagnostics_channel";\n')
+          change(tracer, 'entries: [...trace.times],', 'entries: [...trace.times], queueRows: [...queueRows],')
+          change(loadprocess, '      return new Map(message.entries);', '''      const rows = message.queueRows as [string,{event: Record<string,number>, connections: Record<string,Record<string,number|string>>}][];
+                const spread = (times: number[]) => {
+                  const sorted = times.toSorted((a,b) => a-b);
+                  return {n: sorted.length, p50: sorted[Math.ceil(sorted.length*.5)-1], p95: sorted[Math.ceil(sorted.length*.95)-1], max: sorted.at(-1)};
+                };
+                const between = (samples: Record<string,number|string>[], left: string, right: string) =>
+                  spread(samples.filter(s => Number.isFinite(s[left]) && Number.isFinite(s[right])).map(s => Number(s[right])-Number(s[left])));
+                const broadcasts = rows.map(([,r])=>r.event);
+                const byConnection = new Map<string,Record<string,number|string>[]>();
+                for (const [,r] of rows) for (const [id,c] of Object.entries(r.connections)) {
+                  if (!byConnection.has(id)) byConnection.set(id,[]);
+                  byConnection.get(id)!.push(c);
+                }
+                console.log("CHAT_LIVE_QUEUE", JSON.stringify({
+                  tracked: message.entries.length, published: rows.length,
+                  addedToConfirm: between(broadcasts,"added","confirmStarted"), confirmToBroadcast: between(broadcasts,"confirmStarted","broadcast"),
+                  connections: [...byConnection].map(([id,s])=>({id, principal:s[0].principal,
+                    queued:s.length, queueToStart:between(s,"queued","dequeued"), startToAllowed:between(s,"dequeued","allowed"),
+                    startToDenied:between(s,"dequeued","denied"), allowedToSocket:between(s,"allowed","written"), queueToSocket:between(s,"queued","written")}))
+                }));
+                return new Map(message.entries);''')
+          prepend(loadprocess, 'import { writeFileSync } from "node:fs";\n')
+          change(loadprocess,'  let errorText = "";', '''  if (process.env.CHAT_LOAD_PID_FILE) writeFileSync(process.env.CHAT_LOAD_PID_FILE,
+              JSON.stringify({[process.pid]: "generatorAndFixture", [child.pid!]: "releaseApi"}));
+            let errorText = "";''')
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          
+          def change(file, old, new):
+              path = Path(file)
+              text = path.read_text()
+              assert text.count(old)==1, (file,old)
+              path.write_text(text.replace(old,new))
+          
+          def prepend(file, text):
+              path=Path(file)
+              path.write_text(text+path.read_text())
+          
+          hub = "platform/server-core/src/events/live.ts"
+          access = "modules/authorization/server/service.ts"
+          tracer = "tests/perf/chat-load-process-trace.mts"
+          Path("tests/perf/chat-live-stage-context.mts").write_text("""import { AsyncLocalStorage } from "node:async_hooks";
+          export const liveReadStages = new AsyncLocalStorage<Record<string, number>>();
+          export async function timedStage<T>(name: string, work: () => Promise<T>) {
+            const stages = liveReadStages.getStore();
+            if (!stages) return work();
+            const before = performance.now();
+            try { return await work(); }
+            finally { stages[name] = performance.now() - before; }
+          }
+          """)
+          prepend(hub,'import { liveReadStages } from "../../../../tests/perf/chat-live-stage-context.mts";\n')
+          change(hub,'    const started = performance.now();\n    try {\n      await authorization.check(context, resource, "read");', '''    const started = performance.now();
+              const stages: Record<string, number> = {};
+              try {
+                await liveReadStages.run(stages, () => authorization.check(context, resource, "read"));''')
+          for decision in ['allowed','denied']:
+              change(hub, f'result: "{decision}", elapsed:',f'result: "{decision}", stages, elapsed:')
+          prepend(access,'import { timedStage } from "../../../tests/perf/chat-live-stage-context.mts";\n')
+          path=Path(access)
+          text=path.read_text()
+          start=text.index('  async function one(context: ExecutionContext, resource: ResourceRef)')
+          at=text.index('(await resolver(resource.type)',start)
+          end=text.index('.get(resource.id);',at)
+          assert 'const placement' in text[start:at]
+          text=text[:at]+'(await timedStage("placement", () => resolver(resource.type).resolve(context.workspace, [resource.id], context)))'+text[end:]
+          path.write_text(text)
+          for stage,work in [
+              ("grants","repository.grants(context.workspace, type, ids)"),
+              ("settings","repository.settings(context.workspace, type, ids)"),
+              ("subjects","subjectsWithCeilings(context)"),
+              ("policy","options.policy(context.workspace)"),
+          ]:
+              row='      repository.grants(context.workspace, type, ids), repository.settings(context.workspace, type, ids), subjectsWithCeilings(context), options.policy(context.workspace),'
+              path=Path(access)
+              lines=path.read_text().splitlines(keepends=True)
+              indexes=[n for n,line in enumerate(lines) if 'repository.grants(context.workspace, type, ids),' in line or ('timedStage("grants"' in line and 'repository.settings' in line)]
+              assert len(indexes)==1
+              n=indexes[0]
+              assert lines[n].count(work)==1
+              lines[n]=lines[n].replace(work, f'timedStage("{stage}", () => {work})')
+              path.write_text(''.join(lines))
+          change(tracer,'({type, result, elapsed}) => {','({type, result, elapsed, stages}) => {')
+          change(tracer,'  const prior = counts.get(key) || []; prior.push(elapsed); counts.set(key, prior);', '''  for (const [name, timing] of [[key, elapsed], ...Object.entries(stages).map(([s,value])=>[key+"."+s,value])]) {
+              const prior = counts.get(name) || []; prior.push(timing); counts.set(name,prior);
+            }''')
+          PY
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -153,8 +286,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14791518158/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo '981d6958407b8fda425960e8a1aff53e24e828b18866c023641ac2ba724d951a  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14795147929/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '49aaf6b97ee9c3a585b70d6b3dc08b1793b33af21f91f8bf9c05d1978878dc91  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -216,11 +349,13 @@ jobs:
           kill "$matrix_pid"; wait "$matrix_pid" || true; unset matrix_pid
           psql -h 127.0.0.1 -U workspace -d chat_seed -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE)' -c 'CHECKPOINT'
           cat > "$RUNNER_TEMP/sched_sample.py" <<'PY'
-          import json, os, time
+          import json, os, sys, time
           from collections import defaultdict
           from pathlib import Path
           
           def category(pid):
+              if pid.name in known:
+                  return known[pid.name]
               name = (pid/'comm').read_text().strip()
               if name.startswith('tuwunel'):
                   return 'homeserver'
@@ -240,6 +375,10 @@ jobs:
           previous = {}
           last = int(time.time()*1000)
           while True:
+              try:
+                  known = json.loads(Path(sys.argv[1]).read_text())
+              except (OSError, ValueError):
+                  known = {}
               now = int(time.time()*1000)
               current = {}
               deltas = defaultdict(lambda: [0,0,0])
@@ -266,12 +405,7 @@ jobs:
               time.sleep(1)
           PY
           failed=0
-          for arm in A1 B1 B2 A2; do
-            case "$arm" in
-              A*) source_sha=79e71cbabce605ea67c0592478b0425b2f222eeb ;;
-              B*) source_sha=6d2bf29542c4a345aee23cec1d8ca87fc5c93827 ;;
-            esac
-            git restore --source="$source_sha" -- modules/authorization/server/service.ts modules/authorization/server/service.test.ts
+          for arm in A1 A2; do
             trial="$evidence/$arm"
             mkdir "$trial"
             psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
@@ -283,10 +417,10 @@ jobs:
             run=$(mktemp -d "$RUNNER_TEMP/chat-burst-XXXXXX")
             cp -a "$fixture/accounts" "$fixture/matrix" "$run/"
             start_matrix "$run/matrix" "$run/provider.log"
-            python3 "$RUNNER_TEMP/sched_sample.py" >"$trial/scheduler.jsonl" &
+            python3 "$RUNNER_TEMP/sched_sample.py" "$trial/pids.json" >"$trial/scheduler.jsonl" &
             sampler=$!
             status=0
-            CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
+            CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" CHAT_LOAD_PID_FILE="$trial/pids.json" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$trial/burst.log" 2>&1 || status=$?
             grep -E '^CHAT_|^CAT-|^  error:|^  failureType:|^# (pass|fail)' "$trial/burst.log" || true
             echo "$status" >"$trial/exit-status.txt"
             if (( status != 0 )); then failed=1; fi
@@ -299,5 +433,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-hidden-live-reads
+          name: cat27-live-queue-stages
           path: ${{ runner.temp }}/evidence

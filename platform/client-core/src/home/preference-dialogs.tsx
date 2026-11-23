@@ -19,6 +19,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const covers = server?.modules.covers;
   const coverNote = covers?.ready ? t("workspace.theWorkspaceServerDrawsAFiles")
     : !server || !covers ? t("workspace.startTheWorkspaceServerPnpmServe")
+    : covers.reason === "unconfigured" ? t("workspace.coversUnconfigured")
+    : covers.reason === "unavailable" ? t("workspace.coversUnavailable")
     : covers.reason === "browser" ? t("workspace.theWorkspaceServerNeedsChromeChromium")
     : t("workspace.runPnpmBuildRenderOnceAnd");
   return <Dialog title={t("workspace.settings")} className="ph-settings" onClose={onClose}>

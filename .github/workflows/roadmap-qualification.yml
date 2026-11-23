@@ -1,4 +1,4 @@
-name: A3 Office UI through its real translation worker on both databases
+name: A3 private Chat translation
 on:
   push:
     branches: [verify/roadmap-packages]
@@ -21,46 +21,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6247d6461ea6109df9935e1cab26364ddc940093
+          ref: 7920969c8afe39e6aa06b79f3c33293d0ae82b19
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: test "$(git rev-parse HEAD)" = 6247d6461ea6109df9935e1cab26364ddc940093
+      - name: Record and verify candidate and toolchain
+        run: |
+          git rev-parse HEAD
+          node --version
+          pnpm --version
+          test "$(git rev-parse HEAD)" = 7920969c8afe39e6aa06b79f3c33293d0ae82b19
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:render
-      - run: .github/scripts/start-seaweedfs.sh
       - run: pnpm verify
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
-          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
-          WORKSPACE_TEST_S3_BUCKET: workspace-contract
-          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
-          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
-      - name: Create fresh databases for the SeaweedFS browser suite
-        run: |
-          createdb -h 127.0.0.1 -U workspace n1_e2e
-          createdb -h 127.0.0.1 -U workspace n1_e2e_accounts
+          WORKSPACE_TEST_MATRIX: tuwunel
+      - name: Create the separate database for signed-in browser accounts
+        run: createdb -h 127.0.0.1 -U workspace workspace_accounts
         env:
           PGPASSWORD: workspace
-      - name: Exercise uploads, conversions and editors on SeaweedFS and PostgreSQL
-        run: pnpm test:e2e tests/office-translation.spec.ts tests/office-translation-worker.spec.ts tests/agents.spec.ts --retries=0
+      - name: Exercise message translation and the retained native editor with PostgreSQL and the released Matrix server
+        run: pnpm test:e2e tests/chat.spec.ts --grep "CHAT-011|a reader requests a private translation" --retries=0
         env:
           WORKSPACE_DATABASE: postgres
-          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/n1_e2e
-          WORKSPACE_STORAGE: s3
-          WORKSPACE_S3_ENDPOINT: http://127.0.0.1:8333
-          WORKSPACE_S3_REGION: us-east-1
-          WORKSPACE_S3_BUCKET: workspace-e2e
-          PLAYWRIGHT_ACCOUNTS_S3_BUCKET: workspace-e2e-accounts
-          WORKSPACE_S3_ACCESS_KEY_ID: workspace
-          WORKSPACE_S3_SECRET_ACCESS_KEY: workspace-test-only
-          WORKSPACE_S3_FORCE_PATH_STYLE: 'true'
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_MATRIX: tuwunel
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: roadmap-integration-playwright
+          name: private-translation-qualification
           path: |
             test-results/
             playwright-report/

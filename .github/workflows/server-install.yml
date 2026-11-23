@@ -45,8 +45,6 @@ jobs:
     container: node:22-bookworm-slim
     timeout-minutes: 15
     services:
-      registry:
-        image: verdaccio/verdaccio:6.11.3
       postgres:
         image: postgres:16
         env:
@@ -57,6 +55,37 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: server-install
+      - name: Start the isolated registry
+        run: |
+          registry="$RUNNER_TEMP/verdaccio"
+          mkdir -p "$registry"
+          npm install --prefix "$registry" --no-audit --no-fund --no-package-lock verdaccio@6.11.3
+          cat > "$registry/config.yaml" <<'YAML'
+          storage: ./storage
+          auth:
+            htpasswd:
+              file: ./htpasswd
+          max_body_size: 64mb
+          uplinks:
+            npmjs:
+              url: https://registry.npmjs.org/
+          packages:
+            '@open-workspace/server':
+              access: $all
+              publish: $authenticated
+            '**':
+              access: $all
+              proxy: npmjs
+          YAML
+          "$registry/node_modules/.bin/verdaccio" --config "$registry/config.yaml" --listen 127.0.0.1:4873 > "$registry/server.log" 2>&1 &
+          node --input-type=module <<'JS'
+          import { setTimeout as wait } from "node:timers/promises";
+          for (let i = 0; i < 120; i++) {
+            if ((await fetch("http://127.0.0.1:4873/-/ping").catch(() => null))?.ok) process.exit(0);
+            await wait(250);
+          }
+          throw new Error("The fixture registry did not start.");
+          JS
       - name: Install from the private test registry
         env:
           NPM_CONFIG_USERCONFIG: /tmp/workspace-registry.npmrc
@@ -64,7 +93,7 @@ jobs:
           node --input-type=module <<'JS'
           import { writeFile } from "node:fs/promises";
           import { randomUUID } from "node:crypto";
-          const registry = "http://registry:4873";
+          const registry = "http://127.0.0.1:4873";
           const reply = await fetch(registry + "/-/user/org.couchdb.user:installer", {
             method: "PUT",
             headers: { "content-type": "application/json" },
@@ -74,8 +103,8 @@ jobs:
           const { token } = await reply.json();
           if (!token) throw new Error("Test registry did not issue its fixture credential.");
           await writeFile(process.env.NPM_CONFIG_USERCONFIG,
-            "@open-workspace:registry=" + registry + "/\n//registry:4873/:_authToken=" + token + "\n", { mode: 0o600 });
+            "@open-workspace:registry=" + registry + "/\n//127.0.0.1:4873/:_authToken=" + token + "\n", { mode: 0o600 });
           JS
-          npm publish --ignore-scripts --registry http://registry:4873 ./*.tgz
+          npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
           node verify-install.mjs
           WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/workspace node verify-install.mjs

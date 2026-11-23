@@ -35,7 +35,7 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 | --- | --- | --- |
 | Done | Editors, import and export, covers, tools for sheets and documents | done |
 | T1 | Presentation, smart table and whiteboard content tools; export into Drive | done ([acceptance and handoff](T1-acceptance.md), [#157](https://github.com/dream-num/open-workspace/pull/157)) |
-| T5 | Queued conversion and document tools, standalone worker recovery and optional covers | implemented ([acceptance](T5-acceptance.md)) |
+| T5 | Queued conversion and document tools, standalone worker recovery and optional covers | done ([acceptance](T5-acceptance.md)) |
 | W5c | Editors follow the file's capabilities through the SDK's permission points (AT-05) | done, with W8 |
 | W8 | Editors and tools write through collaboration; restore after restart (AT-08, AT-09) | done |
 | W12 | Worktree stays off (AT-10, AT-47) | done ([#154](https://github.com/dream-num/open-workspace/pull/154)). Verified across the browser, HTTP, CLI, MCP and queued tasks on both databases. |

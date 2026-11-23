@@ -1,4 +1,4 @@
-name: M1 delivery from commit to the live tab with scheduler samples
+name: M1 current live authorization under hidden reads, same-host crossover
 on:
   push:
     branches: [verify/m1-cat27-http-writer]
@@ -32,6 +32,11 @@ jobs:
         with:
           ref: 79e71cbabce605ea67c0592478b0425b2f222eeb
           path: product
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6d2bf29542c4a345aee23cec1d8ca87fc5c93827
+          path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -123,8 +128,24 @@ jobs:
                 console.log("CHAT_LIFECYCLE", JSON.stringify({cohort, count: rows.length, ...report}));
               }''')
           
+          hub = "platform/server-core/src/events/live.ts"
+          hubFile = Path(hub)
+          hubFile.write_text('import { channel as diagnosticChannel } from "node:diagnostics_channel";\n' + hubFile.read_text())
+          change(hub, '    try {\n      await authorization.check(context, resource, "read");', '    const started = performance.now();\n    try {\n      await authorization.check(context, resource, "read");\n      diagnosticChannel("cat27.live.read").publish({ type: resource.type, result: "allowed", elapsed: performance.now() - started });')
+          change(hub, '      if (!isWorkspaceError(error)) log(error);\n      return false;', '      diagnosticChannel("cat27.live.read").publish({ type: resource.type, result: "denied", elapsed: performance.now() - started });\n      if (!isWorkspaceError(error)) log(error);\n      return false;')
+          tracer = Path("tests/perf/chat-load-process-trace.mts")
+          src = tracer.read_text()
+          src = 'import { channel } from "node:diagnostics_channel";\n' + src
+          src = src.replace('process.on("message", message => {', 'const counts = new Map<string, number[]>();\nchannel("cat27.live.read").subscribe(({type, result, elapsed}) => {\n  if (!trace.times.size || !type.startsWith("chat.")) return;\n  const key = type+"."+result;\n  const prior = counts.get(key) || []; prior.push(elapsed); counts.set(key, prior);\n});\nprocess.on("message", message => {')
+          src = src.replace('entries: [...trace.times]', 'entries: [...trace.times], liveReads: Object.fromEntries([...counts].map(([key,v]) => [key,{ count: v.length, totalMs: Math.round(v.reduce((a,b)=>a+b,0)), p95Ms: Math.round(v.toSorted((a,b)=>a-b)[Math.ceil(v.length*.95)-1]) }]))')
+          tracer.write_text(src)
+          change("tests/perf/chat-load-process.mts", '      return new Map(message.entries);', '      console.log("CHAT_LIVE_READS", JSON.stringify(message.liveReads));\n      return new Map(message.entries);')
           change(deploy, '    users: count, membersPerSpace:', '    startedEpoch: since, completedEpoch: done, users: count, membersPerSpace:')
           PY
+          candidate=6d2bf29542c4a345aee23cec1d8ca87fc5c93827
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 1b24b14633c7db05c93256d39cd04f93e0d7a9a4
+          git fetch --no-tags --update-shallow ../candidate "$candidate"
+          diff -u <(printf '%s\n' modules/authorization/server/service.test.ts modules/authorization/server/service.ts) <(git diff --name-only HEAD "$candidate")
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -245,7 +266,12 @@ jobs:
               time.sleep(1)
           PY
           failed=0
-          for arm in Workspace1 Workspace2; do
+          for arm in A1 B1 B2 A2; do
+            case "$arm" in
+              A*) source_sha=79e71cbabce605ea67c0592478b0425b2f222eeb ;;
+              B*) source_sha=6d2bf29542c4a345aee23cec1d8ca87fc5c93827 ;;
+            esac
+            git restore --source="$source_sha" -- modules/authorization/server/service.ts modules/authorization/server/service.test.ts
             trial="$evidence/$arm"
             mkdir "$trial"
             psql -h 127.0.0.1 -U workspace -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE chat_burst TEMPLATE chat_seed'
@@ -273,5 +299,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-visible-delivery
+          name: cat27-hidden-live-reads
           path: ${{ runner.temp }}/evidence

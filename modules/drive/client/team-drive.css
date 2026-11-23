@@ -8,7 +8,7 @@
 .td-table th[scope=row] { font-weight: 500; }
 .td-table td p { margin: 0; overflow-wrap: anywhere; }
 .td-error { color: #b3261e; }
-.app-dialog.td-dialog { width: min(660px, calc(100vw - 32px)); }
+.app-dialog.td-dialog { width: min(522px, calc(100vw - 32px)); box-sizing: border-box; }
 .app-dialog.td-dialog .td-error { color: #b3261e; }
 .td-dialog .td-table { width: 100%; border-collapse: collapse; text-align: left; }
 .td-dialog .td-table :is(th, td) { padding: 8px; border-bottom: 1px solid #e0e3e7; }
@@ -32,3 +32,18 @@
   .td-dialog .td-table :is(th, td) { padding-inline: 4px; }
   .td-dialog .td-table select { min-width: 120px; }
 }
+
+.app-dialog.td-dialog h2 { padding-right: 44px; font-size: var(--ow-font-size-22); line-height: var(--ow-font-line-28); }
+.td-dialog .td-section { margin-top: 12px; }
+.td-switch-page { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); background: transparent; }
+.td-switch-page:hover { background: var(--ow-color-state-hover); }
+.td-roster { margin: 0; padding: 0; list-style: none; }
+.td-roster li { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.td-avatar { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); flex: 0 0 32px; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.td-person { display: grid; flex: 1; min-width: 0; }
+.td-person span, .td-person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-person small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.app-dialog.td-dialog select.td-role, .td-role-read { box-sizing: border-box; width: 116px; max-width: 42%; flex: none; }
+.app-dialog.td-dialog select.td-role { height: var(--ow-control-height-36); appearance: auto; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); padding-inline: 6px; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+.td-done { min-width: 83px; height: var(--ow-control-height-40); padding-inline: 20px; border: 0; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: inherit; font-weight: var(--ow-font-weight-medium); }
+.td-feedback { color: var(--ow-color-on-surface-variant); }

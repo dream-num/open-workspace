@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -7,7 +7,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { Copy, Hand, Lock, Mic, MicOff, PhoneOff, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, X } from "@open-workspace/client-core/ui/icons";
 import { hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer } from "@open-workspace/core/call";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { capture, listDevices, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
+import { audioConstraints, capture, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { go } from "./Meet";
 
@@ -89,8 +89,13 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   useEffect(() => {
     if (!call || ended) return;
     void refresh();
-    const poll = window.setInterval(() => void refresh(), 3000);
-    return () => window.clearInterval(poll);
+    const refreshWhenVisible = () => { if (!document.hidden) void refresh(); };
+    const poll = window.setInterval(refreshWhenVisible, 3000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [call, ended, refresh]);
   useEffect(() => { if (ended) sessionStorage.removeItem(storageKey); }, [ended, storageKey]);
 
@@ -149,6 +154,46 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     </footer>
   </div>;
 }
+function usePreviewDevice(constraints?: MediaStreamConstraints) {
+  const [device, setDevice] = useState<{ stream?: MediaStream; problem?: DeviceProblem }>({});
+  useEffect(() => {
+    let active = true;
+    let stream: MediaStream | undefined;
+    setDevice({});
+    if (constraints) void capture(constraints).then(result => {
+      if (!active) {
+        result.stream?.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream = result.stream;
+      setDevice(result);
+    });
+    return () => {
+      active = false;
+      stream?.getTracks().forEach(track => track.stop());
+    };
+  }, [constraints]);
+  return device;
+}
+
+/** Capture can be suspended while a phone is in the background, or end when the device is lost. */
+function useTrackState(track?: MediaStreamTrack) {
+  const subscribe = useCallback((changed: () => void) => {
+    if (!track) return () => {};
+    for (const event of ["mute", "unmute", "ended"]) track.addEventListener(event, changed);
+    document.addEventListener("visibilitychange", changed);
+    return () => {
+      for (const event of ["mute", "unmute", "ended"]) track.removeEventListener(event, changed);
+      document.removeEventListener("visibilitychange", changed);
+    };
+  }, [track]);
+  return useSyncExternalStore(subscribe, () => {
+    if (!track) return "off";
+    if (track.readyState === "ended") return "ended";
+    return track.muted ? "paused" : "live";
+  }, () => "off");
+}
+
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
 function GreenRoom({ meeting, phone, onJoin }: {
   meeting?: MeetingView; phone: boolean;
@@ -157,38 +202,28 @@ function GreenRoom({ meeting, phone, onJoin }: {
   const t = useT();
   const principal = useSession()?.principal;
   const who = principal?.user;
-  const [stream, setStream] = useState<MediaStream>();
   const [audio, setAudio] = useState(false);
   const [video, setVideo] = useState(false);
-  const [problems, setProblems] = useState<{ audio?: DeviceProblem; video?: DeviceProblem }>({});
   const [devices, setDevices] = useState<Devices>({ microphones: [], cameras: [], speakers: [] });
   const [microphone, setMicrophone] = useState<string>();
   const [camera, setCamera] = useState<string>();
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const view = useRef<HTMLVideoElement>(null);
+  const micPreview = usePreviewDevice(useMemo(() =>
+    audio ? { audio: audioConstraints(microphone) } : undefined, [audio, microphone]));
+  const cameraPreview = usePreviewDevice(useMemo(() =>
+    video ? { video: videoConstraints(camera, phone ? facing : undefined) } : undefined, [video, camera, phone, facing]));
+  const micState = useTrackState(micPreview.stream?.getAudioTracks()[0]);
+  const cameraState = useTrackState(cameraPreview.stream?.getVideoTracks()[0]);
 
-  useEffect(() => {
-    let live = true;
-    let preview: MediaStream | undefined;
-    if (audio || video) {
-      void capture({ audio, video, ...(phone ? { facing } : {}), microphone, camera }).then((made) => {
-        if (!live) { made.stream.getTracks().forEach((track) => track.stop()); return; }
-        preview = made.stream;
-        setStream(preview);
-        setProblems(made.problems);
-        void listDevices().then((next) => { if (live) setDevices(next); });
-      });
-    } else setStream(undefined);
-    return () => { live = false; preview?.getTracks().forEach((track) => track.stop()); };
-  }, [audio, video, microphone, camera, facing, phone]);
   useEffect(() => {
     let active = true;
     const refresh = () => { void listDevices().then((next) => { if (active) setDevices(next); }); };
     refresh();
     const stop = watchDevices(refresh);
     return () => { active = false; stop(); };
-  }, []);
-  useEffect(() => { if (view.current) view.current.srcObject = stream ?? null; }, [stream, video]);
+  }, [micPreview.stream, cameraPreview.stream]);
+  useEffect(() => { if (view.current) view.current.srcObject = cameraPreview.stream ?? null; }, [cameraPreview.stream, cameraState]);
 
   const join = (event: FormEvent) => { event.preventDefault(); onJoin(); };
   // Who is not invited and not let in by the meeting's access asks, as Google Meet's button says.
@@ -196,23 +231,26 @@ function GreenRoom({ meeting, phone, onJoin }: {
   const asks = meeting && meeting.you === "none" && (meeting.access === "restricted" || guest);
   const here = meeting?.call ? t("meet.green.inProgress") : t("meet.green.nobody");
   const problemText = (problem?: DeviceProblem) => problem ? t(`meet.device.${problem}`) : undefined;
+  const cameraNotice = video && (cameraState === "paused" || cameraState === "ended") ? t(`meet.camera.${cameraState}`) : undefined;
+  const micNotice = audio && (micState === "paused" || micState === "ended") ? t(`meet.microphone.${micState}`) : undefined;
   return <div className="mg">
     <div className="mg-preview">
       <div className="mg-video">
-        {video && stream?.getVideoTracks().length ? <video ref={view} autoPlay playsInline muted className="mg-self"/> : <div className="mg-off">{problemText(problems.video) ?? t("meet.green.cameraOff")}</div>}
+        {video && cameraState === "live" ? <video ref={view} autoPlay playsInline muted className="mg-self"/> : <div className="mg-off" role="status">{cameraNotice ?? (video ? problemText(cameraPreview.problem) : undefined) ?? t("meet.green.cameraOff")}</div>}
         <span className="mg-name">{who?.name}</span>
         <div className="mg-toggles">
           <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
-            aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(problems.audio) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
+            aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(micPreview.problem) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
             {audio ? <Mic size={24}/> : <MicOff size={24}/>}
           </button>
           <button type="button" className={`mg-round ${video ? "" : "off"}`} onClick={() => setVideo(!video)}
-            aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(problems.video) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
+            aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(cameraPreview.problem) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
             {video ? <Video size={24}/> : <VideoOff size={24}/>}
           </button>
           {phone && <button type="button" className="mg-round" onClick={() => setFacing(facing === "user" ? "environment" : "user")} aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}><SwitchCamera size={24}/></button>}
         </div>
       </div>
+      {micNotice && <p role="status">{micNotice}</p>}
       {!phone && <div className="mg-devices">
         <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={(event) => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
           {devices.microphones.length ? devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>) : <option value="">{t("meet.device.missing")}</option>}

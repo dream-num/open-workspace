@@ -1,5 +1,4 @@
-/* Copilot's panel and page. The page follows Drive's "Ask Gemini" page as measured in docs/ui/copilot.md; the panel
-   takes the same type and colors at the side panel's width (not measured yet, see there). */
+/* The full page follows Gemini in Drive; desktop Docs has its own measured sidebar below. */
 .cp-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .cp-header { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; height: 64px; padding: 0 8px 0 16px; box-sizing: border-box; }
 .cp-mark { color: var(--ow-color-primary); flex: 0 0 auto; }
@@ -104,3 +103,38 @@
 .cp-wide .cp-scroll { padding-inline: 0; }
 .cp-wide .cp-greeting { text-align: center; } .cp-wide .cp-help { text-align: center; } .cp-wide .cp-suggestions { align-items: center; }
 @media (max-width: 899px) { .cp-sources { display: none; } }
+
+/* Desktop Docs, measured at 1868 × 1041. Other editors and the phone keep the shared panel layout. */
+@media (min-width: 1024px) {
+  body.panel-open:has(.editor-doc.editor-desktop):has(.side-panel[data-panel="copilot"]) {
+    --side-panel-width: 412px;
+
+    & #root { margin-right: calc(var(--side-panel-width) + 8px); }
+    & .side-panel[data-panel="copilot"] {
+      top: var(--ow-control-height-60);
+      right: 8px;
+      border: 1px solid light-dark(#e1e3e1, var(--ow-color-outline-variant));
+      border-radius: var(--ow-radius-16);
+      overflow: hidden;
+    }
+    & .cp-panel .cp-icon, & .cp-panel .cp-round { width: 32px; height: 32px; }
+    & .cp-panel .cp-scroll:has(> .cp-empty) { display: flex; flex-direction: column; }
+    & .cp-panel .cp-empty { margin-top: auto; }
+    & .cp-panel .cp-suggestions { align-items: stretch; }
+    & .cp-panel .cp-chip { min-height: 40px; padding: 8px 12px; text-align: start; }
+    & .cp-panel .cp-composer {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-content: space-between;
+      box-sizing: border-box;
+      min-height: 94px;
+      padding: 8px 12px 12px;
+      border: 1px solid light-dark(#dde3ea, var(--ow-color-outline-variant));
+      border-radius: var(--ow-radius-16);
+      background: var(--ow-color-surface);
+    }
+    & .cp-panel .cp-composer textarea { grid-column: 1 / -1; min-width: 0; padding: 0; }
+    & .cp-panel .cp-composer button { grid-column: 2; }
+    & .cp-panel .cp-prompt { padding: 12px 16px; border-radius: 16px 4px 16px 16px; line-height: 24px; }
+  }
+}

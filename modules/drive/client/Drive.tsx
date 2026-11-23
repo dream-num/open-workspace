@@ -558,7 +558,7 @@ export function Drive({ route, files }: AppPageProps) {
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
       {isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
-        : file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
+        : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
           : <span className="dr-card-glyph"><FileMark file={file} size={64}/></span>}
     </div>
     {home && <div className="dr-card-foot"><span className="dr-avatar" aria-hidden/><span>{reason(file)}</span></div>}
@@ -598,8 +598,8 @@ export function Drive({ route, files }: AppPageProps) {
     <tbody>{entries.map(row)}</tbody>
   </table>;
   const grid = (entries: WorkspaceFile[]) => {
-    const folders = entries.filter((file) => isContainer(file.kind));
-    const rest = entries.filter((file) => !isContainer(file.kind));
+    const folders = driveList ? [] : entries.filter((file) => isContainer(file.kind));
+    const rest = driveList ? entries : entries.filter((file) => !isContainer(file.kind));
     return <div role="grid" aria-multiselectable className="dr-grid-wrap">
       {folders.length > 0 && <div role="row" className="dr-grid dr-tiles">{folders.map(tile)}</div>}
       {rest.length > 0 && <div role="row" className="dr-grid">{rest.map(card)}</div>}

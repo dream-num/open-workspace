@@ -1,3 +1,4 @@
+import { rtcModule } from "@open-workspace/rtc-server";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,16 +21,15 @@ const subject = (id: string, tenant: string = workspace): ExecutionContext => ({
 
 async function instance(config: Config, authority: CallAuthority) {
   let permissions!: RtcPermissions;
-  // R2 will supply the call records. The service under test and the atomic grant-use store come from the real host.
+  // Provide controlled media ownership; grant signing and one-use receipts use the real host.
   const owner: ServerModule = {
     manifest: { id: "rtcfixture", version: "1.0.0", platform: PLATFORM_API, testing: true, requires: [RTC_PERMISSIONS] },
     start(_context, services) {
       permissions = services.get(RTC_PERMISSIONS);
-      permissions.register(authority);
       return {};
     },
   };
-  const server = await compose(config, [...installed, owner]);
+  const server = await compose(config, [...installed.map(m => m.manifest.id === "rtc" ? rtcModule(authority) : m), owner]);
   return { server, permissions };
 }
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultCallPolicy } from "@open-workspace/core/call";
-import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord } from "@open-workspace/rtc-server/repository";
+import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord, RtcRepository } from "@open-workspace/rtc-server/repository";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresRtc } from "../postgres/rtc.ts";
 import { workspaceMigrations } from "../schema/index.ts";
@@ -74,5 +74,41 @@ for (const backend of ["sqlite", "postgres"] as const) {
       throw new Error("Roll back seat release");
     }));
     assert.equal((await store.endpoint("default", "handover"))?.state, "connected");
+  });
+}
+
+// Migration 122 recovers the last departure even if the old server stopped before it could end the room.
+for (const backend of ["sqlite", "postgres"] as const) {
+  test(`${backend}: upgrading an active call restores only its vacant-room deadline`, async t => {
+    const before = workspaceMigrations.filter(step => step.id !== 122);
+    const seed = async (store: RtcRepository) => {
+      for (const id of ["vacant", "occupied"]) {
+        await store.putCall({ ...call, id, state: "active", startedAt: 120 });
+        await store.putParticipant({ ...participant, id, call: id });
+        await store.putEndpoint({ ...endpoint(id), call: id, participant: id,
+          ...(id === "vacant" && { state: "left" as const, leftAt: 190 }) });
+      }
+    };
+    const check = async (store: RtcRepository) => {
+      assert.deepEqual(await store.emptyCalls(189, 10), []);
+      assert.deepEqual((await store.emptyCalls(190, 10)).map(c => c.id), ["vacant"]);
+      assert.equal((await store.call("default", "occupied"))?.emptySince, undefined);
+    };
+    if (backend === "sqlite") {
+      const dir = await mkdtemp(join(tmpdir(), "r2-rtc-upgrade-"));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      const old = openDatabase(dir, before);
+      try { await seed(sqliteRtc(old)); } finally { old.close(); }
+      const current = openDatabase(dir, workspaceMigrations);
+      try { await check(sqliteRtc(current)); } finally { current.close(); }
+    } else {
+      const pg = await startTestPostgres();
+      t.after(() => pg.stop());
+      const url = await pg.database();
+      const old = await openPostgres(url, before);
+      try { await seed(postgresRtc(old)); } finally { await old.close(); }
+      const current = await openPostgres(url, workspaceMigrations);
+      try { await check(postgresRtc(current)); } finally { await current.close(); }
+    }
   });
 }

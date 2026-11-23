@@ -92,7 +92,18 @@ const tables = (big: string) => `
   CREATE INDEX rtc_endpoints_call ON rtc_endpoints (workspace_id, call_id);
 `;
 
-export const rtcMigrations: Migration[] = [{ id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+const emptyCalls = `
+  UPDATE rtc_calls SET empty_since = COALESCE(
+    (SELECT MAX(e.left_at) FROM rtc_endpoints e WHERE e.workspace_id = rtc_calls.workspace_id AND e.call_id = rtc_calls.id),
+    started_at
+  ) WHERE state = 'active' AND empty_since IS NULL AND NOT EXISTS
+    (SELECT 1 FROM rtc_endpoints e WHERE e.workspace_id = rtc_calls.workspace_id AND e.call_id = rtc_calls.id AND e.state <> 'left');
+  CREATE INDEX rtc_calls_empty ON rtc_calls (empty_since, workspace_id, id) WHERE state = 'active' AND empty_since IS NOT NULL;
+`;
+export const rtcMigrations: Migration[] = [
+  { id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  { id: 122, name: "recover and index empty call deadlines", sqlite: emptyCalls, postgres: emptyCalls },
+];
 export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints"] as const;
 
 const optional = <T>(value: T | null) => value === null ? undefined : value;

@@ -17,6 +17,7 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
   const callsWith = sql(`SELECT * FROM rtc_calls WHERE workspace_id = ? AND id IN (
       SELECT call_id FROM rtc_participants WHERE workspace_id = ? AND user_id = ? UNION SELECT call_id FROM rtc_invitations WHERE workspace_id = ? AND invitee = ?)
     ORDER BY created_at DESC, id DESC LIMIT ?`);
+  const emptyCalls = sql("SELECT * FROM rtc_calls WHERE state = 'active' AND empty_since <= ? ORDER BY empty_since, workspace_id, id LIMIT ?");
   const expiring = sql("SELECT * FROM rtc_invitations WHERE state = 'offered' AND expires_at <= ? ORDER BY expires_at, workspace_id, call_id, invitee LIMIT ?");
   const invitations = sql("SELECT * FROM rtc_invitations WHERE workspace_id = ? AND call_id = ? ORDER BY offered_at, invitee");
   const putInvitation = sql(`INSERT INTO rtc_invitations (${invitationColumns}) VALUES (${marks(11)}) ON CONFLICT (workspace_id, call_id, invitee) DO UPDATE SET ${invitationUpdate}`);
@@ -33,6 +34,7 @@ export function sqliteRtc(database: SqliteDatabase): RtcRepository {
     callByOperation: (workspace, operationId) => { const row = byOperation.get(workspace, operationId) as CallRow | undefined; return row && callRow(row); },
     callsOf: (workspace, type, id, limit) => (callsOf.all(workspace, type, id, limit) as CallRow[]).map(callRow),
     callsWith: (workspace, user, limit) => (callsWith.all(workspace, workspace, user, workspace, user, limit) as CallRow[]).map(callRow),
+    emptyCalls: (cutoff, limit) => (emptyCalls.all(cutoff, limit) as CallRow[]).map(callRow),
     expiring: (at, limit) => (expiring.all(at, limit) as InvitationRow[]).map(invitationRow),
     invitations: (workspace, id) => (invitations.all(workspace, id) as InvitationRow[]).map(invitationRow),
     putInvitation: (entry) => void putInvitation.run(...invitationValues(entry)),

@@ -244,7 +244,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-admin-members { margin: 0; padding: 0; list-style: none; }
 .ch-admin-members li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 2px 0; }
 
-/* A populated space in Google Chat at desktop width. The back link keeps its normal navigation and focus behavior. */
+/* Space and thread headers measured in the desktop Google Chat reference (#272). */
 @media (min-width: 900px) {
   .ch-conversation-head[data-kind="space"] { height: calc(var(--ow-control-height-64) + 1px); }
   .ch-conversation-head[data-kind="space"] .ch-back { display: inline-grid; }
@@ -252,6 +252,12 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
     width: var(--ow-control-height-32); height: var(--ow-control-height-32); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal);
   }
   .ch-conversation-head[data-kind="space"] h1 { font-size: var(--ow-font-size-22); }
+  .ch-thread[data-kind="space"] > header h2 { font-size: var(--ow-font-size-22); }
+  .ch-thread[data-kind="space"] .ch-follow {
+    position: relative; min-width: 107px; height: var(--ow-control-height-24); border-radius: var(--ow-radius-12);
+  }
+  /* The 24px pill keeps the original 32px pointer target. */
+  .ch-thread[data-kind="space"] .ch-follow::after { content: ""; position: absolute; inset: -5px 0; }
 }
 
 /* A phone's width (CHAT-020, CAT-21): one view at a time; the thread covers the timeline, which keeps its place. */

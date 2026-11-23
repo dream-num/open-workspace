@@ -214,7 +214,12 @@ export function memoryChat(): ChatRepository {
       stream: async (workspace) => t().streams.get(workspace),
       async putStream(workspace, since) { t().streams.set(workspace, since); },
       uploadFolder: async (workspace, user, conversation) => t().folders.get(key(workspace, user, conversation)),
-      async putUploadFolder(workspace, user, conversation, folder) { t().folders.set(key(workspace, user, conversation), folder); },
+      async claimUploadFolder(workspace, user, conversation, folder, previous) {
+        const id = key(workspace, user, conversation);
+        if (t().folders.get(id) !== previous) return false;
+        t().folders.set(id, folder);
+        return true;
+      },
       async expired(workspace, kinds, before, limit) {
         return copy(messagesOf(workspace).filter((entry) => {
           const conversation = t().conversations.get(key(workspace, entry.conversation));

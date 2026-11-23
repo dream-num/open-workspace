@@ -96,6 +96,28 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
     await expect(thread(page).getByRole("article")).toHaveText([/Ship on Friday\?/, /Yes, after the review/, /Review is Thursday/, /Then Friday it is/]);
   }
 
+  const graceFollowing = thread(grace).getByRole("button", { name: "Following", exact: true });
+  await expect(thread(grace).getByRole("heading", { name: "Thread" })).toHaveCSS("font-size", "22px");
+  await expect(thread(grace).getByRole("heading", { name: "Thread" })).toHaveCSS("line-height", "24px");
+  await expect(graceFollowing).toHaveCSS("width", "107px");
+  await expect(graceFollowing).toHaveCSS("height", "24px");
+  await expect(graceFollowing).toHaveCSS("border-radius", "12px");
+  await expect(graceFollowing).toHaveCSS("background-color", "rgb(194, 231, 255)");
+  expect(await graceFollowing.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.top - 3))
+      && el.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom + 3));
+  })).toBe(true);
+  await graceFollowing.focus();
+  await graceFollowing.press("Space");
+  await expect(thread(grace).getByRole("button", { name: "Follow", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(thread(ada).getByRole("button", { name: "Following", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await grace.reload();
+  const follow = thread(grace).getByRole("button", { name: "Follow", exact: true });
+  await expect(follow).toHaveAttribute("aria-pressed", "false");
+  await follow.click();
+  await expect(graceFollowing).toHaveAttribute("aria-pressed", "true");
+
   // On a phone's width the thread is a view of its own; going back finds the timeline where it was (CAT-21).
   for (let index = 0; index < 25; index++) await call(grace, "chat.message.send", { conversation: room, text: `Later ${index}` });
   await grace.setViewportSize({ width: 390, height: 800 });
@@ -107,6 +129,8 @@ test("CAT-01 and CAT-21: two members follow a thread live, in order, and a phone
   expect(before).toBeLessThan(await log.evaluate((element) => element.scrollHeight - element.clientHeight - 100));
   await replies.click();
   await expect(thread(grace)).toBeVisible();
+  await expect(thread(grace).getByRole("heading", { name: "Thread" })).toHaveCSS("font-size", "16px");
+  await expect(graceFollowing).toHaveCSS("height", "32px");
   await thread(grace).getByRole("link", { name: "Close thread" }).click();
   await expect(thread(grace)).toHaveCount(0);
   expect(Math.abs(await log.evaluate((element) => element.scrollTop) - before)).toBeLessThan(5);
@@ -378,6 +402,14 @@ test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the 
   const kept = drive.find((file) => file.id === folder)!;
   expect([kept.name, drive.find((file) => file.id === kept.parentId)?.name]).toEqual([`Files ${stamp}`, "Chat"]);
   await expect(message(timeline(grace), "Two more").getByRole("img", { name: /Pasted image/ })).toBeVisible();
+
+  // Independent requests from Grace's first upload must keep one room folder, including the parent Chat folder.
+  const prepared = await Promise.all(Array.from({ length: 8 }, () => call<{ folder: string }>(grace, "chat.upload.prepare", { conversation: room.id })));
+  expect(new Set(prepared.map((result) => result.folder)).size).toBe(1);
+  const personal = await (await grace.request.get(api("files"))).json() as typeof drive;
+  const graceFolder = personal.find((file) => file.id === prepared[0].folder)!;
+  expect(personal.filter((file) => file.name === "Chat" && file.parentId === null)).toHaveLength(1);
+  expect(personal.filter((file) => file.name === room.name && file.parentId === graceFolder.parentId)).toHaveLength(1);
 
   // Taken away in Drive: the card turns restricted, and the file does not open (CAT-18).
   await call(ada, "drive.access.revoke", { id: notes, subject: { kind: "chat.conversation", id: room.id } });

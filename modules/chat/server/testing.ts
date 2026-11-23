@@ -235,9 +235,13 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await store.putStream("default", "s12", 2);
     assert.equal(await store.stream("default"), "s12");
     assert.equal(await store.stream("other"), undefined);
-    await store.putUploadFolder("default", "grace", "c1", "folder-1");
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "folder-1", undefined), true);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "other", undefined), false);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "other", "missing"), false);
     assert.equal(await store.uploadFolder("default", "grace", "c1"), "folder-1");
     assert.equal(await store.uploadFolder("default", "ada", "c1"), undefined);
+    assert.equal(await store.claimUploadFolder("default", "grace", "c1", "replacement", "folder-1"), true);
+    assert.equal(await store.uploadFolder("default", "grace", "c1"), "replacement");
   });
 
   test(`${name}: a transaction keeps all of its changes or none`, async () => {

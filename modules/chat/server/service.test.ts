@@ -362,11 +362,17 @@ test("CAT-15, CAT-16, CAT-17 and CAT-32: files are cards resolved for each reade
   await call("chat.member.remove", { conversation: room.id, user: "bob" }, as("ada"));
   assert.equal(await drive.documents.allowed({ workspace: "acme", user: "bob" }, "book", "read"), false);
   // Uploads go to a folder for Chat in the sender's Drive, one per conversation (CAT-17).
-  const folder = await call<{ folder: string }>("chat.upload.prepare", { conversation: room.id }, as("grace"));
-  const again = await call<{ folder: string }>("chat.upload.prepare", { conversation: room.id }, as("grace"));
-  assert.equal(folder.folder, again.folder);
+  const prepare = () => call<{ folder: string }>("chat.upload.prepare", { conversation: room.id }, as("grace"));
+  const [folder, ...others] = await Promise.all(Array.from({ length: 8 }, prepare));
+  assert.ok(others.every((result) => result.folder === folder.folder));
+  assert.deepEqual([...drive.files.values()].filter((file) => file.kind === "folder" && file.owner === "grace").map((file) => file.name).sort(), ["Budget", "Chat"]);
   const made = drive.files.get(folder.folder)!;
   assert.deepEqual([made.name, made.owner, drive.files.get(made.parentId!)?.name], ["Budget", "grace", "Chat"]);
+  made.trashed = true;
+  const replacements = await Promise.all(Array.from({ length: 8 }, prepare));
+  assert.ok(replacements.every((result) => result.folder === replacements[0].folder && result.folder !== made.id));
+  assert.equal(drive.files.get(replacements[0].folder)?.parentId, made.parentId);
+  assert.equal([...drive.files.values()].filter((file) => file.kind === "folder" && file.owner === "grace" && !file.trashed).length, 2);
   // The conversation's files, each linked to its message (CHAT-045).
   assert.deepEqual((await call<{ message: string }[]>("chat.file.list", { conversation: room.id }, as("grace"))).map((entry) => entry.message), [sent.id]);
 });

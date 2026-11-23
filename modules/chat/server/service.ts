@@ -1046,14 +1046,22 @@ export function createChat(deps: ChatDeps) {
       if (!documents) throw new WorkspaceError("unsupported", "Uploading needs Drive, which this server does not run.");
       const caller = callerOf(context);
       const ensure = async (key: string, name: string, parentId: string | null) => {
-        const kept = await repository.uploadFolder(context.workspace, context.actor.id, key);
-        if (kept && await documents.find(caller, kept)) return kept;
-        const made = await documents.create(caller, { id: randomUUID(), kind: "folder", name, parentId }).catch((error: unknown) => {
-          if (error instanceof WorkspaceError && error.code === "forbidden") throw new WorkspaceError("forbidden", "Your organization doesn't let you keep files in Drive, so you can't upload here.");
-          throw error;
-        });
-        await repository.putUploadFolder(context.workspace, context.actor.id, key, made.id);
-        return made.id;
+        const changed = new Error("Another upload claimed the folder.");
+        for (;;) {
+          const kept = await repository.uploadFolder(context.workspace, context.actor.id, key);
+          if (kept && await documents.find(caller, kept)) return kept;
+          try {
+            const made = await documents.create(caller, { id: randomUUID(), kind: "folder", name, parentId }, undefined, async (entry) => {
+              // Roll back this candidate folder together with its event if another upload won the claim.
+              if (!await repository.claimUploadFolder(context.workspace, context.actor.id, key, entry.id, kept)) throw changed;
+            });
+            return made.id;
+          } catch (error) {
+            if (error === changed) continue;
+            if (error instanceof WorkspaceError && error.code === "forbidden") throw new WorkspaceError("forbidden", "Your organization doesn't let you keep files in Drive, so you can't upload here.");
+            throw error;
+          }
+        }
       };
       const top = await ensure("", "Chat", null);
       const people = conversation.kind === "space" ? new Map() : await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))

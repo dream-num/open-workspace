@@ -78,8 +78,9 @@ export function fakeDrive() {
   const documents: Documents = {
     find: outsideOnly(async (caller, id) => { const file = files.get(id); return file && !file.trashed && await reads(caller.user, id) ? file : undefined; }),
     async read() { return { snapshot: undefined, revision: 0 }; },
-    async create(caller, file) {
+    async create(caller, file, _content, initialize) {
       const made = { ...file, createdAt: 1, modifiedAt: 1, owner: caller.user, readers: new Set<string>() } as WorkspaceFile & { owner: string; readers: Set<string> };
+      await initialize?.(made);
       files.set(file.id, made);
       return made;
     },

@@ -528,9 +528,13 @@ export const chatStatements: ChatStatements = {
     const [row] = yield q("SELECT folder_id FROM chat_upload_folders WHERE workspace_id = ? AND user_id = ? AND conversation_id = ?", workspace, user, conversation);
     return text(row?.folder_id);
   },
-  *putUploadFolder(workspace, user, conversation, folder) {
-    yield q(`INSERT INTO chat_upload_folders (workspace_id, user_id, conversation_id, folder_id) VALUES (?, ?, ?, ?)
-      ON CONFLICT (workspace_id, user_id, conversation_id) DO UPDATE SET folder_id = excluded.folder_id`, workspace, user, conversation, folder);
+  *claimUploadFolder(workspace, user, conversation, folder, previous) {
+    const rows = previous === undefined
+      ? yield q(`INSERT INTO chat_upload_folders (workspace_id, user_id, conversation_id, folder_id) VALUES (?, ?, ?, ?)
+          ON CONFLICT (workspace_id, user_id, conversation_id) DO NOTHING RETURNING folder_id`, workspace, user, conversation, folder)
+      : yield q(`UPDATE chat_upload_folders SET folder_id = ? WHERE workspace_id = ? AND user_id = ?
+          AND conversation_id = ? AND folder_id = ? RETURNING folder_id`, folder, workspace, user, conversation, previous);
+    return rows.length > 0;
   },
   *expired(workspace, kinds, before, limit) {
     if (!kinds.length) return [];

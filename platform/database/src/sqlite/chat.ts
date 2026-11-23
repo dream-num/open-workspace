@@ -13,5 +13,5 @@ export function sqliteChat(database: SqliteDatabase): ChatRepository {
   }
   const statements = Object.fromEntries(Object.entries(chatStatements).map(([name, make]) =>
     [name, (...input: unknown[]) => run((make as (...input: unknown[]) => Steps<unknown>)(...input))]));
-  return repositoryOf<ChatRepository>(database, statements as never, { readJoins: ["memberships", "conversation"] });
+  return repositoryOf<ChatRepository>(database, statements as never, { readJoins: ["memberships", "conversation"], joinMethods: ["claimUploadFolder"] });
 }

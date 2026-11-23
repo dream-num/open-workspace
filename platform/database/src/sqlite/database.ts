@@ -96,6 +96,8 @@ interface Atomic<R> { atomically<T>(change: (store: R) => Promise<T>): Promise<T
  */
 export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, statements: Statements<R>, options: {
   joins?: boolean;
+  /** Methods that participate in the calling module’s transaction, e.g. binding a folder created by Drive. */
+  joinMethods?: readonly Extract<keyof Statements<R>, string>[];
   readJoins?: readonly Extract<keyof Statements<R>, string>[];
 } = {}): R {
   const methods = (run: (name: string, work: () => unknown) => Promise<unknown>) => Object.fromEntries(
@@ -127,8 +129,11 @@ export function repositoryOf<R extends Atomic<R>>(database: SqliteDatabase, stat
       },
     } as unknown as R;
   }
+  const joins = new Set<string>(options.joinMethods);
   const reads = new Set<string>(options.readJoins);
   const outside = methods(async (name, work) => {
+    const transaction = transacting.getStore();
+    if (joins.has(name) && transaction?.open && transaction.database === database) return work();
     const scope = reading.getStore();
     if (reads.has(name) && scope?.open && scope.transaction.open && scope.transaction.database === database
       && scope.transaction === transacting.getStore()) return work();

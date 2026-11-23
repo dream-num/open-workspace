@@ -180,7 +180,8 @@ export interface ChatRepository {
   putStream(workspace: string, since: string, at: number): Promise<void>;
 
   uploadFolder(workspace: string, user: string, conversation: string): Promise<string | undefined>;
-  putUploadFolder(workspace: string, user: string, conversation: string, folder: string): Promise<void>;
+  /** Claims the mapping during Drive folder creation if it still points to the previously observed folder. */
+  claimUploadFolder(workspace: string, user: string, conversation: string, folder: string, previous: string | undefined): Promise<boolean>;
 
   /** Messages of direct and group conversations, or of spaces, written before a time: what retention removes. */
   expired(workspace: string, kinds: ConversationKind[], before: number, limit: number): Promise<StoredMessage[]>;

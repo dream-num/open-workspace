@@ -1,12 +1,12 @@
-name: M1 PostgreSQL qualification with result projection and response timing
+name: M1 Chat HTTP admission and PostgreSQL writer qualification
 on:
   push:
-    branches: [verify/m1-cat27-postack]
+    branches: [verify/m1-cat27-http-writer]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-postack
+  group: m1-cat27-http-writer
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 64c10056beae049c330b41e5e79ac48c15481f76
+          ref: 6051fa3634b06ab45c670e952c91327aeed43a37
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = d74b73c705f14c213a7f838b541c872090b4d688
+          test "$(git rev-parse HEAD^{tree})" = 1eb9d14e43acb81752f0dddcb47f54c79ebd4b04
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -71,6 +71,7 @@ jobs:
           replace(history, 'const setup = await accountsServer(context, {', 'const setup = await accountsServer(context, {\n    WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: process.env.CHAT_LOAD_POSTGRES_URL!,')
           PY
           python3 ../diagnostics/tests/perf/diagnostics/pg-send-stages.py
+          python3 ../diagnostics/tests/perf/diagnostics/http-writer-stages.py
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -78,8 +79,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14778454782/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo '5c26659796bdf63d6b7fe34fce73e9942588a37b80d8a9e8f0e9a6bd2287c7e6  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14780359583/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '1cb4bf37a9ba4853440543b0d10a438aca46e4f82a38aacb39f6b460d3891cf2  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -148,7 +149,7 @@ jobs:
           done
           cp -a "$fixture/accounts" "$fixture/matrix" "$run/"
           start_matrix "$run/matrix" "$run/provider.log"
-          (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$evidence/resources.log" &
+          (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; psql -h 127.0.0.1 -U workspace -d chat_burst -Atc "SELECT 'pg elapsed activity ' || clock_timestamp() || ' other connections=' || count(*) || ' advisory waiters=' || count(*) FILTER (WHERE wait_event_type='Lock' AND lower(wait_event)='advisory') FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$evidence/resources.log" &
           sampler=$!
           status=0
           CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$evidence/burst.log" 2>&1 || status=$?
@@ -157,5 +158,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-postack
+          name: cat27-postgres-http-writer
           path: ${{ runner.temp }}/evidence

@@ -39,6 +39,7 @@ const declared = (declaration: ModelUseDeclaration): [string, DeclaredUse] => [d
 const uses = new Map([
   declared({ id: "minutes.summary", kind: "chat", label: "Summaries", description: "Summarizes a meeting." }),
   declared({ id: "knowledge.embedding", kind: "embedding", label: "Search", description: "Turns passages into vectors.", priority: "batch" }),
+  declared({ id: "translation.document", kind: "translation", label: "Document translation", description: "Translates content." }),
   declared({ id: "copilot.voice", kind: "transcription", label: "Voice", description: "Turns speech into text." }),
 ]);
 
@@ -248,4 +249,34 @@ test("a speech request requires a transcription use, and unsupported raw channel
   await assert.rejects(service.transcribe({ use: "copilot.voice", audio: { bytes: audio, mediaType: "audio/L16;rate=16000;channels=2" } }, context), /complete 16-bit PCM/);
   assert.equal(calls, 0);
   assert.deepEqual(await repository.usage("default", { limit: 10 }), []);
+});
+
+test("translation validates its use and languages, runs the organization's language model then DeepL through the queue, and keeps private terms out of usage", async () => {
+  const { service, repository } = await setUp();
+  const use = "translation.document";
+  const base = { workspace: "default", use, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 };
+  const model = { connection: "c1", model: "gpt-4.1" };
+  await repository.putUse({ ...base, model });
+  const input = { use, to: "en-gb", from: "fr", terms: [{ source: "Rocket", target: "Fusée" }], texts: ["  Launch Rocket & <test>  ", "Watch Rockets", "  "] };
+  await assert.rejects(service.translate({ ...input, use: "minutes.summary" }, context), { code: "invalid_input" });
+  await assert.rejects(service.translate({ ...input, to: "not a tag" }, context), { code: "invalid_input" });
+  await assert.rejects(service.translate(input, { ...context, workspace: "other" }), { code: "not_configured" });
+  assert.deepEqual(await asked("gpt-4.1"), []);
+  assert.deepEqual(await service.translate(input, context), ["  en-GB: Launch Fusée & <test>  ", "en-GB: Watch Rockets", "  "]);
+  const primary = (await repository.connection("c1"))!;
+  await repository.putConnection({ ...primary, id: "c2", preset: "deepl", address: stub.url.replace("/v1", "/v2") });
+  const second = { connection: "c2", model: "deepl-translation" };
+  await repository.putModel({ ...second, name: "DeepL", enabled: true, capabilities: ["translation"], corrected: false });
+  await repository.putUse({ ...base, model: second });
+  assert.deepEqual(await service.translate(input, context), ["  EN-GB: Launch Fusée & <test>  ", "EN-GB: Watch Rockets", "  "]);
+  assert.deepEqual((await asked("deepl-translation")).map(x => x.keyed), [true]);
+  await repository.putUse({ ...base, model, fallbacks: [second] });
+  await control("script", { model: model.model, responses: [{ status: 429, retryAfter: 90 }] });
+  assert.match((await service.translate(input, context))[0], /EN-GB: Launch Fusée/);
+  const usage = await repository.usage("default", { use, limit: 10 });
+  assert.deepEqual(usage.map(x => x.outcome).sort(), ["done", "done", "done", "rate_limited"]);
+  assert.ok(usage.every(x => x.operation === "translate"));
+  assert.ok(!JSON.stringify(usage).match(/Rocket|Fusée|Launch|stub-key/));
+  await repository.putUse({ ...base, model, enabled: false });
+  await assert.rejects(service.translate(input, context), { code: "not_enabled" });
 });

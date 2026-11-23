@@ -12,6 +12,10 @@ The [acceptance and handoff](T1-acceptance.md) maps each design scenario to its 
 
 Can run beside: Anything.
 
+## T5: Optional covers and queued Office work
+
+The [cover service](../../services/covers/README.md) owns the browser and render page. The workspace keeps its authenticated HTTP and MCP routes and uses the configured provider. The Docker Compose profile is off by default. The worker runs permission-checked conversions and document tools on separate queues. A caller can submit an Office tool, track or cancel the task and retrieve its private result through their original grant. The [acceptance record](T5-acceptance.md) lists the local and hosted checks.
+
 ## W5c: Editors follow capabilities (done, with W8)
 
 Needs: W5a.

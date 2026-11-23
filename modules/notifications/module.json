@@ -1,0 +1,11 @@
+{
+  "name": "Notifications",
+  "description": "Tells each person what concerns them, in their language and time zone: a list in the page with a bell, and push to their phones.",
+  "order": 149,
+  "translations": {
+    "zh-CN": {
+      "name": "通知",
+      "description": "用每个人的语言和时区告知与其相关的事项：页面中带铃铛的列表，以及推送到手机。"
+    }
+  }
+}

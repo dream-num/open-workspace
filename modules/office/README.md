@@ -6,11 +6,11 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | N1 (shared storage for Office files and sheet blocks), T1, W5, W8, W12, G6, EN1 (drafts on a conflict), EN2 (protected sheets without offline editing, proofs on the collaboration connection), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | N1 (shared storage for Office files and sheet blocks), T1, T5, W5, W8, W12, G6, EN1 (drafts on a conflict), EN2 (protected sheets without offline editing, proofs on the collaboration connection), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | DOC-01 to DOC-06, DRV-06, WT-01 to WT-04, GLB-035 to GLB-042 |
 | Read first | [Architecture, section 10](../../docs/architecture.md#10-documents-and-collaboration), [Editors in the default client](../../docs/ui/editor.md), [Decision 0002](../../docs/decisions/0002-document-tools.md) |
 | Depends on | `platform/*`, `modules/drive`, `modules/authorization` |
-| Today | `modules/office/client/` (seven editors), `modules/office/server/exchange.ts`, `modules/office/server/collaboration.ts`, `modules/office/server/conversions.ts`, `modules/office/server/tools/`, `modules/office/server/covers/`. On a workspace server every editor works on the file's unit in the Univer Server SDK's collaboration service (`client/collaboration.ts`), with version history, comments and the person's role through the SDK's permission points; tools change sheets, documents, presentations, smart tables and whiteboards as participants through a headless Univer; conversions are queued tasks. A page without a server saves whole snapshots. On a phone every editor but PDF registers Univer's mobile interface (`client/phone.ts`, one list per product). The Office server registers the disabled document-branch setting and refuses branch writes. |
+| Today | `modules/office/client/` (seven editors), `modules/office/server/exchange.ts`, `modules/office/server/collaboration.ts`, `modules/office/server/conversions.ts`, `modules/office/server/tools/`, `modules/office/server/covers/`. On a workspace server every editor works on the file's unit in the Univer Server SDK's collaboration service (`client/collaboration.ts`), with version history, comments and the person's role through the SDK's permission points; tools change sheets, documents, presentations, smart tables and whiteboards as participants through a headless Univer; the worker runs conversions on `exchange` and headless tools on `office-headless`. The workspace forwards cover snapshots to the optional [cover service](../../services/covers/README.md). Saved files without an available image show their product icon. A page without a server saves whole snapshots. On a phone every editor but PDF registers Univer's mobile interface (`client/phone.ts`, one list per product). The Office server registers the disabled document-branch setting and refuses branch writes. |
 
 ## Office storage
 
@@ -35,6 +35,7 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 | --- | --- | --- |
 | Done | Editors, import and export, covers, tools for sheets and documents | done |
 | T1 | Presentation, smart table and whiteboard content tools; export into Drive | done ([acceptance and handoff](T1-acceptance.md), [#157](https://github.com/dream-num/open-workspace/pull/157)) |
+| T5 | Queued conversion and document tools, standalone worker recovery and optional covers | done ([acceptance](T5-acceptance.md)) |
 | W5c | Editors follow the file's capabilities through the SDK's permission points (AT-05) | done, with W8 |
 | W8 | Editors and tools write through collaboration; restore after restart (AT-08, AT-09) | done |
 | W12 | Worktree stays off (AT-10, AT-47) | done ([#154](https://github.com/dream-num/open-workspace/pull/154)). Verified across the browser, HTTP, CLI, MCP and queued tasks on both databases. |

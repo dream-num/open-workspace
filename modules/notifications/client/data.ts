@@ -1,0 +1,70 @@
+import { useSyncExternalStore } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import type { DeviceView, NotificationPage, NotificationPreferences, NotificationView } from "@open-workspace/core/notification";
+
+/*
+ * What the bell and the Notifications page share: the calls to the module's capabilities, the same ones programs and
+ * the native apps use, and how many notifications are unread, kept in one place so that the bell in the header and
+ * the page under it never disagree. `version` moves whenever the lists should be read again.
+ */
+
+export const readPage = (input: { limit?: number; before?: string; unread?: boolean } = {}) => callCapability<NotificationPage>("notifications.notification.list", input);
+export const readCount = () => callCapability<{ unread: number }>("notifications.notification.count");
+export const mark = (input: { ids?: string[]; all?: boolean; read?: boolean }) => callCapability<{ changed: string[]; unread: number }>("notifications.notification.read", input);
+export const removeNotifications = (ids: string[]) => callCapability<{ removed: string[]; unread: number }>("notifications.notification.remove", { ids });
+export const sendTest = () => callCapability<{ notification: string }>("notifications.notification.test");
+export const readPreferences = () => callCapability<NotificationPreferences>("notifications.preference.get");
+export const prefer = (input: { app: string; inApp?: boolean; push?: boolean }) => callCapability<NotificationPreferences>("notifications.preference.update", input);
+export const readDevices = () => callCapability<DeviceView[]>("notifications.device.list");
+export const revokeDevice = (device: string) => callCapability<DeviceView>("notifications.device.revoke", { device });
+
+/** The events of a person's own notifications, as the live channel carries them (K2). */
+export const liveTypes = ["created", "read"].map((what) => `notifications.notification.${what}`);
+
+interface State { unread?: number; version: number }
+let state: State = { version: 0 };
+const listeners = new Set<() => void>();
+const set = (next: Partial<State>) => { state = { ...state, ...next }; for (const listener of listeners) listener(); };
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+
+/** How many are unread, or `undefined` until the server has said, and where there is no server to say. */
+export const useUnread = () => useSyncExternalStore(subscribe, () => state.unread);
+/** Moves when what the lists show changed elsewhere: on another device, or by a new notification. */
+export const useVersion = () => useSyncExternalStore(subscribe, () => state.version);
+export const setUnread = (unread: number | undefined) => { if (unread !== state.unread) set({ unread }); };
+/** Asks the server again how many are unread, and has every list read again. */
+export async function refresh() {
+  try { set({ unread: (await readCount()).unread, version: state.version + 1 }); } catch { set({ unread: undefined }); }
+}
+
+const DESKTOP = "open-workspace.notifications.desktop";
+export type DesktopState = "unsupported" | "blocked" | "ask" | "on" | "off";
+/** Whether the browser shows notifications on the desktop: its permission, and the person's own switch in this browser. */
+export function desktopState(): DesktopState {
+  if (typeof Notification === "undefined") return "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  if (Notification.permission !== "granted") return "ask";
+  return localStorage.getItem(DESKTOP) === "off" ? "off" : "on";
+}
+/** Turns them on, asking the browser first when it has not been asked, or off. Answers the state afterwards. */
+export async function setDesktop(on: boolean): Promise<DesktopState> {
+  if (typeof Notification === "undefined") return "unsupported";
+  if (on && Notification.permission === "default") await Notification.requestPermission();
+  if (Notification.permission === "granted") localStorage.setItem(DESKTOP, on ? "on" : "off");
+  return desktopState();
+}
+
+/** Where a notification leads in this page. */
+export const addressOf = (notification: Pick<NotificationView, "link">) => notification.link ?? "/#/notifications";
+
+/** Shows a notification on the desktop, as Gmail does for new mail, when the person allowed it in this browser. */
+export function showOnDesktop(notification: NotificationView) {
+  if (desktopState() !== "on") return;
+  const shown = new Notification(notification.title, { ...(notification.body ? { body: notification.body } : {}), tag: notification.id });
+  shown.onclick = () => {
+    window.focus();
+    shown.close();
+    void mark({ ids: [notification.id] }).then(refresh, refresh);
+    window.location.assign(addressOf(notification));
+  };
+}

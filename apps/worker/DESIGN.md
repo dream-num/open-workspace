@@ -23,3 +23,9 @@ startWorker({ tasks, events, idempotency, purge, intervalMs });
 ## Open
 
 - When the database as a queue stops being enough
+
+## Office work (T5)
+
+- Killing a standalone worker after it takes an export leaves the same task available to a replacement after its lease expires. The resulting workbook can be downloaded normally.
+- Stopping a worker after a document change is committed and before the workspace marks its task complete gives the replacement the original answer. A lost SDK acknowledgement reuses the original mutation batch and session id. The document advances one revision.
+- The caller sees the headless task and its outcome in Admin reporting. Its private checkpoint stays in the database across retries, upgrades and database moves. Only the current lease holder may save it.

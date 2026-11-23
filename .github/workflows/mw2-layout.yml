@@ -1,0 +1,82 @@
+name: MW2 public PDF editor layout
+on:
+  push:
+    branches: [verify/mw2-pdf-layout]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: de7cdf344052ede776c41e79fd240c4cd15a9c11
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 45108093010
+          github-token: ${{ github.token }}
+          name: e2e-build
+      - name: Measure synthetic PDF in the two editor layouts
+        run: |
+          cat > tests/mw2-layout-only.spec.ts <<'SPEC'
+          import { expect, test } from "@playwright/test";
+          import { mkdir, writeFile } from "node:fs/promises";
+          import { saved, startEmpty } from "./support/workspace";
+          test.beforeEach(startEmpty);
+          for (const [width,height] of [[390,844],[1440,900]]) {
+            test("PDF layout at " + width, async ({ page }) => {
+              await page.setViewportSize({ width,height });
+              await page.emulateMedia({ colorScheme: "light" });
+              await page.goto("/#/pdf");
+              if (width === 390) await page.getByRole("button",{name:/^Create new /}).click();
+              else await page.locator(".ph-template").first().click();
+              await saved(page,60000);
+              await page.evaluate(()=>document.fonts.ready);
+              const shell=page.locator(".editor-shell");
+              const report = {};
+              const measure = async (name, locator) => {
+                await expect(locator).toBeVisible();
+                report[name]=await locator.evaluate(el=>{
+                  const {x,y,width,height}=el.getBoundingClientRect();
+                  const s=getComputedStyle(el);
+                  return {x,y,width,height,padding:s.padding,radius:s.borderRadius,background:s.backgroundColor,color:s.color,font:s.fontFamily,fontSize:s.fontSize,lineHeight:s.lineHeight};
+                });
+              };
+              await measure("header",shell.locator(".editor-header"));
+              await measure("SDK content",shell.locator(".univer-host"));
+              await mkdir("pdf-layout",{recursive:true});
+              if (width===390) {
+                const overview=shell.locator('[data-pdf-page-overview="true"]');
+                await measure("overview",overview);
+                await measure("first page",overview.getByRole("button",{name:"Page 1",exact:true}));
+                await measure("organize pages",shell.getByRole("button",{name:"Organize pages",exact:true}));
+                await page.screenshot({path:"pdf-layout/390-overview.png"});
+                await overview.getByRole("button",{name:"Page 1",exact:true}).click();
+                await measure("back to preview",shell.getByRole("button",{name:"Page preview",exact:true}));
+                await measure("more actions",shell.getByRole("button",{name:"More actions",exact:true}));
+              } else {
+                await measure("menu",page.getByRole("menubar"));
+                await measure("toolbar",page.getByRole("toolbar",{name:"Editing toolbar"}));
+              }
+              await page.screenshot({path:"pdf-layout/"+width+"-editor.png"});
+              await writeFile("pdf-layout/"+width+".json",JSON.stringify(report,null,2));
+              console.log("MW2-PDF-"+width+" "+JSON.stringify(report));
+            });
+          }
+          SPEC
+          pnpm test:e2e tests/mw2-layout-only.spec.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mw2-layout
+          path: pdf-layout
+          retention-days: 14

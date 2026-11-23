@@ -1,6 +1,6 @@
 # Media, compared with Google Vids
 
-The media module ([modules/media](../../modules/media/README.md)) has an image editor and a video editor. The video editor follows Google Vids. This page holds Vids' measures for whoever builds it.
+The media module ([modules/media](../../modules/media/README.md)) plans an image editor and a video editor. Google Vids is the reference for the planned video editor.
 
 Read from Google Vids in the owner's Business Plus test organization ([references.md](references.md), rule 7) on 2026-11-23 at 1868×1097 CSS pixels, light theme. A blank video was created; nothing else in the account is recorded.
 

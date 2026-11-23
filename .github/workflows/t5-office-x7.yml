@@ -2,6 +2,9 @@ name: Qualify Office queues with X7 receipts and W10 embedding
 on:
   push:
     branches: [verify/t5-office-x7]
+concurrency:
+  group: t5-office-x7
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -27,5 +30,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Office recovery, original grants and W10 embedding on both databases
-        run: node --experimental-strip-types --test --test-concurrency=1 apps/api/src/office-headless-tasks.test.ts apps/api/src/embedding.test.ts apps/api/src/agents.test.ts platform/database/src/tools/task-checkpoint.test.ts
+        run: node --experimental-strip-types --test --test-concurrency=1 apps/api/src/office-headless-tasks.test.ts apps/api/src/office-worker-restart.test.ts apps/api/src/office-tool-recovery.test.ts apps/api/src/worktree.test.ts apps/api/src/embedding.test.ts apps/api/src/agents.test.ts platform/database/src/tools/task-checkpoint.test.ts
       - run: pnpm check

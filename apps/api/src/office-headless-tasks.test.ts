@@ -150,6 +150,27 @@ for (const database of ["sqlite", "postgres"] as const) {
       assert.ok(!JSON.stringify(result.body).includes(secret));
       assert.ok(!JSON.stringify(result.body).includes("checkpoint"));
     }
+    const sheet = (await capability("office.document.create", { kind: "sheet", name: "Workbook", rows: [[1]] }, ada)).body.id;
+    assert.equal((await capability("drive.access.grant", { id: sheet, subject, role: "viewer" }, ada)).status, 200);
+    const privateName = "Payroll-41719";
+    const rejected = (await capability("office.tool.submit", { capability: "office.sheet.read", input: { id: sheet, sheet: privateName } }, first.headers)).body;
+    const until = Date.now() + 20_000;
+    let failed: TaskView;
+    do {
+      failed = (await capability("workspace.task.get", rejected, first.headers)).body;
+      if (failed.state === "failed") break;
+      assert.ok(Date.now() < until, JSON.stringify(failed));
+      await wait(50);
+    } while (true);
+    assert.equal(failed.error?.code, "invalid_input");
+    assert.ok(!JSON.stringify(failed).includes(privateName));
+    assert.ok(!JSON.stringify((await capability("admin.task.list", {}, admin)).body).includes(privateName));
+    const details = await capability("office.tool.result", rejected, first.headers);
+    assert.equal(details.status, 400);
+    assert.ok(details.body.message.includes(privateName), JSON.stringify(details.body));
+    assert.equal((await capability("office.tool.result", rejected, second.headers)).status, 404);
+    assert.equal((await capability("drive.access.revoke", { id: sheet, subject }, ada)).status, 200);
+    assert.equal((await capability("office.tool.result", rejected, first.headers)).status, 403);
     assert.equal((await capability("drive.access.revoke", { id, subject }, ada)).status, 200);
     assert.equal((await capability("office.tool.result", task, first.headers)).status, 403);
     assert.equal((await capability("drive.access.grant", { id, subject, role: "viewer" }, ada)).status, 200);

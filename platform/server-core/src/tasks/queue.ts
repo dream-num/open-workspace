@@ -46,6 +46,8 @@ export interface TaskRun {
   task: TaskView;
   /** Recovery data left by a previous attempt. Kept out of the public task. */
   checkpoint?: unknown;
+  /** Reads the committed checkpoint after a surrounding transaction has settled. */
+  readCheckpoint(): Promise<unknown>;
   saveCheckpoint(value: unknown): Promise<void>;
   /** The context it runs in: the one who asked, as they are now. */
   context: ExecutionContext;
@@ -238,6 +240,7 @@ export function createTasks(options: TaskOptions): Tasks {
       const localization = task.localization ? Object.freeze(task.localization) : productLocalization;
       const run: TaskRun = {
         task: viewOf(task), context: { ...context, taskId: task.id, localization }, signal: controller.signal, checkpoint: task.checkpoint,
+        readCheckpoint: async () => (await repository.get(task.id))?.checkpoint,
         async saveCheckpoint(value) {
           controller.signal.throwIfAborted();
           if (!await repository.saveCheckpoint(task.id, task.leaseOwner!, now(), value)) {

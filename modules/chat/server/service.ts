@@ -61,7 +61,9 @@ export function createChat(deps: ChatDeps) {
   async function rolesOf(workspace: string, users: string[]): Promise<Map<string, WorkspaceRole>> {
     if (!users.length) return new Map();
     const found = memberships?.roles ? await memberships.roles(workspace, users) : new Map(users.map((user) => [user, "member" as WorkspaceRole]));
-    if (!(await settings.guests(workspace)).allowed) for (const [user, role] of found) if (role === "guest") found.delete(user);
+    if ([...found.values()].includes("guest") && !(await settings.guestsAllowed(workspace))) {
+      for (const [user, role] of found) if (role === "guest") found.delete(user);
+    }
     return found;
   }
   async function peopleOf(workspace: string, users: string[]): Promise<Map<string, ChatPerson>> {
@@ -84,7 +86,7 @@ export function createChat(deps: ChatDeps) {
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
   async function callerRole(context: ExecutionContext) {
     const role = context.role;
-    if (role === "guest" && !(await settings.guests(context.workspace)).allowed) {
+    if (role === "guest" && !(await settings.guestsAllowed(context.workspace))) {
       throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
     }
     return role;

@@ -71,6 +71,7 @@ const defaults = new Map(chatSettings.map((definition) => [definition.key, defin
 export function chatSettingsOf(reader: SettingsReader) {
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
     (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
+  const guestsAllowed = (workspace: string) => value<boolean>(workspace, "chat.guests.allowed");
   async function credentials(workspace: string) {
     const url = await value<string>(workspace, "chat.matrix.url");
     if (!url) return undefined;
@@ -78,7 +79,7 @@ export function chatSettingsOf(reader: SettingsReader) {
     return jwtKey ? { url: url.replace(/\/+$/, ""), jwtKey } : undefined;
   }
   return {
-    value,
+    value, guestsAllowed,
     configured: async (workspace: string) => Boolean(await credentials(workspace)),
     async matrix(workspace: string): Promise<MatrixSettings | undefined> {
       const connection = await credentials(workspace);
@@ -87,7 +88,7 @@ export function chatSettingsOf(reader: SettingsReader) {
     },
     async guests(workspace: string) {
       return {
-        allowed: await value<boolean>(workspace, "chat.guests.allowed"),
+        allowed: await guestsAllowed(workspace),
         whoMayAdd: await value<"none" | "managers" | "members">(workspace, "chat.guests.whoMayAdd"),
         domains: (await value<string[]>(workspace, "chat.guests.domains")).map((domain) => domain.trim().toLowerCase()).filter(Boolean),
         directMessages: await value<boolean>(workspace, "chat.guests.directMessages"),

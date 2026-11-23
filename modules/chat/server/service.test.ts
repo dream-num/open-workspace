@@ -65,6 +65,21 @@ test("CHAT-005: session revocation can be retried after membership removal witho
   await chatFor("").provider.revoke("acme", "grace");
 });
 
+test("CHAT-032: guest eligibility is read only for recipients with a current guest role", async () => {
+  const setup = chatFor(homeserver.url);
+  let allowed = true;
+  let reads = 0;
+  Object.defineProperty(setup.settingsValues, "chat.guests.allowed", { get() { reads++; return allowed; } });
+  Object.defineProperty(setup.settingsValues, "chat.guests.whoMayAdd", { get() { assert.fail("Invitation rules are unrelated to recipient eligibility"); } });
+  const roles = (users: string[]) => setup.chat.rolesOf("acme", users);
+  assert.deepEqual(await roles(["grace", "unknown"]), new Map([["grace", "member"]]));
+  assert.equal(reads, 0);
+  assert.deepEqual(await roles(["grace", "hedy"]), new Map([["grace", "member"], ["hedy", "guest"]]));
+  allowed = false;
+  assert.deepEqual(await roles(["grace", "hedy"]), new Map([["grace", "member"]]));
+  assert.equal(reads, 2);
+});
+
 test("CHAT-032: one mention in a space checks only the recipient's pause", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace", "bob", "mei", "lee"]);

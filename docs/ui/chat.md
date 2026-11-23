@@ -22,7 +22,7 @@ Google Chat documents a global search field and a search action scoped to the cu
 
 For M1.4, the current conversation action preselects that conversation in the shared search view. The view keeps the query and filters when the reader follows a result to its message or thread and then goes Back. Workspace applies the conversation and history permissions in CHAT-004 and CHAT-070 for every result, and checks them again when a link is opened. A revoked result uses the normal unavailable state. [Search requirements](../requirements-chat.md#37-after-the-first-release-search-retention-admin-meetings) · [Search decision](../decisions/0039-controlled-chat-search.md)
 
-These behaviors come from the published help. Search layout, focus treatment and spacing still need a live comparison at the desktop and narrow widths.
+These behaviors come from the published help. The [desktop search measurement](#search-measured-on-2026-11-23) covers suggestions, filter chips and the results page. Keyboard focus and the narrow search layout still need a live comparison.
 
 ## A space and its threads, measured on 2026-11-23
 

@@ -40,6 +40,7 @@
     "@open-workspace/core": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
+    "@open-workspace/knowledge-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",
     "@open-workspace/organization-server": "workspace:*",

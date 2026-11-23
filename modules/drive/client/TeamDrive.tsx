@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Member } from "@open-workspace/core/organization";
 import { teamDriveOperations, teamDriveRoles, teamDriveSettingKeys, type TeamDrive, type TeamDriveMember, type TeamDriveRole, type TeamDriveSetting } from "@open-workspace/core/team-drives";
+import { ArrowLeft, Settings } from "@open-workspace/client-core/ui/icons";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
@@ -30,10 +31,10 @@ const settingNames: Record<TeamDriveSetting, string> = {
   creatorsManage: "drive.teamDrives.creatorsManage",
 };
 
-type PanelProps = { id: string; administration?: boolean; onChanged?: (drive: TeamDriveView) => void; onClose?: () => void };
+type PanelProps = { id: string; administration?: boolean; showSettings?: boolean; onChanged?: (drive: TeamDriveView) => void; onClose?: () => void };
 
 /** The same Drive policy and roster in the manager's dialog and in Admin. */
-export function TeamDrivePanel({ id, administration = false, onChanged, onClose }: PanelProps) {
+export function TeamDrivePanel({ id, administration = false, showSettings = false, onChanged, onClose }: PanelProps) {
   const t = useT();
   const me = useSession()?.principal?.user.id;
   const [drive, setDrive] = useState<TeamDriveView>();
@@ -41,6 +42,7 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
   const [directoryFailure, setDirectoryFailure] = useState("");
   const [failure, setFailure] = useState<{ message: string; conflict: boolean }>();
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
   const [person, setPerson] = useState("");
   const [role, setRole] = useState<TeamDriveRole>("viewer");
   const [reasons, setReasons] = useState<Partial<Record<TeamDriveSetting, string>>>({});
@@ -73,10 +75,11 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
     onChanged?.(answer);
   }
 
-  async function act(work: () => Promise<void>) {
+  async function act(work: () => Promise<void>, success?: string) {
     setFailure(undefined);
+    setFeedback("");
     setBusy(true);
-    try { await work(); } catch (error) { report(error); } finally { setBusy(false); }
+    try { await work(); if (success && !administration) setFeedback(success); } catch (error) { report(error); } finally { setBusy(false); }
   }
 
   const reload = () => act(async () => accept(await readDrive(id, administration)));
@@ -95,7 +98,7 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
       accept(answer);
       if (adding) setPerson("");
       if (!administration && userId === me && next !== "manager") onClose?.();
-    });
+    }, adding ? "drive.teamDrives.memberAdded" : "drive.teamDrives.roleSaved");
   }
 
   function removeMember(userId: string) {
@@ -105,7 +108,7 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
       filesChanged();
       if (!administration && userId === me) { onClose?.(); return; }
       accept(await readDrive(id, administration));
-    });
+    }, "drive.teamDrives.memberRemoved");
   }
 
   async function changeSetting(key: TeamDriveSetting, value: boolean, lock?: string | null) {
@@ -118,7 +121,7 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
       accept(answer);
       filesChanged();
       if (lock) setReasons((current) => ({ ...current, [key]: "" }));
-    });
+    }, "drive.teamDrives.settingsSaved");
   }
 
   const eligible = (people ?? []).filter((member) => member.state === "active" && (drive?.settings.allowGuests || member.role !== "guest")
@@ -127,14 +130,29 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
   const options = teamDriveRoles.map((entry) => <option key={entry} value={entry}>{t(roleNames[entry])}</option>);
 
   return <>
+    {!administration && feedback && <p className="td-feedback" role="status">{t(feedback)}</p>}
     {failure && <p className="td-error" role="alert">{t(failure.message)}
       {failure.conflict && <button className={button} type="button" disabled={busy} onClick={() => void reload()}>{t("drive.teamDrives.reload")}</button>}
     </p>}
     {!failure && !drive && <p role="status">{t("drive.teamDrives.loading")}</p>}
     {drive && <>
-      <section className="td-section">
-        <Heading>{t("drive.teamDrives.members")}</Heading>
-        {drive.members?.length ? <div className="td-table-wrap">
+      {(administration || !showSettings) && <section className="td-section">
+        {administration && <Heading>{t("drive.teamDrives.members")}</Heading>}
+        {drive.members?.length && !administration ? <ul className="td-roster" aria-label={t("drive.teamDrives.members")}>
+          {drive.members.map(member => {
+            const person = edit ? people?.find(entry => entry.userId === member.userId) : undefined;
+            const name = member.name || person?.name || member.userId;
+            return <li key={member.userId}>
+              <span className="td-avatar" aria-hidden>{Array.from(name)[0]}</span>
+              <span className="td-person"><span>{name}</span>{person?.email && <small>{person.email}</small>}</span>
+              {edit ? <select className="td-role" aria-label={t("drive.teamDrives.roleFor", { name })}
+                value={member.role} disabled={busy} onChange={event => event.target.value === "remove"
+                  ? void removeMember(member.userId) : void changeMember(member.userId, event.target.value as TeamDriveRole, false)}>
+                {options}<option value="remove">{t("drive.teamDrives.removeAccess")}</option>
+              </select> : <span className="td-role-read">{t(roleNames[member.role])}</span>}
+            </li>;
+          })}
+        </ul> : drive.members?.length ? <div className="td-table-wrap">
           <table className="ad-table td-table" aria-label={t("drive.teamDrives.members")}>
             <thead><tr><th scope="col">{t("drive.adminFiles.who")}</th><th scope="col">{t("drive.adminFiles.role")}</th>
               {edit && <th scope="col">{t("drive.adminFiles.actions")}</th>}</tr></thead>
@@ -167,9 +185,9 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
           <button className={administration ? "ad-button primary" : button} type="submit"
             disabled={busy || !eligible.some(({ userId }) => userId === person)}>{t("drive.teamDrives.addMember")}</button>
         </form>}
-      </section>
-      <section className="td-section">
-        <Heading>{t("drive.settings")}</Heading>
+      </section>}
+      {(administration || showSettings) && <section className="td-section">
+        {administration && <Heading>{t("drive.settings")}</Heading>}
         <div className="td-table-wrap"><table className="ad-table td-table td-settings" role="table" aria-label={t("drive.settings")}>
           <thead><tr><th scope="col">{t("drive.adminFiles.setting")}</th><th scope="col">{t("drive.teamDrives.allowed")}</th>
             <th scope="col">{t("drive.adminFiles.lock")}</th></tr></thead>
@@ -197,15 +215,18 @@ export function TeamDrivePanel({ id, administration = false, onChanged, onClose 
             </tr>;
           })}</tbody>
         </table></div>
-      </section>
+      </section>}
     </>}
   </>;
 }
 
 export default function TeamDriveDialog({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
   const t = useT();
-  return <Dialog title={t("drive.teamDrives.manageNamed", { name })} className="td-dialog" onClose={onClose}>
-    <TeamDrivePanel id={id} onClose={onClose}/>
-    <div className="dialog-actions"><button className="text-button" type="button" onClick={onClose}>{t("drive.close")}</button></div>
+  const [settings, setSettings] = useState(false);
+  return <Dialog title={settings ? t("drive.teamDrives.driveSettings") : t("drive.teamDrives.manageNamed", { name })} className="td-dialog" onClose={onClose}>
+    <button className="td-switch-page" type="button" aria-label={t(settings ? "drive.teamDrives.backToMembers" : "drive.teamDrives.driveSettings")}
+      onClick={() => setSettings(current => !current)}>{settings ? <ArrowLeft size={20}/> : <Settings size={20}/>}</button>
+    <TeamDrivePanel id={id} showSettings={settings} onClose={onClose}/>
+    <div className="dialog-actions"><button className="td-done" type="button" onClick={onClose}>{t("drive.teamDrives.done")}</button></div>
   </Dialog>;
 }

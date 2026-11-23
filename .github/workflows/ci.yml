@@ -120,6 +120,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm build:render
+      - name: The optional service draws a spreadsheet with its own dependencies
+        run: |
+          cd services/covers
+          pnpm install --ignore-workspace --frozen-lockfile
+          WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-build
@@ -164,6 +169,22 @@ jobs:
           name: e2e-build
       - if: matrix.storage == 'local'
         run: pnpm test:e2e --shard=${{ matrix.shard }}/3
+      - name: Drive displays the separate service's real cover
+        if: matrix.shard == 1 && matrix.storage == 'local'
+        env:
+          WORKSPACE_COVERS_URL: http://127.0.0.1:3020
+          WORKSPACE_TEST_EXPECT_COVERS: ready
+        run: |
+          pnpm --dir services/covers install --ignore-workspace --frozen-lockfile
+          UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types services/covers/main.ts &
+          covers_pid=$!
+          trap 'kill "$covers_pid" || true' EXIT
+          for attempt in $(seq 1 30); do
+            curl -fsS "$WORKSPACE_COVERS_URL/health/ready" && break
+            sleep 1
+          done
+          curl -fsS "$WORKSPACE_COVERS_URL/health/ready"
+          pnpm test:e2e tests/covers.spec.ts
       - if: matrix.storage == 's3'
         run: |
           .github/scripts/start-seaweedfs.sh
@@ -232,6 +253,14 @@ jobs:
           curl -fsS http://127.0.0.1:3010/workspace-api/health/ready
           curl -fsS http://127.0.0.1:3010/ | grep -q "<title>Open Workspace</title>"
           curl -fsS -o /dev/null -w "%{http_code} %header{cache-control}\n" http://127.0.0.1:3010/
+      - name: The production workspace contains no browser runtime
+        run: |
+          docker exec workspace sh -ec '
+            test ! -e /workspace/dist-render
+            test -z "$(command -v chromium || command -v google-chrome || true)"
+            unexpected=$(find /workspace/node_modules/.pnpm -mindepth 1 -maxdepth 1 -printf "%f\n" | grep -E "^(@playwright\+test@|playwright(@|-core@)|puppeteer(@|-core@)|@puppeteer\+browsers@|@univer-cli\+univer-render-(runtime|page)@)" || true)
+            test -z "$unexpected" || { echo "$unexpected"; exit 1; }
+          '
       - name: It stops cleanly
         run: |
           docker stop workspace

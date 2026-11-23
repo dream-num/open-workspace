@@ -1,0 +1,74 @@
+import { NOTIFICATION_INBOX, notificationEvents } from "@open-workspace/core/notification";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { IDENTITY } from "@open-workspace/server-core/identity";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { notificationCapabilities } from "./capabilities.ts";
+import english from "./messages.ts";
+import chinese from "./messages.zh-CN.ts";
+import { createApns } from "./push/apns.ts";
+import { testEndpoints } from "./push/endpoints.ts";
+import { createFcm } from "./push/fcm.ts";
+import { createHonor, createHuawei, createOppo, createVivo, createXiaomi } from "./push/makers.ts";
+import { createRenderer, loadRenderer } from "./render.ts";
+import { NOTIFICATIONS_REPOSITORY } from "./repository.ts";
+import { createNotifications } from "./service.ts";
+import { notificationSettings } from "./settings.ts";
+import { appOf, handleEvent, listenedTypes } from "./sources.ts";
+
+/*
+ * Tells each person what concerns them, in their language and time zone (K3; design/clients.md, section 2): a list in
+ * the page behind a bell, and push to their phones through Apple's service, Google's, and the phone makers' own.
+ *
+ * Other modules reach it two ways. One that publishes `<module>.mention.created`, and Chat and calls with their own
+ * events, are listened to through the event registry (sources.ts). Any module may also hand over a notification
+ * directly through the `NOTIFICATIONS` port, with texts from its own catalog. Either way a notification is kept as
+ * what happened and rendered per reader (GLB-025), and each person is told once (PEO-006).
+ */
+export const notifications: ServerModule = {
+  manifest: {
+    id: "notifications", version: "0.1.0", platform: PLATFORM_API,
+    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION],
+    provides: [NOTIFICATIONS], configuration: notificationSettings, events: notificationEvents,
+  },
+  async start({ config, app, isOn, modules = [] }, services) {
+    const configuration = services.get(CONFIGURATION);
+    const events = services.find(EVENTS);
+    await loadRenderer();
+    const renderer = createRenderer();
+    const providers = [createApns(), createFcm(), createHuawei(), createHonor(), createXiaomi(), createOppo(), createVivo()];
+    const service = createNotifications({
+      repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), renderer, configuration, providers, events,
+      localization: services.find(LOCALIZATION), memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), isOn,
+      // Only a server run for the tests lets its fixture point the push services at a stand-in.
+      ...(config.testing ? { endpoints: () => testEndpoints } : {}),
+      log: (error) => app.log.error(error),
+    });
+    service.catalog("notifications", { "en-US": english, "zh-CN": chinese });
+    services.provide(NOTIFICATIONS, service);
+
+    // A person's notifications are theirs alone: events about an inbox reach its person and nobody else (K2).
+    services.find(AUTHORIZATION)?.register({
+      type: NOTIFICATION_INBOX,
+      async resolve(_workspace, ids, context) {
+        return new Map(ids.filter((id) => id === context.actor.id && context.actor.kind !== "system").map((id) => [id, { owner: id, parents: [] }]));
+      },
+    });
+
+    // The events listened to, by the types the loaded modules declare: mentions of any module, Chat's, calls'.
+    const listened = listenedTypes(modules.flatMap((manifest) => manifest.events ?? []));
+    for (const type of listened) service.source(appOf(type.split(".")[0]));
+    if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: (event) => handleEvent(event, service) });
+
+    const pushAllowed = async (workspace: string) => await configuration.value<boolean>("notifications.push.enabled", placesOf(workspace)) ?? true;
+    return {
+      capabilities: notificationCapabilities(service, pushAllowed),
+      close() { for (const provider of providers) provider.close?.(); },
+    };
+  },
+};

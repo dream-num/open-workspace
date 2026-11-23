@@ -47,7 +47,7 @@ jobs:
         env:
           PGPASSWORD: workspace
       - name: Exercise a reader-only message translation, retry, and edit invalidation with PostgreSQL and the released Matrix server
-        run: pnpm test:e2e tests/chat.spec.ts --grep "A3: a reader" --retries=0
+        run: pnpm test:e2e tests/chat.spec.ts --grep "a reader requests a private translation" --retries=0
         env:
           WORKSPACE_DATABASE: postgres
           WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace

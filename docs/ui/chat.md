@@ -1,6 +1,6 @@
 # Chat, compared with Google Chat
 
-The chat module ([modules/chat](../../modules/chat/README.md)) has no interface yet. This page holds Google Chat's measures for whoever builds it.
+These measurements guide the Workspace [Chat module](../../modules/chat/README.md). The M1 conversation interface and its acceptance are tracked in [#138](https://github.com/dream-num/open-workspace/pull/138).
 
 Read from Google Chat on 2026-11-20 at chat.google.com, in a window 2560×1313 CSS pixels, light theme, with the drawer folded to its rail. Nothing was changed in the account and none of its content is recorded here.
 

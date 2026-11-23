@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { routes } from "@open-workspace/core/api";
+import { routes, type Session } from "@open-workspace/core/api";
 import { readConfig } from "@open-workspace/server-core/config";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { nameFirstAdministrator } from "./first-administrator.ts";
@@ -29,7 +29,7 @@ for (const database of ["sqlite", "postgres"] as const) {
       const link = (await server.notes()).find(note => note.includes(routes.installationSignIn + "#"));
       return link && new URL(link.slice(link.indexOf("http")));
     }
-    const session = async (cookie = "") => (await fetch(origin + routes.session, { headers: { cookie, connection: "close" } })).json();
+    const session = async (cookie = "") => (await fetch(origin + routes.session, { headers: { cookie, connection: "close" } })).json() as Promise<Session>;
     const redeem = (token: string, from = origin) => fetch(origin + routes.installationSignIn, {
       method: "POST", headers: { "content-type": "application/json", connection: "close", origin: from }, body: JSON.stringify({ token }),
     });
@@ -54,40 +54,41 @@ for (const database of ["sqlite", "postgres"] as const) {
       const cookie = attempts.find(result => result.status === 204)?.headers.get("set-cookie")?.split(";")[0];
       assert.ok(cookie);
       const admin = (await session(cookie)).principal;
+      assert.ok(admin?.workspace);
       assert.equal(admin.workspace.role, "owner");
       assert.ok(admin.scopes.includes("admin"));
       assert.equal((await session()).principal, null);
-      const metadata = await (await fetch(origin + routes.oauthMetadata)).json();
+      const metadata = await (await fetch(origin + routes.oauthMetadata)).json() as { token_endpoint: string };
       assert.equal(metadata.token_endpoint, origin + routes.oauthToken);
-      const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+      const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}) => {
         const form = body instanceof URLSearchParams;
         const result = await fetch(origin + path, { method: "POST", headers: {
           origin, connection: "close", "content-type": form ? "application/x-www-form-urlencoded" : "application/json", ...headers,
         }, body: form ? body.toString() : JSON.stringify(body) });
         assert.ok(result.ok, await result.clone().text());
-        return result.json();
+        return result.json() as Promise<T>;
       };
       const grant = "urn:ietf:params:oauth:grant-type:device_code";
-      const client = await post(routes.oauthRegister, { client_name: "Installed CLI", grant_types: [grant, "refresh_token"] });
-      const device = await post(routes.oauthDevice, new URLSearchParams({ client_id: client.client_id, scope: "read" }));
+      const client = await post<{ client_id: string }>(routes.oauthRegister, { client_name: "Installed CLI", grant_types: [grant, "refresh_token"] });
+      const device = await post<{ user_code: string; device_code: string }>(routes.oauthDevice, new URLSearchParams({ client_id: client.client_id, scope: "read" }));
       await post(routes.oauthConsent, { userCode: device.user_code, approve: true }, { cookie });
-      const delegated = await post(routes.oauthToken, new URLSearchParams({ grant_type: grant, client_id: client.client_id, device_code: device.device_code }));
-      const cli = await post(routes.capability("workspace.module.list"), {}, { authorization: "Bearer " + delegated.access_token, "x-workspace-client": "cli" });
-      assert.ok(cli.some((module: { id: string }) => module.id === "identity"));
-      const mcp = await post(routes.mcp, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, {
+      const delegated = await post<{ access_token: string }>(routes.oauthToken, new URLSearchParams({ grant_type: grant, client_id: client.client_id, device_code: device.device_code }));
+      const cli = await post<{ id: string }[]>(routes.capability("workspace.module.list"), {}, { authorization: "Bearer " + delegated.access_token, "x-workspace-client": "cli" });
+      assert.ok(cli.some((module) => module.id === "identity"));
+      const mcp = await post<{ result: { tools: unknown[] } }>(routes.mcp, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, {
         authorization: "Bearer " + delegated.access_token, accept: "application/json, text/event-stream",
       });
       assert.ok(mcp.result.tools.length > 0);
       await server!.close();
       server = undefined;
       assert.equal(await start(), undefined);
-      assert.equal((await session(cookie)).principal.user.id, admin.user.id);
+      assert.equal((await session(cookie)).principal?.user.id, admin.user.id);
       assert.equal((await redeem(token)).status, 410);
       await server!.close();
       server = undefined;
       assert.equal(await start("source"), undefined);
       assert.equal((await session()).principal, null);
-      assert.equal((await session(cookie)).principal.user.id, admin.user.id);
+      assert.equal((await session(cookie)).principal?.user.id, admin.user.id);
       await server!.close();
       server = undefined;
       await assert.rejects(nameFirstAdministrator({ ...config, auth: "oidc" }, "another@example.invalid"), /already/u);

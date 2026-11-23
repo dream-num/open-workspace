@@ -57,7 +57,13 @@ export function openWorkbook(api: FUniver, id: string, name: string, snapshot: u
 function sheetNamed(workbook: Workbook, name: string | undefined): Worksheet {
   if (name === undefined) return workbook.getSheets()[0] ?? workbook.getActiveSheet();
   const sheet = workbook.getSheetByName(name);
-  if (!sheet) throw new SheetError(`There is no sheet named "${name}". The sheets are: ${workbook.getSheets().map((entry) => entry.getSheetName()).join(", ")}.`);
+  if (!sheet) {
+    const names = workbook.getSheets().map((entry) => entry.getSheetName());
+    throw new SheetError(`There is no sheet named "${name}". The sheets are: ${names.join(", ")}.`, {
+      detail: { fields: ["sheet"], allowed: { sheet: names } },
+      hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `office.sheet.read` and the file's id alone first: it lists the sheets there are. Then use one of those names.",
+    });
+  }
   return sheet;
 }
 

@@ -15,7 +15,7 @@ export const officeJobCapabilities = {
   result: {
     id: "office.tool.result", version: 1, module: "office", kind: "query", effect: "none", execution: "inline", openWorld: false, idempotent: true,
     channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] },
-    description: "Returns the completed Office tool's original result to its caller. It checks the current document access and the original app grant. Use workspace.task.get for scheduling status.",
+    description: "Returns the Office tool's value on success or its error details on failure. Both require the original caller and app grant, and current access to the document. Use workspace.task.get for scheduling status.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", description: "The Office task ID returned by office.tool.submit." } } },
     output: { type: "object", additionalProperties: false, required: ["value"], properties: { value: { description: "The original Office capability's response." } } },
   },

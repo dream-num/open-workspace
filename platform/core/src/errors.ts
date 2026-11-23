@@ -1,4 +1,4 @@
-import type { JsonSchema } from "./capability.ts";
+import { toolName, type JsonSchema } from "./capability.ts";
 
 /*
  * The refusals every part of the workspace answers with. A code says what kind of refusal it is, so that a
@@ -19,6 +19,8 @@ export interface ErrorGuidance {
   detail?: string | { [key: string]: DetailValue };
   /** The next action for the caller. */
   hint?: string;
+  /** Capability ids explicitly referenced by the hint. Other code-formatted text is preserved. */
+  hintCapabilities?: readonly string[];
   /** Whether the caller can retry this request. Absence means the producer gave no advice. */
   retryable?: boolean;
   /** Seconds to wait before retrying, when the producer knows the delay. */
@@ -32,7 +34,7 @@ export const errorBodySchema = {
   type: "object", required: ["code", "message"],
   properties: {
     code: { type: "string", enum: [...errorCodes] }, message: { type: "string" },
-    detail: { anyOf: [{ type: "object" }, { type: "string" }] }, hint: { type: "string" }, retryable: { type: "boolean" },
+    detail: { anyOf: [{ type: "object" }, { type: "string" }] }, hint: { type: "string" }, hintCapabilities: { type: "array", items: { type: "string" } }, retryable: { type: "boolean" },
     retryAfter: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Seconds to wait before retrying." },
   },
 } satisfies JsonSchema;
@@ -48,18 +50,42 @@ export class WorkspaceError extends Error {
     if (retryAfter !== undefined && (!Number.isSafeInteger(retryAfter) || retryAfter < 0)) {
       throw new RangeError("retryAfter must be a non-negative whole number of seconds.");
     }
-    this.#guidance = { detail: guidance.detail, hint: guidance.hint, retryable: guidance.retryable, retryAfter };
+    this.#guidance = { detail: guidance.detail, hint: guidance.hint, hintCapabilities: guidance.hintCapabilities?.slice(), retryable: guidance.retryable, retryAfter };
   }
 
   /** Protocol adapters publish these fields, never a stack or an exception's private context. */
   toBody(): ErrorBody {
-    const { detail, hint, retryable, retryAfter } = this.#guidance;
+    const { detail, hint, hintCapabilities, retryable, retryAfter } = this.#guidance;
     return {
       code: this.code, message: this.message,
       ...(detail !== undefined && { detail }), ...(hint !== undefined && { hint }),
-      ...(retryable !== undefined && { retryable }), ...(retryAfter !== undefined && { retryAfter }),
+      ...(hintCapabilities !== undefined && { hintCapabilities: [...hintCapabilities] }), ...(retryable !== undefined && { retryable }), ...(retryAfter !== undefined && { retryAfter }),
     };
   }
 }
 
 export const isWorkspaceError = (error: unknown): error is WorkspaceError => error instanceof WorkspaceError;
+
+/** A capability's id between backticks, as hints name them, and how each way in names a capability. */
+const NAMED = /`([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})`/g;
+export type HintChannel = "http" | "mcp" | "cli";
+
+/**
+ * A hint in the terms of one way in: the capabilities it names become MCP tools (`drive_file_list`) or commands
+ * (`open-workspace drive file list`); over HTTP they stay ids, as the routes have them.
+ */
+export function hintFor(hint: string, channel: HintChannel, capabilities: Iterable<string> = []) {
+  if (channel === "http") return hint;
+  const named = new Set(capabilities);
+  return hint.replace(NAMED, (original, id: string) => !named.has(id) ? original : channel === "mcp" ? `\`${toolName(id)}\`` : `\`open-workspace ${id.split(".").join(" ")}\``);
+}
+
+/** Protocols include retry guidance even when the original producer supplied only an error code. */
+export function errorForChannel(error: WorkspaceError, channel: HintChannel): ErrorBody {
+  const body = error.toBody();
+  return {
+    ...body,
+    retryable: body.retryable ?? (body.code === "unavailable" || body.code === "rate_limited"),
+    ...(body.hint && { hint: hintFor(body.hint, channel, body.hintCapabilities) }),
+  };
+}

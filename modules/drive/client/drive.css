@@ -3,9 +3,9 @@
  * wide window: a 64px bar with the search field at 256px, a 256px side column with a 56px New button and 32px
  * navigation pills, a white panel with 16px corners, 32px filter chips, 48px folder tiles and square file cards
  * on a 16px gap, 48px list rows, and 320px menus on the tonal surface. The preview page further down and the
- * details dialog were not measured.
+ * details dialog were not measured. The last desktop grid track reserves the measured 56px right column.
  */
-.dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr); height: 100dvh; overflow: hidden;
+.dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr) 56px; height: 100dvh; overflow: hidden;
   background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .dr *, .dr *::before, .dr *::after { box-sizing: border-box; }
 :where(.dr) button { font: inherit; color: inherit; cursor: pointer; }
@@ -59,7 +59,7 @@
 .dr-scrim { display: none; }
 
 /* Panel */
-.dr-panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0 16px 0 1px; border-radius: var(--ow-radius-16) var(--ow-radius-16) var(--ow-radius-0) var(--ow-radius-0); background: var(--ow-color-surface); overflow: hidden; }
+.dr-panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0 8px 0 1px; border-radius: var(--ow-radius-16) var(--ow-radius-16) var(--ow-radius-0) var(--ow-radius-0); background: var(--ow-color-surface); overflow: hidden; }
 .dr-head { display: flex; align-items: center; flex: 0 0 auto; min-height: var(--ow-control-height-64); padding: 14px 20px 6px 4px; }
 .dr-head h1, .dr-crumbs a { min-width: 0; margin: 2px 0; padding: 4px 12px 4px 16px; border-radius: var(--ow-radius-pill); font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); letter-spacing: 0; color: var(--ow-color-on-surface); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dr-crumbs { display: flex; align-items: center; min-width: 0; }

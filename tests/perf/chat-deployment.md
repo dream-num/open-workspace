@@ -200,6 +200,33 @@ This run failed CAT-27. The workspace received the confirmed requests within 21 
 
 The open room displayed all 500 unique send markers, of which 344 also had a Workspace confirmation. At least 156 of the 283 unconfirmed sends therefore reached a browser. The other room had no open timeline observer, leaving the final disposition of its 127 unconfirmed sends unmeasured. A future diagnostic should reconcile each original transaction with its provider event and workspace index after drain, using the same transaction identity on any retry.
 
+### PostgreSQL send phases and receipt reconciliation
+
+A follow-up on `51728d1f1cd8f7e26ca800a4473fa0a467651c7f` included the Matrix deadline correction. A standard two-vCPU Intel Xeon Platinum 8573C runner used 7.7 GiB, PostgreSQL 15.20, Chromium 145 and released Tuwunel 2.0.0 v3. The real API read the 100,000-message history in 2,000 ordered pages of 50 (p95 63.6 ms). The burst wrote 1,000 requests at 100.05/s. It confirmed all 1,000, including drain at 34.55/s. Read-only reconciliation found the same provider event ID in Matrix and PostgreSQL for every original send, 500 in each room. This result establishes the disposition of this run's transactions.
+
+| Phase during 1,000 confirmed sends | Median | p95 |
+| --- | ---: | ---: |
+| Workspace HTTP ingress to Chat service entry | 2,047 ms | 3,272 ms |
+| Service entry through conversation and member checks | 639 ms | 988 ms |
+| Member check through full permissions calculation | 2,013 ms | 2,792 ms |
+| Permissions through idempotency lookup | 345 ms | 558 ms |
+| Idempotency lookup through rate check | 342 ms | 554 ms |
+| Matrix request written to response headers | 4,419 ms | 9,127 ms |
+
+All 500 send markers appeared in the open room. None met one second and the open timeline p95 was 21.503 s. The second page's read badge took 16.535 s, the removed member's page did not display its refusal in the observation period, and one of ten recipient notification checks met five seconds. The run failed CAT-27. The CPU model and source differ from the earlier hosted PostgreSQL run. [Actual runner, history, burst and resource logs](https://github.com/dream-num/open-workspace/actions/runs/45080106281/artifacts/14777598209).
+
+The first measured optimization at `1f82c477a5959b51f1dae640fdbdc3cb642f2169` removed six guest-administration lookups from normal member sends. This run used a standard two-vCPU Intel Xeon Platinum 8370C host, with the same PostgreSQL, released Tuwunel, three-page scenario, 1,000 senders and 100,000-message fixture. History pagination p95 was 63.4 ms. The sockets delivered the 1,000 requests at 100.06/s. All 1,000 membership-to-permission samples were 0 ms at millisecond resolution. Ingress to the Matrix PUT was 3,799 ms p95 across 938 confirmed sends. Wire to response headers for that group was 14,123 ms p95. The two machines used different CPU models, so their complete response times cannot isolate the change's contribution.
+
+The workspace confirmed 938 calls, averaging 31.81/s through drain. Sixty-two calls were unconfirmed; sampled responses used the corrected 503 classification. After the burst, both rooms yielded the original 500 transactions each. All 1,000 mapped to the same event IDs in Matrix and the workspace's PostgreSQL projection, including all 62 unconfirmed sends. The browser displayed 500/500, none within a second, with p95 of 21.395 s. Its second page showed the read badge in 18.661 s. The removed member's page exceeded the observation window, and one of ten recipient notification checks met five seconds. CAT-27 remained open. [Raw post-change measurements](https://github.com/dream-num/open-workspace/actions/runs/45082299331/artifacts/14777858452).
+
+On `6a8c01a7057e1d075c86ba1d61d158215f3d855f`, the account credentials were checked on each send and the issuer and audience were resolved during login. A two-vCPU Intel Xeon Platinum 8573C runner used the same PostgreSQL, Tuwunel, browser and test sizes. The ordered history page p95 was 55.6 ms. All 1,000 requests left the sockets at 100.05/s, all were confirmed, and all were matched by unique transaction and event ID across both rooms and databases. Through drain, 42.97 confirmations/s returned. Workspace ingress to Matrix PUT p95 was 3,433 ms, and wire to response headers p95 was 7,874 ms.
+
+The open page displayed 500/500 markers, with zero within one second and p95 16.714 s. Two of ten notification polls met five seconds. The second page showed its read badge after 12.146 s. Removal exceeded the observation window. The complete workload again missed CAT-27. [Release client, hardware and raw logs](https://github.com/dream-num/open-workspace/actions/runs/45084084148/artifacts/14779162513).
+
+The single membership read landed at `adf4c90d171c3c4c704c27b6476ffdeef4adf2e8`. Its standard two-vCPU Intel Xeon 6975P-C runner had 7.7 GiB of RAM, PostgreSQL 15.20, Chromium 145 and the same Tuwunel release and workload. The API paged all 100,000 messages at 53.1 ms p95. Socket writes averaged 100.03/s. The workspace confirmed all 1,000 requests at 51.61 completions/s through drain, and every original transaction matched its provider and indexed event, 500 per room.
+
+Service entry through the workspace membership check took 472 ms p95. Ingress to Matrix PUT took 3,892 ms p95 and wire to response headers took 3,150 ms p95. The workspace provider's send timestamp to API confirmation took 6,813 ms p95. All 500 open-room messages appeared, with 12 within one second and 15.733 s p95. Three of ten recipient notification checks met five seconds. The second page's read badge took 14.340 s and removal exceeded the observation window. This runner used a different CPU than the previous run. The complete workload still missed CAT-27. [Workflow and raw measurements](https://github.com/dream-num/open-workspace/actions/runs/45085332903/artifacts/14780130430).
+
 ### Homeserver worker CPU sample
 
 A separate native control used Tuwunel 2.0.0's official Linux x86-64-v1 executable with debug information. Its ELF build ID was `0743006755e6721b4c1146f1a464be1a5cf59acb` and its uncompressed SHA-256 was `b99ebbfef65195c69d3575a11b26e80cbdb3188c823345eeb6add513402c4568`. The release publishes separate x86-64-v3 executables. Their addresses and timings are specific to those builds. This control copied the same stopped 100,000-message fixture, used two 500-person rooms and pinned the homeserver to two logical CPUs. The generator wrote 99.99 requests/s. All 1,000 were acknowledged, with 72.18 completions/s through drain. Wire to event origin p95 was 3,764 ms and event origin to response headers p95 was 45 ms. [Official release](https://github.com/matrix-construct/tuwunel/releases/tag/v2.0.0-assets).

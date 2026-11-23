@@ -1,0 +1,93 @@
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import { instantSchema, timeZoneSchema } from "@open-workspace/core/localization";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { testEndpoints } from "./push/endpoints.ts";
+
+/*
+ * A module made for the tests alone (`testing: true`): the server has it only when it runs for them. It does what the
+ * modules that tell people do, so that the notifications module's acceptance does not wait for them: it publishes a
+ * mention event of its own, as every module with mentions does (PEO-006), and it uses the port, with a text of its own
+ * catalog that carries a time, as the calendar would for a meeting, and with a call that rings and stops. It also
+ * points the push providers at the tests' stand-in.
+ */
+
+const MODULE = "notificationsfixture";
+const definition = (id: string, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
+  id, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: false, execution: "inline",
+  channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: ["write"] }, description, input, output,
+});
+const told = { type: "object", required: ["told"], properties: { told: { type: "array", items: { type: "string" } } } };
+
+export const notificationsFixture: ServerModule = {
+  manifest: {
+    id: MODULE, version: "0.0.0", platform: PLATFORM_API, testing: true, requires: [NOTIFICATIONS, EVENTS],
+    events: [{
+      type: `${MODULE}.mention.created`, version: 1, resource: "drive.file",
+      description: "Someone was mentioned in a comment the test fixture pretends was written. Declared by the notifications module's test fixture.",
+      data: {
+        type: "object", required: ["mention", "author", "readable"],
+        properties: {
+          mention: { type: "object", description: "Who is named, by id, and the resource and anchor where." },
+          author: { type: "object", description: "Who wrote it." }, readable: { type: "boolean" },
+        },
+      },
+    }],
+  },
+  start(_context, services) {
+    const notifications = services.get(NOTIFICATIONS);
+    const events = services.get(EVENTS);
+    notifications.catalog(MODULE, {
+      "en-US": { "notificationsfixture.meeting.title": "{organizer} invited you to {title}", "notificationsfixture.meeting.body": "Starts {start}", "notificationsfixture.call.title": "{caller} is calling" },
+      "zh-CN": { "notificationsfixture.meeting.title": "{organizer}邀请你参加{title}", "notificationsfixture.meeting.body": "开始时间：{start}", "notificationsfixture.call.title": "{caller}来电" },
+    });
+    return {
+      capabilities: [{
+        definition: definition(`${MODULE}.mention.create`, "Publishes a mention of a person in a comment of a file, as a module with mentions does, so that the notifications module tells them. A fixture of the tests.",
+          { type: "object", required: ["user", "file", "comment"], additionalProperties: false, properties: { user: { type: "string" }, file: { type: "string" }, comment: { type: "string" }, readable: { type: "boolean" } } },
+          { type: "object", required: ["event"], properties: { event: { type: "string" } } }),
+        async run(input, context) {
+          const { user, file, comment, readable = true } = input as { user: string; file: string; comment: string; readable?: boolean };
+          const event = await events.publish(context, `${MODULE}.mention.created`, {
+            mention: { kind: "person", id: user, resource: { workspace: context.workspace, type: "drive.file", id: file }, anchor: { kind: "comment", id: comment } },
+            author: { id: context.actor.id, kind: "person" }, readable,
+          }, { subject: file });
+          return { event: event.id };
+        },
+      }, {
+        definition: definition(`${MODULE}.meeting.invite`, "Tells people of a meeting through the notifications port, with its start as an instant and the zone it was planned in. A fixture of the tests.",
+          { type: "object", required: ["users", "title", "start", "key"], additionalProperties: false, properties: { users: { type: "array", items: { type: "string" } }, title: { type: "string" }, start: instantSchema, timeZone: timeZoneSchema, key: { type: "string" } } }, told),
+        run(input, context) {
+          const { users, title, start, timeZone, key } = input as { users: string[]; title: string; start: string; timeZone?: string; key: string };
+          return notifications.notify(context, {
+            recipients: users, app: MODULE, category: "invitation", key, actor: context.actor.id, link: "/#/calendar",
+            title: { id: "notificationsfixture.meeting.title", params: { organizer: { person: context.actor.id }, title } },
+            body: { id: "notificationsfixture.meeting.body", params: { start: { instant: start, ...(timeZone ? { timeZone } : {}) } } },
+          });
+        },
+      }, {
+        definition: definition(`${MODULE}.call.ring`, "Rings people for a call through the notifications port, or stops the ringing with stop: true. A fixture of the tests.",
+          { type: "object", required: ["users", "call"], additionalProperties: false, properties: { users: { type: "array", items: { type: "string" } }, call: { type: "string" }, stop: { type: "boolean" }, seconds: { type: "integer" } } }, told),
+        run(input, context) {
+          const { users, call, stop, seconds = 30 } = input as { users: string[]; call: string; stop?: boolean; seconds?: number };
+          return notifications.notify(context, {
+            recipients: users, app: MODULE, category: "call", key: `call:${call}`, actor: context.actor.id, urgency: "high", link: `/#/meet/call/${call}`,
+            title: { id: "notificationsfixture.call.title", params: { caller: { person: context.actor.id } } },
+            call: stop ? { id: call, state: "stopped" } : { id: call, state: "ringing", expiresAt: Date.now() + seconds * 1000, video: true },
+          });
+        },
+      }, {
+        definition: definition(`${MODULE}.push.point`, "Points the push providers at the tests' stand-in: the addresses given replace the settings' until the server stops. A fixture of the tests.",
+          { type: "object", required: ["endpoints"], additionalProperties: false, properties: { endpoints: { type: "object", description: "Addresses by setting key, such as notifications.apns.endpoint." } } },
+          { type: "object", required: ["pointed"], properties: { pointed: { type: "integer" } } }),
+        run(input) {
+          const { endpoints } = input as { endpoints: Record<string, string> };
+          for (const key of Object.keys(testEndpoints)) delete testEndpoints[key];
+          Object.assign(testEndpoints, endpoints);
+          return { pointed: Object.keys(endpoints).length };
+        },
+      }],
+    };
+  },
+};

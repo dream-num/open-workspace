@@ -13,7 +13,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
   test(`${kind}: a portal uses current file permissions and a short-lived session for one audience (AT-02)`, async t => {
     const postgres = kind === "postgres" ? await startTestPostgres() : undefined;
     const url = await postgres?.database();
-    const { person, capability, call, app, database, config } = await accountsServer(t, url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {});
+    const { person, capability, call, app, database, config } = await accountsServer(t, { ...(url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {}), WORKSPACE_WORKER: "embedded" });
     if (postgres) t.after(() => postgres.stop());
     const ada = await person("ada", "owner"), grace = await person("grace", "member");
     const issue = (input: EmbedRequest, headers: Headers = ada) => capability("workspace.embed.issue", input, headers);
@@ -119,7 +119,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
   test(`${kind}: an embedded editor without collaboration checks the saved base and keeps the first edit`, async t => {
     const postgres = kind === "postgres" ? await startTestPostgres() : undefined;
     const url = await postgres?.database();
-    const { capability, call, person } = await accountsServer(t, url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {},
+    const { capability, call, person } = await accountsServer(t, { ...(url ? { WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url } : {}), WORKSPACE_WORKER: "embedded" },
       installed.filter(module => module.manifest.id !== "exchange"));
     if (postgres) t.after(() => postgres.stop());
     const owner = await person("owner", "owner");
@@ -151,7 +151,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
 
 test("an issued frame reopens on PostgreSQL after moving its SQLite installation", async t => {
   const available = installed.filter(module => module.manifest.id !== "exchange");
-  const { config, data, person, capability } = await accountsServer(t, {}, available);
+  const { config, data, person, capability } = await accountsServer(t, { WORKSPACE_WORKER: "embedded" }, available);
   const owner = await person("ada", "owner");
   assert.equal((await capability("admin.setting.change", {
     key: "workspace.embedOrigins", expectedVersion: 0, value: [audience],

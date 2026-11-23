@@ -44,7 +44,7 @@ function scenario(name: string, run: (context: TestContext, variables: Record<st
 }
 
 scenario("an app that signed in once at the copied address lists the core tools and makes a document; nothing is installed (AGT-12)", async (context, variables) => {
-  const { mcp, call, person, app, capability } = await accountsServer(context, variables);
+  const { mcp, call, person, app, capability } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const ada = await person("ada", "member");
   const chat = await app("A chat app", ada, "read write");
   const hello = (await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "chat", version: "1" } }, chat.headers, ADDRESS)).body;
@@ -108,7 +108,7 @@ scenario("the skills come with the server's version, by the skills extension, as
 });
 
 scenario("a range on a sheet that is not there names the field, lists the sheets there are and hints at the lookup; the next call succeeds (AGT-14)", async (context, variables) => {
-  const { mcp, person, app } = await accountsServer(context, variables);
+  const { mcp, person, app } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const ada = await person("ada", "member");
   const agent = (await app("An agent", ada, "read write")).headers;
   const tool = async (name: string, args: object) => (await mcp("tools/call", { name, arguments: args }, agent, ADDRESS)).body.result as Result;

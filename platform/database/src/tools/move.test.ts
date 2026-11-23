@@ -7,12 +7,15 @@ import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresApps } from "../postgres/apps.ts";
+import { postgresGlossaries } from "../postgres/glossaries.ts";
+import { sqliteGlossaries } from "../sqlite/glossaries.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresSites } from "../postgres/sites.ts";
+import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
@@ -25,6 +28,7 @@ import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
+import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
 import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
@@ -112,6 +116,7 @@ async function seeded(context: TestContext) {
   await sites.putBlob("default", "h1", Buffer.from("<h1>Team</h1>").toString("base64"), 13);
   await sites.addVersion({ workspace: "default", site: "site", version: 1, files: [{ path: "index.html", size: 13, type: "text/html", hash: "h1" }, media], settings: { theme: null, navigation: [], logo: null }, createdAt: now, createdBy: ada, via: null });
   // A conversation with Copilot, with one turn that read the sheet.
+  await sqliteGlossaries(database).put("default", { id: "terms", from: "en", to: "fr", version: 3, terms: [{ source: "Workshop", target: "Atelier" }] });
   const copilot = sqliteCopilot(database);
   await copilot.putSession({ id: "s1", workspace: "default", user: "u-ada", title: "Budget questions", createdAt: now, updatedAt: now + 5 });
   await copilot.putRun({
@@ -127,6 +132,16 @@ async function seeded(context: TestContext) {
       revision: "12", language: "en", updatedAt: now, text: "Budget" }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
   });
   await knowledge.setEnabled({ workspace: "default", module: "mail" }, false);
+  // Something Ada was told, what she chose for one app, her phone, and that it was sent there.
+  const notifications = sqliteNotifications(database);
+  await notifications.add({
+    id: "n1", workspace: "default", user: "u-ada", key: "place:drive.file:f1:comment:c1", app: "office", category: "mention",
+    title: { id: "notifications.mention.title", params: { actor: { person: "u-ada" }, where: "comment" } }, link: "/d/f1", resource: { type: "drive.file", id: "f1" },
+    actor: { id: "u-ada", name: "Ada" }, urgency: "normal", at: now,
+  });
+  await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
+  await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
+  await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
   database.close();
   return { directory, now };
 }
@@ -152,6 +167,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 },
+    { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
+    { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
   ]);
@@ -165,6 +182,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual((await knowledge.search({ workspace: "default", words: ["budget"], place, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.deepEqual((await knowledge.search({ workspace: "default", words: [], vector: { model: "small", connection: "c1", values: [1, 0] }, limit: 5 })).map(hit => hit.passage.id), ["sheet-cell"]);
   assert.equal(await knowledge.enabled("default", "mail", []), false);
+  assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
@@ -205,6 +223,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await sitesMoved.release("default", "first"), await sitesBefore.release("default", "first"));
   assert.equal(await sitesMoved.retainedFile("default", "site", "photo", "h2"), "photo.v1");
   assert.deepEqual(await sitesMoved.blobs("default", ["h1"]), await sitesBefore.blobs("default", ["h1"]));
+
+  const [toldBefore, toldMoved] = [sqliteNotifications(source), postgresNotifications(target)];
+  assert.deepEqual(await toldMoved.list("default", "u-ada", { limit: 10 }), await toldBefore.list("default", "u-ada", { limit: 10 }));
+  assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
+  assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
+  assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {

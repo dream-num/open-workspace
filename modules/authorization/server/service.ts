@@ -227,10 +227,11 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   const capabilitiesOf = (answers: AccessExplanation["actions"]) =>
     Object.fromEntries(Object.entries(capabilityOf).map(([name, action]) => [name, answers[action].allowed])) as unknown as FileCapabilities;
 
-  async function one(context: ExecutionContext, resource: ResourceRef) {
+  async function one(context: ExecutionContext, resource: ResourceRef, rejectHiddenRead = false) {
     if (resource.workspace !== context.workspace) throw unknown();
     const placement = (await resolver(resource.type).resolve(context.workspace, [resource.id], context)).get(resource.id);
-    if (!placement) throw unknown();
+    // A hidden boundary denies every role, including explicit grants. An ordinary read can end here.
+    if (!placement || (rejectHiddenRead && placement.boundary?.hidden)) throw unknown();
     const placements = new Map([[resource.id, placement]]);
     const data = await loaded(context, resource.type, placements);
     return { placement, data, decision: decide(context, resource.id, placement, data) };
@@ -301,7 +302,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       subjectProviders.set(provider.kind, provider);
     },
     async check(context, resource, action) {
-      const { decision } = await one(context, resource);
+      const { decision } = await one(context, resource, action === "read" && !transactionReads.getStore());
       if (!decision.role) throw unknown();
       const answer = decision.answers[action];
       if (!answer.allowed) throw refusal(action, answer.limitedBy!);

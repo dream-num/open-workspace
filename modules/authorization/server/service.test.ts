@@ -50,6 +50,27 @@ test("the owner manages; someone without a role is told nothing exists", async (
   assert.equal((await refused(authorization.check({ ...as("ada"), workspace: "other" }, file("budget"), "read"))).code, "not_found");
 });
 
+test("a hidden resource returns the same read refusal as a missing resource without loading grants", async () => {
+  let grantReads = 0;
+  let hidden = true;
+  const store = memoryAccess();
+  const authorization = createAuthorization({
+    repository: { ...store, async grants(...args) { grantReads++; return store.grants(...args); } },
+    groupsOf: async () => [], isMember: async () => true, policy: async () => ({ floors: {}, shareWithMembers: true }),
+  });
+  authorization.register({ type: "drive.file", async resolve() {
+    return new Map([["budget", { owner: "ada", parents: [], boundary: { id: "budget", hidden, role: "viewer" as const } }]]);
+  } });
+  const resource = file("budget");
+  await store.putGrant("acme", { type: resource.type, resource: resource.id, subject: { kind: "user", id: "grace" }, role: "manager", grantedBy: "ada", grantedAt: 1 });
+  assert.deepEqual(await refused(authorization.check(as("grace"), resource, "read")),
+    await refused(authorization.check(as("grace"), file("missing"), "read")));
+  assert.equal(grantReads, 0);
+  hidden = false;
+  assert.equal((await authorization.check(as("grace"), resource, "read")).role, "manager");
+  assert.equal(grantReads, 1);
+});
+
 test("a scoped authorization check requires the group lookup to succeed", async () => {
   const authorization = createAuthorization({
     repository: { ...memoryAccess(), withTransactionReads: (work) => work() },

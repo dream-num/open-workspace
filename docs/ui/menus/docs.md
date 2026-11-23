@@ -60,7 +60,8 @@ Compared with Google Docs, whose menu structure was read from the live product o
 | Tools | Word count | Available | The application's own: words split at white space, and each Chinese, Japanese or Korean character counts as a word | The message reads "Words: 5 · Characters: 26" |
 | Tools | Spelling and grammar, Accessibility | Disabled | Not in the SDK | |
 | Tools | Notification settings | Disabled | Waits for notifications | |
-| Tools | Compare documents, Citations, Translate document, Voice typing and others | Absent | Google's own, or nothing to map to | |
+| Tools | Translate document | Available when the organization offers translation and the caller may duplicate the document | A task creates a translated copy through the organization’s translator. Its result opens in Drive | See [Translate](../editor.md#translate) |
+| Tools | Compare documents, Citations, Voice typing and others | Absent | Google's own, or nothing to map to | |
 
 ## Toolbar
 

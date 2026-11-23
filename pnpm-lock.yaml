@@ -1251,6 +1251,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

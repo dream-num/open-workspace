@@ -126,6 +126,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: direct an
   assert.equal((await calls.participant(context("grace"), meeting.id))?.role, "cohost");
   cohost = false;
   assert.equal((await calls.participant(context("grace"), meeting.id))?.role, "participant");
+  await calls.revisit(context("starter"), meeting.origin);
+  const viewed = (await get(grace, meeting.id)).body;
+  assert.equal(viewed.you.role, "participant");
+  assert.equal(viewed.participants.find((p: { id: string }) => p.id === viewed.you.participant).role, viewed.you.role);
+  const hostView = (await get(starter, meeting.id)).body;
+  assert.equal(hostView.participants.find((p: { id: string }) => p.id === viewed.you.participant).role, "participant");
   assert.equal((await action("end", grace, meeting.id)).status, 403);
   assert.equal((await action("end", starter, meeting.id)).status, 200);
   roster.delete("grace");

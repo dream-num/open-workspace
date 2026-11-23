@@ -1,4 +1,4 @@
-name: M1 Chat HTTP admission and PostgreSQL writer qualification
+name: M1 Chat replay and role snapshot measurement
 on:
   push:
     branches: [verify/m1-cat27-http-writer]
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6051fa3634b06ab45c670e952c91327aeed43a37
+          ref: 72fec41d77768eb57ac5395a7ca4f7906e9bf3be
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 1eb9d14e43acb81752f0dddcb47f54c79ebd4b04
+          test "$(git rev-parse HEAD^{tree})" = ee5f7ad9e695fb4b8adbe8d53138c8f6bfd014c9
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -72,6 +72,59 @@ jobs:
           PY
           python3 ../diagnostics/tests/perf/diagnostics/pg-send-stages.py
           python3 ../diagnostics/tests/perf/diagnostics/http-writer-stages.py
+          python3 - <<'PY'
+          from pathlib import Path
+          
+          consumer = Path("modules/chat/server/consumer.ts")
+          source = consumer.read_text()
+          def replace(old, new):
+              global source
+              assert source.count(old) == 1, old
+              source = source.replace(old, new)
+          
+          replace('import { setTimeout as sleep }', 'import { appendFile } from "node:fs/promises";\nimport { setTimeout as sleep }')
+          replace('    const rooms = ', '''    const sample = process.env.CHAT_REPLAY_EVIDENCE;
+              const started = performance.now();
+              const burst = (event: typeof events[number]) => event.type === "message" && / load [0-9]+$/.test(event.message.text);
+              const loadMessages = sample ? events.filter(burst).length : 0;
+              let roleUsers = 0, loadApplied = 0, loadSkipped = 0;
+              const rooms = ''')
+          replace('    const roles = await rolesBefore(repository, options.roles, workspace, conversations);', '''    const roles = await rolesBefore(repository, async (tenant, users) => {
+                roleUsers += users.length;
+                return options.roles(tenant, users);
+              }, workspace, conversations);
+              const read = performance.now();
+              let acquired = read;
+              let cursor = read;''')
+          replace('    return repository.atomically(async (store) => {', '''    const handled = await repository.atomically(async (store) => {
+                acquired = performance.now();''')
+          replace('        if (!conversation || conversation.deletedAt) continue;', '''        if (!conversation || conversation.deletedAt) {
+                    if (sample && burst(event)) loadSkipped++;
+                    continue;
+                  }''')
+          replace('        if (await project(store, { events: options.events, roles, now }, conversation, event, context)) handled++;', '''        if (await project(store, { events: options.events, roles, now }, conversation, event, context)) {
+                    handled++;
+                    if (sample && burst(event)) loadApplied++;
+                  }''')
+          replace('      await store.putStream(workspace, next, now());\n      return handled;\n    });', '''      await store.putStream(workspace, next, now());
+                cursor = performance.now();
+                return handled;
+              });
+              if (sample && loadMessages > 0) {
+                await appendFile(sample, JSON.stringify({
+                  time: Date.now(), events: events.length, loadMessages, loadApplied, loadSkipped,
+                  alreadyProjected: loadMessages - loadApplied - loadSkipped, roleUsers, rooms: rooms.length,
+                  roleReadMs: read - started, writerWaitMs: acquired - read, writerMs: cursor - acquired,
+                }) + "\\n");
+              }
+              return handled;''')
+          consumer.write_text(source)
+          
+          child = Path("tests/perf/chat-load-process.mts")
+          source = child.read_text()
+          replace('HOME: process.env.HOME, ...env', 'HOME: process.env.HOME, CHAT_REPLAY_EVIDENCE: process.env.CHAT_REPLAY_EVIDENCE, ...env')
+          child.write_text(source)
+          PY
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
       - name: Check the release client and homeserver
@@ -79,8 +132,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14780359583/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo '1cb4bf37a9ba4853440543b0d10a438aca46e4f82a38aacb39f6b460d3891cf2  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14782934189/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '14dcb3d8aca366c93aecfbf5fb0337d20b4524a00e4120dcafdb31fc9ff46ab2  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -151,12 +204,25 @@ jobs:
           start_matrix "$run/matrix" "$run/provider.log"
           (while true; do date -u +%FT%TZ; cat /proc/loadavg; grep MemAvailable /proc/meminfo; psql -h 127.0.0.1 -U workspace -d chat_burst -Atc "SELECT 'pg elapsed activity ' || clock_timestamp() || ' other connections=' || count(*) || ' advisory waiters=' || count(*) FILTER (WHERE wait_event_type='Lock' AND lower(wait_event)='advisory') FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"; ps -C node,postgres,chrome-headless-shell,tuwunel-linux-x64 -o comm=,rss= | awk '{rss[$1]+=$2} END {for (p in rss) print p,rss[p]}'; sleep 2; done) >"$evidence/resources.log" &
           sampler=$!
+          export CHAT_REPLAY_EVIDENCE="$evidence/replay.jsonl"
           status=0
           CHAT_LOAD_POSTGRES_URL=postgres://workspace:workspace@127.0.0.1:5432/chat_burst CHAT_LOAD_HISTORY_DIR="$run/accounts" node --experimental-strip-types --test-isolation=none --test --test-reporter=tap tests/perf/chat-deployment.mts >"$evidence/burst.log" 2>&1 || status=$?
           grep -E '^CHAT_|^CAT-|^  error:|^  failureType:|^# (pass|fail)' "$evidence/burst.log" || true
+          if test -s "$CHAT_REPLAY_EVIDENCE"; then
+            python3 - <<'PY'
+          from collections import Counter
+          import json, os
+          with open(os.environ["CHAT_REPLAY_EVIDENCE"]) as stream:
+              rows = [json.loads(line) for line in stream]
+          print("CHAT_REPLAY_TOTAL", {key: sum(row[key] for row in rows) for key in ("loadMessages", "loadApplied", "loadSkipped", "alreadyProjected", "roleUsers", "roleReadMs", "writerWaitMs", "writerMs")})
+          print("CHAT_REPLAY_BATCHES", len(rows), "already complete", sum(row["loadMessages"] == row["alreadyProjected"] for row in rows))
+          PY
+          else
+            echo "No load messages sampled from provider replay"
+          fi
           exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-http-writer
+          name: cat27-postgres-replay
           path: ${{ runner.temp }}/evidence

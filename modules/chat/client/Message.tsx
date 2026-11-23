@@ -1,9 +1,9 @@
 import { chatRoute, describeHistory, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
-import { useT } from "@open-workspace/client-core/i18n";
-import { ProductIcon } from "@open-workspace/client-core/shell";
-import { File, Link as LinkIcon, Lock, Pencil, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { File, Globe, Link as LinkIcon, Lock, Pencil, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useState, type ReactNode } from "react";
 import { EmojiPicker } from "./Emoji";
@@ -74,6 +74,7 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
 export { describeHistory };
 
 export interface MessageActions {
+  translate?(conversation: string, message: string, to: string): Promise<{ text: string }>;
   react(message: ChatMessage, emoji: string, on: boolean): void;
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
@@ -81,11 +82,32 @@ export interface MessageActions {
   copyLink(message: ChatMessage): void;
 }
 
-export function MessageView({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children }: {
+interface MessageProps {
   message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; children?: ReactNode;
-}) {
+}
+
+export function MessageView(props: MessageProps) {
+  const locale = useLocale();
+  const { message, me } = props;
+  // Matrix can deliver different edit events in the same millisecond.
+  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.text, message.unavailable, message.removed, locale]);
+  return <MessageRow key={version} {...props} locale={locale}/>;
+}
+
+function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
+  const [translation, setTranslation] = useState<{ text: string } | { error: string } | "loading">();
+  const canTranslate = Boolean(actions.translate && message.text && !message.unavailable && !message.removed);
+  const hasTranslation = !!translation && translation !== "loading" && "text" in translation;
+  const translationLabel = t(hasTranslation ? "chat.hideTranslation" : translation === "loading" ? "chat.translating" : "chat.translateMessage");
+  async function translate() {
+    if (hasTranslation) { setTranslation(undefined); return; }
+    if (!actions.translate || translation === "loading") return;
+    setTranslation("loading");
+    try { setTranslation(await actions.translate(message.conversation, message.id, locale)); }
+    catch (failure) { setTranslation({ error: errorText(failure) }); }
+  }
   const [reacting, setReacting] = useState(false);
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (message.notice) {
@@ -95,7 +117,7 @@ export function MessageView({ message, time, conversation, me, people, actions, 
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
   return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
+    tabIndex={canTranslate ? 0 : undefined} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -106,6 +128,10 @@ export function MessageView({ message, time, conversation, me, people, actions, 
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
         {message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+        {canTranslate && translation && <div className="ch-translation">
+          {translation === "loading" ? <p role="status">{translationLabel}</p>
+            : "text" in translation ? <p lang={locale} dir="auto" role="status">{translation.text}</p> : <p role="alert">{translation.error}</p>}
+        </div>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
         {message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
@@ -119,6 +145,8 @@ export function MessageView({ message, time, conversation, me, people, actions, 
     </div>
     {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")}>
       <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => setReacting(!reacting)}><SmilePlus size={18}/></button>
+      {canTranslate && <button type="button" disabled={translation === "loading"} aria-label={translationLabel} title={translationLabel}
+        aria-expanded={hasTranslation} onClick={() => void translate()}><Globe size={18}/></button>}
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
       {mine && actions.edit && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
       {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}

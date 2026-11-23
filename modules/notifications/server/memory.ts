@@ -67,6 +67,14 @@ export function memoryNotifications(): NotificationsRepository {
       state.devices = [...state.devices.filter((entry) => entry.id !== device.id
         && !(entry.workspace === device.workspace && entry.service === device.service && entry.token === device.token)), copy(device)];
     },
+    async finishDevice(entry, at, by) {
+      const current = state.devices.find((item) => item.workspace === entry.workspace && item.user === entry.user &&
+        item.id === entry.id && item.registration === entry.registration && item.revokedAt === undefined);
+      if (!current) return false;
+      if (by) { current.revokedAt = at; current.revokedBy = by; }
+      else current.seenAt = Math.max(current.seenAt, at);
+      return true;
+    },
     async deliveries(notification) {
       return state.deliveries.filter((entry) => entry.notification === notification).sort((left, right) => left.at - right.at || left.device.localeCompare(right.device)).map(copy);
     },

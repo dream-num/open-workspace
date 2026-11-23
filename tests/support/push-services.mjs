@@ -74,6 +74,7 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
   let pushes = [];
   let refused = [];
   const scripts = new Map();
+  const waiting = new Map();
   const scripted = (token) => {
     const waiting = scripts.get(token);
     return waiting?.length ? waiting.shift() : undefined;
@@ -101,6 +102,7 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
       // PushKit tokens take VoIP pushes on the `.voip` topic and nothing else, as Apple refuses the rest.
       if ((type === "voip") !== String(headers["apns-topic"]).endsWith(".voip")) return answer(400, { reason: "DeviceTokenNotForTopic" });
       const next = scripted(token);
+      if (next?.hold) await new Promise((release) => waiting.set(token, release));
       if (next?.gone) return answer(410, { reason: "Unregistered", timestamp: Date.now() });
       if (next?.busy) { stream.respond({ ":status": 503, "content-type": "application/json", ...(next.retryAfter ? { "retry-after": String(next.retryAfter) } : {}) }); return stream.end(JSON.stringify({ reason: "ServiceUnavailable" })); }
       received({
@@ -117,6 +119,12 @@ export async function startPushServices({ port = 0, apnsPort = 0 } = {}) {
     try {
       const url = new URL(request.url ?? "/", "http://stand-in");
       const path = url.pathname;
+      if (path === "/stub/waiting") return json(response, 200, [...waiting.keys()]);
+      if (path === "/stub/release" && request.method === "POST") {
+        for (const release of waiting.values()) release();
+        waiting.clear();
+        return json(response, 200, {});
+      }
       if (path === "/stub/pushes") return json(response, 200, pushes);
       if (path === "/stub/refused") return json(response, 200, refused);
       if (path === "/stub/setup") return json(response, 200, setup());

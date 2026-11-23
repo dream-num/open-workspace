@@ -78,7 +78,6 @@ export interface ServiceOptions {
   isOn?(workspace: string): Promise<boolean>;
   /** Addresses of the push services that replace the settings', for the tests' stand-in. */
   endpoints?(): Record<string, string>;
-  runsQueues?: boolean;
   now?(): number;
   log?(error: unknown): void;
 }
@@ -166,44 +165,39 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
 
   async function revokeDevice(device: StoredDevice, by: DeviceRevocation, context: ExecutionContext) {
     if (device.revokedAt !== undefined) return device;
-    const revoked: StoredDevice = { ...device, revokedAt: now(), revokedBy: by };
-    await repository.atomically(async (store) => {
-      await store.putDevice(revoked);
-      await tell(context, "notifications.device.revoked", device.user, { device: device.id, by });
+    return repository.atomically(async (store) => {
+      const at = now();
+      if (await store.finishDevice(device, at, by)) {
+        await tell(context, "notifications.device.revoked", device.user, { device: device.id, by });
+        return { ...device, revokedAt: at, revokedBy: by };
+      }
+      return store.device(device.workspace, device.id);
     });
-    return revoked;
   }
 
-  /**
-   * The devices a person is reached on now. One whose app lost its grant, or whose person no longer belongs to the
-   * organization, is revoked here, before anything is sent to it.
-   */
-  async function reachable(workspace: string, user: string, context: ExecutionContext): Promise<StoredDevice[]> {
-    const devices = (await repository.devices(workspace, user)).filter((device) => device.revokedAt === undefined);
-    if (!devices.length) return [];
-    const roles = options.memberships?.roles ? await options.memberships.roles(workspace, [user]) : undefined;
+  /** Recheck the person, app grant and registration immediately before dispatching to one phone. */
+  async function currentDevice(context: ExecutionContext, queued: StoredDevice) {
+    const { workspace, user } = queued;
+    if (queued.revokedAt !== undefined) return;
+    const roles = options.memberships?.roles && await options.memberships.roles(workspace, [user]);
     if (roles && !roles.has(user)) {
-      for (const device of devices) await revokeDevice(device, "membership", context);
-      return [];
+      await revokeDevice(queued, "membership", context);
+      return;
+    }
+    if (!queued.client) {
+      await revokeDevice(queued, "grant", context);
+      return;
     }
     const identity = options.identity?.();
-    const kept: StoredDevice[] = [];
-    for (const device of devices) {
-      // Older registrations without a grant must be re-registered by the native app.
-      if (!device.client) {
-        await revokeDevice(device, "grant", context);
-        continue;
-      }
-      if (!identity?.delegation) continue;
-      const principal = await identity.delegation(device.client.grant, { id: user, name: user });
-      if (principal?.via?.grant !== device.client.grant || principal.via.client !== device.client.id ||
-          principal.user.id !== user || principal.workspace?.id !== workspace) {
-        await revokeDevice(device, "grant", context);
-        continue;
-      }
-      kept.push(device);
+    if (!identity?.delegation) return;
+    const principal = await identity.delegation(queued.client.grant, { id: user, name: user });
+    if (principal?.via?.grant !== queued.client.grant || principal.via.client !== queued.client.id ||
+        principal.user.id !== user || principal.workspace?.id !== workspace) {
+      await revokeDevice(queued, "grant", context);
+      return;
     }
-    return kept;
+    const current = await repository.device(workspace, queued.id);
+    if (current?.user === user && current.registration === queued.registration && current.revokedAt === undefined) return current;
   }
 
   /** Sends one message to each device, records what became of it, and asks to be run again when a service was busy. */
@@ -211,8 +205,10 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     const done = new Set((await repository.deliveries(notification)).map((delivery) => delivery.device));
     let retry: { detail: string; afterMs: number } | undefined;
     const outcome: Record<string, number> = {};
-    for (const device of devices) {
-      if (done.has(device.id)) continue;
+    for (const queued of devices) {
+      if (done.has(queued.id)) continue;
+      const device = await currentDevice(context, queued);
+      if (!device) continue;
       const provider = providers.get(device.service);
       const result = provider
         ? await provider.send(device, message, settingsOf(context.workspace)).catch((error: unknown) => ({ state: "retry" as const, detail: (error as Error).message, afterMs: undefined }))
@@ -223,7 +219,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         continue;
       }
       if (result.state === "gone") await revokeDevice(device, "service", context);
-      if (result.state === "sent") await repository.putDevice({ ...device, seenAt: now() });
+      if (result.state === "sent") await repository.finishDevice(device, now());
       await repository.putDelivery({
         notification, device: device.id, state: result.state === "sent" ? "sent" : result.state === "gone" ? "gone" : "failed", at: now(),
         ...(result.detail ? { detail: result.detail } : {}),
@@ -239,54 +235,52 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     ...(stored.call ? { call: { id: stored.call.id, state: stored.call.state, ...(stored.call.expiresAt !== undefined ? { expiresAt: stored.call.expiresAt } : {}), ...(stored.call.video ? { video: true } : {}), ...(caller ? { caller } : {}) } } : {}),
   });
 
-  if (options.runsQueues !== false) {
-    tasks.defineQueue({
-      name: PUSH_QUEUE, concurrency: 8, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 100_000, organizationShare: 4,
-      breaker: { failures: 20, cooldownMs: 30_000 },
-    });
-    tasks.define({
-      kind: PUSH_SEND, queue: PUSH_QUEUE, maxAttempts: 8,
-      description: "Sends one notification to its person's phones, in their language and time zone.",
-      async run(input: { notification: string }, { context }) {
-        const stored = await repository.get(context.workspace, input.notification);
-        // Taken back, removed, or read in the page before it left: there is nothing to tell a phone.
-        if (!stored) return { skipped: "The notification is no longer kept." };
-        if (stored.readAt !== undefined) return { skipped: "It was read before it was sent." };
-        if (stored.expiresAt !== undefined && stored.expiresAt <= now()) return { skipped: "It expired before it was sent." };
-        if (!await pushAllowed(context.workspace)) return { skipped: "The organization sends nothing to phones." };
-        if (!(await preferenceOf(repository, context.workspace, stored.user, stored.app)).push) return { skipped: "Its person turned the app's push notifications off." };
-        const devices = await reachable(context.workspace, stored.user, context);
-        if (!devices.length) return { skipped: "Its person has no device registered." };
-        const reader = await options.localization?.resolve({ workspace: context.workspace, user: stored.user }) ?? productLocalization;
-        const [view] = await views(context.workspace, [stored], reader);
-        const unread = await repository.unread(context.workspace, stored.user);
-        const ttl = await configuration.value<number>("notifications.push.ttlSeconds", placesOf(context.workspace)) ?? 2_419_200;
-        const ends = stored.call?.expiresAt ?? stored.expiresAt;
-        const message: PushMessage = {
-          title: view.title, ...(view.body ? { body: view.body } : {}), payload: payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name }),
-          urgency: stored.urgency, collapse: stored.call ? `call-${stored.call.id}` : stored.id, thread: stored.app, badge: unread,
-          ttlSeconds: ends !== undefined ? Math.max(stored.call ? RING_FLOOR_SECONDS : 60, Math.min(ttl, Math.ceil((ends - now()) / 1000))) : ttl,
-        };
-        return send(context, stored.id, devices, message);
-      },
-    });
-    tasks.define({
-      kind: PUSH_STOP, queue: PUSH_QUEUE, maxAttempts: 5,
-      description: "Tells the phones a call rang on to stop ringing.",
-      async run(input: { notification: string; user: string; app: string; category: string; call: string; devices: string[] }, { context }) {
-        const wanted = new Set(input.devices);
-        const devices = (await reachable(context.workspace, input.user, context)).filter((device) => wanted.has(device.id));
-        if (!devices.length) return { skipped: "No device was rung." };
-        const unread = await repository.unread(context.workspace, input.user);
-        const message: PushMessage = {
-          title: "", payload: payloadOf({ id: input.notification, workspace: context.workspace, app: input.app, category: input.category, call: { id: input.call, state: "stopped" } }, unread),
-          urgency: "high", collapse: `call-${input.call}`, thread: input.app, badge: unread, ttlSeconds: 60, silent: true,
-        };
-        // Recorded under a name of its own: the ring's record is gone with its notification.
-        return send(context, `stop:${input.notification}`, devices, message);
-      },
-    });
-  }
+  tasks.defineQueue({
+    name: PUSH_QUEUE, concurrency: 8, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 100_000, organizationShare: 4,
+    breaker: { failures: 20, cooldownMs: 30_000 },
+  });
+  tasks.define({
+    kind: PUSH_SEND, queue: PUSH_QUEUE, maxAttempts: 8,
+    description: "Sends one notification to its person's phones, in their language and time zone.",
+    async run(input: { notification: string }, { context }) {
+      const stored = await repository.get(context.workspace, input.notification);
+      // Taken back, removed, or read in the page before it left: there is nothing to tell a phone.
+      if (!stored) return { skipped: "The notification is no longer kept." };
+      if (stored.readAt !== undefined) return { skipped: "It was read before it was sent." };
+      if (stored.expiresAt !== undefined && stored.expiresAt <= now()) return { skipped: "It expired before it was sent." };
+      if (!await pushAllowed(context.workspace)) return { skipped: "The organization sends nothing to phones." };
+      if (!(await preferenceOf(repository, context.workspace, stored.user, stored.app)).push) return { skipped: "Its person turned the app's push notifications off." };
+      const devices = await repository.devices(context.workspace, stored.user);
+      if (!devices.length) return { skipped: "Its person has no device registered." };
+      const reader = await options.localization?.resolve({ workspace: context.workspace, user: stored.user }) ?? productLocalization;
+      const [view] = await views(context.workspace, [stored], reader);
+      const unread = await repository.unread(context.workspace, stored.user);
+      const ttl = await configuration.value<number>("notifications.push.ttlSeconds", placesOf(context.workspace)) ?? 2_419_200;
+      const ends = stored.call?.expiresAt ?? stored.expiresAt;
+      const message: PushMessage = {
+        title: view.title, ...(view.body ? { body: view.body } : {}), payload: payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name }),
+        urgency: stored.urgency, collapse: stored.call ? `call-${stored.call.id}` : stored.id, thread: stored.app, badge: unread,
+        ttlSeconds: ends !== undefined ? Math.max(stored.call ? RING_FLOOR_SECONDS : 60, Math.min(ttl, Math.ceil((ends - now()) / 1000))) : ttl,
+      };
+      return send(context, stored.id, devices, message);
+    },
+  });
+  tasks.define({
+    kind: PUSH_STOP, queue: PUSH_QUEUE, maxAttempts: 5,
+    description: "Tells the phones a call rang on to stop ringing.",
+    async run(input: { notification: string; user: string; app: string; category: string; call: string; devices: string[] }, { context }) {
+      const wanted = new Set(input.devices);
+      const devices = (await repository.devices(context.workspace, input.user)).filter((device) => wanted.has(device.id));
+      if (!devices.length) return { skipped: "No device was rung." };
+      const unread = await repository.unread(context.workspace, input.user);
+      const message: PushMessage = {
+        title: "", payload: payloadOf({ id: input.notification, workspace: context.workspace, app: input.app, category: input.category, call: { id: input.call, state: "stopped" } }, unread),
+        urgency: "high", collapse: `call-${input.call}`, thread: input.app, badge: unread, ttlSeconds: 60, silent: true,
+      };
+      // Recorded under a name of its own: the ring's record is gone with its notification.
+      return send(context, `stop:${input.notification}`, devices, message);
+    },
+  });
 
   /** Stops a call's ringing: the unread entry goes from the list, and the phones it rang on are told. Answers what rang. */
   async function stop(context: ExecutionContext, request: NotificationRequest): Promise<StoredNotification[]> {
@@ -422,7 +416,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           name: registration.name?.trim() || same?.name || context.delegation?.name || registration.appId,
           ...(registration.environment ? { environment: registration.environment } : {}),
           client: { id: app.client, name: app.name, grant: app.grant },
-          createdAt: same?.createdAt ?? at, seenAt: at,
+          registration: randomUUID(), createdAt: same?.createdAt ?? at, seenAt: at,
         };
         await store.putDevice(device);
         await tell(context, "notifications.device.registered", user, { device: device.id, service: device.service });
@@ -431,9 +425,12 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
     },
     async revoke(context, id) {
       const user = person(context);
-      const device = await repository.device(context.workspace, id);
-      if (!device || device.user !== user) throw new WorkspaceError("not_found", "No such device of yours.", { hint: "List your devices with `notifications.device.list`." });
-      return deviceView(await revokeDevice(device, "person", context));
+      let device = await repository.device(context.workspace, id);
+      while (device?.user === user) {
+        if (device.revokedAt !== undefined) return deviceView(device);
+        device = await revokeDevice(device, "person", context);
+      }
+      throw new WorkspaceError("not_found", "No such device of yours.", { hint: "List your devices with `notifications.device.list`." });
     },
 
     async stop(context, request) {

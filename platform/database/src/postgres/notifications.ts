@@ -76,10 +76,18 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
     async putDevice(on, entry) {
       // A token registered again under another device is that device's now.
       await on.query("DELETE FROM notification_devices WHERE workspace_id = $1 AND service = $2 AND token = $3 AND id <> $4", [entry.workspace, entry.service, entry.token, entry.id]);
-      await on.query(`INSERT INTO notification_devices (${deviceColumns}) VALUES (${marks(14)})
+      await on.query(`INSERT INTO notification_devices (${deviceColumns}) VALUES (${marks(15)})
         ON CONFLICT (id) DO UPDATE SET workspace_id = excluded.workspace_id, user_id = excluded.user_id, service = excluded.service, token = excluded.token,
           voip_token = excluded.voip_token, app_id = excluded.app_id, name = excluded.name, environment = excluded.environment, client = excluded.client,
-          created_at = excluded.created_at, seen_at = excluded.seen_at, revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by`, deviceValues(entry));
+          created_at = excluded.created_at, seen_at = excluded.seen_at, revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by, registration = excluded.registration`, deviceValues(entry));
+    },
+    async finishDevice(on, entry, at, by) {
+      const match = "workspace_id = $1 AND user_id = $2 AND id = $3 AND registration IS NOT DISTINCT FROM $4 AND revoked_at IS NULL";
+      const values = [entry.workspace, entry.user, entry.id, entry.registration ?? null, at];
+      const result = by
+        ? await on.query(`UPDATE notification_devices SET revoked_at = $5, revoked_by = $6 WHERE ${match}`, [...values, by])
+        : await on.query(`UPDATE notification_devices SET seen_at = GREATEST(seen_at, $5) WHERE ${match}`, values);
+      return result.rowCount === 1;
     },
     deliveries: async (on, notification) => (await on.query<DeliveryRow>("SELECT * FROM notification_deliveries WHERE notification_id = $1 ORDER BY at, device_id", [notification])).rows.map(deliveryRow),
     async putDelivery(on, entry) {

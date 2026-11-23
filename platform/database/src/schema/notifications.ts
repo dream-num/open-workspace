@@ -68,7 +68,10 @@ const tables = (big: string) => `
   );
 `;
 
-export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") }];
+const registerGeneration = "ALTER TABLE notification_devices ADD COLUMN registration TEXT";
+
+export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
+  { id: 131, name: "notification device registration generations", sqlite: registerGeneration, postgres: registerGeneration }];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
@@ -98,16 +101,17 @@ export const preferenceRow = (row: PreferenceRow): StoredPreference => ({
   workspace: row.workspace_id, user: row.user_id, app: row.app, inApp: Boolean(row.in_app), push: Boolean(row.push), changedAt: Number(row.changed_at),
 });
 
-export const deviceColumns = "id, workspace_id, user_id, service, token, voip_token, app_id, name, environment, client, created_at, seen_at, revoked_at, revoked_by";
+export const deviceColumns = "id, workspace_id, user_id, service, token, voip_token, app_id, name, environment, client, created_at, seen_at, revoked_at, revoked_by, registration";
 export interface DeviceRow {
   id: string; workspace_id: string; user_id: string; service: string; token: string; voip_token: string | null; app_id: string; name: string; environment: string | null;
-  client: string | null; created_at: number | string; seen_at: number | string; revoked_at: number | string | null; revoked_by: string | null;
+  registration: string | null; client: string | null; created_at: number | string; seen_at: number | string; revoked_at: number | string | null; revoked_by: string | null;
 }
 export const deviceValues = (entry: StoredDevice) => [
   entry.id, entry.workspace, entry.user, entry.service, entry.token, entry.voipToken ?? null, entry.appId, entry.name, entry.environment ?? null, json(entry.client),
-  entry.createdAt, entry.seenAt, entry.revokedAt ?? null, entry.revokedBy ?? null,
+  entry.createdAt, entry.seenAt, entry.revokedAt ?? null, entry.revokedBy ?? null, entry.registration ?? null,
 ];
 export const deviceRow = (row: DeviceRow): StoredDevice => ({
+  ...(row.registration ? { registration: row.registration } : {}),
   id: row.id, workspace: row.workspace_id, user: row.user_id, service: row.service as PushService, token: row.token, ...(row.voip_token !== null ? { voipToken: row.voip_token } : {}),
   appId: row.app_id, name: row.name, ...(row.environment !== null ? { environment: row.environment as "production" | "development" } : {}),
   ...(row.client !== null ? { client: JSON.parse(row.client) as { id: string; name: string; grant: string } } : {}),

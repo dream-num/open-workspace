@@ -21,11 +21,14 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const devices = sql("SELECT * FROM notification_devices WHERE workspace_id = ? AND user_id = ? ORDER BY created_at, id");
   const device = sql("SELECT * FROM notification_devices WHERE workspace_id = ? AND id = ?");
   const deviceByToken = sql("SELECT * FROM notification_devices WHERE workspace_id = ? AND service = ? AND token = ?");
+  const matchRegistration = "workspace_id = ? AND user_id = ? AND id = ? AND registration IS ? AND revoked_at IS NULL";
+  const seenDevice = sql(`UPDATE notification_devices SET seen_at = MAX(seen_at, ?) WHERE ${matchRegistration}`);
+  const revokeDevice = sql(`UPDATE notification_devices SET revoked_at = ?, revoked_by = ? WHERE ${matchRegistration}`);
   const dropToken = sql("DELETE FROM notification_devices WHERE workspace_id = ? AND service = ? AND token = ? AND id <> ?");
-  const putDevice = sql(`INSERT INTO notification_devices (${deviceColumns}) VALUES (${marks(14)})
+  const putDevice = sql(`INSERT INTO notification_devices (${deviceColumns}) VALUES (${marks(15)})
     ON CONFLICT (id) DO UPDATE SET workspace_id = excluded.workspace_id, user_id = excluded.user_id, service = excluded.service, token = excluded.token,
       voip_token = excluded.voip_token, app_id = excluded.app_id, name = excluded.name, environment = excluded.environment, client = excluded.client,
-      created_at = excluded.created_at, seen_at = excluded.seen_at, revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by`);
+      created_at = excluded.created_at, seen_at = excluded.seen_at, revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by, registration = excluded.registration`);
   const deliveries = sql("SELECT * FROM notification_deliveries WHERE notification_id = ? ORDER BY at, device_id");
   const putDelivery = sql(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`);
@@ -86,6 +89,11 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       // A token registered again under another device is that device's now.
       dropToken.run(entry.workspace, entry.service, entry.token, entry.id);
       putDevice.run(...deviceValues(entry));
+    },
+    finishDevice: (entry, at, by) => {
+      const match = [entry.workspace, entry.user, entry.id, entry.registration ?? null];
+      const result = by ? revokeDevice.run(at, by, ...match) : seenDevice.run(at, ...match);
+      return result.changes === 1;
     },
     deliveries: (notification) => (deliveries.all(notification) as DeliveryRow[]).map(deliveryRow),
     putDelivery: (entry) => void putDelivery.run(...deliveryValues(entry)),

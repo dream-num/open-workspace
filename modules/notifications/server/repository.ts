@@ -46,6 +46,8 @@ export interface StoredDevice {
   workspace: string;
   user: string;
   service: PushService;
+  /** Changes whenever an app registers this token again. Older installations have no generation. */
+  registration?: string;
   token: string;
   voipToken?: string;
   appId: string;
@@ -101,6 +103,8 @@ export interface NotificationsRepository {
   /** The device a service's token is registered for in an organization, whoever's it is. */
   deviceByToken(workspace: string, service: PushService, token: string): Promise<StoredDevice | undefined>;
   putDevice(device: StoredDevice): Promise<void>;
+  /** Applies a delivery result only if this active registration still owns the token. */
+  finishDevice(device: StoredDevice, at: number, revokedBy?: DeviceRevocation): Promise<boolean>;
 
   /** The deliveries of a notification, in the order they were made. */
   deliveries(notification: string): Promise<StoredDelivery[]>;

@@ -192,4 +192,48 @@ test(database + ": a call rings on a closed phone through the port and stops whe
   assert.deepEqual([stop.type, stop.payload.call?.state], ["voip", "stopped"]);
   assert.equal((await ok<NotificationPage>("notifications.notification.list", {}, bob)).notifications.length, 0);
 });
+
+test(database + ": a delayed provider result preserves device removal, token transfers and a fresh registration", async (context) => {
+  const { person, app, ok, database: store } = await workspace(context, database);
+  const first = await person("first", "member");
+  const next = await person("next", "member");
+  const firstPhone = (await app("First mobile", first)).headers;
+  const nextPhone = (await app("Next mobile", next)).headers;
+  const control = (name: string, body: object) => fetch(standIn.url + "/stub/" + name, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const waiting = async () => await (await fetch(standIn.url + "/stub/waiting")).json() as string[];
+  for (const change of ["remove", "transfer", "renew"] as const) {
+    const registration = { ...iphone, token: "held-" + change };
+    const registered = await ok<DeviceView>("notifications.device.register", registration, firstPhone);
+    let later: DeviceView | undefined;
+    if (change === "remove") {
+      await until(Date.now, (time) => time > registered.createdAt);
+      later = await ok<DeviceView>("notifications.device.register", { ...iphone, token: "later-phone" }, firstPhone);
+    }
+    await control("script", { token: registration.token, responses: [{ hold: true, gone: change !== "remove" }] });
+    const queued = await ok<{ notification: string }>("notifications.notification.test", {}, first);
+    let renewed: DeviceView | undefined;
+    try {
+      await until(waiting, (tokens) => tokens.includes(registration.token));
+      if (change === "remove") {
+        await ok("notifications.device.unregister", { device: registered.id }, first);
+        await ok("notifications.device.unregister", { device: later!.id }, first);
+      }
+      else renewed = await ok<DeviceView>("notifications.device.register", registration, change === "transfer" ? nextPhone : firstPhone);
+    } finally { await control("release", {}); }
+    await until(() => store.notifications.deliveries(queued.notification), (rows) => rows.some((row) => row.device === registered.id));
+    const devices = await ok<DeviceView[]>("notifications.device.list", {}, first);
+    if (change === "remove") {
+      assert.equal(devices.find((d) => d.id === registered.id)?.revokedBy, "person");
+      assert.equal((await pushes()).some((push) => push.token === "later-phone"), false);
+    } else if (change === "transfer") {
+      assert.equal(devices.some((d) => d.id === registered.id), false);
+      const received = await ok<DeviceView[]>("notifications.device.list", {}, next);
+      assert.ok(received.some((d) => d.id === renewed?.id && d.revokedAt === undefined));
+    } else {
+      assert.ok(devices.some((d) => d.id === renewed?.id && d.revokedAt === undefined));
+    }
+  }
+});
 }

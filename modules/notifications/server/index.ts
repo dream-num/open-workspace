@@ -47,7 +47,7 @@ export const notifications: ServerModule = {
       localization: services.find(LOCALIZATION), memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY), isOn,
       // Only a server run for the tests lets its fixture point the push services at a stand-in.
       ...(config.testing ? { endpoints: () => testEndpoints } : {}),
-      runsQueues: config.worker !== "off", log: (error) => app.log.error(error),
+      log: (error) => app.log.error(error),
     });
     service.catalog("notifications", { "en-US": english, "zh-CN": chinese });
     services.provide(NOTIFICATIONS, service);

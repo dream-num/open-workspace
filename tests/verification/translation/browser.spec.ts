@@ -40,6 +40,15 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
       expect((await call<{text: string}>(ada, "chat.message.get", {conversation: room.id, message: posted.id})).text).toBe(original);
       expect(await count()).toBe(1);
       expect(await grace.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      const geometry = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return { width: rect.width, height: rect.height, radius: style.borderRadius, padding: style.padding, font: style.font, lineHeight: style.lineHeight, background: style.backgroundColor };
+      };
+      console.log("A3 translation UI", JSON.stringify({ width, height,
+        toolbar: await source.getByRole("toolbar", { name: "Message actions" }).evaluate(geometry),
+        result: await source.getByRole("status").evaluate(geometry),
+      }));
       await grace.screenshot({ path: "test-results/a3-chat-" + width + ".png" });
       const edited = "Le nouveau message.";
       await call(ada, "chat.message.edit", { conversation: room.id, message: posted.id, text: edited });

@@ -269,7 +269,9 @@ test("a call rings on a closed phone and stops ringing: a VoIP push for CallKit,
   const android = rings.find((push) => push.service === "fcm")!;
   assert.deepEqual([android.silent, android.priority, android.ttl, android.payload.call?.state], [true, "HIGH", "30s", "ringing"]);
   assert.equal(rings.length, 3);
-  assert.equal((await service.list(as("bob"), {})).notifications[0].category, "call");
+  const [ring] = (await service.list(as("bob"), {})).notifications;
+  assert.equal(ring.category, "call");
+  await service.read(as("bob"), { ids: [ring.id] });
 
   // Bob answers on his laptop: every phone that rang is told to stop, and nothing stays in his list.
   await handleEvent(invitation("rtc.invitation.answered", { call: "call-1", invitee: "bob", state: "accepted", endpoint: "laptop" }), service);

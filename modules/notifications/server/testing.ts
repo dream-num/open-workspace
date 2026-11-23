@@ -65,6 +65,13 @@ export function notificationsRepositoryContract(name: string, make: () => Notifi
     assert.deepEqual(await store.remove("default", "carol", ["n3"]), []);
     assert.deepEqual(await store.remove("default", "bob", ["n3", "missing"]), ["n3"]);
     assert.equal(await store.get("default", "n3"), undefined);
+    // Reading a ringing entry in one client still lets the service stop the other devices of that invitee.
+    const ring = notification("read-call", { key: "ring", category: "call", call: { id: "c2", state: "ringing" }, readAt: 710 });
+    await store.add(ring);
+    assert.deepEqual(await store.withdraw("default", "ring", ["carol"], "all"), []);
+    assert.deepEqual(await store.withdraw("default", "ring", ["bob"]), []);
+    assert.deepEqual(await store.withdraw("default", "ring", ["bob"], "all"), [ring]);
+    assert.deepEqual(await store.withdraw("default", "ring", ["bob"], "all"), []);
     // Old ones are swept by organization.
     await store.add(notification("n6", { workspace: "other", at: 50 }));
     assert.equal(await store.sweep("default", 150), 1);

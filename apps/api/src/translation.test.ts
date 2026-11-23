@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -21,14 +22,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an author
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   await database.accounts.claimAdministrator("ada@example.com", "ada");
   const other = await person("grace", "member");
-  const http = async (id: string, input: object, actor = ada) => {
+  const http = async (id: string, input: object, actor: Headers = ada) => {
     const r = await capability(id, input, actor); assert.equal(r.status, 200, id + " " + JSON.stringify(r.body)); return r.body;
   };
-  async function task(input: object, actor: Headers = ada) {
-    const { id } = await http("translation.document.create", input, actor as typeof ada);
+  const task = async (input: object, actor: Headers = ada) => finished((await http("translation.document.create", input, actor)).id, actor);
+  async function finished(id: string, actor: Headers) {
     const end = Date.now() + 30000;
     for (;;) {
-      const job = await http("workspace.task.get", { id }, actor as typeof ada) as TaskView;
+      const job = await http("workspace.task.get", { id }, actor) as TaskView;
       if (["done", "failed", "cancelled"].includes(job.state)) return job;
       assert.ok(Date.now() < end, JSON.stringify(job)); await wait(50);
     }
@@ -63,6 +64,38 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an author
   assert.equal((await task({ id: source.id, to: "fr" }, other)).error?.code, "not_found");
   assert.equal((await task({ id: source.id, to: "de", glossary: "names" })).error?.code, "invalid_input");
   assert.equal((await task({ id: source.id, to: "fr", glossary: "missing" })).error?.code, "not_found");
+  // Hold a response after the real request reaches the provider, so withdrawal and cancellation overlap translation deterministically.
+  let entered = () => {};
+  let release = () => {};
+  const gate = createServer(async (request, response) => {
+    if (request.url === "/v2/usage") { response.end("{}"); return; }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString()) as { text: string[] };
+    entered();
+    await new Promise<void>(resolve => { release = resolve; });
+    response.end(JSON.stringify({ translations: body.text.map(text => ({ text })) }));
+  });
+  await new Promise<void>(resolve => gate.listen(0, "127.0.0.1", resolve));
+  context.after(() => { release(); gate.closeAllConnections(); gate.close(); });
+  const gatePort = (gate.address() as import("node:net").AddressInfo).port;
+  const slow = await http("models.connection.create", { preset: "deepl", address: "http://127.0.0.1:" + gatePort + "/v2", name: "Slow fixture", key: "synthetic" });
+  await http("models.connection.test", { id: slow.id });
+  await http("models.default.set", { kind: "translation", model: { connection: slow.id, model: "deepl-translation" } });
+  await http("drive.access.grant", { id: source.id, subject: { kind: "user", id: "grace" }, role: "viewer" });
+  const during = async (actor: Headers, interrupt: (id: string) => Promise<unknown>) => {
+    const arrived = new Promise<void>(resolve => { entered = resolve; });
+    const queued = await http("translation.document.create", { id: source.id, to: "fr" }, actor);
+    try {
+      await Promise.race([arrived, wait(10000, undefined, { ref: false }).then(() => { throw new Error("The provider was never reached."); })]);
+      await interrupt(queued.id);
+    } finally { release(); }
+    return finished(queued.id, actor);
+  };
+  const withdrawn = await during(other, () => http("drive.access.settings.update", { id: source.id, key: "take_out", value: "editor", expectedVersion: 0 }));
+  assert.equal(withdrawn.error?.code, "forbidden");
+  const cancelled = await during(ada, id => http("workspace.task.cancel", { id }, ada));
+  assert.equal(cancelled.state, "cancelled", JSON.stringify(cancelled.error));
   const events = await database.work.outbox.list({ workspace: "default", type: "translation.document.created", limit: 100 });
   assert.equal(events.length, 6);
   assert.ok(events.every(event => Object.keys(event.data as object).sort().join(",") === "id,to"));

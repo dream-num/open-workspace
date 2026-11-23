@@ -1,3 +1,4 @@
+import { slideElementText } from "../slide-text.ts";
 import { generateRandomId, LocaleType } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import {
@@ -43,27 +44,6 @@ export function openPresentation(api: FUniver, id: string, name: string, snapsho
   return api.createPresentation({ ...data, id, name });
 }
 
-/** A document's text as plain lines: the body is one string in which every paragraph ends with a return. */
-const lines = (dataStream: string | undefined) => (dataStream ?? "").replace(/\r\n$/, "").replace(/\n$/, "")
-  .split(/\r|\n/).map((line) => line.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trimEnd());
-const plain = (dataStream: string | undefined) => lines(dataStream).join("\n").trim();
-
-/** The text an element shows, whichever kind of element holds it. */
-function textOf(element: ISlidePageElement): string | undefined {
-  switch (element.type) {
-    case PageElementTypeEnum.Placeholder:
-      return plain(element.text || element.placeholder.textConfig?.textData?.body?.dataStream) || undefined;
-    case PageElementTypeEnum.Text:
-      return plain(element.textData?.body?.dataStream ?? element.text) || undefined;
-    case PageElementTypeEnum.Shape:
-    case PageElementTypeEnum.Connector: {
-      const text = (element as { shapeData?: { shapeText?: { text?: string; dataModel?: { doc?: { body?: { dataStream?: string } } } } } }).shapeData?.shapeText;
-      return plain(text?.dataModel?.doc?.body?.dataStream ?? text?.text) || undefined;
-    }
-    default: return undefined;
-  }
-}
-
 /** What a placeholder is for, as a program names it: title, body, subtitle or text. */
 const roleOf = (element: ISlidePageElement) => element.type === PageElementTypeEnum.Placeholder ? element.placeholder.type : undefined;
 
@@ -84,7 +64,7 @@ function slideView(presentation: Presentation, slide: Slide, number: number): Sl
   const elements = (data.elementOrder ?? []).map((id) => data.elements[id]).filter(Boolean).map((element): SlideElementView => {
     const { left = 0, top = 0, width = 0, height = 0 } = element.transform ?? {};
     const role = roleOf(element);
-    const text = textOf(element);
+    const text = slideElementText(element);
     return { id: element.id, type: element.type, ...(role ? { role } : {}), ...(text ? { text } : {}), left, top, width, height };
   });
   const layout = layoutName(layoutType) ?? layoutType;

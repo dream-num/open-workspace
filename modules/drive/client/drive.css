@@ -220,6 +220,30 @@ section:first-child > .dr-group { margin-top: 8px; }
   .dr-list th:last-child { width: 44px; }
 }
 
+/* The form factor includes landscape phones and respects the person's arrangement choice. */
+:root[data-form-factor="mobile"] .dr { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+:root[data-form-factor="mobile"] .dr-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 48px 48px; align-content: start; gap: 4px; height: auto; padding: 0 8px 8px; }
+:root[data-form-factor="mobile"] .dr-nav-toggle { display: grid; width: 44px; height: var(--ow-control-height-44); margin: 0; }
+:root[data-form-factor="mobile"] .dr-logo { min-width: 0; margin: 0; padding: 0; }
+:root[data-form-factor="mobile"] .dr-logo > span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-form-factor="mobile"] .dr-logo > :first-child { flex-shrink: 0; }
+:root[data-form-factor="mobile"] .dr-bar-end { grid-column: 3; grid-row: 1; gap: 0; padding: 0; margin: 0; }
+:root[data-form-factor="mobile"] .dr-bar-end > button { display: inline-grid; }
+:root[data-form-factor="mobile"] .dr-search { grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; margin: 0; }
+:root[data-form-factor="mobile"] .dr-panel { grid-column: 1; margin: 0; }
+:root[data-form-factor="mobile"] .dr-content { padding: 0 12px calc(88px + env(safe-area-inset-bottom)); }
+:root[data-form-factor="mobile"] .dr-side { position: static; width: 100%; padding: 0 12px 16px; translate: none; box-shadow: none; background: inherit; }
+:root[data-form-factor="mobile"] .dr-side nav { width: 100%; margin: 0; }
+:root[data-form-factor="mobile"] .dr-side nav a { min-height: var(--ow-control-height-44); }
+.dr-phone-new { position: fixed; z-index: 15; right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+:root[data-form-factor="mobile"] .dr-list th:not(:first-child):not(:last-child),
+:root[data-form-factor="mobile"] .dr-list td:not(:first-child):not(:last-child), :root[data-form-factor="mobile"] .dr-quick { display: none; }
+:root[data-form-factor="mobile"] .dr-list th:last-child { width: 48px; }
+:root[data-form-factor="mobile"] .dr-more { width: 44px; height: var(--ow-control-height-44); flex-basis: 44px; }
+:root[data-form-factor="mobile"] .dr-menu-item { min-height: var(--ow-control-height-44); }
+:root[data-form-factor="mobile"] .dr-menu { max-width: calc(100vw - 16px); }
+:root[data-form-factor="mobile"] .dr-grid { grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); }
+
 /*
  * The Drive file viewer (class prefix `dv-`): a dark stage with the file in the middle and its actions in a bar
  * on top, the arrangement of Google Drive's preview. Sizes here were not measured from Google.

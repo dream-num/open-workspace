@@ -33,6 +33,12 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       if (!MODEL_USE_ID.test(use.id)) problems.push(`${manifest.id} declares the use of a model ${use.id}, which is not <module>.<name>.`);
       else if (!own(use.id)) problems.push(`${manifest.id} declares the use of a model ${use.id}, which does not start with its id.`);
       if (!modelKinds.includes(use.kind)) problems.push(`${manifest.id}: the use ${use.id} is of the kind ${use.kind}, which is not one of ${modelKinds.join(", ")}.`);
+      if (use.privateConnectionSetting !== undefined) {
+        const setting = manifest.configuration?.find(entry => entry.key === use.privateConnectionSetting);
+        if (use.kind !== "embedding" || !setting || setting.type !== "boolean" || !setting.scopes.includes("organization")) {
+          problems.push(`${manifest.id}: the private connection setting of ${use.id} must be its own organization boolean for an embedding use.`);
+        }
+      }
       for (const need of use.needs ?? []) {
         if (!modelNeeds.includes(need)) problems.push(`${manifest.id}: the use ${use.id} needs ${need}, which is not one of ${modelNeeds.join(", ")}.`);
       }

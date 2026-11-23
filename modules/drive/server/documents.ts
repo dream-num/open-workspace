@@ -63,7 +63,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
-        await initialize?.();
+        await initialize?.(entry);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });

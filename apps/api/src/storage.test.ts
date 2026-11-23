@@ -186,11 +186,15 @@ test("an upload whose bytes are not all there is refused and leaves nothing (DRV
 
 test("on PostgreSQL with an object store, a sheet's blocks are objects, and read back after a restart", async (context) => {
   const postgres = await startTestPostgres();
-  context.after(() => postgres.stop());
   const url = await postgres.database();
   const data = mkdtempSync(join(tmpdir(), "workspace-blocks-"));
-  context.after(() => rmSync(data, { recursive: true, force: true }));
-  const variables = { ...s3(), WORKSPACE_DATA: data, WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off" };
+  let running: Awaited<ReturnType<typeof compose>> | undefined;
+  context.after(async () => {
+    try { await running?.close(); } finally {
+      try { await postgres.stop(); } finally { rmSync(data, { recursive: true, force: true }); }
+    }
+  });
+  const variables = { ...s3(), WORKSPACE_DATA: data, WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: url, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" };
   const call = async (server: Awaited<ReturnType<typeof compose>>, method: "GET" | "POST", path: string, payload?: object) => {
     const response = await server.app.inject({ method, url: path, payload });
     return { status: response.statusCode, body: response.body ? JSON.parse(response.body) : undefined };
@@ -198,23 +202,23 @@ test("on PostgreSQL with an object store, a sheet's blocks are objects, and read
   const blocks = async () => Object.keys(await (await fetch(`${standIn.url}/_stand-in/objects?bucket=workspace`)).json() as Record<string, number>)
     .filter((key) => key.startsWith(`${variables.WORKSPACE_S3_PREFIX}/univer/blocks/`));
 
-  const first = await compose(readConfig(variables));
-  const made = await call(first, "POST", "/workspace-api/files", { kind: "sheet", name: "Budget", parentId: null });
+  running = await compose(readConfig(variables));
+  const made = await call(running, "POST", "/workspace-api/files", { kind: "sheet", name: "Budget", parentId: null });
   const id = made.body.id as string;
-  assert.equal((await call(first, "POST", `/workspace-api/files/${id}/unit`, {})).status, 200);
-  const written = await call(first, "POST", "/workspace-api/capabilities/office.sheet.write", { id, rows: [["Item", "Cost"], ["Paper", 12]] });
+  assert.equal((await call(running, "POST", `/workspace-api/files/${id}/unit`, {})).status, 200);
+  const written = await call(running, "POST", "/workspace-api/capabilities/office.sheet.write", { id, rows: [["Item", "Cost"], ["Paper", 12]] });
   assert.equal(written.status, 200, JSON.stringify(written.body));
   // The service keeps a snapshot every 50 revisions, with the cells in blocks.
   for (let round = 0; round < 55; round += 1) {
-    assert.equal((await call(first, "POST", "/workspace-api/capabilities/office.sheet.write", { id, cell: "C1", rows: [[round]] })).status, 200);
+    assert.equal((await call(running, "POST", "/workspace-api/capabilities/office.sheet.write", { id, cell: "C1", rows: [[round]] })).status, 200);
   }
   assert.ok((await blocks()).length > 0, "the sheet's blocks are objects in the store");
-  assert.deepEqual(await first.notes().then((notes) => notes.filter((note) => /blocks of sheets/.test(note))), []);
-  await first.close();
+  assert.deepEqual(await running.notes().then((notes) => notes.filter((note) => /blocks of sheets/.test(note))), []);
+  await running.close();
+  running = undefined;
 
-  const second = await compose(readConfig(variables));
-  context.after(() => second.close());
-  const read = await call(second, "POST", "/workspace-api/capabilities/office.sheet.read", { id, range: "A1:C2" });
+  running = await compose(readConfig(variables));
+  const read = await call(running, "POST", "/workspace-api/capabilities/office.sheet.read", { id, range: "A1:C2" });
   assert.equal(read.status, 200, JSON.stringify(read.body));
   assert.deepEqual(read.body.values, [["Item", "Cost", 54], ["Paper", 12, null]]);
 });

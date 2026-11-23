@@ -54,9 +54,19 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.deepEqual((await store.due("test", 1500, 10)).map((task) => task.id), ["old", "new"]);
     assert.deepEqual(await store.renew("now", "p2", 3000), { held: false, cancelRequested: false });
     assert.deepEqual(await store.renew("now", "p1", 3000), { held: true, cancelRequested: false });
+    assert.equal(await store.saveCheckpoint("now", "p1", 1600, { revision: 4 }), true);
+    assert.equal(await store.saveCheckpoint("now", "p2", 1800, { stale: true }), false);
+    assert.equal(await store.saveCheckpoint("now", "p1", 3500, { expired: true }), false);
+    assert.deepEqual((await store.get("now"))?.checkpoint, { revision: 4 });
     // A lease that ran out lets another process take the task again.
     assert.deepEqual((await store.due("test", 3500, 10)).map((task) => task.id), ["now", "old", "new"]);
     assert.deepEqual(await store.running("test", 3500), {});
+    await store.take("now", "p2", 3500, 4000);
+    assert.equal(await store.saveCheckpoint("now", "p1", 3600, { stale: true }), false);
+    assert.equal(await store.saveCheckpoint("now", "p2", 3600, { revision: 5 }), true);
+    await store.cancel("now", 3650);
+    assert.equal(await store.saveCheckpoint("now", "p2", 3700, { cancelled: true }), false);
+    assert.deepEqual((await store.get("now"))?.checkpoint, { revision: 5 });
   });
 
   test(`${name}: a task its owner holds ends or goes back; one it does not hold is left alone`, async () => {

@@ -1,8 +1,8 @@
 import { chatRoute, describeHistory, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
-import { useT } from "@open-workspace/client-core/i18n";
-import { ProductIcon } from "@open-workspace/client-core/shell";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { File, Link as LinkIcon, Lock, Pencil, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useState, type ReactNode } from "react";
@@ -74,6 +74,7 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
 export { describeHistory };
 
 export interface MessageActions {
+  translate?(conversation: string, message: string, to: string): Promise<{ text: string }>;
   react(message: ChatMessage, emoji: string, on: boolean): void;
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
@@ -81,11 +82,36 @@ export interface MessageActions {
   copyLink(message: ChatMessage): void;
 }
 
+function ReaderTranslation({ conversation, message, to, translate }: {
+  conversation: string; message: string; to: string; translate: NonNullable<MessageActions["translate"]>;
+}) {
+  const t = useT();
+  const [loading, setLoading] = useState(false);
+  const [text, setText] = useState<string>();
+  const [error, setError] = useState("");
+  async function show() {
+    setLoading(true);
+    setError("");
+    try { setText((await translate(conversation, message, to)).text); }
+    catch (failure) { setError(errorText(failure)); }
+    finally { setLoading(false); }
+  }
+  return <div className="ch-translation">
+    <button type="button" disabled={loading} aria-expanded={text !== undefined}
+      onClick={() => text === undefined ? void show() : setText(undefined)}>
+      {t(text !== undefined ? "chat.hideTranslation" : loading ? "chat.translating" : "chat.translateMessage")}
+    </button>
+    {text !== undefined && <p lang={to} dir="auto" role="status">{text}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 export function MessageView({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children }: {
   message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; children?: ReactNode;
 }) {
   const t = useT();
+  const locale = useLocale();
   const [reacting, setReacting] = useState(false);
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (message.notice) {
@@ -106,6 +132,9 @@ export function MessageView({ message, time, conversation, me, people, actions, 
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
         {message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
+        {actions.translate && message.text && !message.unavailable && <ReaderTranslation
+          key={JSON.stringify([me, message.conversation, message.id, message.edited, locale])} conversation={message.conversation}
+          message={message.id} to={locale} translate={actions.translate}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
         {message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}

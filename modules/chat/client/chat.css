@@ -140,6 +140,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-text a { color: var(--ow-color-primary); text-decoration: underline; }
 .ch-mention { padding: 0 2px; border-radius: var(--ow-radius-4); color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .ch-mention.me { background: var(--ow-color-secondary-container); }
+.ch-translation button { border: 0; padding: 2px 0; background: transparent; color: var(--ow-color-primary); font-size: var(--ow-font-size-12); }
+.ch-translation p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ch-removed { font-style: italic; color: var(--ow-color-on-surface-variant); }
 .ch-edited { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-state { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }

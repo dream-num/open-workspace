@@ -1,5 +1,8 @@
 // Chat's messages in English, their source (ICU MessageFormat).
 export default {
+  "chat.translateMessage": "Translate message",
+  "chat.translating": "Translating…",
+  "chat.hideTranslation": "Hide translation",
   "chat.accessRole": "Access",
   "chat.add": "Add",
   "chat.addButton": "Add",

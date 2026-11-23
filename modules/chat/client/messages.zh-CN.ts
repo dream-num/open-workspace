@@ -1,5 +1,8 @@
 // Chat's messages in Chinese (ICU MessageFormat), translated from messages.ts.
 export default {
+  "chat.translateMessage": "翻译消息",
+  "chat.translating": "正在翻译…",
+  "chat.hideTranslation": "收起译文",
   "chat.admin.chat.overview.name": "Google Chat",
   "chat.app.chat.description": "私信、群组对话和空间。",
   "chat.app.chat.name": "聊天",

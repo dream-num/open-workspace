@@ -80,6 +80,10 @@ Opening a thread leaves the parent timeline and its scroll position in place. On
 
 Search uses the same view for the global entry and the current conversation action. The latter selects the conversation before searching. The result link opens the message or thread under current permissions. Browser Back restores the previous query and filters. The [reference behavior](../../docs/ui/chat.md#search) and the [search boundary](../../docs/decisions/0039-controlled-chat-search.md) guide M1.4.
 
+### Translation for a reader
+
+When the signed-in reader can use `translation.message.translate`, a message with readable text offers **Translate message**. It sends the conversation ID, message ID and the reader’s interface language through the capability pipeline. The translation appears below the original in this browser. Editing or removing the original, switching languages or leaving the conversation discards the displayed result. A provider refusal appears on the message and the reader can retry.
+
 ### From a message to a workbook and back
 
 1. A teammate attaches a Drive workbook to a message in a thread. The card shows the title and file type to readers with access. A mention or a followed reply can notify the reader, and the notification opens the conversation, its thread and the message with the card.

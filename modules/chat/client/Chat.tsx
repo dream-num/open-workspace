@@ -52,6 +52,15 @@ export default function Chat({ app, route, files }: AppPageProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const ready = status && "configured" in status && status.configured;
+  const [translationScope, setTranslationScope] = useState<string>();
+  useEffect(() => {
+    if (!ready || !storage) return;
+    const request = new AbortController();
+    void chatApi.canTranslate(request.signal).then(available => {
+      if (!request.signal.aborted) setTranslationScope(available ? storage.scope : undefined);
+    }).catch(() => {});
+    return () => request.abort();
+  }, [ready, storage]);
   const load = useCallback(() => void chatApi.conversations().then(setConversations, () => setConversations([])), []);
   useEffect(() => { if (ready) { load(); void chatApi.preference({}).then((answer) => setPausedUntil(answer.pausedUntil), () => {}); } }, [ready, load]);
 
@@ -177,7 +186,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </nav>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       <div className="ch-content">
-        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files}
+        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} canTranslate={translationScope === storage.scope}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>

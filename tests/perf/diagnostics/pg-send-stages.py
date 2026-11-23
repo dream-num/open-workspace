@@ -20,7 +20,19 @@ for old, new in [
     ('      const sent = await provider.send', '      mark("provider");\n      const sent = await provider.send'),
 ]:
     block = replace(block, old, new)
-p.write_text('import { channel } from "node:diagnostics_channel";\n' + s[:start] + block + s[end:])
+# Trace the await boundaries without changing the write transaction or the fresh view read.
+block = replace(block, '      await projectSent', '      mark("accepted");\n      await projectSent')
+final_read = '      return service.message(context, { conversation: conversation.id, message: id });'
+pos = block.rindex(final_read)
+block = block[:pos] + block[pos:].replace(final_read, '      mark("committed");\n      const view = await service.message(context, { conversation: conversation.id, message: id });\n      mark("view");\n      return view;', 1)
+s = s[:start] + block + s[end:]
+a, b = s.index("  async function projectSent("), s.index("  function limitRate(")
+projection = s[a:b]
+projection = replace(projection, '    const { workspace } = conversation;', '    const { workspace } = conversation;\n    const mark = (stage: string) => { if (event.type === "message") channel("cat27.send.phase").publish({ id: event.message.id, stage, time: Date.now() }); };')
+projection = replace(projection, 'const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(async (store) => {', 'const apply = (roles: ProjectionDeps["roles"]) => { mark("lockRequested"); return repository.atomically(async (store) => {\n      mark("lockAcquired");')
+projection = replace(projection, 'return project(store, { events, roles, now }, fresh, event, context, removal);\n    });', 'const result = await project(store, { events, roles, now }, fresh, event, context, removal);\n      mark("written");\n      return result;\n    }); };')
+s = s[:a] + projection + s[b:]
+p.write_text('import { channel } from "node:diagnostics_channel";\n' + s)
 
 p = root / "tests/perf/chat-load-stages.mts"
 s = p.read_text()
@@ -33,7 +45,7 @@ p.write_text(s)
 p = root / "tests/perf/chat-deployment.mts"
 s = p.read_text()
 s = replace(s, '  if (times) {', '''  if (times) {
-    const phases = ["received", "service", "membership", "permission", "existing", "rate", "draft", "provider", "put", "wire", "response"];
+    const phases = ["received", "service", "membership", "permission", "existing", "rate", "draft", "provider", "put", "wire", "response", "accepted", "lockRequested", "lockAcquired", "written", "committed", "view"];
     const differences = Object.fromEntries(phases.slice(1).map((after, i) => {
       const before = phases[i];
       const durations = samples.flatMap(sample => {

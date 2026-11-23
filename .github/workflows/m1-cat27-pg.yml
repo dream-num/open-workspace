@@ -1,12 +1,12 @@
-name: M1 PostgreSQL qualification after the membership lookup change
+name: M1 PostgreSQL qualification with result projection and response timing
 on:
   push:
-    branches: [verify/m1-cat27-post210]
+    branches: [verify/m1-cat27-postack]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: m1-cat27-post210
+  group: m1-cat27-postack
   cancel-in-progress: false
 jobs:
   measure:
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: adf4c90d171c3c4c704c27b6476ffdeef4adf2e8
+          ref: 64c10056beae049c330b41e5e79ac48c15481f76
           path: product
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
       - name: Prepare the release probes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 5012208940afee80c8d48c69db984e10ed24dcb7
+          test "$(git rev-parse HEAD^{tree})" = d74b73c705f14c213a7f838b541c872090b4d688
           for file in chat-deployment.mts chat-load-process.mts chat-load-process-trace.mts chat-load-worker.mjs chat-load-stages.mts chat-page-stages.mts; do
             cp "../probe/tests/perf/$file" "tests/perf/$file"
           done
@@ -78,8 +78,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/dream-num/open-workspace/actions/artifacts/14777923504/zip" > "$RUNNER_TEMP/client.zip"
-          (cd "$RUNNER_TEMP" && echo 'ca5e316786ee84193f7f6f295a6a5b8ebf2e38763fb862f592fe8e1aedf1dfa8  client.zip' | sha256sum -c -)
+          gh api "repos/dream-num/open-workspace/actions/artifacts/14778454782/zip" > "$RUNNER_TEMP/client.zip"
+          (cd "$RUNNER_TEMP" && echo '5c26659796bdf63d6b7fe34fce73e9942588a37b80d8a9e8f0e9a6bd2287c7e6  client.zip' | sha256sum -c -)
           unzip -q "$RUNNER_TEMP/client.zip"
           arch=v1
           digest=1e4df9d39b6a62d4c98fd8732c57525b03e4c61654df1d2b7cfb61da9af97a0d
@@ -157,5 +157,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cat27-postgres-post210
+          name: cat27-postgres-postack
           path: ${{ runner.temp }}/evidence

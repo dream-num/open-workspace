@@ -29,6 +29,8 @@ export interface IndexQuery {
 export interface IndexScope { workspace: string; module: string; place?: ResourceRef }
 
 export interface KnowledgeRepository {
+  /** Existing organizations, for initial indexing after installing the module over an older database. */
+  workspaceIds(): Promise<string[]>;
   /** Reserve before reading the source. A slow, older read cannot replace data published by a later one. */
   begin(resource: ResourceRef): Promise<number>;
   /** Atomically replace text, index tokens and vectors when the reservation still owns the resource.

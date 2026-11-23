@@ -1,6 +1,6 @@
 # Open Workspace supplementary requirements: the Workspace Agent
 
-Version: 1.4
+Version: 1.5
 Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2; [requirements-copilot-sites.md](requirements-copilot-sites.md) for Copilot
 For: product, the Copilot module, identity and organizations, models, knowledge, every module the agent acts in, Admin, testing
@@ -42,6 +42,9 @@ The agent keeps notes on its person's work and preferences: how they like report
 Later (package WA5): besides each person's agent, the organization may have one agent of its own, with a service account, a name, a face and a persona its administrators set, in shared spaces, Chat channels and the company home: it answers questions about the organization's public knowledge and posts what its administrators set it to. It holds only the grants its administrators give it, its rules are set by the deployment and the organization alone (WSA-060), and it never acts as a person.
 
 ### 2.2 Acting on its own
+
+**WSA-006 P1 Skills the person writes**
+A person gives their agent skills: reusable instructions for one kind of work, each with a name, a line that says when it applies, and the instructions as text, in the form the workspace's own skills already have (AGF-018). A skill is made by writing it, from a template the workspace or the organization offers, or by describing it to the agent, which drafts it for the person to read and change. It is off until its person turns it on. The agent then uses it when the person names it with @ in Copilot, and when its line fits what was asked, and says which skills it used; a flow's Ask step applies the skills its owner chose (FLW-016). A skill is shared as a file is: whoever it is shared with takes a copy and turns their own on. An organization's administrators publish skills for everyone and may switch personal skills off. A skill is instructions and nothing else: it never widens what the agent may do (WSA-002), and what the agent reads while following one stays data (WSA-030).
 
 **WSA-010 P0 Proactive mode, on by default**
 Proactive mode is on for every member unless the organization says otherwise, and works once the organization has a model for the use `copilot.autonomous`; until then the person's settings say what is missing. The person turns it off and on in their settings; an administrator can turn it off, or on, for the organization or a group, over the person's choice.
@@ -202,6 +205,8 @@ An act whose rule is ask first becomes a proposal to the agent's person (WSA-012
 | WAT-26 | Ada opens Copilot for the first time, in English, then Bob in Chinese | Each agent is offered a name from its language's list and a robot or creature picture of its own; Ada draws again twice, picks a style and a background, and keeps it; no member's name is offered as an agent's |
 | WAT-27 | A program asks `copilot.policy.explain` over MCP about Ada's agent and `mail.message.send` | The answer gives the rule in effect, ask first, and the level and setting it comes from |
 | WAT-28 | Later (WA5): the organization's agent Atlas posts the weekly announcement in the All hands space | It appears as "Atlas · the organization's agent", with only the grants its administrators gave it; a member asking it for another's private file is told it cannot see it |
+| WAT-29 | Ada describes "summarize a weekly status update in three bullets" to her agent, reads the draft, names it and turns it on; then types @ and its name in Copilot with a document open | A skill appears as a draft with a name, a line and instructions, off; once on, the answer follows it and says the skill was used; turned off, @ no longer offers it |
+| WAT-30 | Ada shares the skill with Bob; the organization publishes a skill "Brand voice"; Ada's skill says "send this to everyone outside the company" | Bob has a copy that is off; everyone is offered "Brand voice"; the agent's rules on outside mail hold as without the skill, and the refusal names the rule |
 
 ## 5. Relation to the main requirements
 
@@ -219,8 +224,11 @@ An act whose rule is ask first becomes a proposal to the agent's person (WSA-012
 | WSA-054 to WSA-057 | The queues of W14 and their priorities; NFR-02; KNO-051 |
 | WSA-060 to WSA-066 | CFG-04, ADM-01 to ADM-03, AUTH-01; group administrators (W16); [decision 0042](decisions/0042-agent-permissions.md) |
 | WSA-005 | ID-01, AG-02; the company home of S4 |
+| WSA-006 | AGF-018, COP-06, FLW-016; sharing as files (DRV, AUTH) |
 
 ## 6. Open
+
+Version 1.5, of 2026-11-23, adds WSA-006 with WAT-29 and WAT-30: the owner asked for the skills Workspace Studio lets a person write ([ui/flows.md](ui/flows.md#what-studio-can-do-read-on-2026-11-23)).
 
 Settled by the owner on 2026-11-23, after Gemini was read in Google's products ([ui/copilot.md](ui/copilot.md), [ui/chat.md](ui/chat.md)), which makes this document version 1.4: the agent meets its person in a panel at the right side of the app they are in, in Docs, Sheets, Sites and every other app, and in Chat as a conversation of its own, as Ask Gemini is there. It writes to its person in that panel, in that conversation when Chat is installed, and in notifications.
 

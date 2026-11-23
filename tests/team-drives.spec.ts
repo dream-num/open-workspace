@@ -153,10 +153,17 @@ test("a shared drive retains files when its last manager leaves and an administr
   await expect(manager).toContainText("grace@example.com");
   expect((await manager.boundingBox())?.height).toBe(52);
   expect(await manager.getByRole("combobox").boundingBox()).toMatchObject({ width: 116, height: 36 });
-  await grace.setViewportSize({ width: 390, height: 844 });
-  expect((await manage.boundingBox())?.width).toBe(358);
-  await expect(manager.getByRole("combobox")).toBeInViewport();
-  await grace.setViewportSize({ width: 1440, height: 900 });
+  const phone = await grace.context().newPage();
+  try {
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await visit(phone, `#/project/${drive.id}`);
+    await phone.getByRole("button", { name: "Manage members" }).click();
+    const phoneRoster = phone.getByRole("dialog", { name: `Manage “${projectName}”` });
+    expect((await phoneRoster.boundingBox())?.width).toBe(358);
+    await expect(phoneRoster.getByRole("combobox", { name: "Role for Grace Hopper" })).toBeInViewport();
+  } finally {
+    await phone.close();
+  }
   await manage.getByRole("button", { name: "Shared drive settings" }).click();
   await expect(settings.getByRole("checkbox", { name: copySetting })).toBeDisabled();
   await expect(settings.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();

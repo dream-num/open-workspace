@@ -10,30 +10,64 @@ const word = /[\p{L}\p{N}\p{M}_]/u;
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 const insideWord = (a: string, b: string) => Boolean(a && b && word.test(a) && word.test(b) && !unspaced.test(a) && !unspaced.test(b));
 
-/** Protect the organization's exact terms, longest match first. Replies must account for every marker in their own segment. */
-function terminology(texts: string[], terms: NonNullable<TranslateInput["terms"]>) {
-  const sorted = [...terms].filter(pair => pair.source && pair.target && texts.some(text => text.includes(pair.source))).sort((a, b) => b.source.length - a.source.length);
-  const choice = new Map(sorted.map(pair => [pair.source, pair.target]));
-  const pattern = sorted.length ? new RegExp(sorted.map(pair => pair.source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gu") : undefined;
+type Term = { source: string; target: string };
+type Match = { start: number; end: number; target: string };
+type Batch = TranslateInput & { matches?: Match[][] };
+
+/** Index terms by their initial character, then try longest complete matches against the original segment. */
+function glossaryMatcher(terms: readonly Term[]) {
+  const byFirst = new Map<string, Term[]>();
+  for (const term of terms) {
+    if (!term.source || !term.target) continue;
+    const first = term.source[0];
+    const group = byFirst.get(first);
+    if (group) group.push(term); else byFirst.set(first, [term]);
+  }
+  for (const group of byFirst.values()) group.sort((a, b) => b.source.length - a.source.length);
+  return (source: string) => {
+    const result: Match[] = [];
+    for (let start = 0; start < source.length;) {
+      const candidates = byFirst.get(source[start]);
+      if (!candidates) { start++; continue; }
+      const before = [...source.slice(Math.max(0, start - 2), start)].at(-1) ?? "";
+      const first = String.fromCodePoint(source.codePointAt(start)!);
+      if (insideWord(before, first)) { start += first.length; continue; }
+      const found = candidates.find(({ source: term }) => {
+        if (!source.startsWith(term, start)) return false;
+        const end = start + term.length;
+        return !insideWord([...term].at(-1)!, [...source.slice(end, end + 2)][0] ?? "");
+      });
+      if (!found) { start += first.length; continue; }
+      const end = start + found.source.length;
+      result.push({ start, end, target: found.target });
+      start = end;
+    }
+    return result;
+  };
+}
+
+/** Replies must account for every term marker in the corresponding segment. */
+function terminology(input: Batch) {
+  const matches = input.matches ?? input.texts.map(glossaryMatcher(input.terms ?? []));
   const prefix = "OW" + randomUUID().replaceAll("-", "") + "T";
-  const parts = texts.map((source, segment) => {
+  const parts = input.texts.map((source, segment) => {
     const targets: string[] = [];
-    const value = pattern ? source.replace(pattern, (match, offset: number) => {
-      const before = [...source.slice(Math.max(0, offset - 2), offset)].at(-1) ?? "";
-      const after = [...source.slice(offset + match.length, offset + match.length + 2)][0] ?? "";
-      const letters = [...match];
-      if (insideWord(before, letters[0]) || insideWord(letters.at(-1)!, after)) return match;
-      const id = targets.push(choice.get(match)!) - 1;
-      return prefix + segment + "D" + id + "Z";
-    }) : source;
-    return { value, targets };
+    const pieces: string[] = [];
+    let cursor = 0;
+    for (const match of matches[segment]) {
+      pieces.push(source.slice(cursor, match.start), prefix + segment + "D" + targets.length + "Z");
+      targets.push(match.target);
+      cursor = match.end;
+    }
+    pieces.push(source.slice(cursor));
+    return { value: pieces.join(""), targets };
   });
   const marker = new RegExp(prefix + "(\\d+)D(\\d+)Z", "g");
   const xml = parts.map(({ value }) => "<r>" + escapeXml(value).replace(marker, (name) =>
     "<term>" + name + "</term>") + "</r>");
   function restore(given: unknown, asXml: boolean): string[] {
     if (!Array.isArray(given) || given.length !== parts.length) throw invalidResponse();
-    return given.map((entry: unknown, i) => {
+    return Array.from(given, (entry: unknown, i) => {
       if (typeof entry !== "string" || !entry.trim()) throw invalidResponse();
       let value = entry;
       if (asXml) {
@@ -50,7 +84,7 @@ function terminology(texts: string[], terms: NonNullable<TranslateInput["terms"]
         seen.add(n);
         return parts[i].targets[n];
       });
-      if (seen.size !== parts[i].targets.length || unmarked.includes(prefix)) throw invalidResponse();
+      if (!unmarked.trim() || seen.size !== parts[i].targets.length || unmarked.includes(prefix)) throw invalidResponse();
       return unmarked;
     });
   }
@@ -74,8 +108,8 @@ export async function deepLRequest(endpoint: Endpoint, path: string, signal: Abo
 }
 
 /** No remote glossary is written. Terms travel as protected XML for DeepL and as named placeholders for a language model. */
-export async function translateWith(endpoint: Endpoint, provider: Provider, model: string, input: TranslateInput, signal: AbortSignal): Promise<{ texts: string[]; usage?: ModelUsage }> {
-  const protectedText = terminology(input.texts, input.terms ?? []);
+export async function translateWith(endpoint: Endpoint, provider: Provider, model: string, input: Batch, signal: AbortSignal): Promise<{ texts: string[]; usage?: ModelUsage }> {
+  const protectedText = terminology(input);
   if (endpoint.family === "deepl") {
     const useXml = Boolean(input.terms?.length);
     const payload = {
@@ -103,55 +137,65 @@ export async function translateWith(endpoint: Endpoint, provider: Provider, mode
 const batchCharacters = 2000;
 const batchSegments = 40;
 
-function* splitText(text: string, terms: readonly { source: string }[]) {
+function* splitText(text: string, matches: Match[]) {
   let start = 0;
-  while (text.length - start > batchCharacters) {
-    let end = start + batchCharacters;
-    // Prefer a nearby word boundary. Leave a surrogate pair and a protected glossary term in the same piece.
-    const space = text.lastIndexOf(" ", end);
-    if (space > start + batchCharacters / 2) end = space;
-    if (/[\uD800-\uDBFF]/u.test(text[end - 1])) end--;
-    for (const { source } of terms) {
-      if (!source || source.length > batchCharacters) continue;
-      const at = text.indexOf(source, Math.max(start, end - source.length + 1));
-      if (at > start && at < end && at + source.length > end) end = at;
+  let cursor = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + batchCharacters);
+    if (end < text.length) {
+      const space = text.lastIndexOf(" ", end);
+      if (space > start + batchCharacters / 2) end = space;
+      if (/[\uD800-\uDBFF]/u.test(text[end - 1])) end--;
     }
-    yield text.slice(start, end);
+    const first = cursor;
+    while (cursor < matches.length && matches[cursor].start < end) {
+      const match = matches[cursor];
+      if (match.end > end && match.start > start) { end = match.start; break; }
+      end = Math.max(end, match.end);
+      cursor++;
+    }
+    const piece = text.slice(start, end);
+    const leading = piece.length - piece.trimStart().length;
+    const offset = start + leading;
+    yield {
+      text: piece.trim(), prefix: piece.slice(0, leading), suffix: piece.slice(piece.trimEnd().length),
+      matches: matches.slice(first, cursor).map(m => ({ ...m, start: m.start - offset, end: m.end - offset })),
+    };
     start = end;
   }
-  yield text.slice(start);
 }
 
 /** Each batch is a separate queue attempt, with its own policy, rate limit and usage accounting. */
-export async function translateBatches(input: TranslateInput, submit: (batch: TranslateInput) => Promise<string[]>): Promise<string[]> {
+export async function translateBatches(input: TranslateInput, submit: (batch: Batch) => Promise<string[]>): Promise<string[]> {
   const from = input.from === undefined ? undefined : canonicalize(input.from);
   const to = canonicalize(input.to);
   if (!to || input.from !== undefined && !from) throw new WorkspaceError("invalid_input", "Supply well-formed source and target language tags.");
-  if (!Array.isArray(input.texts) || !input.texts.some(value => typeof value === "string" && value.trim()) || input.texts.some(value => typeof value !== "string")) {
+  if (!Array.isArray(input.texts) || !input.texts.some(value => typeof value === "string" && value.trim()) || Array.from(input.texts).some(value => typeof value !== "string")) {
     throw new WorkspaceError("invalid_input", "Supply one or more text segments to translate.");
   }
   const translations = input.texts.map(() => "");
-  const parts: Array<{ index: number; text: string; prefix: string; suffix: string }> = [];
+  const match = glossaryMatcher(input.terms ?? []);
+  const parts: Array<{ index: number; text: string; prefix: string; suffix: string; matches: Match[] }> = [];
   let length = 0;
   async function flush() {
     if (!parts.length) return;
     input.signal?.throwIfAborted();
-    const result = await submit({ ...input, from, to: to!, texts: parts.map(part => part.text) });
-    if (result.length !== parts.length) throw invalidResponse();
+    const result = await submit({ ...input, from, to: to!, texts: parts.map(part => part.text), matches: parts.map(part => part.matches) });
+    if (!Array.isArray(result) || result.length !== parts.length || Array.from(result).some(text => typeof text !== "string" || !text.trim())) throw invalidResponse();
     for (const [i, part] of parts.entries()) translations[part.index] += part.prefix + result[i] + part.suffix;
     parts.length = 0;
     length = 0;
   }
   for (const [index, original] of input.texts.entries()) {
-    for (const piece of splitText(original, input.terms ?? [])) {
-      const text = piece.trim();
+    for (const piece of splitText(original, match(original))) {
+      const { text } = piece;
       if (!text) {
         await flush();
-        translations[index] += piece;
+        translations[index] += piece.prefix;
         continue;
       }
       if (parts.length === batchSegments || length + text.length > batchCharacters) await flush();
-      parts.push({ index, text, prefix: piece.slice(0, piece.length - piece.trimStart().length), suffix: piece.slice(piece.trimEnd().length) });
+      parts.push({ index, ...piece });
       length += text.length;
     }
   }

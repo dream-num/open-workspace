@@ -32,3 +32,31 @@ test("a model moving a protected term into another segment fails closed without 
     { use: "u", to: "zh", texts: ["Acme", "Rocket"], terms: [{ source: "Acme", target: "公司" }, { source: "Rocket", target: "产品" }] },
     new AbortController().signal), /incomplete translation/);
 });
+
+test("match the longest valid glossary term against the unsplit source, including when a longer candidate is only a word prefix", async () => {
+  const provider: Provider = {
+    async generate(_model, request) {
+      const { texts } = JSON.parse(request.messages[1].content as string);
+      return { text: JSON.stringify({ translations: texts }), finish: "stop", toolCalls: [], usage: {} };
+    },
+    async listModels() { return []; }, async embed() { throw new Error("unused"); },
+  };
+  const prefix = "x".repeat(2000);
+  const texts = ["Acme Program, Acme Pro, Acme!", prefix + "Acme!", "甲Acme Pro"];
+  const result = await translateBatches({ texts, use: "u", to: "fr", terms: [{ source: "Acme Pro", target: "Grande" }, { source: "Acme", target: "Petit" }] },
+    async batch => (await translateWith({ address: "mock", family: "openai-compatible" }, provider, "test", batch, new AbortController().signal)).texts);
+  assert.deepEqual(result, ["Petit Program, Grande, Petit!", prefix + "Acme!", "甲Grande"]);
+});
+
+test("empty decoded XML is a provider failure", async () => {
+  const { createServer } = await import("node:http");
+  const server = createServer((_request, response) => response.end(JSON.stringify({ translations: [{ text: "<r>   </r>" }] })));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = (server.address() as import("node:net").AddressInfo).port;
+    const endpoint = { address: "http://127.0.0.1:" + port, family: "deepl" as const };
+    const { providerFor } = await import("./index.ts");
+    await assert.rejects(translateWith(endpoint, providerFor(endpoint), "deepl-translation",
+      { texts: ["Keep this paragraph"], use: "u", to: "fr", terms: [{ source: "unmatched", target: "x" }] }, new AbortController().signal), /incomplete translation/u);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});

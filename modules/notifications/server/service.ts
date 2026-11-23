@@ -285,7 +285,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   /** Stops a call's ringing: the unread entry goes from the list, and the phones it rang on are told. Answers what rang. */
   async function stop(context: ExecutionContext, request: NotificationRequest): Promise<StoredNotification[]> {
     return repository.atomically(async (store) => {
-      const rang = await store.withdraw(context.workspace, request.key, request.recipients);
+      const rang = await store.withdraw(context.workspace, request.key, request.recipients, "all");
       for (const { id, user } of rang) {
         await tell(context, "notifications.notification.read", user, { notifications: [id], state: "removed" });
         const rung = (await store.devices(context.workspace, user)).filter((device) => device.revokedAt === undefined).map((device) => device.id);

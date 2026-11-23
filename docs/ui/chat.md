@@ -27,3 +27,7 @@ These behaviors come from the published help. Search layout, focus treatment and
 ## Not measured
 
 An open conversation, its threads and the composer: opening one marks its messages read. The unfolded drawer and a narrow window. They are measured with the owner when the module is built.
+
+## Notifications
+
+The shared inbox, bell and desktop preferences are documented in [Notifications](notifications.md). The signed-in Google Chat and Gmail measurements requested by #60 are pending.

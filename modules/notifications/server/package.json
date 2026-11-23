@@ -1,0 +1,32 @@
+{
+  "name": "@open-workspace/notifications-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Notifications on the server: what each person is told, their choices, their devices, and the push services",
+  "exports": {
+    ".": "./index.ts",
+    "./fixture": "./fixture.ts",
+    "./memory": "./memory.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "notifications",
+        "order": 149
+      },
+      {
+        "export": "notificationsFixture",
+        "from": "./fixture",
+        "order": 150
+      }
+    ]
+  }
+}

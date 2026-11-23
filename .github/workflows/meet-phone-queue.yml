@@ -1,0 +1,72 @@
+name: Meet phone acceptance with the product queue
+on:
+  push:
+    branches: [verify/r2-phone-preview-queue]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [verify, postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7489f610174d3ff765163a061c76b0a49240f78c
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: test "$(git rev-parse HEAD)" = 7489f610174d3ff765163a061c76b0a49240f78c
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:render
+      - if: matrix.suite == 'verify'
+        run: .github/scripts/start-seaweedfs.sh
+      - if: matrix.suite == 'verify'
+        run: pnpm verify
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+          WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          WORKSPACE_TEST_S3_BUCKET: workspace-contract
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
+      - if: matrix.suite == 'postgres'
+        run: |
+          pnpm build
+          psql postgres://workspace:workspace@127.0.0.1:5432/postgres -c 'CREATE DATABASE workspace_accounts'
+      - if: matrix.suite == 'postgres'
+        name: RTC service permissions on SQLite and PostgreSQL
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+        run: node --experimental-strip-types --test apps/api/src/rtc-invitations.test.ts
+      - if: matrix.suite == 'postgres'
+        name: Meet phone preview and room lifecycle on SQLite
+        run: pnpm test:e2e tests/meet.spec.ts
+      - if: matrix.suite == 'postgres'
+        name: Meet phone preview and room lifecycle on PostgreSQL
+        env:
+          WORKSPACE_DATABASE: postgres
+          WORKSPACE_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+        run: pnpm test:e2e tests/meet.spec.ts
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meet-results-${{ matrix.suite }}
+          path: |
+            test-results
+            playwright-report
+          retention-days: 7

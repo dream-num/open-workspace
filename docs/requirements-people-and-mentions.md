@@ -1,6 +1,6 @@
 # Open Workspace supplementary requirements: people and mentions
 
-Version: 1.1
+Version: 1.2
 Date: 2026-11-23
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, identity and organizations, every module that names people, notifications, testing
@@ -27,6 +27,9 @@ Every app finds people through one directory of the organization: members, group
 
 **PEO-002 P0 The person card**
 Wherever a person is named, in a list, a message, a comment, a to-do or an invitation, hovering or focusing the name shows the same card: picture, name, how they want to be called, address, their groups, their local time, and from the calendar whether they are free, busy or out (free and busy only, COM-07); and actions: message, mail, meet, schedule, see files shared with me. An agent's card names its person. What the card shows follows the same policy as the directory, and an action not installed or not allowed is left out.
+
+**PEO-009 P1 The group card**
+A group has no app of its own for people: they meet groups where groups are used (owner's statement of 2026-11-23, after Google Groups was read, [ui/groups.md](ui/groups.md)). Wherever a group is named, in a picker, a mention, a share, an invitation or on a person's card, hovering or focusing the name shows one card: the group's name, its description, how many members it has, the members themselves where the organization lets the reader see them (the directory's policy, PEO-001), who administers it, and the actions the place allows: message its members, mail it, invite it. A member of a group nested in it is shown under that group. To someone who administers the group the card adds a link to its page in Admin; nobody changes a group from the card.
 
 **PEO-003 P0 The @ picker**
 Typing @ in any text that takes mentions opens one picker: people ranked by who is already in the conversation, document or to-do, then by recent work together, then the directory; groups, and "everyone" where the place allows it; the members' agents when the place accepts them. It is used from the keyboard, follows the composer's language and direction, and reads what assistive technology needs. The same component picks people where there is no text: the To of a mail, the guests of an event, the members of a space, the related members of a to-do.
@@ -70,12 +73,13 @@ The directory and mentions are capabilities like any other (AGF-001): `organizat
 | PAT-08 | An outside program searches the directory over MCP as a guest | Only the people the guest may find |
 | PAT-09 | A person with a Chinese name is searched by the name's full pinyin reading, then by its initial letter | The person is found both ways |
 | PAT-10 | Wen's account was created a minute ago and Wen has not signed in; Ada types @we in a space Wen is not in | Wen is offered after the second character, by the start of the name or of the address; nobody has to type the whole address |
+| PAT-11 | Ada hovers "Sales" in a share dialog, in a mention and on Bob's card; the organization then hides members from non-members; Grace administers Sales | The same card in all three, with the description, the count and the members; afterwards Ada, who is not in Sales, sees the count and no names; Grace's card has a link to the group's page in Admin, and nobody's card changes the group |
 
 ## 5. Relation to the main requirements
 
 | This supplement | Main requirements and others |
 | --- | --- |
-| PEO-001, PEO-002 | ID-01 to ID-05, AUTH-13; the guests of decision 0020; COM-06, COM-07 |
+| PEO-001, PEO-002, PEO-009 | ID-01 to ID-05, AUTH-13; the guests of decision 0020; COM-06, COM-07; group administrators (W16) |
 | PEO-003, PEO-052 | G5, the shared interface components of the client core |
 | PEO-004, PEO-005 | MOD-05, CHAT-011, AUTH-01 |
 | PEO-006 | EVT-01, K3 |

@@ -215,6 +215,8 @@ export default {
   "drive.teamDrives.creatorsManage": "允许创建者管理自己创建的内容",
   "drive.teamDrives.loading": "正在加载成员和设置…",
   "drive.teamDrives.loadingList": "正在加载共享云端硬盘…",
+  "drive.teamDrives.manageMembers": "管理成员",
+  "drive.teamDrives.peopleCount": "{count} 人",
   "drive.teamDrives.manage": "管理共享云端硬盘",
   "drive.teamDrives.manageNamed": "管理“{name}”",
   "drive.teamDrives.managers": "管理员",

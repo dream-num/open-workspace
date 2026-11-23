@@ -55,8 +55,10 @@ test("a PDF keeps the desktop editor, and a person can ask for the desktop arran
 });
 
 async function measure(page: Page, elements: Record<string, Locator>) {
+  await page.evaluate(() => document.fonts.ready.then(() => true));
   const measurements: Record<string, unknown> = {};
   for (const [name, locator] of Object.entries(elements)) {
+    await test.info().attach(`phone-${name}.png`, { body: await locator.screenshot(), contentType: "image/png" });
     measurements[name] = await locator.evaluate(element => {
       const { x, y, width, height } = element.getBoundingClientRect();
       const style = getComputedStyle(element);

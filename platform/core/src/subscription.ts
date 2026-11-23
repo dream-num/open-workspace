@@ -190,7 +190,7 @@ const byId = { type: "object", additionalProperties: false, required: ["id"], pr
 
 export const subscriptionCapabilities = {
   create: {
-    ...command, id: "workspace.subscription.create", effect: "external", idempotent: false, openWorld: true,
+    ...command, id: "workspace.subscription.create", oneTimeResult: true, effect: "external", idempotent: false, openWorld: true,
     description: "Subscribes an address to kinds of event, optionally only those about one resource, such as the files made in a folder. Each event is POSTed to the address in the CloudEvents envelope, signed by Standard Webhooks (webhook-id, webhook-timestamp, webhook-signature), at least once, as long as the subscriber may read what it is about. Apps subscribe for the person who gave them access; otherwise only the organization's administrators subscribe. Answers the subscription with its secret, shown this once.",
     input: {
       type: "object", additionalProperties: false, required: ["address", "types"],
@@ -232,7 +232,7 @@ export const subscriptionCapabilities = {
     output: { type: "object", required: ["id", "deleted"], properties: { id: { type: "string" }, deleted: { type: "boolean" } } },
   },
   rotate: {
-    ...command, id: "workspace.subscription.rotate", effect: "write", idempotent: false,
+    ...command, id: "workspace.subscription.rotate", oneTimeResult: true, effect: "write", idempotent: false,
     description: "Gives a subscription a new secret and answers it, this once. For a day afterwards deliveries carry a signature with the previous secret as well, so the receiver can change over.",
     input: byId, output: withSecret,
   },

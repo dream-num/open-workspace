@@ -15,7 +15,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(["/workspace-api/server", "/workspace-api/cover/{unit}", "/workspace-api/mcp"]));
 
   // MCP clients talk to the server itself: the endpoint answers only requests addressed to this machine.
-  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp";
+  // Every toolset, so that the list is every tool (the address without it lists the core ones, AGF-017).
+  const endpoint = "http://127.0.0.1:3010/workspace-api/mcp?toolsets=all";
   const call = async (method: string, params: object) => (await request.post(endpoint, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
@@ -25,7 +26,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
-  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "chat"]);
+  expect(Object.keys(modules)).toEqual(["files", "exchange", "covers", "localization", "chat", "sites", "copilot", "agui"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -41,14 +42,16 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
       expect(inputSchema, `${name} exposes a top-level ${keyword}`).not.toHaveProperty(keyword);
     }
   }
-  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+  expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_eventtype_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     "drive_file_list", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
     "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
-    "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
+    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
+    "office_slide_read", "office_slide_add", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
+    "office_board_read", "office_board_add", "office_board_change", "office_document_export",
     "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
@@ -56,21 +59,39 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     // Chat without a message server offers only the tool that says so (AT-20).
     "chat_status_get",
-    "recording_permission_check",
+    "knowledge_search", "knowledge_passage_get",
+    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_preview_create",
+    "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
+    "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
+    "sites_release_list", "sites_release_publish", "sites_release_restore",
+    "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
+    "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
+    "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+    "notificationsfixture_call_ring", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
+    "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
+    "rtc_call_update", "rtc_participant_hand", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict",
+    "meet_meeting_create", "meet_meeting_get", "meet_meeting_list", "meet_meeting_update", "meet_session_create",
+    "meet_session_join", "meet_session_list", "meet_call_start", "meet_message_post", "meet_message_list",
+    "recording_permission_check", "models_voice_get", "models_voice_set",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
+    "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
+    "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
+    "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
-      "delivery_list", "event_list"].map((name) => `workspace_${name}`)].sort());
+      "delivery_list", "event_list"].map((name) => `workspace_${name}`),
+    // The skills, and the rest of an answer cut for its length, are the host's too (X7).
+    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "organization running", "authorization running",
-      "localization running", "chat running", "rtc running", "recording running", "models running", "modelsfixture running", "automation running", "flowsfixture running"]);
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "authorization running",
+      "localization running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["mail", "calendar", "meet", "contacts", "sites", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["mail", "calendar", "contacts", "transcription", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });
@@ -100,7 +121,9 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   expect(create).toMatchObject({ module: "drive", kind: "command", effect: "write", channels: ["http", "mcp", "cli", "automation"], availability: { state: "ready" } });
   // MCP's tool, the HTTP route and the description of the interface carry that one schema.
   const tools = (await mcp("tools/list")).result.tools;
-  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema).toEqual(create.input);
+  // A command's tool also takes the idempotency key an agent sends it again with (AGF-019).
+  expect(tools.find((tool: { name: string }) => tool.name === "drive_folder_create").inputSchema)
+    .toEqual({ ...create.input, properties: { ...create.input.properties, idempotencyKey: expect.objectContaining({ type: "string" }) } });
   const described = await (await request.get(`${SERVER}/workspace-api/openapi.json`)).json();
   expect(described.paths["/workspace-api/capabilities/drive.folder.create"].post.requestBody.content["application/json"].schema).toMatchObject({ required: ["name"] });
 
@@ -118,12 +141,12 @@ test("serves a capability over HTTP and MCP from one definition and one implemen
   // there, so a refusal says nothing of what exists.
   const refused = await http("drive.folder.create", { name: "Lost", folder: "no-such-folder" });
   expect(refused.status()).toBe(404);
-  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you." });
+  expect(await refused.json()).toEqual({ code: "not_found", message: "There is no such file, or it has not been shared with you.", retryable: false });
   expect((await mcp("tools/call", { name: "drive_folder_create", arguments: { name: "Lost", folder: "no-such-folder" } })).result)
     .toMatchObject({ isError: true, content: [{ text: "There is no such file, or it has not been shared with you." }] });
   const invalid = await http("drive.folder.create", { project: "yes" });
   expect(invalid.status()).toBe(400);
-  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean." });
+  expect(await invalid.json()).toEqual({ code: "invalid_input", message: "name is needed. project must be boolean.", retryable: false });
   expect((await http("drive.file.read", { id: "no-such-file" })).status()).toBe(404);
 });
 
@@ -226,7 +249,13 @@ test("lets a program make documents and change what is in them, and the page sho
   // Rows past the sheet's end make it longer.
   await made("office_sheet_write", { id: book.id, cell: "A1500", rows: [["far"]] });
   expect((await made("office_sheet_read", { id: book.id, range: "A1499:A1500" })).values).toEqual([[null], ["far"]]);
-  expect(await refusal("office_sheet_read", { id: book.id, sheet: "Nope" })).toBe('There is no sheet named "Nope". The sheets are: Sheet1, Remarks.');
+  const missingSheet = await tool("office_sheet_read", { id: book.id, sheet: "Nope" });
+  expect(missingSheet.isError).toBe(true);
+  expect(missingSheet.structuredContent).toMatchObject({
+    code: "invalid_input", message: 'There is no sheet named "Nope". The sheets are: Sheet1, Remarks.',
+    detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1", "Remarks"] } }, hint: expect.stringContaining("`office_sheet_read`"), retryable: false,
+  });
+  expect(missingSheet.content[0].text).toBe(`${missingSheet.structuredContent.message}\n\nHint: ${missingSheet.structuredContent.hint}`);
   expect(await refusal("office_sheet_write", { id: book.id, cell: "nonsense", rows: [[1]] })).toContain("is not a cell");
   expect(await refusal("office_sheet_write", { id: book.id, rows: [[{ nested: 1 }]] })).toContain("A cell holds text, a number, true or false");
   expect(await refusal("office_sheet_reshape", { id: book.id, change: "delete_rows", at: 1, count: 5000 })).toContain("no rows that far out");
@@ -286,7 +315,7 @@ test("lets a program make documents and change what is in them, and the page sho
 test("lists every capability on every way in, or says why it leaves one out (AGT-01)", async ({ request }) => {
   type Entry = { id: string; effect: string; idempotent: boolean; openWorld: boolean; channels: string[]; leftOut?: Record<string, string>; availability: { state: string } };
   type Tool = { name: string; annotations: Record<string, boolean> };
-  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp`, {
+  const mcp = async (method: string, params: object = {}) => (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method, params },
   })).json();
 

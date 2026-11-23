@@ -2,6 +2,8 @@
 
 How to extend the code as it is today. The target structure, with per-organization installation and contracts packages, is in [architecture.md](../architecture.md); this guide follows the code and changes when the code does.
 
+For a company-owned repository, the [extension SDK and Northstar example](../../apps/sdk/README.md) show how to add a brand, navigation and a permission-checked file action. For a customer portal that opens a picker or editor, see [embedding](embedding.md).
+
 ## Three kinds of extension
 
 | To add | Do | Example |
@@ -162,6 +164,28 @@ export const meet: AppManifest = {
 
 The page starts with the platform's product bar (`ProductBar` from `@open-workspace/client-core/home/bar`): the app's mark and name, an optional search box, the language, the launcher and the account picture, as every app has them. It can use the platform's icons (`ProductIcon`), popover menus and dialogs as well.
 
+### A side panel, and what the person has open
+
+An app may open a panel beside every page, as Copilot's does and as Gemini's does in Google Workspace: its manifest names it, and the client core draws its button before the apps launcher in every header and in the editor's, and the open panel on the right of the page, which narrows beside it.
+
+```tsx
+// modules/copilot/client/manifest.tsx
+panel: { label: "Ask Copilot", icon: Assistant, Panel: lazy(() => import("./Panel")) },   // Panel receives { app, close }
+```
+
+What a person has open is described in the context protocol (`platform/core/src/surface.ts`), for a reader such as Copilot, and no app depends on its reader. The frame describes every page (which app, page or file); an editor says what is selected in it through its session, as the sheets editor does:
+
+```ts
+// modules/office/client/sheet.ts
+surface: () => ({
+  providerId: providerId("office", "sheet"),                     // from @open-workspace/client-core/surface
+  selection: { sheet: "Sheet1", range: "B2:D9" },
+  contentRefs: [capability("office.sheet.read", { id: file.id, range: "B2:D9" }, "The selected cells")],
+}),
+```
+
+A reader reads the description with `describeSurface()` and is told when it changes with `watchSurface()`. Content is pointed at, never copied: the reader asks for it through the capability, with its own permission.
+
 ## A server module
 
 A module is an object with a manifest and a `start` function ([platform/server-core/src/module.ts](../../platform/server-core/src/module.ts)). The manifest says what the module is and what it needs: its id, its version, the version of the module contract it was built for (`PLATFORM_API`), and the services it requires, uses when they are there, and provides, each named by a token. `start` is handed a context (the settings, the Fastify application, the HTTP server for WebSocket upgrades, who is calling, a guard for routes, and a data folder of its own) and the services its manifest names. It has two kinds of caller, the page through routes and programs through capabilities, and serves both from the same code. Both are told who is calling, as a `Principal`.
@@ -238,6 +262,8 @@ Then register it in its package.json ([Registering a module](#registering-a-modu
 
 **Events.** A module declares the kinds of event it publishes in its manifest, beside its settings: `events: [{ type: "meet.meeting.ended", version: 1, description: "A meeting ended.", resource: "meet.meeting", data: { type: "object", properties: { meeting: { type: "string" } } } }]` ([platform/core/src/event.ts](../../platform/core/src/event.ts)). An event refers to what changed and does not carry it. The server checks the declarations at start and `workspace.module.list` lists them, so flows can be made from them. To publish, the module names `EVENTS` under `optional` (or `requires`) and calls `events.publish(context, "meet.meeting.ended", { meeting }, { subject: meeting })` inside the `atomically` of the change: the outbox joins that transaction, so the event is kept exactly when the change is ([decision 0021](../decisions/0021-tasks-events-and-audit.md)). The envelope is built from the context: the organization, the actor, the request and the chain of work it belongs to. To listen, a module calls `events.subscribe({ name: "meet.recorder", types: ["meet.*"], handle })` while it starts; each event reaches it as a delivery task, at least once, so it deduplicates by the event's `id`. [The files](../../modules/drive/server/index.ts) publish; [automation](../../modules/automation/server/engine.ts) listens.
 
+**Telling people.** A module does not write to anyone: it says what happened and for whom, and the notifications module keeps it, shows it in each person's list in their language and time zone, and sends it to their phones ([decision 0052](../decisions/0052-notifications-rendered-per-reader.md)). A module with mentions publishes `<module>.mention.created` with the data of `MentionCreated` and is listened to, with nothing more to do. For anything else it names `NOTIFICATIONS` of [platform/server-core/src/notifications.ts](../../platform/server-core/src/notifications.ts) under `optional`, registers its texts while it starts, `notifications.catalog("meet", { "en-US": { "meet.invitation.title": "{organizer} invited you to {title}" }, "zh-CN": { … } })`, and calls `notifications.notify(context, { recipients, app: "meet", category: "invitation", key, title: { id: "meet.invitation.title", params: { organizer: { person: id }, title } }, body: { id, params: { start: { instant, timeZone } } }, link, actor })` inside the `atomically` of its change. `key` is the business id of what happened: asking again under it tells nobody twice. A person is a parameter by id and an instant one with the zone it was planned in, so each reader gets the name as it is now and their own wall clock. A call rings with `call: { id, state: "ringing", expiresAt }` and stops with `state: "stopped"` under the same key; `withdraw(context, key)` takes back what is unread.
+
 **Tasks.** Work that takes more than a moment runs as a task, never in the request ([decision 0016](../decisions/0016-heavy-work-optional-and-queued.md)). The module requires `TASKS`, defines its queue with its limits (`tasks.defineQueue({ name: "meet.recording", concurrency: 2, timeoutMs: …, maxWaiting: …, maxWaitingPerOrganization: …, organizationShare: 1 })`) and the kinds of task it runs (`tasks.define({ kind: "meet.recording.make", queue: "meet.recording", run })`) while it starts, and enqueues one as the caller with `tasks.enqueue(kind, input, context, { priority: "interactive", idempotencyKey })`, which answers with the task to follow; a capability that does that declares `execution: "task"` and answers with `handleOf(task)`. `run` gets the input, the context of the one who asked as they are now, and a signal that aborts on timeout or cancel. It throws `RetryLater` when its service asks to wait or is out of reach; any other error is tried again with backoff, and a `WorkspaceError` that no attempt can change fails the task at once. The person follows it with `workspace.task.get`; Admin › Reporting › Tasks shows the organization's. A task someone asked for publishes `workspace.task.completed`, `failed` or `cancelled` when it ends, and a caller of a capability that runs as a task can give a `callback` address to be told ([below](#outside-programs-subscriptions-and-callbacks)); the module does nothing for either.
 
 **Models.** A module that asks a model for something never holds a key, names a provider or imports an SDK ([decision 0018](../decisions/0018-models.md)). It declares each place it uses one in its manifest, `models: [{ id: "meet.summary", kind: "chat", needs: ["structured-output"], label: "Meeting summaries", description: "Summarizes a meeting's transcript." }]` ([platform/server-core/src/models.ts](../../platform/server-core/src/models.ts)): the id starts with the module's, the kind is one of `chat`, `fast`, `vision`, `embedding`, `speech` and `transcription`. Admin › Apps › AI models lists it with nothing to add there, and an administrator chooses its model, or leaves it to its kind's default. The module names `MODELS` under `requires` and calls `models.generate({ use: "meet.summary", messages, output }, context)` or `models.embed(…)` with the caller's context; the models module waits its turn on the connection's queue, falls back, and records the usage. A capability built on a use answers `availability: (context) => models.available("meet.summary", context)`, so that it is not offered where an organization turned the use off or no model serves it. [The models module's fixture](../../modules/models/server/fixture.ts) is an example.
@@ -297,7 +323,7 @@ An app that needs one of these has to wait for it or bring it, and should say so
 | Ability | State |
 | --- | --- |
 | A live channel | The events a module declares reach the page as they are committed (K2): a component calls `useLiveEvents(types, handler, onReset)` from `@open-workspace/client-core/live` and is sent those the person may read, and reads again in `onReset`. A module that needs a channel of its own accepts WebSocket upgrades through `http` with `acceptWebSocket` from `@open-workspace/server-core/websocket`. There is no presence and no typing indicator |
-| Notifications and unread counts | None. The launcher and the tab title show no counts |
+| Notifications and unread counts | A module tells people through the notifications module (K3): [Telling people](#a-server-module), below "Events". The bell in every header counts what is unread; a control of an app's own goes there by `header` in its manifest. The tab title shows no count |
 | Media processing | The server does no transcoding or compositing. A browser can preview; exporting a finished video needs a worker |
 | Browser storage of an app's own | One database with three stores (files, content, covers) in [storage/local.ts](../../platform/client-core/src/storage/local.ts). Stores per app are opened when an app needs them |
 | A language pack per app | Each app has its catalogs, loaded with the language. Packs an administrator publishes and overrides per organization come with G3.2 |

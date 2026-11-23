@@ -41,8 +41,10 @@ registerMessages("workspace", { "en-US": () => import("./messages"), "zh-CN": ()
 
 const STORAGE_KEY = "open-workspace:locale";
 function initialLocale(): Locale {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved && locales.includes(saved)) return saved;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved && locales.includes(saved)) return saved;
+  } catch { /* A portal can open a frame with browser storage disabled. */ }
   return negotiate(navigator.languages ?? [navigator.language], locales, FALLBACK_LANGUAGE).locale;
 }
 
@@ -64,6 +66,7 @@ function chainOf(locale: Locale) {
   }
   return lastChain.tags;
 }
+export const messageFallbacks = (locale: Locale) => [...chainOf(locale)];
 
 /**
  * Fetches what a language needs: the message formatter, and the catalogs of every module registered so far along

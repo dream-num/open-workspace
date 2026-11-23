@@ -1,21 +1,28 @@
+import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
-import { PlannedApp } from "@open-workspace/client-core/home";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Video } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("meet", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**
- * Meet: Video meetings with screen sharing, captions and recordings.
- * Planned: the launcher shows it greyed and its page says what it will do, until its first work package writes
- * the app's page and removes `state`.
+ * Meet: meetings with a link and calls between people, following Google Meet (R2). The page and its calls load when
+ * Meet is opened. A phone gets the same page in one column, with its
+ * controls in reach and a switch between its cameras (RTC-058).
  */
 export const meet: AppManifest = {
   id: "meet",
   name: "Meet",
   color: "#00897b",
   icon: Video,
-  state: "planned",
   description: "Video meetings with screen sharing, captions and recordings.",
-  Page: PlannedApp,
+  Page: lazy(() => import("./Meet")),
+  mobile: { Page: lazy(() => import("./Meet").then((module) => ({ default: module.MeetPhone }))) },
+  title: (route, _files, t) => {
+    const part = route.replace(/^\/+/, "").split("/")[1];
+    if (!part) return undefined;
+    if (part === "calls") return t("meet.home.calls");
+    if (part === "call") return t("meet.call.title");
+    return part;
+  },
 };

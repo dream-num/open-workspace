@@ -22,6 +22,7 @@ export const presets: Preset[] = [
   { id: "openai", name: "OpenAI", family: "openai", address: "https://api.openai.com/v1", key: "required", description: "GPT models, embeddings and speech, from OpenAI." },
   { id: "anthropic", name: "Anthropic", family: "anthropic", address: "https://api.anthropic.com/v1", key: "required", description: "Claude models, from Anthropic." },
   { id: "google", name: "Google Gemini", family: "google", address: "https://generativelanguage.googleapis.com/v1beta", key: "required", description: "Gemini models and embeddings, from the Gemini API." },
+  { id: "deepl", name: "DeepL", family: "deepl", address: "https://api.deepl.com/v2", key: "required", description: "Machine translation through the DeepL API. A Free account uses https://api-free.deepl.com/v2." },
   { id: "openrouter", name: "OpenRouter", family: "openai-compatible", address: "https://openrouter.ai/api/v1", key: "required", description: "A relay to many providers' models, with one key." },
   { id: "deepseek", name: "DeepSeek", family: "openai-compatible", address: "https://api.deepseek.com/v1", key: "required", description: "DeepSeek's chat and reasoning models." },
   { id: "qwen", name: "Alibaba Qwen (Bailian)", family: "openai-compatible", address: "https://dashscope.aliyuncs.com/compatible-mode/v1", key: "required", description: "Qwen models, through Alibaba Cloud Model Studio's compatible API." },

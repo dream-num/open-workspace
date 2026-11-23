@@ -158,6 +158,32 @@ test("a message sent in several frames arrives whole", async (context) => {
   connection.socket.destroy();
 });
 
+test("an endpoint that asks for binary receives whole messages beside text", { timeout: 5_000 }, async (context) => {
+  const { url, port, next } = await serve(context, { binary: true, maxMessageBytes: 8 });
+  const client = new WebSocket(url);
+  await opened(client);
+  const server = await next();
+  const heard: (Buffer | string)[] = [];
+  server.on("binary", (data) => heard.push(data));
+  const receivedText = new Promise<void>((resolve) => server.once("message", (text) => { heard.push(text); resolve(); }));
+  client.send(new Uint8Array([1, 2, 3, 254]));
+  client.send("stop");
+  await receivedText;
+  assert.deepEqual(heard, [Buffer.from([1, 2, 3, 254]), "stop"]);
+  client.close();
+  // In several frames, and too long: the limit holds for binary messages as for text.
+  const connection = await raw(port);
+  const second = await next();
+  const whole = new Promise<Buffer>((resolve) => second.once("binary", resolve));
+  connection.frame(0x2, Buffer.from([9, 8]), { fin: false });
+  connection.frame(0x0, Buffer.from([7]));
+  assert.deepEqual(await whole, Buffer.from([9, 8, 7]));
+  connection.frame(0x2, Buffer.alloc(5), { fin: false });
+  connection.frame(0x0, Buffer.alloc(4));
+  assert.equal(closeCodeOf(await connection.all()), closeCodes.tooBig);
+  connection.socket.destroy();
+});
+
 test("a request that is not a WebSocket handshake this side speaks is answered and ended", async (context) => {
   const { port } = await serve(context);
   const old = await raw(port, "/live", { "Sec-WebSocket-Version": "8" });

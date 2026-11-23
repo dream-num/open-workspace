@@ -77,6 +77,8 @@ export interface Authorization {
   explain(context: ExecutionContext, resource: ResourceRef): Promise<AccessExplanation>;
   /** Who has access and the settings in effect. Needs `list_access`; the caller's own part is in `explain`. */
   access(context: ExecutionContext, resource: ResourceRef): Promise<AccessList>;
+  /** Checks that a source may be exported and shared with the audiences of these resources, without changing any grants. */
+  checkPublication?(context: ExecutionContext, source: ResourceRef, audiences: ResourceRef[]): Promise<void>;
   /** Gives a subject a role: `share`, and no higher than the giver's own. A subject that has a role there already gets this one. */
   grant(context: ExecutionContext, resource: ResourceRef, subject: Subject, role: Role): Promise<AccessList>;
   /** Removes a subject's direct role: `manage_access`, or one's own. */

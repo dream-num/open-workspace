@@ -14,6 +14,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
 | What do we use from others, and under which license | [licenses.md](licenses.md) | The inventory, by [decision 0019](decisions/0019-licenses.md); `pnpm check` refuses a license the rule does not allow |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
+| How does a portal embed a file picker or an editor | [guides/embedding.md](guides/embedding.md) | Session grants, portal integration and saved changes |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
 | How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
 | How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
@@ -76,6 +77,8 @@ Decisions so far:
 | [0048](decisions/0048-shared-drive-naming.md) | Drive and Admin call the organization-owned storage Shared drives, keeping existing catalog and route identifiers |
 | [0049](decisions/0049-chat-page-reads-through-the-service.md) | The Chat page reads and writes through the Chat service, and `matrix-js-sdk` runs in the provider on the server; proposed, open for the owner |
 | [0050](decisions/0050-flows-expressions-and-checks.md) | Flows shares its expression interpreter and checks capability calls before activation |
+| [0051](decisions/0051-ag-ui-as-an-optional-adapter.md) | Copilot shows a run in its own events; AG-UI is an adapter beside them, and apps describe their surface in the core |
+| [0052](decisions/0052-notifications-rendered-per-reader.md) | A notification is kept as a message id with typed parameters and rendered for whoever reads it; told once by a business key; two ways in, listened events and a port; push providers on Node's own HTTP and crypto, credentials as secret settings, a device bound to its app's grant |
 
 ## Rules
 

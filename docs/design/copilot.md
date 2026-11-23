@@ -1,6 +1,6 @@
 # Copilot: the workspace's own assistant
 
-Status: design, written on 2026-11-20. The agent.md profile contract is implemented. Profile routes and the runtime are planned.
+Status: design, written on 2026-11-20. C1 is built (2026-11-22): sections 2 to 7 and 9 as [modules/copilot/DESIGN.md](../../modules/copilot/DESIGN.md) says, with [decision 0051](../decisions/0051-ag-ui-as-an-optional-adapter.md); the Workspace Agent (sections 5, 8, 10 and 11: its account, proactive runs, the four levels of rules, its face) is not.
 
 This places the Copilot of the [supplement](../requirements-copilot-sites.md) on the platform. It answers SUP-01 to SUP-03 and COP-01 to COP-12, and the scenarios SAT-01 to SAT-05. The supplement says what Copilot must do; this says where each part sits, what it relies on and in which order it can be built.
 
@@ -58,7 +58,9 @@ An `AgentProfile` is a Markdown body, the instructions a person can read and edi
 
 ## 6. Today, and what it needs
 
-The profile contract and configuration declaration live in [the Copilot contracts package](../../modules/copilot/contracts/index.ts). The server still lists Copilot without starting it. Outside assistants can call the capability registry through MCP. Copilot's planned model uses include `copilot.chat`, `copilot.fast` and `copilot.vision` through [the models module](models.md).
+**Today (C1).** Copilot answers in a panel beside every app and on its own page; an outside assistant, the command line and flows reach the same runs through its capabilities, and an AG-UI client through `protocols/ag-ui`. The context protocol is the core's, the sheets editor its first provider; a run acts as the person through the pipeline on the agents' way in, on pi-agent-core with every model call through the models module; the person's agent.md and the organization's policy are settings. What follows is how the design stood before C1, kept for the steps after it.
+
+Before C1, nothing of Copilot existed. An outside assistant can already use sixteen tools through MCP, and the document tools run on a headless Univer. Missing underneath: an execution context that also names the application and the person acted for (W2 built the context without them), authorization per resource (W5), configuration scopes for profiles and policy (W6), delegation (W9), and the models module, which calls every model by use (A1, [design/models.md](models.md)): Copilot's uses are `copilot.chat`, `copilot.fast` and `copilot.vision`.
 
 | Step | Delivers | Passes |
 | --- | --- | --- |
@@ -147,7 +149,7 @@ the person's access at this moment (authorization, W5)
    = what the agent may do now, for this call: allowed, ask first, or forbidden, and why
 ```
 
-- **Kept as settings.** Each rule is a setting of the Copilot module with a layer for the deployment, the organization, each group and the person; the configuration service already keeps ceilings, locks, versions and history, and says where a value comes from. Groups are a layer the configuration service gains with W16, for every module that declares one.
+- **Kept as settings.** Each rule is a setting of the Copilot module with a layer for the deployment, the organization, each group and the person; the configuration service already keeps ceilings, locks, versions and history, and says where a value comes from. W16 provides the group layer for settings that declare it. The first rule is `copilot.agentExternalActions`, with the ordered values `forbidden`, `ask` and `allowed`. WA1 can add other narrowing rules to this service.
 - **Composed by the strictest.** For a kind of act: forbidden, then ask first, then allowed; for limits, the smallest; for lists, what all of them allow. A person in two groups gets the stricter of the two for every rule.
 - **Asked at the gate.** `beforeToolCall` gets the capability's id, effect, app and target, asks the composed rules and gets an answer with its reason; the answer is cached per run for a few seconds, and dropped on `copilot.policy.changed`, so a change applies from the next call.
 - **Explained.** `copilot.policy.explain` gives, for an agent and a capability or a kind of act, the rule in effect and the level and setting it comes from. The person's settings and Admin are drawn from it.

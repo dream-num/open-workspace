@@ -11,6 +11,8 @@ import type { ModelCapability, ModelEntry } from "./repository.ts";
 const capable: ModelCapability[] = ["chat", "tools", "structured-output", "images-in"];
 const families: [RegExp, ModelCapability[]][] = [
   [/embed/i, ["embedding"]],
+  // OpenAI's models that hold realtime transcription sessions give words while audio arrives.
+  [/^gpt-(realtime-whisper|live-transcribe|transcribe)/i, ["transcription", "streaming-transcription"]],
   [/whisper|transcri|paraformer|sensevoice|asr/i, ["transcription"]],
   [/(^|[-_])tts([-_]|$)|text-to-speech/i, ["speech"]],
   [/^(o[1-9]|gpt-5)/i, [...capable, "reasoning"]],
@@ -27,6 +29,7 @@ const families: [RegExp, ModelCapability[]][] = [
 
 /** What a model of this id can do, by the catalog; a model nobody knows is taken for a chat model. */
 export function capabilitiesOf(found: FoundModel): ModelCapability[] {
+  if (found.translates) return ["translation"];
   if (found.embeds) return ["embedding"];
   const id = found.id.split("/").at(-1) ?? found.id;
   return [...(families.find(([pattern]) => pattern.test(id))?.[1] ?? ["chat"])];
@@ -47,9 +50,9 @@ export function entryOf(connection: string, found: FoundModel, known?: ModelEntr
 
 /** What a model of each kind has to be able to do. */
 export const kindNeeds: Record<ModelKind, ModelCapability[]> = {
-  chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"],
+  chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"],
 };
 
 /** Whether a model can serve a use of this kind with these needs. */
 export const serves = (model: Pick<ModelEntry, "capabilities">, kind: ModelKind, needs: readonly ModelNeed[] = []) =>
-  [...kindNeeds[kind], ...needs].every((capability) => model.capabilities.includes(capability as ModelCapability));
+  [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind]), ...needs].every((capability) => model.capabilities.includes(capability as ModelCapability));

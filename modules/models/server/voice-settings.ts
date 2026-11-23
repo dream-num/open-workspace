@@ -1,0 +1,129 @@
+import type { ConfigValue } from "@open-workspace/core/configuration";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { voiceEngines, type VoiceEnding, type VoiceEngine } from "@open-workspace/core/voice";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import type { ModelPolicy } from "./policy.ts";
+import type { ModelsRepository } from "./repository.ts";
+
+/*
+ * The settings of voice input (docs/design/voice-input.md, section 2; VOI-040), through the configuration service
+ * like every setting: the deployment's value from its environment, an organization's in Admin, a person's where the
+ * setting lets them, each shown with where it comes from and changed against the version it was read at. Whether
+ * voice input is on for a module is the switch of that module's use (Admin › Apps › AI models › Uses).
+ *
+ * The numbers are published defaults a deployment changes: 120 seconds is the longest a spoken prompt usually is in
+ * Gemini's composer before it is cut, 10 minutes the longest voice message Google Chat sends (requirements-voice-
+ * input.md, VOI-008), and 2 seconds of silence what counts as the end when a person turns that on (VOI-004).
+ */
+
+export const voiceKeys = {
+  engines: "models.voice.engines", engine: "models.voice.engine", ending: "models.voice.ending", silence: "models.voice.silence",
+  maxSeconds: "models.voice.maxSeconds", messageMaxSeconds: "models.voice.messageMaxSeconds", language: "models.voice.language",
+  companyOnly: "models.voice.companyOnly", monthlySeconds: "models.voice.monthlySeconds",
+} as const;
+
+const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+
+export const voiceSettings: ServerConfigDefinition[] = [{
+  key: voiceKeys.engines, version: 1, type: "list", label: "Voice input: engines allowed",
+  description: "Where speech may become text: server (a speech model the workspace calls), device (a recognizer on the person's device; no audio leaves it), vendor (the browser's or phone's own service, which sends audio to its maker).",
+  default: ["server", "device"], scopes: ["organization"], narrows: true, effect: "live", minimumItems: 0,
+  normalize(value: ConfigValue) {
+    const wrong = (value as string[]).find((entry) => !(voiceEngines as readonly string[]).includes(entry));
+    if (wrong) throw new WorkspaceError("invalid_input", `${voiceKeys.engines} lists server, device or vendor, not "${wrong}".`);
+    return voiceEngines.filter((engine) => (value as string[]).includes(engine));
+  },
+}, {
+  key: voiceKeys.engine, version: 1, type: "enum", options: [...voiceEngines], label: "Voice input: preferred engine",
+  description: "The engine tried first among those allowed. An organization locks it to keep people from choosing their own.",
+  default: "server", scopes: ["organization", "user"], effect: "live",
+}, {
+  key: voiceKeys.ending, version: 1, type: "enum", options: ["send", "review"], label: "Voice input: finishing",
+  description: "What finishing does: send sends what was said at once; review leaves it in the composer to edit.",
+  default: "send", scopes: ["organization", "user"], effect: "live",
+}, {
+  key: voiceKeys.silence, version: 1, type: "integer", minimum: 0, maximum: 10, label: "Voice input: send when I stop speaking",
+  description: "The seconds of silence that end voice input and send what was said; 0 never ends on a pause. Google's Gemini stopped ending on a pause in 2026, so it is off unless turned on, and 2 seconds is the usual choice.",
+  default: 0, scopes: ["organization", "user"], effect: "live",
+}, {
+  key: voiceKeys.maxSeconds, version: 1, type: "integer", minimum: 5, maximum: 600, label: "Voice input: longest utterance",
+  description: "The longest a person may speak into a composer at once, in seconds. Reached, what was said stays in the composer to review.",
+  default: 120, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: voiceKeys.messageMaxSeconds, version: 1, type: "integer", minimum: 5, maximum: 3600, label: "Voice messages: longest recording",
+  description: "The longest voice message, in seconds. Google Chat's limit is 10 minutes.",
+  default: 600, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: voiceKeys.language, version: 1, type: "string", label: "Voice input: language",
+  description: "The language a person speaks into composers, as a tag such as en-US or zh-CN. Without it, their interface language.",
+  scopes: ["user"], effect: "live",
+  normalize(value: ConfigValue) {
+    if (!LANGUAGE.test(value as string)) throw new WorkspaceError("invalid_input", `${voiceKeys.language} is a language tag such as en-US or zh-CN.`);
+    return value;
+  },
+}, {
+  key: voiceKeys.companyOnly, version: 1, type: "boolean", label: "Voice input: keep speech in the company",
+  description: "Speech goes only to connections marked private, which run on the company's own machines, or stays on the device. A cloud speech model is never called, and the vendor's service is not offered.",
+  default: false, scopes: ["organization"], effect: "live",
+}, {
+  key: voiceKeys.monthlySeconds, version: 1, type: "integer", minimum: 0, label: "Voice input: monthly budget in seconds",
+  description: "The seconds of audio the organization may have turned into text by speech models in a calendar month (UTC); 0 sets no limit. Used up, voice input is refused with the reason until the month ends; recognition on the device does not count.",
+  default: 0, scopes: ["organization"], effect: "live",
+}];
+
+/** What applies to one person's voice input now, from the settings of their organization and their own. */
+export interface VoiceChoices {
+  /** The engines the organization allows, in the order they are tried. */
+  engines: VoiceEngine[];
+  ending: VoiceEnding;
+  silenceSeconds: number;
+  maxSeconds: number;
+  language?: string;
+  companyOnly: boolean;
+  may: { ending: boolean; silence: boolean };
+}
+
+export async function voiceChoices(configuration: ConfigurationService, context: Pick<ExecutionContext, "workspace" | "actor">, purpose: "input" | "message" = "input"): Promise<VoiceChoices> {
+  const at = placesOf(context.workspace, context.actor.id);
+  const reader = await configuration.snapshot(at);
+  const read = async <T extends ConfigValue>(key: string) => (await reader.resolve(key, at)) as { value?: T; locked?: object };
+  const [allowed, preferred, ending, silence, max, language, companyOnly] = await Promise.all([
+    read<string[]>(voiceKeys.engines), read<VoiceEngine>(voiceKeys.engine), read<VoiceEnding>(voiceKeys.ending), read<number>(voiceKeys.silence),
+    read<number>(purpose === "message" ? voiceKeys.messageMaxSeconds : voiceKeys.maxSeconds), read<string>(voiceKeys.language), read<boolean>(voiceKeys.companyOnly),
+  ]);
+  const engines = voiceEngines.filter((engine) => (allowed.value ?? []).includes(engine));
+  const first = preferred.value ?? "server";
+  return {
+    engines: [...engines.filter((engine) => engine === first), ...engines.filter((engine) => engine !== first)],
+    ending: ending.value ?? "send", silenceSeconds: silence.value ?? 0, maxSeconds: max.value ?? 120,
+    ...(language.value ? { language: language.value } : {}), companyOnly: companyOnly.value ?? false,
+    may: { ending: !ending.locked, silence: !silence.locked },
+  };
+}
+
+/** The first moment of the calendar month a time is in, in UTC: budgets run by the month. */
+export const monthOf = (at: number) => { const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1); };
+
+/**
+ * The policy voice input brings (policy.ts): for speech alone, the organization's choice to keep it in the company,
+ * and its month's budget in seconds. Other kinds of use are not held to either; A2 brings theirs.
+ */
+export function voicePolicy(configuration: ConfigurationService, repository: ModelsRepository, now: () => number = Date.now): ModelPolicy {
+  return {
+    async refuses({ connection }, use, context) {
+      if (use.kind !== "transcription" || connection.private) return undefined;
+      if (!await configuration.value<boolean>(voiceKeys.companyOnly, placesOf(context.workspace))) return undefined;
+      return `your organization keeps speech in the company, and ${connection.name} is not one of its own servers. An administrator connects a private speech model in Admin › Apps › AI models, or allows recognition on the device.`;
+    },
+    async spent(use, context) {
+      if (use.kind !== "transcription") return undefined;
+      const limit = await configuration.value<number>(voiceKeys.monthlySeconds, placesOf(context.workspace)) ?? 0;
+      if (!limit) return undefined;
+      const used = await repository.audioSeconds(context.workspace, monthOf(now()));
+      if (used < limit) return undefined;
+      return `your organization's speech budget for this month is used up (${Math.round(used)} of ${limit} seconds). Typing still works; an administrator can raise the budget in Admin.`;
+    },
+  };
+}

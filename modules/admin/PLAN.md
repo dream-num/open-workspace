@@ -28,6 +28,16 @@ Needs: W5, W6.
 
 Proves: A scenario of its own.
 
+## W16 delegated settings
+
+Directory › Groups uses `organization.group.admin.groups` to limit delegated administrators to their own groups. Select a group to read its rules, preview a change or save against its current version. The same operations run over HTTP and, where the organization has opened administration to apps, MCP. The group change, version history and event commit together.
+
+## X5 developer tools
+
+Security › Developer tools uses the installed capability and event definitions. On deployments with accounts, administrators select an app to see its active grants in their organization, including the person, scopes, grant date and last use. Revoking a selected grant uses K1’s token revocation and publishes an event in the same transaction. X1 supplies subscription controls and delivery history.
+
+The SQLite and PostgreSQL checks cover the public event catalog, organization-specific availability, paged grant discovery, delegated administration and a token refusing calls after revocation. The browser scenario signs in two people and follows the grant from consent to revocation.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

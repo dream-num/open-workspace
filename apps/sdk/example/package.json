@@ -1,0 +1,8 @@
+{
+  "name": "northstar-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node extension.mjs" },
+  "dependencies": { "@open-workspace/extension-sdk": "0.1.0" }
+}

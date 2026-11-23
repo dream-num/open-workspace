@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { CAPABILITY_ID, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -45,7 +45,13 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * own, as Drive's do through the routes' code, leaves it out.
    */
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
-  run(input: Input, context: ExecutionContext): Output | Promise<Output>;
+  /** Rechecks access to the contents of an already-produced command result without executing that command. */
+  authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
+  /** A private, live result must be read and authorized again, even when the caller repeats a key. */
+  retainResult?: false;
+  run(input: Input, context: ExecutionContext, signal?: AbortSignal): Output | Promise<Output>;
+  /** Reconnects a pending client idempotency key to work already admitted to a durable queue. */
+  resumePending?(input: Input, context: ExecutionContext): Promise<{ output: Output } | undefined>;
   /**
    * Whether an input still fits what it points at, without doing anything: a sheet's column it writes to, a space it
    * posts in. Verifying a flow asks it of every step before the flow may be turned on (FLW-020), through `check`.
@@ -97,13 +103,14 @@ export interface CapabilityRegistry {
   /** The capabilities a caller may use, with whether each can run now. */
   catalog(context: ExecutionContext): Promise<CatalogEntry[]>;
   /** Runs one capability through the pipeline. A refusal is a `WorkspaceError`. */
-  execute(id: string, input: unknown, context: ExecutionContext): Promise<unknown>;
+  execute(id: string, input: unknown, context: ExecutionContext, signal?: AbortSignal): Promise<unknown>;
   /**
    * Takes a call through the pipeline up to the implementation, without running it and without recording it: the
    * channel, the scopes, availability, the input's schema, the resources' authorization and the capability's own
    * `check`. What verifying a flow asks of each of its steps (FLW-020).
    */
   check(id: string, input: unknown, context: ExecutionContext): Promise<CheckResult>;
+  authorizeResult(id: string, input: unknown, context: ExecutionContext, output: unknown): Promise<void>;
 }
 
 /** The catalog and its pipeline, for a module that runs other modules' capabilities, as automation does. */
@@ -267,6 +274,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }));
     },
 
+    async authorizeResult(id, input, context, output) {
+      const { capability, definition, given, context: caller } = await admitted(id, input, context);
+      if (definition.oneTimeResult || !capability.authorizeResult) throw new WorkspaceError("unsupported", "This command cannot serve a saved result.", { hint: "Use its authorized read operation to retrieve the resource." });
+      await capability.authorizeResult(given as Record<string, unknown>, caller, output);
+    },
+
     async check(id, input, context) {
       try {
         const { capability, given, context: checked } = await admitted(id, input, context);
@@ -277,7 +290,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
     },
 
-    async execute(id, input, context) {
+    async execute(id, input, context, signal) {
       const record = async (outcome: ExecutionRecord["outcome"]) => {
         options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
         // A query that answered is not recorded, unless it says so: the log says what was done, and what was refused.
@@ -291,7 +304,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         }).catch(() => undefined);
       };
       try {
-        const output = await run(id, input, context);
+        const output = await run(id, input, context, signal);
         await record("done");
         return output;
       } catch (error) {
@@ -313,7 +326,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`);
+    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing }, hint: "Reconnect with the permissions required by this action." });
     const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     let given = input ?? {};
@@ -328,33 +341,54 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     return { entry, capability, definition, given, callback, context };
   }
 
-  async function run(id: string, input: unknown, caller: ExecutionContext): Promise<unknown> {
+  async function run(id: string, input: unknown, caller: ExecutionContext, signal?: AbortSignal): Promise<unknown> {
     const { entry, capability, definition, given, callback, context } = await admitted(id, input, caller);
     const { output: validOutput } = entry;
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
     // A preview changes nothing, so there is nothing for a key to keep from being done twice.
-    const keyed = options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
+    const keyed = capability.retainResult !== false && options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
+    // The separator is outside the public key alphabet. Older receipts have no grant provenance.
+    const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey])).digest("hex") : "";
+    const needsResultCheck = context.channel === "mcp" || Boolean(context.delegation);
+    let resumed: { output: unknown } | undefined;
     if (keyed) {
       const at = now();
+      if (await keyed.active(context.workspace, context.actor.id, context.idempotencyKey!, at)) throw new WorkspaceError("conflict", "This key has an older receipt whose app grant cannot be identified.", { hint: "Read back the outcome before starting another change.", retryable: false });
       const fingerprint = fingerprintOf(id, given);
-      const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: context.idempotencyKey!, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
-      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
-      if (kept?.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
-      if (kept) return kept.output;
+      const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKey, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
+      if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+      if (kept?.state === "pending") {
+        if (!definition.oneTimeResult && (!needsResultCheck || capability.authorizeResult)) resumed = await capability.resumePending?.(given as Record<string, unknown>, context);
+        if (!resumed) throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+        await capability.authorizeResult?.(given as Record<string, unknown>, context, resumed.output);
+      }
+      if (kept && definition.oneTimeResult) throw new WorkspaceError("conflict", "This operation completed and its one-time result was not retained.", { hint: "Check the resource before explicitly requesting a replacement credential.", retryable: false });
+      if (kept && !resumed) {
+        if (!kept.output || (needsResultCheck && !capability.authorizeResult)) {
+          throw new WorkspaceError("conflict", "This operation completed. Read the resource to see its result.", { detail: { completed: true, retained: false }, retryable: false });
+        }
+        const { value } = kept.output as { value: unknown };
+        await capability.authorizeResult?.(given as Record<string, unknown>, context, value);
+        return value;
+      }
     }
     let output: unknown;
     try {
-      output = await capability.run(given as Record<string, unknown>, context);
+      output = resumed ? resumed.output : await capability.run(given as Record<string, unknown>, context, signal);
     } catch (error) {
-      await keyed?.release(context.workspace, context.actor.id, context.idempotencyKey!);
+      await keyed?.release(context.workspace, context.actor.id, receiptKey);
       if (error instanceof WorkspaceError) throw error;
       // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
     }
-    // A picture is drawn again when asked; its bytes are not kept.
-    if (keyed && !(output instanceof Picture)) await keyed.complete(context.workspace, context.actor.id, context.idempotencyKey!, output === undefined ? null : JSON.parse(JSON.stringify(output)));
+    if (keyed) {
+      // Every successful effect completes its receipt. Images, one-time values and results without a
+      // delegated read check leave a completion-only receipt and can never re-run the command.
+      const retain = !(output instanceof Picture) && !definition.oneTimeResult && (!needsResultCheck || capability.authorizeResult);
+      await keyed.complete(context.workspace, context.actor.id, receiptKey, retain ? { value: output === undefined ? null : JSON.parse(JSON.stringify(output)) } : null);
+    }
     // What a caller receives is the output as JSON, so that is what is checked: a field left undefined is absent.
     if (options.checkOutputs && !(output instanceof Picture) && !validOutput(output === undefined ? output : JSON.parse(JSON.stringify(output)))) {
       throw new WorkspaceError("internal", `${id} answered with something its output schema does not allow: ${described(validOutput.errors)}`);

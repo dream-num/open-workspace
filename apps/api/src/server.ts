@@ -1,4 +1,15 @@
+import { KNOWLEDGE_REPOSITORY } from "@open-workspace/knowledge-server/repository";
+import { MEET_REPOSITORY } from "@open-workspace/meet-server/repository";
+import { serveEmbedding } from "./embedding.ts";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { COLLABORATION } from "@open-workspace/office-server/collaboration";
+import { extensionModule } from "@open-workspace/server-core/extension-module";
+import { checkExtensionId, extensionInstallations } from "@open-workspace/server-core/extension-installation";
+import { developerCapabilities } from "@open-workspace/core/developer";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import serveFiles from "@fastify/static";
 import swagger from "@fastify/swagger";
@@ -10,15 +21,20 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
 import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
+import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
+import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
-import { identity as accounts } from "@open-workspace/identity-server";
+import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
+import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
+import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
-import { serveTools } from "@open-workspace/protocol-mcp";
+import { createResultStore, loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
+import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -47,6 +63,7 @@ import { taskEvents } from "@open-workspace/core/task";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
 import { installed, serviceLabels } from "./modules.ts";
 
@@ -66,6 +83,7 @@ import { installed, serviceLabels } from "./modules.ts";
  * modules.ts). Accounts are loaded by WORKSPACE_AUTH, not by this list.
  */
 export { installed };
+export const { version } = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string };
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -82,7 +100,11 @@ export interface WorkspaceServer {
   close(): Promise<void>;
 }
 
-export async function compose(config: Config, available: ServerModule[] = installed): Promise<WorkspaceServer> {
+export async function compose(config: Config, available: ServerModule[] = installed, installation?: { loginLink: boolean }): Promise<WorkspaceServer> {
+  const installations = await extensionInstallations(config.data);
+  const extensions = installations.filter(entry => entry.state === "enabled").map(entry => entry.manifest);
+  for (const extension of extensions) checkExtensionId(extension.id, available);
+  available = [...available, ...extensions.map(extensionModule)];
   // A module made for the tests is not there at all unless the server runs for them.
   available = available.filter((module) => !module.manifest.testing || config.testing);
   if (!databaseKinds.includes(config.database as DatabaseKind)) {
@@ -91,7 +113,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   if (config.database === "postgres" && !config.databaseUrl) {
     throw new SettingError("WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL, the address of its database, such as postgres://workspace:…@db.example.com:5432/workspace.");
   }
-  const unknown = (config.modules ?? []).filter((id) => !available.some((module) => module.manifest.id === id));
+  const installedIds = new Set(installations.map(entry => entry.manifest.id));
+  const unknown = (config.modules ?? []).filter((id) => !available.some((module) => module.manifest.id === id) && !installedIds.has(id));
   if (unknown.length) {
     throw new SettingError(`WORKSPACE_MODULES names ${unknown.join(", ")}, which this server does not have. It has ${available.filter((module) => module.manifest.state !== "planned").map((module) => module.manifest.id).join(", ")}, or none.`);
   }
@@ -123,6 +146,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
   };
   // The settings of the platform and of every module the server has, loaded or not, so that a variable meant for
   // a module that is not loaded is not reported as unknown. A value that does not fit stops the server.
+  const setup = config.auth === "local"
+    ? await installationSignIn(config, database.accounts, installation)
+      .catch(async (error: unknown) => { await closeData(); throw error; }) : undefined;
+  const accounts = setup ? accountModule(setup.sessions) : standardAccounts;
+  const hasAccounts = config.auth !== "local" || Boolean(setup);
   const all = [...available, accounts];
   const wrong = manifestProblems(all);
   if (wrong.length) {
@@ -138,6 +166,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   try {
     configuration = createConfiguration({
       definitions, deployment: loadDeployment(definitions, config.variables, config.deploymentFile), repository: database.config, secrets,
+      groupsOf(workspace, user, transactional) {
+        const lookup = () => database.organization.groupsOf(workspace, user);
+        return transactional && database.organization.withTransactionReads ? database.organization.withTransactionReads(lookup) : lookup();
+      },
     });
   } catch (error) {
     await closeData();
@@ -174,7 +206,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff });
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
-  for (const module of [...loaded, ...(config.auth === "local" ? [] : [accounts])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  for (const module of [...loaded, ...(hasAccounts ? [accounts] : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
   events.declare("workspace", taskEvents);
   announce = announceEndings(events, { capabilityOf: (task) => task.kind === CAPABILITY_RUN ? (task.input as { capability?: string }).capability : undefined });
   // Outside subscriptions and callbacks (X1): events delivered as signed webhooks, each as its subscriber may see it.
@@ -198,9 +230,21 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
     // A caller that gave a callback address is told when the task ends: the callback is made first, for the task's id.
     defer(id, input, context, options) {
-      const enqueue = (task?: string) => tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context, {
-        priority: "interactive", ...(task ? { id: task } : {}), ...(context.idempotencyKey ? { idempotencyKey: `${id}:${context.idempotencyKey}` } : {}),
-      });
+      const key = context.idempotencyKey && JSON.stringify([context.actor.id, context.delegation?.grant, context.idempotencyKey]);
+      const enqueue = async (task?: string) => {
+        // Existing task handles survive an upgrade from the capability-wide key. Only the original principal can resume one.
+        const older = key && await database.work.tasks.byKey(context.workspace, CAPABILITY_RUN, `${id}:${context.idempotencyKey}`);
+        const prior = older && older.actor.id === context.actor.id && older.grantId === context.delegation?.grant ? await tasks.get(older.id) : undefined;
+        const queued = prior ?? await tasks.enqueue(CAPABILITY_RUN, { capability: id, input, channel: context.channel }, context,
+          { priority: "interactive", ...(task ? { id: task } : {}), ...(key ? { idempotencyKey: key } : {}) });
+        if (key) {
+          const saved = (await database.work.tasks.get(queued.id))?.input as { capability: string; input: unknown } | undefined;
+          if (!saved || saved.capability !== id || !isDeepStrictEqual(saved.input, input)) {
+            throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.");
+          }
+        }
+        return queued;
+      };
       return options?.callback ? subscriptions.withCallback(context, options.callback, enqueue) : enqueue();
     },
     // What a capability says it does to each resource, the authorization service decides, before it runs (W5).
@@ -216,14 +260,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     kind: CAPABILITY_RUN, queue: "capabilities", maxAttempts: 3,
     description: "Runs a capability that answers with a task, as whoever asked for it.",
     // Through the way it was asked, so that what that way may do is checked again when it runs.
-    run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context }) =>
-      registry.execute(input.capability, input.input, { ...context, channel: input.channel }),
+    run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context, signal }) =>
+      registry.execute(input.capability, input.input, { ...context, channel: input.channel }, signal),
   });
   const bindings = new Bindings()
     .bind(TASKS, tasks)
     .bind(EVENTS, events)
     .bind(AUDIT_LOG, database.work.audit)
     .bind(JOIN_GRANT_USES, database.work.idempotency)
+    .bind(RTC_REPOSITORY, database.rtc)
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
@@ -231,9 +276,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(ACCESS_REPOSITORY, database.access)
+    .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(CHAT_REPOSITORY, database.chat)
+    .bind(KNOWLEDGE_REPOSITORY, database.knowledge)
+    .bind(NOTIFICATIONS_REPOSITORY, database.notifications)
+    .bind(MEET_REPOSITORY, database.meet)
     .bind(BLOB_STORAGE, storage.stores)
+    .bind(SITES_REPOSITORY, database.sites)
+    .bind(COPILOT_REPOSITORY, database.copilot)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration);
@@ -246,13 +297,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // A workspace of one's own has one person and nothing to sign in to, who works in the deployment's first
   // organization as its owner. Any other setting brings accounts, which provide who is asking.
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
-  if (config.auth === "local") {
+  if (!hasAccounts) {
     bindings.bind(IDENTITY, localIdentity(local));
     // That person is a member like any other, so the organization's pages list them as its owner. When the
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();
-    await database.accounts.putUser({ id: LOCAL_USER, name: "Local user" }, now);
-    if (!await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
+    if (config.worker !== "only" && !await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
   } else loaded.push(accounts);
 
   const app = fastify({
@@ -263,11 +313,49 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return typeof given === "string" && REQUEST_ID.test(given) ? given : randomUUID();
     },
   });
+  // A browser may open a TCP connection before it chooses a resource. Node's HTTP
+  // keep-alive cleanup starts only after a request and can leave that connection open.
+  const sockets = new Set<Socket>();
+  let drainingHttp = false;
+  app.server.on("connection", (socket) => {
+    if (drainingHttp) {
+      socket.destroy();
+      return;
+    }
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  app.addHook("preClose", async () => {
+    drainingHttp = true;
+    for (const socket of sockets) if (socket.bytesRead === 0) socket.destroy();
+  });
   app.addHook("onRequest", async (request, reply) => { reply.header("x-request-id", request.id); });
+  // Keep the content hostname reserved even when this installation omits the Sites module.
+  const contentOrigin = definitions.some(({ key }) => key === "sites.origin")
+    ? await configuration.value<string>("sites.origin") : config.variables.WORKSPACE_SITES_ORIGIN;
+  let contentHostname: string | undefined;
+  if (contentOrigin) {
+    try { contentHostname = new URL(contentOrigin).hostname; }
+    catch { await database.close(); throw new SettingError("WORKSPACE_SITES_ORIGIN must be a URL."); }
+  }
+  const isContentHost = (host?: string) => {
+    if (!host || !contentHostname) return false;
+    try { return new URL(`http://${host}`).hostname === contentHostname; } catch { return false; }
+  };
+  app.addHook("onRequest", async (request, reply) => {
+    if (!isContentHost(request.headers.host)) return;
+    const path = request.url.split("?", 1)[0];
+    if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path === "/_workspace/bridge.js")) return;
+    return reply.code(404).header("Cache-Control", "no-store").send({ message: "Not found." });
+  });
   // Collects the schema of every route declared from here on into one description of the interface.
-  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version: "0.1.0" } } });
+  await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version } } });
+  setup?.serve(app);
   let identity: Identity | undefined;
   const context = createContext(config, app, () => identity!, modulesOff, localize);
+  // The SDK's own HTTP transport and WebSocket endpoints bypass Fastify's route hooks.
+  const identifyWorkspace = context.identify;
+  context.identify = (request) => isContentHost(request?.headers.host) ? Promise.resolve(undefined) : identifyWorkspace(request);
 
   const host = await startModules(loaded, bindings, context, [IDENTITY]).catch(async (error: unknown) => {
     await closeData();
@@ -283,6 +371,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     }
     return report;
   }
+
+  // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
+  const guidance = loadSkills(version);
+  const results = createResultStore(database.work.idempotency);
 
   // The host's own capabilities: what the server can do, and which modules it has.
   const hostQuery: CapabilityDefinition = {
@@ -321,13 +413,23 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     run: async (_input, context) => {
       const off = await modulesOff(context.workspace);
-      return [...available, ...(config.auth === "local" ? [] : [accounts])].map(({ manifest }) => ({
+      return [...available, ...(hasAccounts ? [accounts] : [])].map(({ manifest }) => ({
         id: manifest.id, version: manifest.version, ...serviceLabels[manifest.id],
         state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
         requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
         events: (manifest.events ?? []).map((event) => event.type),
         on: !off.has(manifest.id), essential: essential.has(manifest.id),
       }));
+    },
+  }, {
+    definition: developerCapabilities.events,
+    run: async (input, context) => {
+      const off = await modulesOff(context.workspace);
+      const { module } = input as { module?: string };
+      return events.definitions().map(event => ({ ...event, module: event.type.split(".")[0] }))
+        .filter(event => !module || event.module === module)
+        .map(event => ({ ...event, on: !off.has(event.module) }))
+        .sort((left, right) => left.type.localeCompare(right.type));
     },
   }, {
     // Per-organization enablement (EXT-11): the deployment loads the code, an organization's administrators decide
@@ -361,7 +463,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   }];
   try {
-    registry.register([...own, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions)]);
+    const embed = serveEmbedding(app, {
+      sessions: database.embedding, receipts: database.work.idempotency, documents: host.find(DOCUMENTS), collaboration: host.find(COLLABORATION), memberships: host.find(MEMBERSHIPS),
+      editorInstalled: host.started.some(({ module }) => module.manifest.id === "office" || module.manifest.id === "exchange"),
+      delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff,
+      enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
+    });
+    registry.register([...own, embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -394,7 +502,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const session: Session = await identity!.session(request.raw);
     const workspace = session.principal?.workspace?.id;
     const off = workspace ? [...await modulesOff(workspace)] : [];
-    return reply.header("Cache-Control", "no-store").send(off.length ? { ...session, servicesOff: off } : session);
+    const visible = workspace ? extensions.filter(extension => !off.includes(extension.id) && loaded.some(module => module.manifest.id === extension.id)) : [];
+    return reply.header("Cache-Control", "no-store").send({ ...session, ...(off.length ? { servicesOff: off } : {}), ...(visible.length ? { extensions: visible } : {}) });
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
 
@@ -431,13 +540,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   // The capabilities over HTTP and to MCP clients.
   serveCapabilities(context, registry);
-  serveTools(context, registry);
+  serveTools(context, registry, { version, ...guidance, results });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.
   const worker: Worker | undefined = config.worker === "off" ? undefined
     : startWorker({
-      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, onError: (error) => app.log.error(error),
+      tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => app.log.error(error),
       async purge(now) {
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);
@@ -447,7 +556,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
 
   return {
     app,
-    notes: async () => [...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
+    notes: async () => [...setup?.note ? [setup.note] : [], ...configuration.unknownVariables(), ...(await Promise.all(host.started.map(({ running }) => running.notes?.() ?? []))).flat()],
     async close() {
       // Not ready from here on, so that a load balancer sends nothing new while what is under way finishes.
       closing = true;

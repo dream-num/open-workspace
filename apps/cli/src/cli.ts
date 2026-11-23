@@ -1,7 +1,8 @@
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join, relative, sep } from "node:path";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
-import type { ErrorCode } from "@open-workspace/core/errors";
+import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 
 /*
  * The workspace from a terminal (W9, X2). It has no implementation of its own: it signs in as an app does, with the
@@ -60,6 +61,7 @@ type Schema = { [keyword: string]: unknown };
 interface CatalogEntry {
   id: string;
   kind: string;
+  oneTimeResult?: true;
   description: string;
   input: Schema;
   channels: string[];
@@ -82,9 +84,15 @@ export const exitCodes = {
 
 export class CliError extends Error {
   readonly exitCode: number;
-  constructor(message: string, exitCode: number = exitCodes.failed) {
+  /** What to do next, in the terms of the command line (AGF-019). */
+  readonly hint?: string;
+  /** The refusal as the server sent it, or as the command line makes one, for `--json`. */
+  readonly body?: ErrorBody;
+  constructor(message: string, exitCode: number = exitCodes.failed, more: { hint?: string; body?: ErrorBody } = {}) {
     super(message);
     this.exitCode = exitCode;
+    if (more.hint) this.hint = more.hint;
+    if (more.body) this.body = more.body;
   }
 }
 
@@ -92,7 +100,8 @@ const usageError = (message: string) => new CliError(message, exitCodes.usage);
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SCOPES = new Set(["read", "write", "administer"]);
-const NOT_SIGNED_IN = "Not signed in. Run login first.";
+const NOT_SIGNED_IN = "unauthenticated: Not signed in.";
+const SIGN_IN = "Run open-workspace login first; a workspace of one's own needs none.";
 
 export const usage = `Open Workspace from a terminal.
 
@@ -111,14 +120,22 @@ export const usage = `Open Workspace from a terminal.
   files                           Your files.
   files upload <path> [--folder <id>] [--name <name>]
   files download <id> [--to <path>]
+  sites push <folder> [--site <id>] [--base <version>] [--upload]
+                                  Send a folder as a Site's draft, based on the version last sent from it.
+  sites publish [<folder>] [--site <id>] [--version <n>]
+                                  Publish the draft's latest version, or the one named, where you may publish.
   task <id> [--wait]              Where a task stands, or wait until it ends.
   events tail [--type <type>] [--interval <seconds>] [--once]
                                   The organization's events as they happen, one JSON line each (administrators).
+  skills [list] | skills get <name> [--json]
+                                  How to work with this server, for agents: core, sheets, documents.
+                                  Written for the server's version; read core before the first change.
   login [--server <address>] [--scope "read write"]
                                   Sign in: confirm the code it shows in your browser. Add administer to the scope
                                   to administer, if you may. A workspace of one's own needs no login.
   logout                          Take this terminal's access back.
 
+A refusal is "code: message" on standard error with a hint of what to do next, or JSON with --json.
 The server is WORKSPACE_SERVER, or http://127.0.0.1:3010 when it is not set.
 Exit codes: 0 done, 1 failed, 2 not understood, 3 not signed in, 4 not allowed, 5 not found, 6 conflict,
 7 precondition failed, 8 invalid input, 9 unsupported, 10 not enabled, 11 not configured, 12 unavailable,
@@ -238,7 +255,12 @@ async function refresh(terminal: Terminal, stored: Stored) {
   const metadata = await metadataOf(terminal, stored.server);
   const renewed = await terminal.fetch(metadata.token_endpoint, form({ grant_type: "refresh_token", client_id: stored.clientId, refresh_token: stored.refreshToken }));
   const answer = await json(renewed) as Record<string, unknown>;
-  if (!renewed.ok) throw new CliError("This terminal's access was taken back or ran out. Run login again.", exitCodes.unauthenticated);
+  if (!renewed.ok) {
+    const hint = "Run open-workspace login to sign in again.";
+    throw new CliError("unauthenticated: This terminal's access ran out or was taken back.", exitCodes.unauthenticated, {
+      hint, body: { code: "unauthenticated", message: "This terminal's access ran out or was taken back.", hint, retryable: false },
+    });
+  }
   stored.accessToken = String(answer.access_token);
   stored.refreshToken = String(answer.refresh_token);
   stored.expiresAt = terminal.now() + Number(answer.expires_in ?? 3600) * 1000;
@@ -253,9 +275,12 @@ async function send(terminal: Terminal, session: Session, path: string, init: { 
   const { stored } = session;
   const attempt = () => terminal.fetch(new URL(path, session.server), {
     method: init.method ?? "GET", body: init.body,
-    headers: { ...(stored ? { Authorization: `Bearer ${stored.accessToken}` } : {}), ...init.headers },
+    headers: { "X-Workspace-Client": "cli", ...(stored ? { Authorization: `Bearer ${stored.accessToken}` } : {}), ...init.headers },
   }).catch((error: unknown) => {
-    throw new CliError(`${session.server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable);
+    const hint = "Check the address (WORKSPACE_SERVER or login --server) and that the server runs, then run it again.";
+    throw new CliError(`unavailable: ${session.server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable, {
+      hint, body: { code: "unavailable", message: `${session.server} does not answer.`, hint, retryable: true },
+    });
   });
   if (stored && stored.expiresAt - 30_000 <= terminal.now()) await refresh(terminal, stored);
   let response = await attempt();
@@ -263,7 +288,9 @@ async function send(terminal: Terminal, session: Session, path: string, init: { 
     await refresh(terminal, stored);
     response = await attempt();
   }
-  if (response.status === 401 && !stored) throw new CliError(NOT_SIGNED_IN, exitCodes.unauthenticated);
+  if (response.status === 401 && !stored) {
+    throw new CliError(NOT_SIGNED_IN, exitCodes.unauthenticated, { hint: SIGN_IN, body: { code: "unauthenticated", message: "Not signed in.", hint: SIGN_IN, retryable: false } });
+  }
   return response;
 }
 
@@ -280,15 +307,34 @@ async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
   return stored ? { server: stored.server, stored } : { server };
 }
 
-/** A refusal, with the exit code of its kind. */
+/**
+ * A refusal, with the exit code of its kind (X2), said as `code: message` with what to do next (AGF-019): the server's
+ * hint with the capabilities it names as commands, or the command line's own where it knows better, as for a scope
+ * the sign-in lacks.
+ */
 function refused(what: string, status: number, body: unknown) {
-  const { code, message } = (body ?? {}) as { code?: ErrorCode; message?: string };
-  const exitCode = code && code in exitCodes ? exitCodes[code] : status === 401 ? exitCodes.unauthenticated : status === 403 ? exitCodes.forbidden : status === 404 ? exitCodes.not_found : exitCodes.failed;
-  return new CliError(`${what} was refused${code ? ` (${code})` : ""}: ${message ?? status}`, exitCode);
+  const given = (body ?? {}) as Partial<ErrorBody>;
+  const code = given.code && given.code in exitCodes ? given.code
+    : status === 401 ? "unauthenticated" : status === 403 ? "forbidden" : status === 404 ? "not_found" : undefined;
+  const exitCode = code ? exitCodes[code] : exitCodes.failed;
+  const message = given.message ?? `${what} was refused with ${status}.`;
+  const scopes = typeof given.detail === "object" && Array.isArray(given.detail.scopes) ? given.detail.scopes.map(String) : [];
+  const hint = scopes.length ? `Run open-workspace login --scope "${[...new Set(["read", "write", ...scopes])].join(" ")}" to sign in again with ${scopes.join(" and ")}.`
+    : code === "unauthenticated" ? "Run open-workspace login to sign in again."
+    : given.hint ? hintFor(given.hint, "cli", given.hintCapabilities) : undefined;
+  return new CliError(`${code ?? "failed"}: ${message}`, exitCode, { ...(hint ? { hint } : {}), body: { ...given, code: code ?? "internal", message, ...(hint ? { hint } : {}) } as ErrorBody });
 }
 
-async function run(terminal: Terminal, session: Session, id: string, input: unknown, key?: string) {
-  const answer = await call(terminal, session, routes.capability(id), input, key ? { "Idempotency-Key": key } : {});
+async function run(terminal: Terminal, session: Session, id: string, input: unknown, key?: string, command = false) {
+  const answer = await call(terminal, session, routes.capability(id), input, key ? { "Idempotency-Key": key } : {}).catch((error: unknown) => {
+    // A change that got no answer may have been done: say so, and how to find out without doing it twice.
+    if (!(error instanceof CliError) || error.exitCode !== exitCodes.unavailable || !command) throw error;
+    const hint = key ? `Run the same command again with --key ${key}: if it took effect, the answer is its result and nothing is done twice.`
+      : "Read back what it was to change before running it again.";
+    throw new CliError(`unavailable: ${id} got no answer, so whether it took effect is unknown. ${error.message.replace(/^unavailable: /, "")}`, exitCodes.unavailable, {
+      hint, body: { code: "unavailable", message: `${id} got no answer, so whether it took effect is unknown.`, hint, retryable: true },
+    });
+  });
   if (!answer.ok) throw refused(id, answer.status, answer.body);
   return answer.body;
 }
@@ -466,11 +512,13 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
     describe(terminal, entry);
     return exitCodes.ok;
   }
-  const key = argument(rest, "--key");
+  // A change always goes with a key, so that one whose answer was lost can be sent again without doing it twice.
+  const command = entry.kind === "command";
+  const key = argument(rest, "--key") ?? (command && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
   const asTable = flag(rest, "--table");
   const wait = flag(rest, "--wait");
   const input = await inputOf(terminal, entry, rest);
-  let answer = await run(terminal, session, entry.id, input, key);
+  let answer = await run(terminal, session, entry.id, input, key, command);
   let code: number = exitCodes.ok;
   if (wait && entry.execution === "task" && answer && typeof answer === "object" && "id" in answer && "state" in answer) {
     answer = await follow(terminal, session, String((answer as { id: string }).id));
@@ -484,11 +532,21 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
 const mediaTypes: Record<string, string> = {
   ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".json": "application/json", ".html": "text/html",
   ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp",
-  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4", ".zip": "application/zip", ".eml": "message/rfc822",
+  ".avif": "image/avif", ".ico": "image/x-icon", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4", ".zip": "application/zip", ".eml": "message/rfc822",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
+
+async function uploadBytes(terminal: Terminal, session: Session, name: string, mediaType: string, bytes: Buffer, folder?: string) {
+  const made = await call(terminal, session, routes.files, { kind: "upload", name, parentId: folder ?? null, mediaType, size: bytes.byteLength });
+  if (!made.ok) throw refused(`Uploading ${name}`, made.status, made.body);
+  const id = (made.body as { id: string }).id;
+  const stored = await send(terminal, session, routes.fileBytes(id), { method: "PUT", body: new Uint8Array(bytes), headers: { "Content-Type": "application/octet-stream", Accept: "application/json" } });
+  const body = await json(stored);
+  if (!stored.ok) throw refused(`Uploading ${name}`, stored.status, body);
+  return { id, body };
+}
 
 async function files(terminal: Terminal, session: Session, args: string[]) {
   const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
@@ -509,14 +567,7 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
     });
     const name = named ?? basename(path);
     const mediaType = mediaTypes[extname(path).toLowerCase()] ?? "application/octet-stream";
-    // The entry first, then its bytes, as the page uploads: an entry without bytes is not shown as a file yet.
-    const made = await call(terminal, session, routes.files, { kind: "upload", name, parentId: folder ?? null, mediaType, size: bytes.byteLength });
-    if (!made.ok) throw refused(`Uploading ${name}`, made.status, made.body);
-    const id = String((made.body as { id: string }).id);
-    const stored = await send(terminal, session, routes.fileBytes(id), { method: "PUT", body: new Uint8Array(bytes), headers: { "Content-Type": "application/octet-stream", Accept: "application/json" } });
-    const body = await json(stored);
-    if (!stored.ok) throw refused(`Uploading ${name}`, stored.status, body);
-    print(terminal, body);
+    print(terminal, (await uploadBytes(terminal, session, name, mediaType, bytes, folder)).body);
     return exitCodes.ok;
   }
   if (sub === "download") {
@@ -536,6 +587,128 @@ async function files(terminal: Terminal, session: Session, args: string[]) {
     return exitCodes.ok;
   }
   throw usageError(`files ${sub} is not a command: files, files upload or files download.`);
+}
+
+/** What `sites push` keeps in a folder it sent: the Site and the draft version it made, the base of the next push. */
+const SITE_RECORD = ".open-workspace-site.json";
+type MediaRecord = { sha256: string; id: string; revision?: number };
+type SiteRecord = { site: string; version: number; server?: string; workspace?: string; media?: Record<string, MediaRecord> };
+type SiteInput = { path: string; content: string; encoding?: "base64" } | { path: string; driveFile: string; sha256: string };
+/** Files a Site's folder holds that are never sent: the record above, and what tools and editors leave there. */
+const unsent = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules");
+const textual = new Set([".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".md", ".svg", ".xml", ".csv", ".map"]);
+
+/**
+ * A Site from a terminal (docs/design/sites.md, section 2): `push` reads a folder and sends it as the draft, based on
+ * the version it last made from this folder, so that a change made elsewhere since is a conflict and not lost; `publish`
+ * publishes, where the organization lets programs publish. Both are sites.draft.update and sites.release.publish.
+ */
+async function sites(terminal: Terminal, session: Session, args: string[]) {
+  const sub = args.shift();
+  const named = argument(args, "--site");
+  const base = argument(args, "--base");
+  const version = argument(args, "--version");
+  const upload = flag(args, "--upload");
+  const folder = args.shift() ?? (sub === "publish" ? undefined : ".");
+  const record = folder ? await readFile(join(folder, SITE_RECORD), "utf8").then((text) => JSON.parse(text) as SiteRecord, () => undefined) : undefined;
+  const site = named ?? record?.site;
+  if (!site) throw usageError(`Name the Site with --site <id>; sites project list gives the ids.${folder ? ` After a push, ${SITE_RECORD} in the folder remembers it.` : ""}`);
+  if (sub === "publish") {
+    const answer = await run(terminal, session, "sites.release.publish", { site, ...(version ? { version: Number(version) } : {}) }) as { release: { number: number; version: number }; url: string };
+    terminal.out(`Published version ${answer.release.version} of the draft as release ${answer.release.number}: ${answer.url}`);
+    return exitCodes.ok;
+  }
+  const root = folder!;
+  if (!(await stat(root).catch(() => undefined))?.isDirectory()) throw new CliError(`${root} is not a folder.`, exitCodes.not_found);
+  const paths = (await readdir(root, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile()).map((entry) => relative(root, join(entry.parentPath, entry.name))).filter((path) => !unsent(path)).sort();
+  if (!paths.length) throw usageError(`${root} has no files to send.`);
+  const current = (await run(terminal, session, "sites.project.get", { site }) as { version: number }).version;
+  const workspace = session.stored?.organization;
+  const sameSite = record?.site === site && (!record.server || record.server === session.server && record.workspace === workspace);
+  const baseVersion = base !== undefined ? Number(base) : sameSite ? record.version : current;
+  if (current !== baseVersion) throw new CliError(`The draft changed since version ${baseVersion}: it is at version ${current} now.`, exitCodes.conflict);
+
+  const files: SiteInput[] = [];
+  const media: Record<string, MediaRecord> = Object.create(null);
+  for (const localPath of paths) {
+    const path = localPath.split(sep).join("/");
+    const bytes = await readFile(join(root, localPath));
+    const extension = extname(path).toLowerCase();
+    const type = mediaTypes[extension] ?? "";
+    if (/^(image|audio|video)\//.test(type)) {
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const previous = sameSite && record.server ? record.media?.[path] : undefined;
+      let remote = previous?.sha256 === sha256 ? previous : undefined;
+      if (remote) {
+        const entry = await call(terminal, session, routes.file(remote.id));
+        const file = entry.body as { savedAt?: number; createdAt?: number; trashedAt?: number };
+        if (!entry.ok && entry.status !== 404 && entry.status !== 403) throw refused("Reading the previous Drive upload", entry.status, entry.body);
+        if (!entry.ok || file.trashedAt || (file.savedAt ?? file.createdAt) !== remote.revision) remote = undefined;
+      }
+      if (!remote) {
+        const uploaded = await uploadBytes(terminal, session, basename(path), type, bytes);
+        const file = uploaded.body as { savedAt?: number; createdAt?: number };
+        remote = { sha256, id: uploaded.id, revision: file.savedAt ?? file.createdAt };
+      }
+      media[path] = remote;
+      files.push({ path, driveFile: remote.id, sha256 });
+    } else {
+      const text = textual.has(extension);
+      files.push({ path, content: bytes.toString(text ? "utf8" : "base64"), ...(text ? {} : { encoding: "base64" as const }) });
+    }
+  }
+  const input = { site, baseVersion, files };
+  let result;
+  if (!upload && Buffer.byteLength(JSON.stringify(input)) < 1024 * 1024) {
+    const reply = await call(terminal, session, routes.capability("sites.draft.update"), input);
+    if (reply.ok) result = reply.body;
+    else if (reply.status !== 413 && !(reply.status === 400 && String((reply.body as { message?: string })?.message).startsWith("Inline drafts accept up to "))) {
+      throw refused("sites.draft.update", reply.status, reply.body);
+    }
+  }
+  if (!result) {
+    const bytes = Buffer.from(files.map((file) => JSON.stringify(file)).join("\n"));
+    const manifest = await uploadBytes(terminal, session, `site-${site}-draft.ndjson`, "application/x-ndjson", bytes);
+    try { result = await run(terminal, session, "sites.draft.update", { site, baseVersion, upload: manifest.id }); }
+    finally {
+      // The draft stores the submitted version. Its temporary transport file can be recovered from Drive's Trash.
+      await run(terminal, session, "drive.file.trash", { id: manifest.id }).catch(() => terminal.err(`The temporary draft upload remains in Drive: ${manifest.id}`));
+    }
+  }
+  const answer = result as { version: number; preview: string };
+  const temporary = join(root, `${SITE_RECORD}.${randomUUID()}`);
+  try {
+    await writeFile(temporary, `${JSON.stringify({ site, version: answer.version, server: session.server, workspace, media }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    await rename(temporary, join(root, SITE_RECORD));
+  } finally { await rm(temporary, { force: true }); }
+  terminal.out(`Sent ${files.length} file${files.length === 1 ? "" : "s"} as version ${answer.version} of the draft. Preview: ${answer.preview}`);
+  return exitCodes.ok;
+}
+
+/**
+ * The skills the server gives agents, written for its version (AGF-018, AGT-13): `skills list`, and `skills get <name>`
+ * printing the skill with its capabilities named as commands. They come from the server, so an agent never follows
+ * guidance for another version.
+ */
+async function skills(terminal: Terminal, session: Session, args: string[]) {
+  const sub = args.shift();
+  const asJson = flag(args, "--json");
+  if (sub === "list" || sub === undefined) {
+    const listed = await run(terminal, session, "workspace.skills.list", {}) as { name: string; description: string; version: string }[];
+    if (asJson) print(terminal, listed);
+    else for (const skill of listed) terminal.out(`${skill.name.padEnd(12)} ${skill.description}`);
+    return exitCodes.ok;
+  }
+  if (sub === "get") {
+    const name = args.shift();
+    if (!name) throw usageError("Name the skill, such as: skills get core. skills list names them.");
+    const skill = await run(terminal, session, "workspace.skills.get", { name, format: "cli" }) as { name: string; version: string; text: string };
+    if (asJson) print(terminal, skill);
+    else terminal.out(skill.text.trimEnd());
+    return exitCodes.ok;
+  }
+  throw usageError(`skills ${sub} is not a command: skills list or skills get <name>.`);
 }
 
 /** The organization's events as they happen: what the subscriptions of X1 will carry, read here from the outbox. */
@@ -565,8 +738,13 @@ async function events(terminal: Terminal, session: Session, args: string[]) {
 export async function main(argv: string[], terminal: Terminal, env: Record<string, string | undefined> = {}): Promise<number> {
   const args = [...argv];
   const command = args.shift();
+  // A refusal as JSON for programs, on standard error like its words. `files` and `skills` also print their answers so.
+  const jsonErrors = args.includes("--json");
+  if (jsonErrors && command !== "files" && command !== "skills") args.splice(args.indexOf("--json"), 1);
   const server = env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
   try {
+    // `sites push` and `sites publish`; the other sites commands are its capabilities, as every module's are.
+    if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args);
     switch (command) {
       case "login":
         return await login(terminal, args, server);
@@ -612,6 +790,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         return await files(terminal, await sessionOf(terminal, server), args);
       case "events":
         return await events(terminal, await sessionOf(terminal, server), args);
+      case "skills":
+        return await skills(terminal, await sessionOf(terminal, server), args);
       case "task": {
         const id = args.shift();
         if (!id) throw usageError("Name the task, by the id a call answered with.");
@@ -635,7 +815,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
     }
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    terminal.err(error.message);
+    if (jsonErrors) terminal.err(JSON.stringify(error.body ?? { code: error.exitCode === exitCodes.usage ? "invalid_input" : "internal", message: error.message, ...(error.hint ? { hint: error.hint } : {}) }));
+    else terminal.err(error.hint ? `${error.message}\nhint: ${error.hint}` : error.message);
     return error.exitCode;
   }
 }

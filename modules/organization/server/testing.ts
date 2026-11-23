@@ -16,6 +16,30 @@ export function organizationRepositoryContract(name: string, make: (people: { id
     { id: "u-eve", name: "Eve" },
   ];
 
+  test(`${name}: group administration is explicit, scoped and removed with the group or the membership`, async () => {
+    const store = await make(people);
+    await store.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: 0 });
+    await store.putGroup({ workspace: "default", id: "regional", name: "Regional", createdAt: 0 });
+    await store.addGroupMember("default", "regional", "group", "sales");
+    await store.putMember("default", "u-grace", "member", "active", "test", 1);
+    assert.ok(await store.addGroupAdministrator("default", "sales", "u-grace"));
+    assert.equal(await store.addGroupAdministrator("default", "sales", "u-grace"), false);
+    assert.deepEqual(await store.administeredGroups("default", "u-grace"), [{ id: "sales", name: "Sales" }]);
+    assert.deepEqual(await store.administeredGroups("elsewhere", "u-grace"), []);
+    assert.deepEqual(await store.groupsOf("default", "u-grace"), []);
+    await store.putMember("default", "u-grace", "member", "suspended", "test", 2);
+    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
+    assert.deepEqual((await store.groupAdministrators("default", "sales")).map(({ userId }) => userId), ["u-grace"], "a suspended member's existing grant can still be revoked");
+    await store.putMember("default", "u-grace", "guest", "active", "test", 3);
+    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
+    await store.removeMember("default", "u-grace");
+    await store.putMember("default", "u-grace", "member", "active", "test", 4);
+    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
+    assert.ok(await store.addGroupAdministrator("default", "sales", "u-grace"));
+    await store.removeGroup("default", "sales");
+    assert.deepEqual(await store.administeredGroups("default", "u-grace"), []);
+  });
+
   test(`${name}: a deployment starts with its first organization, open to everyone it lets sign in`, async () => {
     const store = await make(people);
     const first = await store.organization("default");

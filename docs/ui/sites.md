@@ -1,6 +1,6 @@
 # Sites, compared with Google Sites
 
-The sites module ([modules/sites](../../modules/sites/README.md), [design/sites.md](../design/sites.md)) has no interface yet. Its list of sites follows Google Sites' start page; the pages of a site are whatever the agent writes.
+The sites module ([modules/sites](../../modules/sites/README.md), [design/sites.md](../design/sites.md)) includes an editor for static sites. Its list of sites follows Google Sites' start page; the pages of a site are whatever the agent writes.
 
 Read from Google Sites on 2026-11-20 at sites.google.com/new, in a window 2560×1313 CSS pixels, light theme. Nothing was changed in the account.
 
@@ -16,4 +16,4 @@ It has the shape of the editors' home pages ([home.md](home.md)) in an older sty
 
 ## Not measured
 
-The site editor, the publish dialog and the sharing of a site.
+The signed-in Google Sites editor, preview, publish dialog and sharing dialog still need desktop (1440×900) and phone (390×844) measurements. The existing start-page observation above does not include those surfaces.

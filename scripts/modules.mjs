@@ -71,7 +71,7 @@ export function moduleLists(root, selected) {
         if (!Number.isFinite(item.order)) problems.push(`${dir}: "openWorkspace" gives ${item.export} no "order".`);
         const entry = { package: manifest.name, from, export: item.export, many: Boolean(item.many), order: item.order };
         all[side].push(entry);
-        const feature = /^modules\/([^/]+)\//.exec(dir)?.[1];
+        const feature = /^modules\/([^/]+)\//.exec(dir)?.[1] ?? item.feature;
         if (!feature || selected.has(feature)) entries[side].push({ ...entry, feature, display: item.display });
       }
     }

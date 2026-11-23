@@ -55,8 +55,9 @@ export async function accountsServer(context: TestContext, variables: Record<str
   const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
   const token = (values: Record<string, string>) => call("POST", "/workspace-api/oauth/token", form(values), { "content-type": "application/x-www-form-urlencoded" });
   const capability = (id: string, input: object, headers: Headers) => call("POST", `/workspace-api/capabilities/${id}`, input, headers);
-  const mcp = (method: string, params: object, headers: Headers) =>
-    call("POST", "/workspace-api/mcp", { jsonrpc: "2.0", id: 1, method, params }, { ...headers, accept: "application/json, text/event-stream" });
+  // Every toolset, so that a test sees each tool its caller may use; `path` asks for the endpoint as a client gives it.
+  const mcp = (method: string, params: object, headers: Headers, path = "/workspace-api/mcp?toolsets=all") =>
+    call("POST", path, { jsonrpc: "2.0", id: 1, method, params }, { ...headers, accept: "application/json, text/event-stream" });
 
   /** An app signed in for someone with the device flow, approved by them on the page. */
   async function app(name: string, who: Headers, scope = "read write") {
@@ -66,5 +67,5 @@ export async function accountsServer(context: TestContext, variables: Record<str
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };
   }
-  return { server, database, data, call, token, form, capability, mcp, person, organization, app };
+  return { server, database, config, data, call, token, form, capability, mcp, person, organization, app };
 }

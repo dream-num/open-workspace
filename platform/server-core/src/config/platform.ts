@@ -1,3 +1,6 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { isEmbedOrigin } from "@open-workspace/core/embedding";
+import type { ServerConfigDefinition } from "./values.ts";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 
 /*
@@ -32,6 +35,7 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("oidc.clientSecret", "WORKSPACE_OIDC_CLIENT_SECRET", "secret", "Client secret", "The workspace's secret with the provider."),
   deployment("oidc.name", "WORKSPACE_OIDC_NAME", "string", "Provider name", "What the sign-in button calls the provider."),
   deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
+  deployment("coversUrl", "WORKSPACE_COVERS_URL", "url", "Cover service address", "The optional service that draws file covers from saved content."),
   deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
   deployment("webRoot", "WORKSPACE_WEB_ROOT", "string", "Page", "The built page the server hands to browsers. Without it the server answers its API alone."),
   deployment("appleApps", "WORKSPACE_APPLE_APPS", "list", "iOS apps", "The iOS apps that open the workspace's links, each as its team id and bundle id: ABCDE12345.com.example.workspace.", { default: [] }),
@@ -46,7 +50,15 @@ export const platformSettings: ConfigDefinition[] = [
  * server runs: which of the deployment's services its people have (EXT-11), and whether apps over MCP may
  * administer it (ADM-06).
  */
-export const organizationSettings: ConfigDefinition[] = [{
+export const organizationSettings: ServerConfigDefinition[] = [{
+  key: "workspace.embedOrigins", version: 1, type: "list", label: "Embedded portal origins",
+  description: "Exact HTTPS origins that may host this organization's embedded picker and editor. A local development server may use a loopback HTTP origin.",
+  default: [], scopes: ["organization"], effect: "live",
+  normalize(value) {
+    if (!Array.isArray(value) || !value.every(isEmbedOrigin)) throw new WorkspaceError("invalid_input", "Each portal must be an exact HTTPS origin, or a loopback HTTP origin for local development.");
+    return value;
+  },
+}, {
   key: "workspace.servicesOff", version: 1, type: "list", label: "Services turned off",
   description: "The services the organization's people do not have, by module id, such as chat. Their capabilities are refused, their apps leave the launcher and their tasks stop. The services every other one stands on cannot be turned off; Admin's overview shows which.",
   default: [], scopes: ["organization"], effect: "live",

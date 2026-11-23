@@ -18,6 +18,8 @@ export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "pla
 
 export interface MenuAction<C> {
   id: string;
+  /** Offered in the phone header when the SDK replaces the desktop menus. */
+  phone?: boolean;
   /**
    * English source text, translated when rendered under the id `<namespace>.menu.<id>` in the namespace of the
    * app's messages. A label that is a name or a number, as a font or a zoom ratio, is shown as it is.

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | ARC-04, MCP-05, ADM-06, AGF-005, AGF-006 ([every app for programs and agents](../../docs/requirements-agent-friendly.md)) |
 | Read first | [Architecture, section 7](../../docs/architecture.md#7-capabilities-and-the-execution-pipeline), [the MCP guide](../../docs/guides/mcp.md#from-a-terminal) |
 | Depends on | `platform/core` for the routes; the server's OAuth and HTTP API at run time |
-| Today | `src/cli.ts` with `src/main.ts`, run as `pnpm cli`: every capability served over HTTP as a command made from the catalog (`drive folder create --name Plans`), with `--help`, `--table`, `--wait` and exit codes by the kind of refusal; `login` with a device code, `logout`, `capabilities`, `call`, `files` with `upload` and `download`, `task`, `events tail`; without a sign-in, a workspace of one's own. Tested against a server of its own (`src/cli.test.ts`) and against the real one (`tests/cli.spec.ts`). |
+| Today | `src/cli.ts` with `src/main.ts`, run as `pnpm cli`: every capability served over HTTP as a command made from the catalog (`drive folder create --name Plans`), with `--help`, `--table`, `--wait` and exit codes by the kind of refusal; `login` with a device code, `logout`, `capabilities`, `call`, `files` with `upload` and `download`, `task`, `events tail`; without a sign-in, a workspace of one's own. Tested against a server of its own (`src/cli.test.ts`) and against the real one (`tests/cli.spec.ts`). The CLI reads the server’s versioned skills and prints structured refusal guidance. It retains the idempotency key when the outcome of a change is unknown. |
 
 ## Owns
 

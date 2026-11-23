@@ -1,3 +1,4 @@
+import { checkedAudioSeconds } from "./repository.ts";
 import type { KindDefault, ModelConnection, ModelEntry, ModelsRepository, UsageRecord, UseSetting } from "./repository.ts";
 
 /* Connections, models, uses and usage in memory: the repository's second implementation, for tests. */
@@ -34,7 +35,7 @@ export function memoryModels(): ModelsRepository {
     async uses(workspace) { return [...state.uses.values()].filter((use) => use.workspace === workspace).sort((left, right) => left.use.localeCompare(right.use)).map(copy); },
     async use(workspace, use) { const found = state.uses.get(`${workspace}\u0000${use}`); return found && copy(found); },
     async putUse(setting) { state.uses.set(`${setting.workspace}\u0000${setting.use}`, copy(setting)); },
-    async addUsage(record) { state.usage.push(copy(record)); },
+    async addUsage(record) { checkedAudioSeconds(record.audioSeconds); state.usage.push(copy(record)); },
     async usage(workspace, { use, outcome, before, limit }) {
       return state.usage
         .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome))
@@ -44,6 +45,9 @@ export function memoryModels(): ModelsRepository {
           return record.at < before.at || (record.at === before.at && record.id.localeCompare(before.id) < 0);
         })
         .sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
+    },
+    async audioSeconds(workspace, since) {
+      return state.usage.filter((record) => record.workspace === workspace && record.at >= since).reduce((sum, record) => sum + (record.audioSeconds ?? 0), 0);
     },
     async atomically(change) {
       const before = structuredClone(state);

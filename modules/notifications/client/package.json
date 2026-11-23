@@ -1,0 +1,23 @@
+{
+  "name": "@open-workspace/notifications-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Notifications in the page",
+  "exports": {
+    ".": "./manifest.tsx"
+  },
+  "dependencies": {
+    "@open-workspace/client-core": "workspace:*",
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*"
+  },
+  "openWorkspace": {
+    "client": [
+      {
+        "export": "notifications",
+        "order": 149
+      }
+    ]
+  }
+}

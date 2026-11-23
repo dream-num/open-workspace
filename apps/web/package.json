@@ -11,6 +11,7 @@
     "@open-workspace/chat-client": "workspace:*",
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/contacts-client": "workspace:*",
+    "@open-workspace/copilot-client": "workspace:*",
     "@open-workspace/drive-client": "workspace:*",
     "@open-workspace/identity-client": "workspace:*",
     "@open-workspace/interface-google": "workspace:*",
@@ -18,6 +19,7 @@
     "@open-workspace/mail-client": "workspace:*",
     "@open-workspace/meet-client": "workspace:*",
     "@open-workspace/models-client": "workspace:*",
+    "@open-workspace/notifications-client": "workspace:*",
     "@open-workspace/office-client": "workspace:*",
     "@open-workspace/organization-client": "workspace:*",
     "@open-workspace/sites-client": "workspace:*"

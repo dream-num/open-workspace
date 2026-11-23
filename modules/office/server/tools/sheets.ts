@@ -1,5 +1,6 @@
 import { CellValueType, type CellValue } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
+import { ToolInputError } from "./define.ts";
 
 /*
  * What a program does with a spreadsheet, through the Facade: read a block of cells, write one, and change
@@ -7,7 +8,7 @@ import type { FUniver } from "@univerjs/core/facade";
  * arrays of arrays, top to bottom.
  */
 
-type Workbook = ReturnType<FUniver["createWorkbook"]>;
+export type Workbook = ReturnType<FUniver["createWorkbook"]>;
 type Worksheet = ReturnType<Workbook["getActiveSheet"]>;
 /** What a cell holds for a program. A string that starts with "=" is a formula. `null` is an empty cell. */
 export type Cell = string | number | boolean | null;
@@ -18,7 +19,7 @@ const MOST_CELLS = 20_000;
 const MOST_ROWS = 1_048_576;
 const MOST_COLUMNS = 16_384;
 
-export class SheetError extends Error {}
+export class SheetError extends ToolInputError {}
 
 export const columnName = (index: number): string => index < 26
   ? String.fromCharCode(65 + index) : columnName(Math.floor(index / 26) - 1) + String.fromCharCode(65 + index % 26);
@@ -56,7 +57,13 @@ export function openWorkbook(api: FUniver, id: string, name: string, snapshot: u
 function sheetNamed(workbook: Workbook, name: string | undefined): Worksheet {
   if (name === undefined) return workbook.getSheets()[0] ?? workbook.getActiveSheet();
   const sheet = workbook.getSheetByName(name);
-  if (!sheet) throw new SheetError(`There is no sheet named "${name}". The sheets are: ${workbook.getSheets().map((entry) => entry.getSheetName()).join(", ")}.`);
+  if (!sheet) {
+    const names = workbook.getSheets().map((entry) => entry.getSheetName());
+    throw new SheetError(`There is no sheet named "${name}". The sheets are: ${names.join(", ")}.`, {
+      detail: { fields: ["sheet"], allowed: { sheet: names } },
+      hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `office.sheet.read` and the file's id alone first: it lists the sheets there are. Then use one of those names.",
+    });
+  }
   return sheet;
 }
 

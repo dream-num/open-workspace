@@ -1,3 +1,4 @@
+import type { ErrorGuidance } from "@open-workspace/core/errors";
 import type { Scope } from "@open-workspace/core/api";
 import type { Actor } from "@open-workspace/core/context";
 import type { LocalizationContext } from "@open-workspace/core/localization";
@@ -20,8 +21,10 @@ export interface TaskRecord {
   priority: TaskPriority;
   state: TaskState;
   input: unknown;
+  /** Private recovery data, retained with the task across attempts. */
+  checkpoint?: unknown;
   output?: unknown;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string } & ErrorGuidance;
   attempts: number;
   maxAttempts: number;
   /** Not to be taken before this time. */
@@ -60,6 +63,7 @@ export interface TaskRepository {
   /** Adds a task. When the organization has one of its kind with its idempotency key, answers that one instead. */
   add(task: TaskRecord): Promise<TaskRecord>;
   get(id: string): Promise<TaskRecord | undefined>;
+  byKey(workspace: string, kind: string, key: string): Promise<TaskRecord | undefined>;
   /** Newest first. */
   list(filter: TaskFilter): Promise<TaskRecord[]>;
   /** How many of a queue's tasks wait their turn (queued, waiting or retrying), in all or of one organization. */
@@ -76,6 +80,8 @@ export interface TaskRepository {
   /** Takes a task for `owner`: running, one more attempt, the lease until `leaseUntil`. */
   take(id: string, owner: string, now: number, leaseUntil: number): Promise<void>;
   /** Extends a lease the owner still holds. Answers whether it holds, and whether someone asked the task to stop. */
+  /** Writes recovery data only while this lease is current and cancellation has not been requested. */
+  saveCheckpoint(id: string, owner: string, now: number, value: unknown): Promise<boolean>;
   renew(id: string, owner: string, leaseUntil: number): Promise<{ held: boolean; cancelRequested: boolean }>;
   /** Ends a task its owner holds. */
   finish(id: string, owner: string, end: { state: "done" | "failed" | "cancelled"; output?: unknown; error?: TaskRecord["error"]; at: number }): Promise<boolean>;

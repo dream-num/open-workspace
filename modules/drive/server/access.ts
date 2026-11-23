@@ -2,7 +2,7 @@ import { accessSettingKeys, accessSettings, actions, atLeast, capabilityOf, fixe
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
+import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { TeamDriveRole } from "@open-workspace/core/team-drives";
 import type { AccessBoundary, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
@@ -17,8 +17,7 @@ import type { FileMark, FilesRepository, OwnedFile, StoredTeamDrive } from "./re
  * Without that service, as in a server started without it, each person has their own files alone, as before.
  */
 
-export const FILE = "drive.file";
-export const fileRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: FILE, id });
+export { FILE, fileRef };
 
 export type { FileView };
 

@@ -1,17 +1,29 @@
+import { createHash, randomUUID } from "node:crypto";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
-import type { FilesAccess } from "./access.ts";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
+import { newBlobKey } from "./blobs.ts";
+import { driveIdOf, type FilesAccess } from "./access.ts";
+import { blobOf } from "./blobs.ts";
 import { putNewFile } from "./projects.ts";
 import type { FilesRepository } from "./repository.ts";
 
 /** Publishes what a change did, in its transaction (index.ts). */
 export type Announce = (caller: Caller, type: string, data: Record<string, unknown>, subject: string) => Promise<void>;
 
+/** Where an upload's bytes are kept, and the largest upload the caller's organization takes, in bytes (index.ts). */
+export interface UploadBytes {
+  blobs: BlobStorage;
+  release(keys: string[]): Promise<void>;
+  largest(caller: Caller): Promise<number>;
+}
+
 /**
  * The files as other modules work on them: the same repository, the same rules, the same events and the same
  * access as the module's routes. A tool that works on a document for someone may do what they may do there.
  */
-export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess): Documents {
+export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess, uploads: UploadBytes): Documents {
   async function find(caller: Caller, id: string) {
     if (!await access.may(caller, id, "read")) return undefined;
     const all = await repository.catalog(caller.workspace);
@@ -30,26 +42,88 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (stored && stored.kind !== "snapshot") throw new CatalogError(`${file.name} has not been converted yet. Open it in its editor once.`);
       return { snapshot: stored ? JSON.parse(stored.body ?? "null") ?? undefined : undefined, revision: contentRevision(file) };
     },
-    create: async (caller, file, content) => {
+    create: async (caller, file, content, initialize, derived) => {
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       return repository.atomically(async (store) => {
         const { workspace } = caller;
         const now = Date.now();
+        if (derived) {
+          await access.checkMove(store, caller, derived.source, file.parentId, ["duplicate"]);
+          const previous = await derived.previous();
+          if (previous) {
+            await access.checkMove(store, caller, previous, null, ["read"]);
+            const catalog = await store.catalog(workspace);
+            const existing = catalog.find(entry => entry.id === previous);
+            if (!existing || isTrashed(catalog, existing)) throw new WorkspaceError("not_found", "The previous copy is unavailable.");
+            const { owner: _owner, ownerName: _name, ...entry } = existing;
+            return entry;
+          }
+        }
         const made = planCreate(await store.catalog(workspace), file, now);
         const entry = content ? { ...made, preview: content.preview, savedAt: now } : made;
         await putNewFile(store, caller, entry);
         if (content) await store.putContent(workspace, entry.id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
+        await initialize?.(entry);
         await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
         return entry;
       });
     },
+    // An upload a module makes, as an export, is an upload like a person's: added, then holding its bytes.
+    upload: async (caller, source, file, bytes, publication) => {
+      const id = randomUUID();
+      await access.check(caller, source, "export");
+      if (file.parentId) await access.check(caller, file.parentId, "create_child");
+      const largest = await uploads.largest(caller);
+      if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
+      const key = newBlobKey(id);
+      const pending = await uploads.blobs.begin(key);
+      let committed = false;
+      try {
+        await pending.write([bytes], { final: true });
+        const facts = await pending.commit({ size: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") });
+        committed = true;
+        const result = await repository.atomically(async (store) => {
+          const { workspace } = caller;
+          await access.checkMove(store, caller, source, file.parentId, ["export"]);
+          const catalog = await store.catalog(workspace);
+          const previous = await publication.previous();
+          if (previous) {
+            await access.checkMove(store, caller, previous, null, ["read"]);
+            const existing = catalog.find((entry) => entry.id === previous);
+            if (!existing || isTrashed(catalog, existing)) throw new WorkspaceError("not_found", "The previous export is unavailable.");
+            const { owner: _owner, ownerName: _name, ...entry } = existing;
+            return entry;
+          }
+          const entry = planCreate(catalog, { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
+          await putNewFile(store, caller, entry);
+          await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType, blob: key, ...facts });
+          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
+          await publication.created(entry);
+          return entry;
+        });
+        if (result.id !== id) await uploads.release([key]);
+        return result;
+      } catch (error) {
+        if (committed) await uploads.release([key]);
+        else await pending.abort().catch(() => undefined);
+        throw error;
+      }
+    },
     allowed: (caller, id, action) => access.may(caller, id, action),
     capabilities: async (caller, id) => (await access.view(caller, id))?.capabilities,
     async entry(workspace, id) {
-      const file = (await repository.catalog(workspace)).find((entry) => entry.id === id);
+      const catalog = await repository.catalog(workspace);
+      const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
-      const { owner: _owner, ownerName: _name, ...entry } = file;
-      return entry;
+      const { owner, ownerName: _name, ...entry } = file;
+      return { ...entry, accessOwner: driveIdOf(catalog, id) ?? owner, inTrash: isTrashed(catalog, file) };
+    },
+    async bytes(caller, id) {
+      const file = await find(caller, id);
+      if (!file || file.kind !== "upload" || !await access.may(caller, id, "export")) return undefined;
+      const content = await repository.content(caller.workspace, id);
+      const key = blobOf(id, content);
+      return key && content ? { key, size: content.size ?? file.size, sha256: content.sha256, type: content.mediaType ?? file.mediaType ?? "application/octet-stream" } : undefined;
     },
     mirror: (by, id, content) => repository.atomically(async (store) => {
       const { workspace } = by;
@@ -61,7 +135,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
       await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id);
     }),
-    save: async (caller, id, content, base) => {
+    save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
       return repository.atomically(async (store) => {
         const { workspace, user } = caller;
@@ -69,6 +143,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+        await onSaved?.(entry);
         return entry;
       });
     },

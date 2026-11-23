@@ -1,6 +1,7 @@
 import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
+import type { Scope } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
@@ -43,6 +44,11 @@ export interface QueueDefinition {
 
 export interface TaskRun {
   task: TaskView;
+  /** Recovery data left by a previous attempt. Kept out of the public task. */
+  checkpoint?: unknown;
+  /** Reads the committed checkpoint after a surrounding transaction has settled. */
+  readCheckpoint(): Promise<unknown>;
+  saveCheckpoint(value: unknown): Promise<void>;
   /** The context it runs in: the one who asked, as they are now. */
   context: ExecutionContext;
   /** Aborted when the attempt times out or someone asks the task to stop. */
@@ -102,6 +108,8 @@ export interface Tasks {
   /** Adds a task to its queue, as the context's actor. Refused when the queue or the organization's share of it is full. */
   enqueue(kind: string, input: unknown, context: ExecutionContext, options?: EnqueueOptions): Promise<TaskView>;
   get(id: string): Promise<TaskView | undefined>;
+  /** An owning module can authorize access to a private result, for its original principal only. */
+  ownedTask(id: string, caller: ExecutionContext, required?: Scope): Promise<{ kind: string; state: TaskView["state"]; checkpoint: unknown } | undefined>;
   list(filter: TaskFilter): Promise<TaskView[]>;
   /** Cancels a waiting task at once; a running one is asked to stop and ends cancelled when it does. */
   cancel(id: string): Promise<TaskView | undefined>;
@@ -165,7 +173,7 @@ export function createTasks(options: TaskOptions): Tasks {
   const { repository } = options;
   const now = options.now ?? Date.now;
   const leaseMs = options.leaseMs ?? 30_000;
-  const owner = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  const worker = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const queues = new Map<string, QueueDefinition>();
   const kinds = new Map<string, TaskKind>();
   const runningHere = new Map<string, number>();
@@ -192,7 +200,7 @@ export function createTasks(options: TaskOptions): Tasks {
 
   async function end(task: TaskRecord, state: "done" | "failed" | "cancelled", detail: { output?: unknown; error?: TaskRecord["error"] } = {}) {
     const ended = await repository.atomically(async (store) => {
-      if (!await store.finish(task.id, owner, { state, ...detail, at: now() })) return undefined;
+      if (!await store.finish(task.id, task.leaseOwner!, { state, ...detail, at: now() })) return undefined;
       const after = await store.get(task.id);
       if (after) await options.ending?.(after);
       return after;
@@ -206,14 +214,14 @@ export function createTasks(options: TaskOptions): Tasks {
     if (task.cancelRequested) return end(task, "cancelled");
     if (!kind) {
       // Another process, with the module that does it, can take it; this one gives it back for a while.
-      await repository.reschedule(task.id, owner, { state: "waiting", runAfter: now() + 60_000, waitingFor: "a worker that has the module that does it" });
+      await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + 60_000, waitingFor: "a worker that has the module that does it" });
       return;
     }
     const module = task.kind.split(".")[0];
     if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module) } });
     // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
     const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
-    if (isWorkspaceError(context)) return end(task, "failed", { error: { code: context.code, message: context.message } });
+    if (isWorkspaceError(context)) return end(task, "failed", { error: context.toBody() });
     if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
 
     const controller = new AbortController();
@@ -221,7 +229,7 @@ export function createTasks(options: TaskOptions): Tasks {
     const stop = (reason: typeof why) => { if (!why) { why = reason; controller.abort(new Error(reason)); } };
     const timeout = setTimeout(() => stop("timeout"), queue.timeoutMs);
     const heartbeat = setInterval(() => {
-      void repository.renew(task.id, owner, now() + leaseMs).then(({ held, cancelRequested }) => {
+      void repository.renew(task.id, task.leaseOwner!, now() + leaseMs).then(({ held, cancelRequested }) => {
         if (!held) stop("lost");
         else if (cancelRequested) stop("cancelled");
       }, () => undefined);
@@ -230,12 +238,23 @@ export function createTasks(options: TaskOptions): Tasks {
     aborted.catch(() => undefined);
     try {
       const localization = task.localization ? Object.freeze(task.localization) : productLocalization;
-      const output = await Promise.race([kind.run(task.input, { task: viewOf(task), context: { ...context, taskId: task.id, localization }, signal: controller.signal }), aborted]);
+      const run: TaskRun = {
+        task: viewOf(task), context: { ...context, taskId: task.id, localization }, signal: controller.signal, checkpoint: task.checkpoint,
+        readCheckpoint: async () => (await repository.get(task.id))?.checkpoint,
+        async saveCheckpoint(value) {
+          controller.signal.throwIfAborted();
+          if (!await repository.saveCheckpoint(task.id, task.leaseOwner!, now(), value)) {
+            throw new WorkspaceError("conflict", "This task attempt no longer holds its lease.");
+          }
+        },
+      };
+      const output = await Promise.race([kind.run(task.input, run), aborted]);
       breaker(task.queue).failures = 0;
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {
       if (why === "lost") return;
-      if (why === "cancelled") return end(task, "cancelled");
+      // A cooperative capability can observe a cancellation in the store and stop before the next lease heartbeat.
+      if (why === "cancelled" || (await repository.get(task.id))?.cancelRequested) return end(task, "cancelled");
       await failed(task, queue, error, why === "timeout");
     } finally {
       clearTimeout(timeout);
@@ -246,19 +265,20 @@ export function createTasks(options: TaskOptions): Tasks {
   async function failed(task: TaskRecord, queue: QueueDefinition, error: unknown, timedOut: boolean) {
     const message = timedOut ? `It took longer than ${queue.timeoutMs / 1000} seconds.` : error instanceof Error ? error.message : String(error);
     const code: ErrorCode = timedOut ? "unavailable" : error instanceof RetryLater ? (error.unavailable ? "unavailable" : "rate_limited") : isWorkspaceError(error) ? error.code : "internal";
+    const refusal = !timedOut && isWorkspaceError(error) ? error.toBody() : { code, message };
     const unavailable = code === "unavailable";
     if (unavailable && queue.breaker) {
       const state = breaker(task.queue);
       state.failures += 1;
       if (state.failures >= queue.breaker.failures) state.restingUntil = now() + queue.breaker.cooldownMs;
     }
-    if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: { code, message } });
+    if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
       const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
-      await repository.reschedule(task.id, owner, { state: "waiting", runAfter: now() + pause, error: { code, message }, waitingFor: message });
+      await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + pause, error: refusal, waitingFor: message });
       return;
     }
-    await repository.reschedule(task.id, owner, { state: "retrying", runAfter: now() + backoff(task.attempts), error: { code, message } });
+    await repository.reschedule(task.id, task.leaseOwner!, { state: "retrying", runAfter: now() + backoff(task.attempts), error: refusal });
   }
 
   async function pass() {
@@ -281,6 +301,7 @@ export function createTasks(options: TaskOptions): Tasks {
         for (const task of due) {
           if (chosen.length >= free) break;
           if ((running[task.workspace] ?? 0) >= queue.organizationShare) continue;
+          const owner = `${worker}:${randomUUID()}`;
           await store.take(task.id, owner, at, at + leaseMs);
           running[task.workspace] = (running[task.workspace] ?? 0) + 1;
           chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
@@ -351,6 +372,14 @@ export function createTasks(options: TaskOptions): Tasks {
       });
       if (timer) soon();
       return view(task);
+    },
+    async ownedTask(id, caller, required = "read") {
+      const record = await repository.get(id);
+      if (!record || record.workspace !== caller.workspace || record.actor.id !== caller.actor.id
+        || record.actor.kind !== caller.actor.kind || record.grantId !== caller.delegation?.grant) return undefined;
+      const current = await contextOf(record);
+      if (!current?.scopes.includes(required)) return undefined;
+      return { kind: record.kind, state: record.state, checkpoint: record.checkpoint };
     },
     async get(id) {
       const task = await repository.get(id);

@@ -40,3 +40,13 @@ An open conversation, its threads and the composer: opening one marks its messag
 ### An open conversation
 
 The 2026-11-23 handoff still needs read-only measurements in the owner's signed-in Google Chat at **1440 × 900** and **390 × 844**, in the light theme. Capture the populated conversation, thread, composer, Drive chip, upload control, unread marker, members and search. Record the viewport, typography, spacing, color and control dimensions, then compare the matching workspace views. The current session could not reach the originating Chrome context. No account content or screenshots were collected.
+
+## Translate
+
+In a workspace with both Chat and Translation enabled, focus or hover over a text message to reveal **Message actions**, then choose **Translate message**. The result appears beneath that message for the requesting reader. **Hide translation** dismisses it. An edit clears the earlier result, and a failed provider request offers a retry while keeping the original message visible.
+
+The signed-in Google Chat measurement on 2026-11-20 covered the home page. The translate action on a message still needs a read-only comparison in the owner's authorized Chrome at 1440×900 and 390×844. Record the toolbar and menu geometry, type, spacing, colors and focus state at both sizes.
+
+## Notifications
+
+The shared inbox, bell and desktop preferences are documented in [Notifications](notifications.md). The signed-in Google Chat and Gmail measurements requested by #60 are pending.

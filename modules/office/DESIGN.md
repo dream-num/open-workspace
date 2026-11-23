@@ -49,3 +49,26 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 - A trusted event of the SDK reaches everyone in a room but its origin, so the service cannot tell one editor alone to close; someone put out is evicted, and the page closes the document from its own check. A way to address one member would let Univer show its own message.
 - The PDF editor has no permission points in 1.5.2; there the shell's menus are the only place that follows the role.
+
+## T1 acceptance scenarios
+
+The document tools use the current user's file permissions and the existing collaboration session. HTTP, MCP, the CLI and flows share the capability definitions (DOC-01, DOC-02, DOC-05 and AGF-001 to AGF-003).
+
+1. Add, read and update slides through a tool. A person opens the presentation and sees the same slide text. An update to an open presentation reaches the editor, and the content survives reopening it.
+2. Create a smart table, add records with named fields and update a record by its stable id. A reader can list the schema and records. The editor shows the same values after reopening.
+3. Add, read, edit and remove whiteboard items. A person opening the board sees the items retained by the tool. A viewer can read the board and receives a refusal when attempting to edit.
+4. Export a supported document to a file in Drive. The generated file has the selected format, is downloadable, and appears in the permitted destination. A denied export or destination leaves no new file. An export never changes source content.
+5. List the capabilities through MCP, call them through the normal server and check that successful changes identify the file and operation in events. Run the service and browser scenarios against SQLite and PostgreSQL.
+
+The export capability returns a workspace task. Its worker uses the existing exchange queue and the SDK file service, then publishes the generated file and the Office export event in one Drive transaction. A retried task can recover the file reference from this event.
+
+Collaboration has a separate database. Before a program submits a changeset, the service records its SDK session id and starting revision in a durable event-delivery task. If the workspace outbox is unavailable after the SDK commits, a worker finds the exact confirmed changeset and publishes the Office event under its original id. On deployments without collaboration, the event joins the Drive save transaction.
+
+## T5 acceptance scenarios
+
+1. Start the workspace with no cover service on SQLite and PostgreSQL. Create or open an Office file and return to Drive. The file-kind icon remains visible. Settings explains that the optional service is off. The workspace and its editors stay ready.
+2. Configure `WORKSPACE_COVERS_URL` for the optional browser service. A cover requested after saving and leaving a file returns a PNG. Base covers retain their crop rectangle. An unreachable service leaves the file icon visible and a later request succeeds after the service returns.
+3. Submit a conversion and a document tool that needs headless Univer. The client receives a task handle, sees its progression and can cancel queued work. Restart the worker and check that the task runs under its original actor and current file permissions, and that a retry produces one change. Exercise the SQLite and PostgreSQL queues.
+4. Build the main image before and after separating the renderer with the same editor selection and base image. Record both image sizes in bytes. Verify that the new main image starts without a browser or a Playwright runtime and that the optional image can draw a real cover.
+
+The renderer serves `GET health/ready` and `POST cover/{unit}` relative to its configured base URL. Readiness returns JSON with `ready: true` (HTTP 200), or `ready: false` and reason `page` or `browser` (HTTP 503). Rendering accepts the saved snapshot as JSON for the five units listed in `coverUnits`. It returns `image/png` with an optional `X-Cover-Crop` header containing left, top, width and height in pixels. HTTP 422 indicates an undrawable snapshot. HTTP 503 indicates a temporary renderer failure. The workspace checks the caller's ordinary permission before sending a render request.

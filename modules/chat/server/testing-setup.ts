@@ -83,6 +83,7 @@ export function fakeDrive() {
       files.set(file.id, made);
       return made;
     },
+    async upload() { throw new Error("Chat uploads through the Drive HTTP endpoint."); },
     async save() { throw new Error("not here"); },
     allowed: outsideOnly(async (caller, id) => reads(caller.user, id)),
     async capabilities(caller, id) { return await reads(caller.user, id) ? capabilities(files.get(id)!.owner === caller.user) : undefined; },

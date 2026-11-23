@@ -1,3 +1,4 @@
+import type { ExtensionManifest } from "./extensions.ts";
 /*
  * What the page and the workspace server say to each other, written once and used by both: the page through
  * platform/client-core/src/server.ts, the server from server/. Only types and plain constants live here, in syntax Node
@@ -23,6 +24,8 @@ export const routes = {
   capabilities: `${API}/capabilities`,
   /** POST: runs one capability. The body is its input; the answer is its output, or an `ErrorBody`. */
   capability: (id: string) => `${API}/capabilities/${id}`,
+  /** GET the local installation sign-in form. POST a one-use console token to establish its browser session. */
+  installationSignIn: `${API}/installation/sign-in`,
   /** GET: who the caller is and how people sign in, as a `Session`. */
   session: `${API}/session`,
   /** PUT `{ workspace }`: the organization the caller's session works in from now on, among their memberships. */
@@ -102,6 +105,16 @@ export type CoverUnit = (typeof coverUnits)[number];
 /** Sent with a cover when only part of the picture is the cover: `left,top,width,height` in pixels. */
 export const COVER_CROP = "X-Cover-Crop";
 
+/** HTTP endpoints of the optional renderer, relative to WORKSPACE_COVERS_URL (T5). */
+export const coverServiceRoutes = {
+  ready: "health/ready",
+  render: (unit: CoverUnit) => `cover/${unit}`,
+} as const;
+
+/** The renderer distinguishes missing assets and a missing browser from a healthy deployment. */
+export type CoverServiceStatus = { ready: true } | { ready: false; reason: "page" | "browser" };
+
+
 /** Says what a file's content is: `snapshot` is an editor's JSON, `bytes` a file as it was uploaded. */
 export const CONTENT_KIND = "X-Content-Kind";
 export type ContentKind = "snapshot" | "bytes";
@@ -176,6 +189,8 @@ export interface Session {
    * the server refuses their capabilities whatever the page shows.
    */
   servicesOff?: string[];
+  /** Enabled deployment extensions for the signed-in organization. */
+  extensions?: ExtensionManifest[];
 }
 
 /**
@@ -188,8 +203,8 @@ export interface ModuleStatus {
     licensed: boolean;
     exportQuota: { limit: number | null; remaining: number | null } | null;
   };
-  /** Whether covers can be drawn: that needs the render page built (`page`) and a Chromium browser (`browser`). */
-  covers: { ready: boolean; reason?: "page" | "browser" };
+  /** The optional renderer can be absent or temporarily unreachable. */
+  covers: { ready: boolean; reason?: "page" | "browser" | "unconfigured" | "unavailable" };
   /** Present when the server keeps the file catalog and the content, so the page stores nothing itself. */
   files: { ready: boolean };
   /** The deployment's public language choices for the sign-in page. */

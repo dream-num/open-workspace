@@ -14,7 +14,7 @@ import { token } from "./module.ts";
  * short completions; `vision` one that reads images; `embedding` turns text into vectors; `speech` reads text aloud;
  * `transcription` turns speech into text. Each kind has a default model, so one connection is enough to begin.
  */
-export const modelKinds = ["chat", "fast", "vision", "embedding", "speech", "transcription"] as const;
+export const modelKinds = ["chat", "fast", "vision", "embedding", "speech", "transcription", "translation"] as const;
 export type ModelKind = (typeof modelKinds)[number];
 
 /** What a use needs beyond its kind; Admin offers it only the models that can. */
@@ -35,6 +35,8 @@ export interface ModelUseDeclaration {
    * background (`batch`). Interactive calls go first on a connection's queue.
    */
   priority?: "interactive" | "batch";
+  /** The embedding module’s organization boolean setting which restricts this use to connections marked private. */
+  privateConnectionSetting?: string;
 }
 
 /** The form of a use's id. */
@@ -106,15 +108,41 @@ export interface GenerateResult {
 export interface EmbedInput {
   use: string;
   values: string[];
+  /** Return the actual connection and model for a persisted vector index. */
+  includeSource?: true;
+  /** Confirm that the source still permits this release after waiting for a provider slot. */
+  authorize?: () => Promise<void>;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
 }
-export interface Embeddings { embeddings: number[][]; usage: ModelUsage }
+export interface Embeddings {
+  embeddings: number[][];
+  usage: ModelUsage;
+  /** The space actually used, including when an allowed fallback served the request. */
+  source?: { connection: string; model: string };
+}
 
+/** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }
+/** Audio as it streams: 16-bit little-endian PCM, with its rate (16 000 Hz unless said) and channels (one). */
 export interface AudioFormat { mediaType: string; sampleRate?: number; channels?: number }
-export interface TranscriptResult { text: string; language?: string; segments?: { start: number; end: number; text: string }[] }
-export interface TranscribeInput { use: string; audio: ResourceRef | AudioBytes; language?: string; hints?: string[] }
+export interface TranscriptResult {
+  text: string;
+  language?: string;
+  segments?: { start: number; end: number; text: string }[];
+  /** The seconds of audio heard, which is how speech is counted as usage. */
+  seconds?: number;
+}
+export interface TranscribeInput {
+  use: string;
+  /** A recording kept as a resource, or audio in memory, as voice input has it (design/voice-input.md, section 4). */
+  audio: ResourceRef | AudioBytes;
+  language?: string;
+  /** Names and terms likely to be said, for engines that take them. */
+  hints?: string[];
+  priority?: "interactive" | "batch";
+  signal?: AbortSignal;
+}
 export interface StreamTranscribeInput {
   use: string;
   format: AudioFormat;
@@ -123,9 +151,27 @@ export interface StreamTranscribeInput {
   hints?: string[];
   signal: AbortSignal;
 }
-/** Text as it is recognized: pieces that may still change, then final ones; `done` once the audio has ended. */
-export interface TranscriptStream { text: AsyncIterable<{ text: string; final: boolean }>; done: Promise<TranscriptResult> }
-export interface TranslateInput { use: string; texts: string[]; from?: string; to: string; glossary?: string }
+/**
+ * Text as it is recognized: pieces that may still change, then final ones; `done` once the audio has ended. A piece
+ * belongs to a `segment`, and a later piece of the same segment replaces the earlier one; `start` and `end` are in
+ * milliseconds where the engine gives them. With an engine that only answers at the end (`partials` false) the
+ * pieces all come after the audio has ended.
+ */
+export interface TranscriptStream {
+  text: AsyncIterable<{ text: string; final: boolean; segment?: number; start?: number; end?: number }>;
+  done: Promise<TranscriptResult>;
+  partials?: boolean;
+}
+export interface TranslateInput {
+  use: string; texts: string[]; from?: string; to: string;
+  /** Organization glossary id and terms resolved by the requesting module for that actor and language pair. */
+  glossary?: string;
+  terms?: readonly { source: string; target: string }[];
+  priority?: "interactive" | "batch";
+  /** Check the source and destination again after waiting for a provider slot, immediately before each disclosure. */
+  authorize?(): Promise<void>;
+  signal?: AbortSignal;
+}
 
 /**
  * Calls a model for a use. A refusal is a `WorkspaceError`: `not_found` for a use nobody declared, `not_enabled` for a
@@ -135,11 +181,11 @@ export interface TranslateInput { use: string; texts: string[]; from?: string; t
 export interface ModelService {
   generate(input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   embed(input: EmbedInput, context: ExecutionContext): Promise<Embeddings>;
-  /** Comes with voice input (V1): until then it answers `unsupported`. */
+  /** Transcribe a recording through its declared use. Implementations without speech support answer unsupported. */
   transcribe(input: TranscribeInput, context: ExecutionContext): Promise<TranscriptResult>;
-  /** Comes with voice input (V1): until then it answers `unsupported`. */
+  /** A streaming engine holds its interactive slot until the input ends or the caller cancels it. */
   streamTranscribe(input: StreamTranscribeInput, context: ExecutionContext): Promise<TranscriptStream>;
-  /** Comes with translation (A3): until then it answers `unsupported`. */
+  /** Translates an ordered batch through the organization’s configured translation use. */
   translate(input: TranslateInput, context: ExecutionContext): Promise<string[]>;
   /**
    * Whether a call for the use would be made now for the caller, and if not why: turned off, no model chosen, not

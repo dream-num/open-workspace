@@ -228,9 +228,9 @@ export function chatPlace(route: string): ChatPlace {
 // person's inbox, which only they read: K3 delivers `chat.notification.created` to phones.
 
 const conversationEvent = (type: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): EventDefinition =>
-  ({ type, version: 1, description, resource: CONVERSATION, data: { type: "object", required, properties } });
+  ({ type, version: 1, description, resource: CONVERSATION, data: { type: "object", required, properties, additionalProperties: false } });
 const inboxEvent = (type: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): EventDefinition =>
-  ({ type, version: 1, description, resource: INBOX, data: { type: "object", required, properties } });
+  ({ type, version: 1, description, resource: INBOX, data: { type: "object", required, properties, additionalProperties: false } });
 const id = (description: string) => ({ type: "string", description });
 const conversation = id("The conversation, as chat.conversation.list gives it.");
 const message = id("The message, as chat.message.list gives it.");

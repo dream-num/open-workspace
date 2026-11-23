@@ -98,6 +98,21 @@ export interface FileKind {
   convertsOnUpload?: string[];
 }
 
+/** What an app's side panel is given: its app, and how to close it. */
+export interface SidePanelProps { app: AppManifest; close: () => void }
+
+/**
+ * A panel an app opens on the right of every page, from a button in each app's header, as Gemini's side panel opens
+ * in Google Workspace (docs/ui/copilot.md). One panel is open at a time; the page narrows beside it.
+ */
+export interface SidePanel {
+  /** The button's label and the panel's name. English, translated under `<namespace>.app.<app>.panel`. */
+  label: string;
+  icon: LucideIcon;
+  /** Heavy, so wrapped in `lazy` by the app: it loads when first opened. */
+  Panel: ComponentType<SidePanelProps>;
+}
+
 export interface AppManifest {
   /** The first part of the app's addresses: `#/<id>` and everything under it. */
   id: string;
@@ -124,6 +139,11 @@ export interface AppManifest {
   count?: () => Promise<number>;
   /** Opened from the account menu when available, in place of a tile in the launcher. */
   account?: () => boolean;
+  /**
+   * A control the app keeps in every product's header, before the launcher, as the bell of notifications is. It is
+   * shown with the first page, so the app wraps it in `lazy` and it draws nothing until it knows it has something.
+   */
+  header?: ComponentType;
   /** The parts for phones (formFactor.ts). */
   mobile?: MobileApp;
   /**
@@ -155,6 +175,8 @@ export interface AppManifest {
    * organization that turned it off has the app left out of the launcher, and its pages say so.
    */
   service?: string;
+  /** A side panel the app opens beside every page, from a button in the headers. */
+  sidePanel?: SidePanel;
 }
 
 let installed: AppManifest[] = [];
@@ -187,6 +209,9 @@ export const appFor = (id: string) => appById(id) ?? appOfKind(id);
 
 /** The namespace an app's names and menus are translated in. */
 export const messagesOf = (app: AppManifest) => app.messages ?? app.id;
+
+/** The label of an app's side panel in `locale`. */
+export const panelLabel = (app: AppManifest, locale?: Locale) => translateText(`${messagesOf(app)}.app.${app.id}.panel`, app.sidePanel?.label ?? app.name, locale);
 
 /** An app's name in `locale`. */
 export const appName = (app: AppManifest, locale?: Locale) => translateText(`${messagesOf(app)}.app.${app.id}.name`, app.name, locale);

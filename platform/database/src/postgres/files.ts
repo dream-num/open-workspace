@@ -93,6 +93,7 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
       if (!keys.length) return [];
       const found = new Set((await on.query<{ key: string }>(`
         SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key = ANY($1)
+        UNION SELECT blob_key AS key FROM retained_file_blobs WHERE blob_key = ANY($1)
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id = ANY($2)
       `, [keys, legacyKeys(keys)])).rows.map((row) => row.key));
       return keys.filter((key) => found.has(key));

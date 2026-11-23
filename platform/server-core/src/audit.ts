@@ -33,6 +33,13 @@ export interface AuditRecord {
     resource?: ResourceRef;
     resourceRevision?: number;
     model?: string;
+    /** Identifiers of the declared use and the resolved engine and connection. */
+    use?: string;
+    engine?: string;
+    connection?: string;
+    /** Duration and terminal state of a measured operation. */
+    seconds?: number;
+    ending?: string;
   };
 }
 
@@ -47,7 +54,7 @@ export interface AuditFilter {
 }
 
 export interface AuditRepository {
-  add(record: AuditRecord): Promise<void>;
+  add(record: AuditRecord, options?: { ifAbsent?: boolean }): Promise<void>;
   /** Newest first. */
   list(filter: AuditFilter): Promise<AuditRecord[]>;
   atomically<T>(change: (store: AuditRepository) => Promise<T>): Promise<T>;
@@ -58,7 +65,9 @@ export const AUDIT_LOG = token<AuditRepository>("workspace.audit", "the audit lo
 export function memoryAudit(): AuditRepository {
   let records: AuditRecord[] = [];
   const store: AuditRepository = {
-    async add(record) { records.push(structuredClone(record)); },
+    async add(record, options) {
+      if (!options?.ifAbsent || !records.some(row => row.id === record.id)) records.push(structuredClone(record));
+    },
     async list({ workspace, actor, capability, outcome, before, limit }) {
       const mine = records.filter((record) => record.workspace === workspace && (!actor || record.actor.id === actor)
         && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome));

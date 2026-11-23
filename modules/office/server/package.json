@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Conversion, covers and the document tools on the server",
   "exports": {
+    "./collaboration": "./collaboration.ts",
     "./covers": "./covers/index.ts",
     "./exchange": "./exchange.ts",
     "./storage": "./storage.ts",

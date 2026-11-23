@@ -1,0 +1,154 @@
+import { createOpenAI } from "@ai-sdk/openai";
+import { experimental_streamTranscribe as streamTranscribe, transcribe } from "ai";
+import { failureOf, ProviderFailure, type Endpoint } from "../providers/index.ts";
+import type { ModelEntry } from "../repository.ts";
+import { resampler, secondsOf, wavOf } from "./audio.ts";
+
+/*
+ * The speech engines (docs/design/voice-input.md, section 4): what turns audio into text, one adapter per kind of
+ * service, behind one interface. With `providers/`, the only place that imports the Vercel AI SDK (decision 0018).
+ *
+ * - OpenAI's realtime transcription: a WebSocket session with a streaming transcription model, its turn detection
+ *   off, since the page decides when an utterance ends. Words arrive while the person speaks.
+ * - Any OpenAI-compatible `/audio/transcriptions`: the whole audio as a WAV file, the text at the end. Groq, a
+ *   company's own Whisper servers and many providers' compatible endpoints speak it.
+ *
+ * A connection's key goes to its own address and nowhere else, and never to a page: audio reaches a provider only
+ * through here (decision 0025). No engine keeps audio.
+ */
+
+/** The audio every engine is handed: 16-bit little-endian PCM, mono, at this rate. */
+export const ENGINE_RATE = 16_000;
+/** The rate OpenAI's realtime sessions take PCM at. */
+const REALTIME_RATE = 24_000;
+
+export interface SpeechRequest {
+  model: string;
+  /** A language tag; engines are given its language alone (`zh` of `zh-CN`). */
+  language?: string;
+  /** Names and terms likely to be said, for engines that take them. */
+  hints?: string[];
+  signal: AbortSignal;
+}
+
+export interface SpeechEvent { type: "partial" | "final"; segment: number; text: string; start?: number; end?: number }
+
+/** A stream in both directions: audio in, text out. `events` ends after the last final, once `end` was called. */
+export interface SpeechStream {
+  write(pcm: Uint8Array): void;
+  end(): void;
+  events: AsyncIterable<SpeechEvent>;
+}
+
+export interface SpeechEngine {
+  /** Whether the model gives words while audio arrives; otherwise the text comes at the end. */
+  streams(model: Pick<ModelEntry, "capabilities">): boolean;
+  /** The text of a whole recording: PCM at `ENGINE_RATE`, or a file as it was recorded, whose length the engine may tell. */
+  transcribe(request: SpeechRequest & ({ pcm: Uint8Array } | { file: Uint8Array })): Promise<{ text: string; language?: string; seconds?: number }>;
+  /** Opens a streaming session. A failure, also of the connection, comes out of `events` as a `ProviderFailure`. */
+  stream(request: SpeechRequest): SpeechStream;
+}
+
+/** A file-only engine keeps the input in memory while its caller holds the queue slot. */
+export function bufferedSpeech(engine: SpeechEngine, request: SpeechRequest): SpeechStream {
+  const parts: Uint8Array[] = [];
+  let finish!: () => void;
+  const ended = new Promise<void>(resolve => { finish = resolve; });
+  const stop = () => { parts.length = 0; finish(); };
+  request.signal.addEventListener("abort", stop, { once: true });
+  if (request.signal.aborted) stop();
+  async function* events(): AsyncGenerator<SpeechEvent> {
+    try {
+      await ended;
+      request.signal.throwIfAborted();
+      const pcm = Buffer.concat(parts);
+      parts.length = 0;
+      if (!pcm.length) return;
+      const result = await engine.transcribe({ ...request, pcm });
+      if (result.text.trim()) yield { type: "final", segment: 0, text: result.text };
+    } finally {
+      request.signal.removeEventListener("abort", stop);
+      parts.length = 0;
+    }
+  }
+  return { write: pcm => { if (!request.signal.aborted) parts.push(pcm); }, end: finish, events: events() };
+}
+
+const trimmed = (address: string) => address.replace(/\/+$/, "");
+const languageOf = (tag: string | undefined) => tag?.split("-")[0].toLowerCase();
+
+export function speechEngineFor(endpoint: Endpoint): SpeechEngine {
+  const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible";
+  const model = (id: string) => createOpenAI({ baseURL: trimmed(endpoint.address), apiKey: endpoint.key ?? "" }).transcription(id);
+  const refuse = () => new ProviderFailure("refused", "This kind of connection offers no speech recognition the workspace can call: use an OpenAI or OpenAI-compatible one.");
+
+  const engine: SpeechEngine = {
+    // Only OpenAI's own service is known to hold realtime transcription sessions; a compatible server answers at the end.
+    streams: (entry) => endpoint.family === "openai" && entry.capabilities.includes("streaming-transcription"),
+
+    async transcribe(request) {
+      if (!speaks) throw refuse();
+      const language = languageOf(request.language);
+      const options = { ...(language ? { language } : {}), ...(request.hints?.length ? { prompt: request.hints.join(", ") } : {}) };
+      try {
+        const answer = await transcribe({
+          model: model(request.model), audio: "pcm" in request ? wavOf(request.pcm, ENGINE_RATE) : request.file, maxRetries: 0, abortSignal: request.signal,
+          ...(Object.keys(options).length ? { providerOptions: { openai: options } } : {}),
+        });
+        return { text: answer.text, ...(answer.language ? { language: answer.language } : {}), ...(answer.durationInSeconds !== undefined ? { seconds: answer.durationInSeconds } : {}) };
+      } catch (error) {
+        throw failureOf(error, request.signal);
+      }
+    },
+
+    stream(request) {
+      if (!speaks) throw refuse();
+      let audio!: ReadableStreamDefaultController<Uint8Array>;
+      let open = true;
+      const resample = resampler(ENGINE_RATE, REALTIME_RATE);
+      const language = languageOf(request.language);
+      const result = streamTranscribe({
+        model: model(request.model), audio: new ReadableStream<Uint8Array>({ start(controller) { audio = controller; } }),
+        inputAudioFormat: { type: "audio/pcm", rate: REALTIME_RATE }, abortSignal: request.signal,
+        ...(language ? { providerOptions: { openai: { language } } } : {}),
+      });
+      async function* events(): AsyncGenerator<SpeechEvent> {
+        // One segment at a time: deltas add to its text until its final comes.
+        let segment = 0;
+        let text = "";
+        try {
+          for await (const part of result.fullStream) {
+            if (part.type === "transcript-delta") {
+              text += part.delta;
+              yield { type: "partial", segment, text };
+            } else if (part.type === "transcript-partial") {
+              text = part.text;
+              yield { type: "partial", segment, text };
+            } else if (part.type === "transcript-final") {
+              yield {
+                type: "final", segment, text: part.text,
+                ...(part.startSecond !== undefined ? { start: Math.round(part.startSecond * 1000) } : {}), ...(part.endSecond !== undefined ? { end: Math.round(part.endSecond * 1000) } : {}),
+              };
+              segment += 1;
+              text = "";
+            } else if (part.type === "error") {
+              throw part.error;
+            }
+          }
+        } catch (error) {
+          throw failureOf(error, request.signal);
+        } finally {
+          open = false;
+        }
+      }
+      return {
+        write(pcm) { if (open) audio.enqueue(resample(pcm)); },
+        end() { if (open) { open = false; audio.close(); } },
+        events: events(),
+      };
+    },
+  };
+  return engine;
+}
+
+export { secondsOf };

@@ -1,0 +1,190 @@
+import { randomUUID } from "node:crypto";
+import { Agent, type AgentMessage, type AgentTool as PiTool, type StreamFn } from "@earendil-works/pi-agent-core";
+import {
+  createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools,
+  type Api, type AssistantMessage, type JsonObject, type Message as PiMessage, type Model, type TextContent, type ToolCall as PiToolCall, type Usage,
+} from "@earendil-works/pi-ai";
+import type { Message, MessagePart, ModelService, ToolDefinition } from "@open-workspace/server-core/models";
+import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "../agent.ts";
+
+/*
+ * The agent provider `pi`, on pi-agent-core (decision 0041; docs/design/copilot.md, section 9): the one place in the
+ * workspace that imports pi. pi runs the loop: the model's answer, its tool calls with their arguments checked against
+ * the capabilities' schemas, the gate before each, steering and stopping. The model is called by the stream function
+ * given to pi here, which calls the models module's `ModelService` with the run's use and hands pi its events: no pi
+ * provider is registered and no key reaches pi. One pi `Agent` is made for a run and dropped when it ends.
+ */
+
+const zero = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+
+/** What pi knows of the model: only the use. Which model serves it is the models module's business. */
+const descriptor = (use: string) => ({
+  id: use, name: use, api: "open-workspace-models", provider: "open-workspace", baseUrl: "", reasoning: false, input: ["text"],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 8_192,
+}) as Model<Api>;
+
+const textOf = (content: readonly { type: string; text?: string }[]) => content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("");
+
+/** pi's transcript in the models module's terms: the system prompt pi replays, then the conversation. */
+export function modelMessages(transcript: PiMessage[]): Message[] {
+  const messages: Message[] = [];
+  const system = getCurrentSystemPrompt(transcript);
+  if (system) messages.push({ role: "system", content: system });
+  for (const message of transcript) {
+    if (message.role === "user") {
+      messages.push({ role: "user", content: typeof message.content === "string" ? message.content
+        : message.content.map((part): MessagePart => part.type === "text" ? { type: "text", text: part.text } : { type: "image", data: part.data, mediaType: part.mimeType }) });
+    } else if (message.role === "assistant") {
+      const parts: MessagePart[] = [];
+      for (const part of message.content) {
+        if (part.type === "text" && part.text) parts.push({ type: "text", text: part.text });
+        else if (part.type === "toolCall") parts.push({ type: "tool-call", id: part.id, name: part.name, input: part.arguments });
+      }
+      if (parts.length) messages.push({ role: "assistant", content: parts });
+    } else if (message.role === "toolResult") {
+      messages.push({ role: "tool", content: [{ type: "tool-result", id: message.toolCallId, name: message.toolName, output: textOf(message.content), ...(message.isError ? { error: true } : {}) }] });
+    }
+  }
+  return messages;
+}
+
+/**
+ * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
+ * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
+ */
+export function streamOver(models: ModelService, task: Pick<AgentTask, "use" | "context">): StreamFn {
+  return (model, transcript, options) => {
+    const stream = createAssistantMessageEventStream();
+    const partial: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: task.use, usage: zero(), stopReason: "stop", timestamp: Date.now() };
+    void (async () => {
+      stream.push({ type: "start", partial });
+      let text: TextContent | undefined;
+      const block = () => {
+        if (!text) {
+          text = { type: "text", text: "" };
+          partial.content.push(text);
+          stream.push({ type: "text_start", contentIndex: partial.content.length - 1, partial });
+        }
+        return text;
+      };
+      const add = (delta: string) => {
+        const open = block();
+        open.text += delta;
+        stream.push({ type: "text_delta", contentIndex: partial.content.indexOf(open), delta, partial });
+      };
+      try {
+        const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
+        const answer = await models.generate({
+          use: task.use, messages: modelMessages(transcript.messages), ...(tools.length ? { tools } : {}), priority: "interactive",
+          ...(options?.signal ? { signal: options.signal } : {}), onText: add,
+        }, task.context);
+        // A model that did not stream gives its text at the end.
+        if (!text && answer.text) add(answer.text);
+        const written = text as TextContent | undefined;
+        if (written) stream.push({ type: "text_end", contentIndex: partial.content.indexOf(written), content: written.text, partial });
+        for (const call of answer.toolCalls) {
+          const toolCall: PiToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: (call.input && typeof call.input === "object" ? call.input : {}) as JsonObject };
+          partial.content.push(toolCall);
+          const at = partial.content.length - 1;
+          stream.push({ type: "toolcall_start", contentIndex: at, partial });
+          stream.push({ type: "toolcall_end", contentIndex: at, toolCall, partial });
+        }
+        const input = answer.usage.inputTokens ?? 0;
+        const output = answer.usage.outputTokens ?? 0;
+        partial.usage = { ...zero(), input, output, totalTokens: input + output };
+        partial.stopReason = answer.toolCalls.length ? "toolUse" : answer.finish === "length" ? "length" : "stop";
+        stream.push({ type: "done", reason: partial.stopReason, message: partial });
+      } catch (error) {
+        partial.stopReason = options?.signal?.aborted ? "aborted" : "error";
+        partial.errorMessage = error instanceof Error ? error.message : String(error);
+        stream.push({ type: "error", reason: partial.stopReason, error: partial });
+      }
+    })();
+    return stream;
+  };
+}
+
+/** A capability as a pi tool. Its arguments are checked by pi against the schema and again by the pipeline. */
+function piTool(tool: AgentTool): PiTool<object> {
+  return {
+    name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
+    async execute(call, params, signal) {
+      const result = await tool.execute(call, params, signal ?? new AbortController().signal);
+      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError };
+    },
+  };
+}
+
+export function piProvider(models: ModelService): AgentProvider {
+  return {
+    id: "pi",
+    // pi streams, calls tools and stops; a run lives in this process, so it is not resumed after a restart, and it
+    // shares no state with the page beyond its events.
+    supports: { streaming: true, tools: true, state: false, cancel: true, resume: false },
+    start(task: AgentTask, tools: AgentTool[], hooks: AgentHooks): AgentRun {
+      const byName = new Map(tools.map((tool) => [tool.name, tool]));
+      const model = descriptor(task.use);
+      const history: AgentMessage[] = task.history.flatMap(({ prompt, answer }, index): AgentMessage[] => [
+        { role: "user", content: prompt, timestamp: index },
+        { role: "assistant", content: [{ type: "text", text: answer }], api: model.api, provider: model.provider, model: task.use, usage: zero(), stopReason: "stop", timestamp: index },
+      ]);
+      let turns = 0;
+      let limited = false;
+      let aborted = false;
+      const agent = new Agent({
+        initialState: { systemPrompt: task.system, model, thinkingLevel: "off", tools: tools.map(piTool), messages: history },
+        streamFn: streamOver(models, task),
+        // Calls are made one after another: a change may depend on the one before it.
+        toolExecution: "sequential",
+        identity: { attribution: null },
+        async beforeToolCall({ toolCall, args }, signal) {
+          const tool = byName.get(toolCall.name);
+          if (!tool) return { block: true, reason: `There is no tool ${toolCall.name}.` };
+          const answer = await hooks.before({ id: toolCall.id, tool, input: args }, signal);
+          return answer.allow ? undefined : { block: true, reason: answer.reason };
+        },
+        async afterToolCall({ toolCall, args, result, isError }) {
+          const tool = byName.get(toolCall.name);
+          if (tool) await hooks.after({ id: toolCall.id, tool, input: args }, { text: textOf(result.content), isError });
+          return undefined;
+        },
+        async finishTurn({ message }) {
+          turns += 1;
+          if (message.stopReason !== "toolUse" || turns < task.maxTurns) return undefined;
+          limited = true;
+          return { action: "end" };
+        },
+      });
+      let message = randomUUID();
+      const texts: string[] = [];
+      agent.subscribe((event) => {
+        if (event.type === "message_start" && event.message.role === "assistant") message = randomUUID();
+        else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+          hooks.event({ type: "text.delta", message, delta: event.assistantMessageEvent.delta });
+        } else if (event.type === "message_end" && event.message.role === "assistant") {
+          const said = textOf((event.message as AssistantMessage).content);
+          if (said) { texts.push(said); hooks.event({ type: "text.done", message, text: said }); }
+        } else if (event.type === "tool_execution_start") {
+          const tool = byName.get(event.toolName);
+          if (tool) hooks.event({ type: "tool.started", call: event.toolCallId, tool, input: event.args });
+        } else if (event.type === "tool_execution_end") {
+          const tool = byName.get(event.toolName);
+          const content = (event.result as { content?: { type: string; text?: string }[] } | undefined)?.content ?? [];
+          if (tool) hooks.event({ type: "tool.ended", call: event.toolCallId, tool, isError: event.isError, text: textOf(content) });
+        }
+      });
+      const answer = () => texts.join("\n\n");
+      const done: AgentRun["done"] = agent.prompt(task.prompt).then(() => {
+        const last = [...agent.state.messages].reverse().find((entry) => entry.role === "assistant") as AssistantMessage | undefined;
+        if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
+        if (last?.stopReason === "error") return { answer: answer(), state: "failed" as const, error: last.errorMessage ?? "The model did not answer." };
+        return { answer: answer(), state: "done" as const, ...(limited ? { error: `It stopped after ${task.maxTurns} model calls. Ask it to go on.` } : {}) };
+      }, (error: unknown) => ({ answer: answer(), state: aborted ? "cancelled" as const : "failed" as const, error: error instanceof Error ? error.message : String(error) }));
+      return {
+        steer: (text) => agent.steer({ role: "user", content: text, timestamp: Date.now() }),
+        abort: () => { aborted = true; agent.abort(); },
+        done,
+      };
+    },
+  };
+}

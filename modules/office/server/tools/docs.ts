@@ -1,5 +1,6 @@
 import { DocumentFlavor, getBodySlice, getDocsEmptySnapshot, JSONX, LocaleType, NamedStyleType, TextX, TextXActionType, type IDocumentData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
+import { ToolInputError } from "./define.ts";
 
 /*
  * What a program does with a document. There are two kinds of document and they take text differently:
@@ -16,7 +17,7 @@ import type { FUniver } from "@univerjs/core/facade";
 
 type Document = ReturnType<FUniver["createDocument"]>;
 
-export class DocError extends Error {}
+export class DocError extends ToolInputError {}
 
 /** A line of text as a paragraph: `level` is 1 to 6 for a heading. */
 function paragraph(line: string) {

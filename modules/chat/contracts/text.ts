@@ -156,10 +156,15 @@ export function snippet(text: string, length = 140): string {
 export function mentionsIn(text: string, picked: { user: string; name: string }[]): Mention[] {
   const out: Mention[] = [];
   const taken: [number, number][] = [];
-  for (const { user, name } of picked) {
+  // Reserve the complete name first when another pick is its prefix (for example, "Ada" and "Ada Lee").
+  // Stable sorting keeps the selection order for different users who share the same display name.
+  const byLength = [...picked].sort((left, right) => right.name.length - left.name.length);
+  for (const { user, name } of byLength) {
     const needle = `@${name}`;
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
       const end = at + needle.length;
+      // An unpicked, longer word such as "@Adam" must not notify a picked "@Ada".
+      if (/^[\p{L}\p{M}\p{N}\p{Pc}]/u.test(text.slice(end))) continue;
       if (taken.some(([start, stop]) => at < stop && end > start)) continue;
       taken.push([at, end]);
       out.push({ user, start: at, length: needle.length });

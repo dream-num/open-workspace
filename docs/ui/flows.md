@@ -126,13 +126,17 @@ The app is still compared only on the light theme at 1440px: the window cannot b
 | New flow | A 56 px button with 16 px corners and the control elevation, as Drive's New | Drive's measured New button |
 | Discover | A button that starts a blank flow | The shared product shell and controls |
 | My flows and Activity | Tables of 14 px text with a divider under each row; state badges of 20 px; switches of 36 × 20 px | Studio's My agents and Activity lists |
-| The flowchart | Cards of 320 px, 12 px corners, a 1 px outline and the control elevation; a 32 px icon tile; title 14/20 medium, app and line 12/16; a line of 2 px between cards with a 24 px + in the middle; a Check if's paths 24 px apart under a 2 px line, each with its label as a chip; a loop in a dashed frame with 16 px corners | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
-| The step's panel | 380 px on the right, a sheet with 16 px corners; fields of 36 px with 8 px corners; variables as chips of 24 px in the primary container colour | Studio's panel to configure the selected step |
+| The flowchart | In the desktop editor, a top-level action measures 600 × 64 px, with 12 px corners and a 40 px icon tile. Inside a branch, cards use up to 320 px each. Run history uses its own 320 px chart cards and 32 px icon tiles. The editor keeps its 24 px insertion points, parallel paths and framed loops | Studio's steps as cards, drawn as a flowchart as the owner asked (decision 0034) |
+| The step's panel | A 576 px sheet beside the desktop editor with 16 px corners and 48 px fields. On a narrow phone the sheet is below the canvas. The run details sheet uses the separate 380 px desktop layout | Studio's panel to configure the selected step |
 | The panel in every app | A 40 px round button by the apps launcher; a sheet 400 px wide from 64 px below the top to 8 px above the bottom, 16 px corners, the menu elevation | Gemini's and Studio's panels beside an app |
 
 The desktop Workspace navigation rail measures 256px at 1440×747. Its New flow button is 56×56 at (12, 88), and the active page link is 216×44 on `#c2e7ff`. My flows shows a 500 22px/28px empty-state heading and an action to start a draft. Studio offers templates there. Workspace keeps Discover, My flows and Activity as separate links. Activity refreshes the available flows and run list while preserving the selected filters. When filters match no runs, Clear filters returns to the full history.
 
 At 390×844 and 320×640 in touch Chromium, the Workspace navigation scrolls horizontally within its row. Selecting Activity, refreshing with a filter and clearing the filter stayed within the viewport. The Google references above cover the light desktop.
+
+The Workspace editor opens its existing typed variable choices in a searchable popover. It groups outputs by starter, earlier step or loop variable. Search can match an output's display name or reference, and choosing it inserts the same document expression used by the editor and verifier.
+
+At 1440×747 in light mode, the Workspace popover measured 320 px wide on `#f8fafd`, with a 272×32 px search field and 32 px output rows. The inserted chip measured 32 px high with a 12 px radius, `#c2e7ff` background and `#004a77` text. In Workspace touch Chromium it stayed 320 px wide at 390×844 and narrowed to 256 px at 320×640. Searching, selecting and loading the saved variable worked at the smaller sizes.
 
 ## Differences
 

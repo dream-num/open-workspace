@@ -65,7 +65,7 @@ test("guests can filter shared drives and cannot create one (W15)", async () => 
   }
 });
 
-test("a shared drive retains files when its last manager leaves and an administrator appoints another (W15)", async () => {
+test("a shared drive retains files when its last manager leaves and an administrator appoints another (W15)", async ({ browser }) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
   const projectName = `Research ${stamp}`;
@@ -146,17 +146,58 @@ test("a shared drive retains files when its last manager leaves and an administr
   await visit(grace, `#/project/${drive.id}`);
   await grace.getByRole("button", { name: "Manage members" }).click();
   const manage = grace.getByRole("dialog", { name: `Manage “${projectName}”` });
-  await expect(manage.getByRole("checkbox", { name: copySetting })).toBeDisabled();
-  await expect(manage.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
-  const creators = manage.getByRole("checkbox", { name: "Let creators manage the items they create" });
+  const settings = grace.getByRole("dialog", { name: "Shared drive settings" });
+  expect((await manage.boundingBox())?.width).toBe(522);
+  const roster = manage.getByRole("list", { name: "Members" });
+  const manager = roster.getByRole("listitem").filter({ hasText: "Grace Hopper" });
+  await expect(manager).toContainText("grace@example.com");
+  expect((await manager.boundingBox())?.height).toBe(52);
+  expect(await manager.getByRole("combobox").boundingBox()).toMatchObject({ width: 116, height: 36 });
+  const phoneContext = await browser.newContext({
+    storageState: await grace.context().storageState(), viewport: { width: 390, height: 844 },
+    isMobile: true, hasTouch: true,
+  });
+  try {
+    const phone = await phoneContext.newPage();
+    await visit(phone, `#/project/${drive.id}`);
+    await phone.getByRole("button", { name: "Manage members" }).click();
+    const phoneRoster = phone.getByRole("dialog", { name: `Manage “${projectName}”` });
+    expect((await phoneRoster.boundingBox())?.width).toBe(358);
+    await expect(phoneRoster.getByRole("combobox", { name: "Role for Grace Hopper" })).toBeInViewport();
+  } finally {
+    await phoneContext.close();
+  }
+  await manage.getByRole("button", { name: "Shared drive settings" }).click();
+  await expect(settings.getByRole("checkbox", { name: copySetting })).toBeDisabled();
+  await expect(settings.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();
+  const creators = settings.getByRole("checkbox", { name: "Let creators manage the items they create" });
   await creators.click();
   await expect(creators).not.toBeChecked();
+  await expect(settings.getByRole("status")).toHaveText("Settings saved.");
+  await settings.getByRole("button", { name: "Back to members" }).click();
   await manage.getByRole("combobox", { name: "Choose a person to add" }).selectOption({ label: "Ada Lovelace (ada@example.com)" });
   await manage.getByRole("combobox", { name: "Role for the new member" }).selectOption("viewer");
   await manage.getByRole("button", { name: "Add member" }).click();
-  await expect(manage.getByRole("combobox", { name: "Role for Ada Lovelace" })).toHaveValue("viewer");
+  await expect(manage.getByRole("status")).toHaveText("Member added.");
+  const adaRole = manage.getByRole("combobox", { name: "Role for Ada Lovelace" });
+  await expect(adaRole).toHaveValue("viewer");
+  await adaRole.selectOption("commenter");
+  await expect(manage.getByRole("status")).toHaveText("Role saved.");
+  await expect(adaRole).toHaveValue("commenter");
+  await adaRole.selectOption("viewer");
+  await expect(adaRole).toBeEnabled();
+  await expect(adaRole).toHaveValue("viewer");
   expect(await file(ada, document)).toMatchObject({ driveId: drive.id, role: "viewer",
     capabilities: { canDownload: false, canCopy: false, canPrint: false, canExport: false } });
+
+  await visit(ada, `#/project/${drive.id}`);
+  await ada.getByRole("button", { name: "2 people" }).click();
+  const viewer = ada.getByRole("dialog", { name: `Manage “${projectName}”` });
+  await expect(viewer.getByRole("list", { name: "Members" })).toContainText("Viewer");
+  await expect(viewer.getByRole("combobox")).toHaveCount(0);
+  await viewer.getByRole("button", { name: "Shared drive settings" }).click();
+  await expect(ada.getByRole("dialog").getByRole("checkbox", { name: copySetting })).toBeDisabled();
+  await ada.getByRole("dialog").getByRole("button", { name: "Done" }).click();
 
   await visit(ada, `#/file/${document}`);
   await expect(ada.getByText("View only", { exact: true })).toBeVisible({ timeout: 60_000 });
@@ -173,7 +214,7 @@ test("a shared drive retains files when its last manager leaves and an administr
   await expect(ada.locator(".editor-shell")).toBeHidden();
   await ada.emulateMedia({ media: "screen" });
 
-  await manage.getByRole("button", { name: "Close" }).click();
+  await manage.getByRole("button", { name: "Done" }).click();
   await call(grace, "drive.access.grant", { id: folder, subject: { kind: "user", id: adaId }, role: "editor" });
   await grace.getByRole("gridcell", { name: folderName, exact: true }).click({ button: "right" });
   await menuItem(grace, "Share").hover();

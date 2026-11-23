@@ -16,4 +16,4 @@ The module owns the translation requests, the mapping between saved editor text 
 
 A document translation reads the latest saved Office revision and creates an independent Drive file. Copy permission on the source and create permission on the destination are checked again before publication. The task returns the new file. Retrying a completed publication returns that same file.
 
-A message translation takes its conversation and message IDs and a target language. Chat checks the requesting reader's access and visible history before Models receives the text, and the worker checks again before returning the answer. The response goes only to that reader. Editing or withdrawing the message invalidates the earlier translation.
+A message translation takes its conversation and message IDs and a target language. The translation handler asks Chat for a message visible to the reader. It repeats that check when Models admits the request to its queue slot and after the provider replies. The response goes only to that reader. Editing or withdrawing the message invalidates the earlier translation.

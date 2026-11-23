@@ -1,6 +1,6 @@
 # 0058 Every agent has one living face, Gaze, moved by an open motion engine, and nobody changes it
 
-Date: 2026-11-23. Status: accepted, by the owner's request of that day. Supersedes points 1, 2 and 4 of [decision 0043](0043-agent-faces-and-names.md); its point 3, on names, stands.
+Date: 2026-11-23. Status: accepted, by the owner's request of that day; point 1 amended by [decision 0060](0060-the-agents-face-can-be-adjusted.md): a person adjusts the face within the style. Supersedes points 1, 2 and 4 of [decision 0043](0043-agent-faces-and-names.md); its point 3, on names, stands.
 
 ## Context
 

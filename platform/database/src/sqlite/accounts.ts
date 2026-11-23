@@ -32,9 +32,11 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const addAdministrator = database.prepare("INSERT INTO administrators (email, added_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING");
   const claimAdministrator = database.prepare("UPDATE administrators SET user_id = ? WHERE email = ? AND user_id IS NULL");
   const isAdministrator = database.prepare("SELECT 1 FROM administrators WHERE user_id = ?");
+  const hasUser = database.prepare("SELECT 1 FROM users WHERE id = ?");
   const staleAttempts = database.prepare("DELETE FROM sign_in_attempts WHERE created_at < ?");
 
   return repositoryOf<AccountsRepository>(database, {
+    hasUser: id => Boolean(hasUser.get(id)),
     countSignedIn: () => (count.get() as { users: number }).users,
     userOf: (issuer, subject) => person(userOf.get(issuer, subject) as UserRow | undefined),
     putUser: (user, now, emailVerified = false) => void putUser.run(user.id, user.name, user.email ?? null, user.picture ?? null, now, emailVerified ? 1 : 0),

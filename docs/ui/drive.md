@@ -143,3 +143,19 @@ Chromium measurements of the Open Workspace picker in a separate portal origin o
 | 390 × 844 | 390 px | 390 px | 16 px | 44 px | 48 px | 14 px / 19.6 px |
 
 The end-to-end test attaches the measurements for both viewport sizes. Comparison with Google Picker in a third-party page and with an embedded Google Docs editor still requires the owner's authorized Chrome session. The Drive measurements above concern the main Drive interface.
+
+## On a phone
+
+The workspace uses its mobile form factor in portrait and in short, touch-enabled landscape windows. The search field spans the header below the product controls. A file opens with one tap. Its actions menu shares Drive's existing permission checks. New stays in reach at the bottom, including inside a folder. The modal drawer holds the navigation links and dismisses on selection, Close, Escape or a tap on the backdrop.
+
+Open Workspace measurements from production Chromium on 2026-11-23, light theme, 390 × 844 CSS pixels. The document measured 390 px wide on both SQLite and PostgreSQL.
+
+| Surface | Bounds in CSS pixels | Computed style |
+| --- | --- | --- |
+| Search | x 8, y 52, 374 × 48 | 28 px radius, 5 px horizontal padding, background `#e9eef6` |
+| File row and actions | 366 × 48 row, 44 × 44 action target | Google Sans Variable, 14 px / 20 px, row text `#1f1f1f` |
+| New | 100.6 × 56, 16 px from the right and bottom | 16 px radius, white surface |
+| Navigation drawer | x 0, y 0, 320 × 844 | White surface, 16 px outer corners |
+| File menu for the test folder | 320 × 375 | 4 px radius, 8 px vertical padding, background `#f0f4f9` |
+
+The signed-in Google record above covers its empty Shared drives list at 390 × 844 and a file's Details screen. It has no measurements for populated Drive home rows, the main drawer, New or a file's actions menu on a phone. A like-for-like comparison of those states is still open in [#63](https://github.com/dream-num/open-workspace/issues/63).

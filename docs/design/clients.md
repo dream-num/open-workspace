@@ -37,7 +37,7 @@ What Univer 1.5.2 gives no mobile part, and is therefore not on a phone:
 | Whiteboards | Ink, formulas in LaTeX on the board |
 | PDF | The whole PDF interface: a PDF opens in the desktop editor and frame |
 
-Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`. Drive and the products' home pages are the desktop pages drawn narrow; their phone arrangement, after Google's mobile web, is package MW1.
+Each comes back when a Univer release adds its mobile part, with no change here but the list in `phone.<product>.ts`. Drive and the file apps share their file actions across form factors. On a phone they start in list view, put search above the files, keep New within reach, and open navigation in a modal drawer. A person can choose grid view on the phone independently of their desktop preference. The signed-in mobile web comparisons are tracked in [Drive](../ui/drive.md#on-a-phone) and [the Office home pages](../ui/home.md#on-a-phone).
 
 ## 2. The protocols native apps speak
 

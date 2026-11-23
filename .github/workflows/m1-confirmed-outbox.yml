@@ -1,0 +1,54 @@
+name: M1 confirmed outbox against the released homeserver
+on:
+  push:
+    branches: [verify/m1-confirmed-outbox]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    timeout-minutes: 50
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      WORKSPACE_TEST_MATRIX: tuwunel
+      WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/modules.mjs
+      - run: node --experimental-strip-types --test modules/chat/client/local.test.ts
+      - run: pnpm build
+      - run: pnpm build:render
+      - if: matrix.database == 'postgres'
+        env:
+          PGPASSWORD: workspace
+        run: |
+          createdb -h 127.0.0.1 -U workspace workspace_accounts
+          echo 'WORKSPACE_DATABASE=postgres' >> "$GITHUB_ENV"
+          echo 'WORKSPACE_DATABASE_URL=postgres://workspace:workspace@127.0.0.1:5432/workspace' >> "$GITHUB_ENV"
+      - run: pnpm exec playwright test tests/chat.spec.ts --grep 'CAT-04:' --workers=1 --retries=0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1-confirmed-outbox-${{ matrix.database }}
+          path: test-results
+          retention-days: 5

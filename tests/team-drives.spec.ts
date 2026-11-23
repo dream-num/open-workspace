@@ -74,6 +74,23 @@ test("a shared drive retains files when its last manager leaves and an administr
   const adaId: string = (await (await ada.request.get(api("session"))).json()).principal.user.id;
   const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
   const drive = await call<TeamDrive>(ada, "drive.drive.create", { name: projectName });
+  await visit(ada, "#/projects");
+  await ada.getByRole("radio", { name: "List layout" }).click();
+  const driveRow = ada.getByRole("row").filter({ hasText: projectName });
+  await expect(driveRow.getByText("1 person", { exact: true })).toBeVisible();
+  expect((await driveRow.boundingBox())?.height).toBe(48);
+  const actions = driveRow.getByRole("button", { name: `Actions for ${projectName}` });
+  expect((await actions.boundingBox())?.width).toBe(36);
+  await ada.setViewportSize({ width: 390, height: 844 });
+  await expect(driveRow.getByText("1 person", { exact: true })).toBeInViewport();
+  await ada.setViewportSize({ width: 1440, height: 900 });
+  await driveRow.dblclick();
+  await expect(ada.getByRole("heading", { name: projectName })).toBeVisible();
+  await expect(ada.getByRole("button", { name: "1 person", exact: true })).toBeVisible();
+  await ada.getByRole("button", { name: projectName, exact: true }).click();
+  await expect(menuItem(ada, "Manage members")).toBeVisible();
+  await ada.keyboard.press("Escape");
+  await ada.getByRole("radio", { name: "Grid layout" }).click();
   const folder = await make(ada, "folder", folderName);
   const document = await make(ada, "sheet", `Budget ${stamp}`, folder);
 
@@ -127,7 +144,7 @@ test("a shared drive retains files when its last manager leaves and an administr
   const marker = "Restricted text";
   expect(await call(grace, "office.sheet.write", { id: document, rows: [[marker]] })).toMatchObject({ values: [[marker]] });
   await visit(grace, `#/project/${drive.id}`);
-  await grace.getByRole("button", { name: "Manage shared drive" }).click();
+  await grace.getByRole("button", { name: "Manage members" }).click();
   const manage = grace.getByRole("dialog", { name: `Manage “${projectName}”` });
   await expect(manage.getByRole("checkbox", { name: copySetting })).toBeDisabled();
   await expect(manage.getByText("Locked by Hedy Lamarr: Keep research in the Drive")).toBeVisible();

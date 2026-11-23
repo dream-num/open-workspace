@@ -32,7 +32,11 @@ async function tick(sql: IndexSql, workspace: string) {
 async function allowed(sql: IndexSql, workspace: string, module: string, places: readonly ResourceRef[], generation?: number) {
   const values: Argument[] = [workspace, module, "", ...places.map(place => validPlace(workspace, place))];
   const marks = values.slice(2).map((_, n) => "$" + (n + 3)).join(",");
-  const changed = generation === undefined ? "" : " OR generation>$" + values.push(generation);
+  let changed = "";
+  if (generation !== undefined) {
+    values.push(generation);
+    changed = " OR generation>$" + values.length;
+  }
   return !(await sql.rows(`SELECT 1 FROM knowledge_scopes WHERE workspace_id=$1 AND module=$2
     AND place IN (${marks}) AND (enabled=0${changed}) LIMIT 1`, values)).length;
 }
@@ -94,7 +98,7 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect): Knowl
 }
 
 /** Both indexes score only workspace candidates. Each index supplies its own word rank or cosine distance. */
-export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "sqlite" | "postgres", vectorType?: string): Promise<IndexCandidate[]> {
+export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "sqlite" | "postgres", nativePostgresVector = false): Promise<IndexCandidate[]> {
   const values: Argument[] = [];
   const bind = (value: Argument) => "$" + values.push(value);
   const workspace = bind(query.workspace);
@@ -119,7 +123,7 @@ export async function rankedPassages(sql: IndexSql, query: IndexQuery, engine: "
     const sameModel = `p.workspace_id=${workspace} AND p.connection=${bind(connection)} AND p.model=${bind(model)} AND p.dimensions=${bind(embedding.length)}`;
     let similarity: string;
     if (engine === "sqlite") similarity = `1.0 - vec_distance_cosine(p.embedding,${value})`;
-    else if (vectorType) similarity = `1.0 - (p.embedding::${vectorType} <=> ${value}::${vectorType})`;
+    else if (nativePostgresVector) similarity = `1.0 - (p.embedding::vector <=> ${value}::vector)`;
     else similarity = `(SELECT SUM(a.val::float8*b.val::float8) /
       NULLIF(sqrt(SUM(a.val::float8*a.val::float8)*SUM(b.val::float8*b.val::float8)),0)
       FROM jsonb_array_elements_text(p.embedding::jsonb) WITH ORDINALITY a(val,pos)

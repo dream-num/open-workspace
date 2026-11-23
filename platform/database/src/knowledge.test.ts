@@ -24,7 +24,11 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
   if (kind === "sqlite") {
     const dir = mkdtempSync(join(tmpdir(), "knowledge-index-"));
     const db = openDatabase(dir, workspaceMigrations);
-    context.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+    context.after(() => {
+      try {
+        assert.match(String((db.prepare("SELECT vec_version() AS version").get() as { version: string }).version), /^v0\.1\./);
+      } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+    });
     db.exec(organization);
     return sqliteKnowledge(db);
   }
@@ -36,6 +40,12 @@ async function store(context: TestContext, kind: "sqlite" | "postgres") {
     assert.equal((await db.pool.query("SELECT '[1,0]'::vector <=> '[1,0]'::vector AS distance")).rows[0].distance, 0);
   }
   await db.pool.query(organization);
+  if (process.env.WORKSPACE_TEST_REQUIRE_PGVECTOR === "1") {
+    // Observe the real pool without replacing its implementation. A passing extension probe alone
+    // would not catch a repository that silently fell back to comparing JSON values in SQL.
+    const sent = context.mock.method(db.pool, "query");
+    context.after(() => assert.ok(sent.mock.calls.some(call => String(call.arguments[0]).includes("p.embedding::vector <=>"))));
+  }
   return postgresKnowledge(db);
 }
 
@@ -71,8 +81,15 @@ for (const kind of ["sqlite", "postgres"] as const) {
   });
   test(kind + ": reservations and place/module switches prevent stale repopulation and remove text and vectors", async context => {
     const repository = await store(context, kind);
-    const old = await repository.begin(file);
-    await publish(repository, index(file, "a", "current"));
+    const generations = await Promise.all([repository.begin(file), repository.begin(file)]);
+    const [old, latest] = generations.sort((left, right) => left - right);
+    assert.ok(old < latest);
+    assert.equal(await repository.replace(file, latest, index(file, "a", "current")), true);
+    const invalid = index(file, "bad", "partial");
+    invalid.passages.push(invalid.passages[0]);
+    await assert.rejects(repository.replace(file, await repository.begin(file), invalid));
+    assert.equal((await repository.passage("default", "a"))?.text, "current");
+    assert.equal(await repository.passage("default", "bad"), undefined);
     assert.equal(await repository.replace(file, old, index(file, "stale", "old")), false);
     const waiting = await repository.begin(file);
     const place = { workspace: "default", module: "drive", place: folder };

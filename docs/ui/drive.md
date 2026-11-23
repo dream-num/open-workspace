@@ -189,4 +189,21 @@ Open Workspace measurements from production Chromium on 2026-11-23, light theme,
 | Navigation drawer | x 0, y 0, 320 × 844 | White surface, 16 px outer corners |
 | File menu for the test folder | 320 × 375 | 4 px radius, 8 px vertical padding, background `#f0f4f9` |
 
-The signed-in Google record above covers its empty Shared drives list at 390 × 844 and a file's Details screen. It has no measurements for populated Drive home rows, the main drawer, New or a file's actions menu on a phone. A like-for-like comparison of those states is still open in [#63](https://github.com/dream-num/open-workspace/issues/63).
+The populated home, the drawer and the menu of Google's phone Drive are under [Google Drive on a phone](#google-drive-on-a-phone). It has no New button and no menu of actions on a file; the workspace's New and file menu on a phone have no Google counterpart in a browser.
+
+## Google Drive on a phone
+
+Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](references.md#what-google-serves-to-a-phone-browser)). A phone browser is sent to `/drive/mobile/my-drive`, an older Drive than the desktop one; its first visit shows a card "Get the Drive app".
+
+| Part | Measure |
+| --- | --- |
+| Page | Background `#f0f4f9` |
+| Top bar | 390×60 on `#747775` with glyphs in `#f2f2f2`; the title 20px at x 56; four round targets of 56×56 with 24px glyphs: menu, search, the switch between grid and list, more |
+| Group labels | "Folders" and "Files", 14px/20px `#444746` at x 20, each in a band of 32px |
+| Grid | Two columns of white cards 189px wide with 4px between; a folder card 47px high, its name 12px/20px at x 44; a file card 186px high: the preview, then a foot of 44px with a 20px type icon, the name 12px/20px and a 22px details glyph |
+| List | White rows 390×57 with a 1px rule; a 20px type icon at x 18, the name 14px/20px at x 56, a 22px details glyph at x 351 |
+| More | A menu 198px wide with one entry, "Sort by…", 48px high |
+| Drawer | 334×844, white, over a scrim of `rgb(0 0 0 / .16)`; a 40px avatar at 16,16 and the account's address below it; My Drive, Shared drives, Shared with me, Recent, Starred as rows 56px high with a 24px icon at x 16 and a 14px/20px label, the current one on `#e9eef6`; then Help, Send Feedback, Privacy Policy, Terms of Service and Desktop Version at 40px; the storage used; a foot of 50px on `#f8fafd` that offers the app |
+| Missing | No New button, no upload, no menu of actions on a file: a file offers its details only |
+
+On that day Shared drives in the drawer led back to My Drive.

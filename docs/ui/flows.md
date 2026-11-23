@@ -116,7 +116,7 @@ A step's menu moves it up or down or deletes it. The picker's own menu leads to 
 
 Not read: a flow's steps for Sheets after a spreadsheet is chosen, the connectors, custom steps from add-ons, webhooks, an approval in progress, and a skill used from another app.
 
-The app is still compared only on the light theme at 1440px: the window cannot be narrowed to 390px ([README.md](README.md#drive-and-docs-measured-on-2026-11-23)).
+The app is still compared only on the light theme at 1440px. Workspace Studio has no phone layout: a phone browser gets the desktop page in a 980px layout viewport ([references.md](references.md#what-google-serves-to-a-phone-browser)).
 
 ## How it is built today
 

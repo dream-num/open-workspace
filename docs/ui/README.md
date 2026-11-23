@@ -157,7 +157,7 @@ The two English Workspace notices also fit at 390×844, 24px from the left and b
 
 Google's menus, dialogs and buttons now name "Google Sans Flex" first in their font stack and Drive's page "Google Sans"; this application ships Google Sans and Roboto.
 
-Not measured in this pass: the 390×844 width, since the Chrome window cannot be narrower than a 606px viewport and Drive keeps its desktop layout there, scrolling sideways; and the dark theme, since switching it is a preference of the account.
+Not measured in this pass: the 390×844 width, since the Chrome window cannot be narrower than a 606px viewport and Drive keeps its desktop layout there, scrolling sideways; and the dark theme, since switching it is a preference of the account. The phone width was read on 2026-11-24 in a browser that emulates it: [what Google serves to a phone browser](references.md#what-google-serves-to-a-phone-browser).
 
 ## Size budget
 
